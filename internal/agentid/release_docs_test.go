@@ -25,6 +25,16 @@ func TestPagesWorkflowWaitsForArtifact(t *testing.T) {
 	}
 }
 
+func TestCIPipelineHasNoPrivateAdapterSteps(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "optional/sqlite") {
+		t.Fatal("public CI still references private SQLite adapter")
+	}
+}
+
 func TestReleaseDocsContract(t *testing.T) {
 	files := map[string][]string{
 		"../../UPGRADING.md": {

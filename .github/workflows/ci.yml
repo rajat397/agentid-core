@@ -54,6 +54,3 @@ jobs:
           grep -q "Four questions" /tmp/demo.txt
           go run ./cmd/agentid evidence export --demo --out /tmp/bundle.json
           go run ./cmd/agentid evidence verify --file /tmp/bundle.json
-      - name: optional SQLite adapter
-        working-directory: optional/sqlite
-        run: go test ./...
