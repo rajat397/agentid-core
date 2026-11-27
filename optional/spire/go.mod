@@ -3,7 +3,7 @@ module github.com/rajat397/agentid-core/spire-adapter
 go 1.27
 
 require (
-	github.com/rajat397/agentid-core v0.0.0
+	github.com/rajat397/agentid-core v0.1.0
 	github.com/spiffe/go-spiffe/v2 v2.5.0
 )
 
@@ -19,5 +19,3 @@ require (
 	google.golang.org/grpc v1.70.0 // indirect
 	google.golang.org/protobuf v1.36.1 // indirect
 )
-
-replace github.com/rajat397/agentid-core => ../..
