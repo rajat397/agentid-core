@@ -1,0 +1,190 @@
+package agentid
+
+import (
+	"fmt"
+	"time"
+)
+
+// ActOptions carries optional evidence into the action path.
+type ActOptions struct {
+	Fleet         string
+	Approval      map[string]any
+	At            string
+	Revoked       map[string]bool
+	Signer        Signer
+	PQSigner      Signer
+	ExtraSigners  []Signer
+	StatusLookup  func(uri string, idx int) (int, error)
+	ExtraProfiles []Profile
+	Trace         *TraceContext
+}
+
+// Act validates an action, mints the receipt, and appends it to the ledger.
+func Act(ledger *Ledger, chain []Delegation, action map[string]any,
+	profile Profile, publicPEM []byte, opts ActOptions) (*Receipt, ValidationResult, error) {
+	if err := NormalizeSensitivity(action); err != nil {
+		return nil, ValidationResult{Outcome: "invalid", Reason: err.Error()}, nil
+	}
+	validationOpts := ValidationOptions{
+		Ledger: ledger, Approval: opts.Approval, At: opts.At,
+		Revoked: opts.Revoked, StatusLookup: opts.StatusLookup,
+	}
+	if opts.Signer != nil {
+		validationOpts.PublicKeys = opts.Signer.PublicKeys()
+	}
+	profiles := append([]Profile{profile}, opts.ExtraProfiles...)
+	var err error
+	var result ValidationResult
+	var profileDigest string
+	if len(opts.ExtraProfiles) > 0 {
+		result, err = EvaluatePolicySet(chain, action, profiles, publicPEM, validationOpts)
+		if err != nil {
+			return nil, ValidationResult{}, err
+		}
+		profileDigest, err = PolicySetDigest(profiles)
+	} else {
+		result = Validate(chain, action, profile, publicPEM, validationOpts)
+		profileDigest, err = profile.Digest()
+	}
+	if err != nil {
+		return nil, ValidationResult{}, err
+	}
+
+	previous := "0000000000000000000000000000000000000000000000000000000000000000"
+	if len(ledger.Receipts) > 0 {
+		hash, err := ledger.Receipts[len(ledger.Receipts)-1].Hash()
+		if err != nil {
+			return nil, ValidationResult{}, err
+		}
+		previous = hash
+	}
+	envelope, err := BuildEnvelope(action)
+	if err != nil {
+		return nil, ValidationResult{}, err
+	}
+	attributes := map[string]any{}
+	for key, value := range envelope.Attributes {
+		attributes[key] = value
+	}
+	refs, ok := action["personal_data_refs"].([]any)
+	if !ok {
+		refs = []any{}
+	}
+	attributes["personal_data_refs"] = refs
+	amount := action["amount"]
+	if amount == nil {
+		amount = "0"
+	}
+	currency := action["currency"]
+	if currency == nil {
+		currency = "USD"
+	}
+	digest, err := EnvelopeDigest(action)
+	if err != nil {
+		return nil, ValidationResult{}, err
+	}
+	decision := map[string]any{
+		"result":                "denied",
+		"outcome":               result.Outcome,
+		"reason":                result.Reason,
+		"envelope_digest":       digest,
+		"profile_digest":        profileDigest,
+		"constraints_evaluated": result.ConstraintsEvaluated,
+		"obligations":           result.Obligations,
+	}
+	if result.Outcome == "valid" {
+		decision["result"] = "allowed"
+	}
+	if opts.Trace != nil {
+		trace := *opts.Trace
+		trace.AuthorityHash = AuthorityHash(stringField(action, "action"),
+			chain[len(chain)-1].ID, "")
+		decision["trace_id"] = trace.TraceID
+		decision["span_id"] = trace.SpanID
+		decision["traceparent"] = trace.Traceparent()
+		decision["tracestate"] = trace.Tracestate()
+	}
+	fleet := opts.Fleet
+	if fleet == "" {
+		fleet = "marketing"
+	}
+	leaf := chain[len(chain)-1]
+	actor := map[string]any{
+		"spiffe_id":      stringField(leaf.Actor, "spiffe_id"),
+		"agent_id":       stringField(leaf.Actor, "id"),
+		"credential_kid": leaf.Signature.Kid,
+	}
+	if version := AsMap(leaf.Actor["version"]); version != nil {
+		actor["version"] = version
+	}
+	if leaf.Attestation != nil {
+		attestationJSON, err := CanonicalJSON(leaf.Attestation)
+		if err != nil {
+			return nil, ValidationResult{}, err
+		}
+		actor["attestation_digest"] = DigestSHA256(attestationJSON)
+	}
+	receipt := &Receipt{
+		IssuedAt:     time.Now().UTC().Format(timeLayout),
+		Fleet:        fleet,
+		Actor:        actor,
+		DelegationID: leaf.ID,
+		Action:       stringField(action, "action"),
+		Resource: map[string]any{
+			"stage":      envelope.Stage,
+			"type":       action["resource_type"],
+			"id":         action["resource_id"],
+			"attributes": attributes,
+			"amount":     amount,
+			"currency":   currency,
+		},
+		Decision: decision,
+		Outcome: map[string]any{
+			"status":       "blocked",
+			"external_ref": action["external_ref"],
+			"blocked":      result.Outcome != "valid",
+		},
+		ActionType:   "observed",
+		PrevHash:     previous,
+		SignatureAlg: "ES256",
+	}
+	if result.Outcome == "valid" {
+		receipt.Outcome["status"] = "succeeded"
+	}
+	if opts.Signer != nil {
+		signature, err := opts.Signer.Sign(receipt.Body())
+		if err != nil {
+			return nil, ValidationResult{}, fmt.Errorf("sign receipt: %w", err)
+		}
+		receipt.Signature = &signature
+		ledger.RegisterKeys(opts.Signer.PublicKeys())
+
+		extra := []Signer{}
+		if profile.PQSign {
+			pq := opts.PQSigner
+			if pq == nil {
+				pq, err = DefaultPQSigner()
+				if err != nil {
+					return nil, ValidationResult{}, fmt.Errorf("PQ signer: %w", err)
+				}
+			}
+			extra = append(extra, pq)
+			ledger.RegisterKeys(pq.PublicKeys())
+		}
+		extra = append(extra, opts.ExtraSigners...)
+		for _, signer := range opts.ExtraSigners {
+			ledger.RegisterKeys(signer.PublicKeys())
+		}
+		if len(extra) > 0 {
+			signatures, err := DualSign(receipt.Body(), extra)
+			if err != nil {
+				return nil, ValidationResult{}, fmt.Errorf("dual-sign receipt: %w", err)
+			}
+			receipt.Signatures = signatures
+		}
+	}
+	if err := ledger.Append(receipt); err != nil {
+		return nil, ValidationResult{}, err
+	}
+	return receipt, result, nil
+}
