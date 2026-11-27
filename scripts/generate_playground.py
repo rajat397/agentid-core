@@ -3,7 +3,7 @@
 
 Regenerate: python3 scripts/generate_playground.py > playground/index.html
 
-The page shows exactly what `agentid demo` and `agentid erasure --demo` print.
+The page shows exactly what `agentid demo` and `agentid profile` print.
 No simulation, no animation, no fiction.
 """
 
@@ -12,7 +12,6 @@ import subprocess
 import sys
 
 DEMO = subprocess.run(["agentid", "demo"], capture_output=True, text=True, check=True).stdout
-ERASURE = subprocess.run(["agentid", "erasure", "cust_4471", "--demo"], capture_output=True, text=True, check=True).stdout
 PROFILE = subprocess.run(["agentid", "profile"], capture_output=True, text=True, check=True).stdout
 VERSION = subprocess.run(["agentid", "version"], capture_output=True, text=True, check=True).stdout.strip()
 
@@ -100,7 +99,6 @@ html_out = f"""<!DOCTYPE html>
     <div class="logo">agent<span>id</span></div>
     <nav>
       <a href="#demo">Demo</a>
-      <a href="#erasure">Erasure</a>
       <a href="#evidence">Evidence</a>
       <a href="#profile">Profile</a>
       <a href="https://github.com/rajat397/agentid-core">GitHub ↗</a>
@@ -139,15 +137,6 @@ html_out = f"""<!DOCTYPE html>
     </figure>
   </section>
 
-  <section id="erasure">
-    <h2>The GDPR right to erasure, for agents</h2>
-    <p>A subject requests deletion. The plan enumerates every receipt that touched their data, identifies the downstream systems and derived artifacts, and tracks a 30-day deadline — without the control plane ever holding the subject's personal data.</p>
-    <figure>
-      <figcaption><span>command</span><code>agentid erasure cust_4471 --demo</code></figcaption>
-      <pre>{esc(ERASURE)}</pre>
-    </figure>
-  </section>
-
   <section id="profile">
     <h2>One content-addressed decision rule</h2>
     <p>Every receipt names the Validation Profile under which it was produced. Anyone can re-derive the decision from the inputs — no vendor trust required.</p>
@@ -160,13 +149,11 @@ html_out = f"""<!DOCTYPE html>
   <section id="evidence">
     <h2>Run it yourself</h2>
     <pre class="card">git clone https://github.com/rajat397/agentid-core
-cd agentid
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e .[dev]
-pytest          # 10 tests, all passing
-agentid demo    # the same output as this page</pre>
+cd agentid-core
+go test ./...
+go run ./cmd/agentid demo    # the same output as this page</pre>
     <div class="grid">
-      <div class="card"><h3>What it does</h3><p>Signed human→agent delegations, scoped and expiring powers, budget-enforced constraints, approval thresholds, hash-chained receipts, an erasure plan for agent-collected data.</p></div>
+      <div class="card"><h3>What it does</h3><p>Signed human→agent delegations, scoped and expiring powers, budget-enforced constraints, approval thresholds, hash-chained receipts.</p></div>
       <div class="card"><h3>What it does not do</h3><p>Stop prompt injection. Replace your security review. Claim NIST certification. Serve as an enforcement proxy in production today. Read the threat model first.</p></div>
       <div class="card"><h3>What it aligns with</h3><p>NIST NCCoE agent identity direction, RFC 8693 delegation semantics, OAuth 2.1 as drafted, OpenTelemetry GenAI agent spans, and the emerging SP-1800 practice guide.</p></div>
     </div>

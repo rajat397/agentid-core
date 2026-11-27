@@ -2,7 +2,7 @@
 
 ## License
 
-The open core is licensed under Apache-2.0. By contributing, you agree that your contribution is licensed under Apache-2.0. See [LICENSE](../LICENSE), [NOTICE](../NOTICE) and [reference/licensing.md](docs/reference/licensing.md).
+The open core is licensed under Apache-2.0. By contributing, you agree that your contribution is licensed under Apache-2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE) and [reference/licensing.md](docs/reference/licensing.md).
 
 Commercial modules live in the private `agentid-enterprise` repository under their own license. Do not contribute commercial-layer code to this repository.
 

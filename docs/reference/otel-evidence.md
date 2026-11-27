@@ -19,11 +19,7 @@ custom headers are introduced.
 
 ## Reconciliation
 
-A caller-owned collector ingests spans (`POST /v1/traces`) and compares them
-with the receipt ledger: missing span kinds, spans without receipts, receipts
-without spans, and decision mismatches all raise `agentid.mismatch` metrics
-(`GET /metrics`). The collector does not decide authorization; it detects
-divergence between two evidence sources.
+Public `agentid-core` builds spans and `ReconcileEvidenceSpans(spans, ledger)` reports missing span kinds, spans without receipts, receipts without spans, and decision mismatches. Reconciliation does not decide authorization. A commercial caller-owned collector is available in `agentid-enterprise`; it is not part of `agentid-core`.
 
 ## PII and erasure
 
@@ -32,21 +28,12 @@ mode is explicit and documented in `BuildEvidenceSpans(..., rawPII=true)`.
 `SpanDeletionHints(spans, subjectRef)` lists the trace/span/receipt ids to be
 removed when a subject is erased.
 
-## Commands
-
-```
-agentid otel-demo                                  # five spans + reconciliation from demo
-agentid otel-serve --ledger receipts.jsonl --addr 127.0.0.1:4318
-```
-
 The semconv attribute names remain DEVELOPMENT/provisional; an upstream
 OpenTelemetry proposal is an operator action, not a shipped claim.
 
 ## Integration scenario (test-first)
 
-`integration/otel_evidence_test.go` went RED (no spans) → GREEN: five mutually
-bound spans, W3C trace id, clean reconciliation, tamper detection, no raw PII
-by default.
+`integration/otel_evidence_test.go` verifies five mutually bound spans, W3C trace id, clean reconciliation, tamper detection, no raw PII by default.
 
 ## Falsifier
 

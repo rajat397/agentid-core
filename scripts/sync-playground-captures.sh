@@ -13,19 +13,17 @@ demo_html="$("$GO_BIN" run ./cmd/agentid demo 2>/dev/null | escape)"
 evidence_html="$("$GO_BIN" run ./cmd/agentid evidence verify --file "$TMP/bundle.json" 2>/dev/null | escape)"
 "$GO_BIN" run ./tools/crosstest > "$TMP/cross.json" 2>/dev/null
 pq_html="$("$GO_BIN" run ./cmd/agentid verify-signed --artifact "$TMP/cross.json" 2>/dev/null | escape)"
-otel_html="$("$GO_BIN" run ./cmd/agentid otel-demo --summary 2>/dev/null | escape)"
 flow_allow="$("$GO_BIN" run ./cmd/agentid flow-demo --mode allow 2>/dev/null)"
 flow_deny="$("$GO_BIN" run ./cmd/agentid flow-demo --mode deny 2>/dev/null)"
 
-python3 - "$REPO/playground/index.html" "$demo_html" "$evidence_html" "$pq_html" "$otel_html" "$flow_allow" "$flow_deny" <<'PYEOF'
+python3 - "$REPO/playground/index.html" "$demo_html" "$evidence_html" "$pq_html" "$flow_allow" "$flow_deny" <<'PYEOF'
 import sys, re
-path, demo, evidence, pq, otel, flow_allow, flow_deny = sys.argv[1:8]
+path, demo, evidence, pq, flow_allow, flow_deny = sys.argv[1:7]
 s = open(path, encoding="utf-8").read()
 markers = {
     "DEMO_CAPTURE": demo,
     "EVIDENCE_CAPTURE": evidence,
     "PQ_CAPTURE": pq,
-    "OTEL_CAPTURE": otel,
     "FLOW_ALLOW_DATA": flow_allow,
     "FLOW_DENY_DATA": flow_deny,
 }

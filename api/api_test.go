@@ -27,5 +27,8 @@ func TestVerificationWrappers(t *testing.T) {
 	if FormatTimestamp(time.Unix(0, 0).UTC()) == "" {
 		t.Fatal("timestamp formatter returned empty value")
 	}
+	if PseudonymousID("alice@example.com") == "" {
+		t.Fatal("pseudonym helper returned empty value")
+	}
 	_ = VerifyArchive("/does/not/exist", &Receipt{})
 }

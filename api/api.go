@@ -1,26 +1,29 @@
 package api
 
 import (
+	"io"
 	"time"
 
 	"github.com/rajat397/agentid-core/internal/agentid"
 )
 
 type (
-	Ledger        = agentid.Ledger
-	Receipt       = agentid.Receipt
-	Signer        = agentid.Signer
-	Signature     = agentid.Signature
-	Profile       = agentid.Profile
+	Ledger            = agentid.Ledger
+	Receipt           = agentid.Receipt
+	Signer            = agentid.Signer
+	Signature         = agentid.Signature
+	Profile           = agentid.Profile
 	PolicyBundle  = agentid.PolicyBundle
+	PolicyCache   = agentid.PolicyCache
 	BucketStamp   = agentid.BucketStamp
-	TimestampInfo    = agentid.TimestampInfo
-	ToolMapping      = agentid.ToolMapping
-	Delegation       = agentid.Delegation
+	TimestampInfo     = agentid.TimestampInfo
+	ToolMapping       = agentid.ToolMapping
+	Delegation        = agentid.Delegation
 	DelegationOptions = agentid.DelegationOptions
-	ActOptions       = agentid.ActOptions
-	ValidationResult = agentid.ValidationResult
-	Mismatch         = agentid.Mismatch
+	ActOptions        = agentid.ActOptions
+	ValidationResult  = agentid.ValidationResult
+	Mismatch          = agentid.Mismatch
+	CommandHandler    = agentid.CommandHandler
 )
 
 const (
@@ -111,6 +114,16 @@ func DecodeJSON(data []byte) (any, error) { return agentid.DecodeJSON(data) }
 
 func AsMap(value any) map[string]any { return agentid.AsMap(value) }
 
+func ReceiptFromMap(raw map[string]any) Receipt { return agentid.ReceiptFromMap(raw) }
+
+func VerifyStatusTokenAtIssuedTime(token string, publicKeys map[string]string, maxStatusAge int) (map[string]any, error) {
+	return agentid.VerifyStatusTokenAtIssuedTime(token, publicKeys, maxStatusAge)
+}
+
+func CheckStatusAtIssuedTime(token string, idx int, publicKeys map[string]string, maxStatusAge int) (int, error) {
+	return agentid.CheckStatusAtIssuedTime(token, idx, publicKeys, maxStatusAge)
+}
+
 func AsSlice(value any) []any { return agentid.AsSlice(value) }
 
 func StringValue(value any) string { return agentid.StringValue(value) }
@@ -118,6 +131,14 @@ func StringValue(value any) string { return agentid.StringValue(value) }
 func IntValue(value any) int { return agentid.IntValue(value) }
 
 func FormatTimestamp(at time.Time) string { return agentid.FormatTimestamp(at) }
+
+func PseudonymousID(raw string) string { return agentid.PseudonymousID(raw) }
+
+func RunCLI(args []string, stdout, stderr io.Writer) int { return agentid.Run(args, stdout, stderr) }
+
+func RegisterEnterpriseCommand(name string, handler CommandHandler) error {
+	return agentid.RegisterEnterpriseCommand(name, handler)
+}
 
 func DigestSHA256(data []byte) string { return agentid.DigestSHA256(data) }
 

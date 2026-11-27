@@ -24,8 +24,6 @@ type World struct {
 	statuses        []int
 	wrapper         *agentid.MCPWrapper
 	adsCalls        *int64
-	scimActive      *atomic.Bool
-	scimClient      agentid.SCIMClient
 	evidenceSpans   []map[string]any
 	spanTraceID     string
 	intent          agentid.IntentCompilation
@@ -49,21 +47,6 @@ func NewWorld(t *testing.T) *World {
 		json.NewEncoder(w).Encode(map[string]any{"order_id": "integration_order", "status": "accepted"})
 	}))
 	t.Cleanup(ads.Close)
-
-	active := atomic.Bool{}
-	active.Store(true)
-	scim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/scim+json")
-		state := active.Load()
-		json.NewEncoder(w).Encode(map[string]any{
-			"totalResults": 1,
-			"Resources": []any{map[string]any{
-				"id": "usr_8842", "userName": "alice@example.com", "active": state,
-				"groups": []any{map[string]any{"value": "agents", "display": "agents"}},
-			}},
-		})
-	}))
-	t.Cleanup(scim.Close)
 
 	privatePEM, publicPEM, err := agentid.GenerateKeyPair()
 	if err != nil {
@@ -122,7 +105,6 @@ func NewWorld(t *testing.T) *World {
 		t: t, signer: signer, rootPub: publicPEM, delegation: delegation,
 		profile: profile, statusToken: token, statusKeys: signer.PublicKeys(),
 		statuses: statuses, wrapper: wrapper, adsCalls: &adsCalls,
-		scimActive: &active, scimClient: agentid.SCIMClient{BaseURL: scim.URL},
 		ledger: wrapper.Ledger(), workflow: workflow,
 	}
 }
@@ -153,19 +135,6 @@ func (w *World) expectDenied(response map[string]any) {
 	}
 }
 
-func (w *World) Deprovision() {
-	w.t.Helper()
-	users, err := w.scimClient.FetchUsers(context.Background())
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	previous := map[string]bool{"usr_8842": true}
-	revoked, _ := agentid.SCIMRevocations(users, "agents", previous)
-	for range revoked {
-		w.statuses = []int{agentid.StatusRevoked}
-	}
-}
-
 func (w *World) PublishStatusToken() {
 	w.t.Helper()
 	now := int(time.Now().Unix())
@@ -186,14 +155,6 @@ func (w *World) AssertStatus(expected int) {
 	}
 	if status != expected {
 		w.t.Fatalf("status = 0x%02x, want 0x%02x", status, expected)
-	}
-}
-
-func (w *World) RefreshWrapper() {
-	w.t.Helper()
-	w.PublishStatusToken()
-	if err := w.wrapper.RefreshStatus(w.statusToken, w.statusKeys, w.profile.MaxStatusAge); err != nil {
-		w.t.Fatal(err)
 	}
 }
 

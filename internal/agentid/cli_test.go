@@ -40,7 +40,6 @@ func TestCLICommands(t *testing.T) {
 		{"version", []string{"version"}, "agentid"},
 		{"profile", []string{"profile"}, "digest="},
 		{"demo", []string{"demo"}, "Four questions"},
-		{"otel-demo", []string{"otel-demo"}, "reconciliation"},
 		{"unknown", []string{"nope"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

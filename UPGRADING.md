@@ -15,7 +15,7 @@
 1. Verify the target release by signature and SHA-256 before deploying.
 2. Record the currently deployed version, image digest and config hash.
 3. Back up signer keys, delegation files and receipt ledgers.
-4. Run `agentid config check --config <file>` against the new config.
+4. If using the commercial operator layer, validate operator config in the licensed `agentid-enterprise` module.
 5. Start the new version in `shadow` mode and observe proposed verdicts.
 6. Switch to `enforce` only after the shadow receipts match expectations.
 7. Keep the previous binary or container digest available until the new version is verified in production.
@@ -29,6 +29,6 @@ A rollback target must also be verified. Always verify the digest or signature b
 1. Stop routing new tool calls through the new gate instance.
 2. Redeploy the previous verified binary or container digest.
 3. Restore the previous config and signer keys if key state changed.
-4. Confirm `agentid version`, `agentid config check` and `/health` behavior.
+4. Confirm `agentid version` and, for commercial deployments, operator health in the licensed `agentid-enterprise` module.
 5. Verify that new receipts use a key still present in the published key set.
 6. Record the rollback reason in the incident log.

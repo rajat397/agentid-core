@@ -6,7 +6,7 @@
 
 `agentid` makes a consequential agent action re-derivable instead of merely logged. It binds a signed, narrow envelope to a tool call, gates execution at a credential-holding enforcement point, and emits receipts an auditor can verify offline without trusting a hosted service.
 
-Go 1.27 standard-library core. No external Go modules. Dual-signed by default with ES256 plus ML-DSA-65.
+Go 1.27 standard-library core. The root module has no external Go modules; optional adapters such as `optional/spire` are separate modules. Dual-signed by default with ES256 plus ML-DSA-65.
 
 ```bash
 go test ./...
@@ -25,8 +25,8 @@ Agents are a new kind of principal. They act on behalf of someone, inherit limit
 | Keep downstream credentials away from the agent | `agentid wrap` MCP stdio proxy and the MCP wrapper PEP |
 | Bound what the agent may do | delegation chains, seven typed predicates, budgets, stage ceilings, provenance taint |
 | Prove a decision months later | signed, hash-chained receipts, status lists, anchors, portable evidence bundles |
-| Revoke authority when a person leaves | SCIM ingestion, signed status lists, control-plane bundles that fail closed when stale |
-| Answer erasure and retention questions | erasure executor, deletion receipts, archive-before-prune retention |
+| Revoke authority when a person leaves | signed status lists; commercial SCIM ingestion in `agentid-enterprise` |
+| Answer erasure and retention questions | commercial erasure executor, deletion receipts, and archive-before-prune retention in `agentid-enterprise`; public `VerifyArchive`, `IsTombstoned`, and `DetectAnchorGaps` |
 | Wire an existing harness | 8 adapters and one CLI decision service |
 
 Everything is expressed as a signed profile plus command-line workflows. There is no hosted verification path.
@@ -35,7 +35,7 @@ Everything is expressed as a signed profile plus command-line workflows. There i
 
 ### 1. Install Go 1.27
 
-Go 1.27 is required for `crypto/mldsa` in the standard library. No external Go modules are needed.
+Go 1.27 is required for `crypto/mldsa` in the standard library. The root core module has no external Go modules.
 
 ```bash
 go version
@@ -45,7 +45,7 @@ go version
 
 ```bash
 git clone https://github.com/rajat397/agentid-core.git
-cd agentid
+cd agentid-core
 go run ./cmd/agentid quickstart --out ./quickstart
 ```
 
@@ -78,19 +78,16 @@ go run ./cmd/agentid evidence export --demo --out bundle.json
 go run ./cmd/agentid evidence verify --file bundle.json
 go run ./cmd/agentid verify-signed --artifact <file>
 
-# Lifecycle and operations
+# Lifecycle and public verification
 go run ./cmd/agentid demo
-go run ./cmd/agentid erasure cust_4471 --demo
-go run ./cmd/agentid anchor --ledger <receipts.jsonl> [--tsa URL]
 go run ./cmd/agentid serve --bundle bundle.json --addr 127.0.0.1:8080
-curl http://127.0.0.1:8080/metrics
 
 # Adapters
 go run ./cmd/agentid wrap --config <profile> -- <mcp-server>
 go run ./cmd/agentid claude-hook
 ```
 
-The commercial operator layer lives in the private `agentid-enterprise` module and adds `config`, `health`, `key` and other operator commands under a written license. See [reference/licensing.md](docs/reference/licensing.md).
+The commercial operator layer lives in the private `agentid-enterprise` module and is available only under a written license. See [reference/licensing.md](docs/reference/licensing.md).
 
 ## Adapters
 
@@ -122,6 +119,7 @@ The commercial operator layer lives in the private `agentid-enterprise` module a
 | [reference/hardening.md](docs/reference/hardening.md) | Read coverage gaps and unresolved verification limits |
 
 Operator guides (config, key lifecycle, control plane, registry, erasure, retention and observability) live in the private `agentid-enterprise` module.
+
 | [reference/install.md](docs/reference/install.md) | Verify and install signed release binaries |
 | [reference/releases.md](docs/reference/releases.md) | Semver, release checklist and security release process |
 | [UPGRADING.md](UPGRADING.md) | Compatibility matrix, upgrade and rollback procedure |

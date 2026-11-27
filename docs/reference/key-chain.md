@@ -18,7 +18,7 @@ key's fingerprint. Any mismatch denies with a receipt.
 
 This is fully offline: the decision path performs **no JWKS fetch, did:web
 resolution or network call**. Key resolution reads a signed field in the
-parent delegation. The endpoint documented in `docs/api/core-api.md` may
+parent delegation. A hosted revocation endpoint may
 publish keys for auditors; it is not on the hot path.
 
 ## Rotation
