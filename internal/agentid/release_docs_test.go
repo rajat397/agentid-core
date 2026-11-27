@@ -25,6 +25,16 @@ func TestPagesWorkflowWaitsForArtifact(t *testing.T) {
 	}
 }
 
+func TestPublicCaptureScriptHasNoPrivateCommands(t *testing.T) {
+	data, err := os.ReadFile("../../scripts/sync-playground-captures.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "cmd/agentid erasure") {
+		t.Fatal("public capture script still invokes private erasure command")
+	}
+}
+
 func TestCIPipelineHasNoPrivateAdapterSteps(t *testing.T) {
 	data, err := os.ReadFile("../../.github/workflows/ci.yml")
 	if err != nil {
