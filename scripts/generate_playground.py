@@ -119,7 +119,7 @@ html_out = f"""<!DOCTYPE html>
     </p>
     <div class="pillrow">
       <span class="pill live">● runnable today</span>
-      <span class="pill">MIT · zero heavy deps</span>
+      <span class="pill">Apache-2.0 · zero heavy deps</span>
       <span class="pill">NIST-aligned</span>
       <span class="pill">experimental — not production</span>
     </div>
@@ -176,7 +176,7 @@ agentid demo    # the same output as this page</pre>
 
 <footer>
   <div class="wrap">
-    agentid {VERSION} · MIT · Rajat Srivastava · <a href="https://github.com/rajat397/agentid-core">github.com/rajat397/agentid-core</a><br>
+    agentid {VERSION} · Apache-2.0 · Rajat Srivastava · <a href="https://github.com/rajat397/agentid-core">github.com/rajat397/agentid-core</a><br>
     This page was generated from real CLI output. If it ever diverges from <code>agentid demo</code>, the CLI is correct and this page is stale.
   </div>
 </footer>
