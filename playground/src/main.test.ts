@@ -122,6 +122,15 @@ describe("guided journey interactions", () => {
     expect(document.querySelector('[data-copy-source="quickstart-code"]')).not.toBeNull();
   });
 
+  it("the denial CTA opens the blocked branch directly", async () => {
+    await loadApp();
+    const cta = document.getElementById("denial-cta");
+    expect(cta).not.toBeNull();
+    cta?.click();
+    expect(document.getElementById("flow-outcome")?.textContent).toBe("NEEDS APPROVAL");
+    expect(document.getElementById("flow-step-title")?.textContent).toBe("Blocked branch");
+  });
+
   it("opening the blocked branch cancels autoplay even after leaving the panel", async () => {
     await loadApp();
     click("journey-begin");

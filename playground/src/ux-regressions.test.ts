@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import sourceHtml from "../index.html?raw";
+import { branchStepIndex, type Journey } from "./journey-model";
 
 vi.mock("gsap", () => ({ gsap: { fromTo: vi.fn() } }));
 
 describe("live-page critique regressions", () => {
+  it("keeps the review harness out of the shipped page", () => {
+    expect(sourceHtml).not.toContain("__variant");
+  });
+
   it("keeps generated-capture claims honest", () => {
     expect(sourceHtml).toContain("Illustrative decision ledger");
     expect(sourceHtml).toContain("Static example — not regenerated on deploy");
@@ -17,6 +22,43 @@ describe("live-page critique regressions", () => {
   it("keeps hero copy first and removes the AI-tell eyebrow", () => {
     expect(sourceHtml.indexOf('class="hero-copy"')).toBeLessThan(sourceHtml.indexOf('class="hero-diagram"'));
     expect(sourceHtml).not.toContain('class="eyebrow"');
+  });
+
+  it("keeps the generated denial data reachable", () => {
+    const match = sourceHtml.match(/<script type="application\/json" id="flow-allow-data">([\s\S]*?)<\/script>/);
+    expect(match).not.toBeNull();
+    const raw = (match?.[1] ?? "").replace(/<!--.*?-->/g, "");
+    const journey = JSON.parse(raw) as Journey;
+    expect(journey.mode).toBe("allow");
+    expect(journey.branch).toBeDefined();
+    expect(branchStepIndex(journey)).toBeGreaterThanOrEqual(0);
+  });
+
+  it("keeps the investor lens grounded in repository evidence", () => {
+    expect(sourceHtml).toContain('id="thesis"');
+    expect(sourceHtml).toContain("February 2026");
+    expect(sourceHtml).toContain("NIST NCCoE");
+    expect(sourceHtml).toContain("not NIST endorsement");
+    expect(sourceHtml).toContain("quickstart --out ./quickstart");
+    expect(sourceHtml).toContain("<b>9</b> harnesses");
+    expect(sourceHtml).toContain("harnesses, 8 adapters");
+    expect(sourceHtml).toContain('id="denial-cta"');
+    expect(sourceHtml).toContain('id="moat"');
+    expect(sourceHtml).toContain("From cold clone to a verified receipt");
+    expect(sourceHtml).toContain("What we do not claim");
+    expect(sourceHtml).not.toContain("customer logos");
+  });
+
+  it("keeps three equal audience routes in the first viewport", () => {
+    const hero = sourceHtml.slice(
+      sourceHtml.indexOf('class="hero-split"'),
+      sourceHtml.indexOf('<section class="stats-band"'),
+    );
+    expect(hero).toContain('class="audience-tabs"');
+    expect((hero.match(/class="audience-tab"/g) ?? []).length).toBe(3);
+    expect(hero).toContain("href=\"#run\"");
+    expect(hero).toContain("docs/reference/standards-matrix.md");
+    expect(hero).toContain("docs/security/threat-model.md");
   });
 
   it("keeps the footer deduplicated and the verify CTA present", () => {

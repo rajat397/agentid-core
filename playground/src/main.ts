@@ -308,6 +308,15 @@ pauseBtn?.addEventListener("click", () => {
 });
 returnBtn?.addEventListener("click", () => { takeControl(); setStep(Math.max(0, current), true); });
 
+const denialCta = document.getElementById("denial-cta");
+denialCta?.addEventListener("click", () => {
+  if (!started) begin();
+  if (branchAt < 0) return;
+  takeControl();
+  setStep(branchAt, true);
+  openBranch();
+});
+
 detailPanel?.addEventListener("mouseenter", pauseForInteraction);
 detailPanel?.addEventListener("mouseleave", resumeAfterInteraction);
 detailPanel?.addEventListener("focusin", pauseForInteraction);

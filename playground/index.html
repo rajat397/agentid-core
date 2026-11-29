@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/src/style.css?v=7">
+<link rel="stylesheet" href="/src/style.css?v=9">
 </head>
 <body>
 
@@ -17,6 +17,7 @@
   <div class="hbar">
     <a class="logo" href="#top">agent<em>id</em></a>
     <nav aria-label="Primary">
+      <a href="#thesis">Thesis</a>
       <a href="#system">Why</a>
       <a href="#proof">Proof</a>
       <a href="#flow">Flow</a>
@@ -26,6 +27,7 @@
     <details class="mobile-nav">
       <summary>Menu</summary>
       <nav aria-label="Primary mobile">
+        <a href="#thesis">Thesis</a>
         <a href="#system">Why</a>
         <a href="#proof">Proof</a>
         <a href="#flow">Flow</a>
@@ -44,15 +46,20 @@
       <span class="hline">An agent acted.</span>
       <span class="hline"><span class="grad">Prove who authorized it.</span></span>
     </h1>
-    <p class="sub">Tokens answer <em>who</em>. agentid answers <em>which agent, on whose behalf, under which exact constraints</em>, and emits evidence an auditor re-derives offline. No vendor service in the verification path.</p>
+    <p class="sub">Agents act on delegated authority; their logs are not proof. Tokens answer <em>who</em>. agentid answers <em>which agent, on whose behalf, under which exact constraints</em> — and gives an auditor evidence they can re-derive offline, from a cold clone with no cloud account. No vendor service in the verification path.</p>
     <div class="hero-ctas">
       <a class="btn primary" href="#run">Get started <span aria-hidden="true">→</span></a>
-      <a class="btn ghost" href="#flow">Watch the flow</a>
+      <a class="btn ghost" id="denial-cta" href="#flow">See the denial</a>
     </div>
+    <nav class="audience-tabs" aria-label="Choose your route">
+      <a class="audience-tab" href="#run"><b>Developer</b><span>clone → receipt</span></a>
+      <a class="audience-tab" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md"><b>Standards reviewer</b><span>claim → source</span></a>
+      <a class="audience-tab" href="https://github.com/rajat397/agentid-core/blob/main/docs/security/threat-model.md"><b>Auditor</b><span>threat → evidence</span></a>
+    </nav>
     <a class="verify-link" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md">Verify a receipt without our service →</a>
     <div class="hero-cmd mono"><span class="prompt">$</span><code id="hero-cmd">go run ./cmd/agentid demo</code><button type="button" class="copy-btn" data-copy="go run ./cmd/agentid demo" aria-label="Copy command">copy</button></div>
     <div class="hero-meta mono">
-      <span><b>9</b> adapters</span><span><b>0</b> hosted services</span><span><b>offline</b> verification</span><span><b>Open-core early access</b> · Go 1.27 · Apache-2.0</span>
+      <span><b>9</b> harnesses</span><span><b>0</b> hosted services</span><span><b>offline</b> verification</span><span><b>Open-core early access</b> · Go 1.27 · Apache-2.0</span>
     </div>
   </div>
 
@@ -74,16 +81,28 @@
 </section>
 
 <section class="stats-band" aria-label="Project facts">
-  <div class="stat"><span class="stat-val">9</span><span class="stat-desc">harness adapters, one CLI core</span></div>
+  <div class="stat"><span class="stat-val">9</span><span class="stat-desc">harnesses, 8 adapters, one CLI core</span></div>
   <div class="stat"><span class="stat-val">0</span><span class="stat-desc">hosted services in verification</span></div>
   <div class="stat"><span class="stat-val">2</span><span class="stat-desc">signatures per receipt: ES256 + ML-DSA-65</span></div>
   <div class="stat"><span class="stat-val">1</span><span class="stat-desc">portable bundle, verified offline</span></div>
 </section>
 
+<!-- THESIS -->
+<section id="thesis" class="thesis-section">
+  <div class="wrap">
+    <div class="sec-head"><h2>The category is being defined in public.</h2></div>
+    <p class="lead">In February 2026, a draft NIST NCCoE concept paper asked how an agent proves authority for a specific action, binds that authority to a human, and logs actions so they can be verified. It is a draft, not NIST endorsement or evidence of engagement with agentid. agentid implements the verification slice today: a deterministic decision boundary, hash-chained receipts, and an offline verifier. Every claim is mapped to the normative text, with our gaps recorded.</p>
+    <div class="thesis-links">
+      <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md">Claim → source → code →</a>
+      <a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture and scope →</a>
+    </div>
+  </div>
+</section>
+
 <!-- WHY -->
 <section id="system">
   <div class="wrap">
-    <div class="sec-head"><span class="sec-num">01</span><h2>Every agent has an identity, but no ambient authority.</h2></div>
+    <div class="sec-head"><h2>Every agent has an identity, but no ambient authority.</h2></div>
     <p class="lead">agentid separates the agent that reasons from the boundary that decides. The decision is deterministic, the credentials stay at the boundary, and the evidence survives the agent.</p>
     <div class="map-grid">
       <article class="map-card"><div class="cap-top"><span class="cap-pill blue">Identity</span></div><h3>Distinct agent identity</h3><p>A signed delegation chain names the actor, audience, exact permissions, expiry and attestation. Each hop can only narrow the parent grant.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/key-chain.md">key chain →</a></article>
@@ -97,10 +116,10 @@
 <!-- AUDIENCE PATHS -->
 <section id="paths" class="paths-section">
   <div class="wrap">
-    <div class="sec-head"><span class="sec-num">02</span><h2>Three ways in</h2></div>
+    <div class="sec-head"><h2>Three ways in</h2></div>
     <div class="path-grid">
       <a class="path-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md"><span class="path-k mono">STANDARDS REVIEWER</span><h3>Claim → source → code</h3><p>Every NIST/IETF statement mapped to what is implemented and what is not, with the audit trail of our own corrections.</p><span class="path-arrow mono">read the matrix →</span></a>
-      <a class="path-card" href="#run"><span class="path-k mono">DEVELOPER</span><h3>Running code in five minutes</h3><p>Clone, <code>go test ./...</code>, run the CLI, inspect a real receipt. No cloud account, no SDK, no hosted service.</p><span class="path-arrow mono">run it →</span></a>
+      <a class="path-card" href="#run"><span class="path-k mono">DEVELOPER</span><h3>From clone to a verified receipt</h3><p>Clone, run <code>quickstart</code>, inspect a real receipt. No cloud account, no SDK, no hosted service.</p><span class="path-arrow mono">run it →</span></a>
       <a class="path-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/security/threat-model.md"><span class="path-k mono">AUDITOR</span><h3>Threat model and evidence</h3><p>Ten threats, control mappings, executable mutants, and receipts an auditor can verify offline.</p><span class="path-arrow mono">read the threat model →</span></a>
     </div>
   </div>
@@ -109,7 +128,7 @@
 <!-- PROOF -->
 <section id="proof">
   <div class="wrap">
-    <div class="sec-head"><span class="sec-num">03</span><h2>Proof, not adjectives</h2></div>
+    <div class="sec-head"><h2>Proof, not adjectives</h2></div>
     <p class="lead">The evidence and signature outputs below are regenerated from the Go CLI on every deploy. The OTEL block is a static example from a demo run; the sync script shows exactly what is regenerated.</p>
     <div class="artifact-grid">
       <article class="artifact"><div class="art-k mono">EVIDENCE BUNDLE</div><pre class="mini-term"><!-- EVIDENCE_CAPTURE_START -->
@@ -128,10 +147,28 @@ PII: subject refs pseudonymous by default
   </div>
 </section>
 
+<!-- DEFENSIBILITY -->
+<section id="moat" class="moat-section">
+  <div class="wrap">
+    <div class="sec-head"><h2>Why this is hard to copy.</h2></div>
+    <p class="lead">The advantage is not a secret model. It is a verification path that does not depend on us, and a public record of every standards claim we make.</p>
+    <div class="moat-grid">
+      <article class="moat-item"><span class="mono">NO TTP</span><h3>Nothing to call</h3><p>Verification needs the bundle and a verifier, not our service. Third parties can mount <code>/receipts/verify</code> themselves.</p></article>
+      <article class="moat-item"><span class="mono">TWO FAMILIES</span><h3>Classical and post-quantum</h3><p>ES256 and ML-DSA-65 signatures on the same receipt, checked together in one Go verifier.</p></article>
+      <article class="moat-item"><span class="mono">DENIAL FIRST</span><h3>Blocked is receipted too</h3><p>An over-cap call produces a denial, a receipt and an approval request. No downstream traffic happens.</p></article>
+      <article class="moat-item"><span class="mono">PUBLIC TRAIL</span><h3>Corrections are recorded</h3><p>The standards matrix maps claim to source to code; the verification log keeps our own corrections visible.</p></article>
+    </div>
+    <div class="thesis-links">
+      <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-log.md">Verification log →</a>
+      <a href="#flow">Follow one action →</a>
+    </div>
+  </div>
+</section>
+
 <!-- GATE -->
 <section id="flow" class="flow-section">
   <div class="wrap">
-    <div class="sec-head"><span class="sec-num">04</span><h2>Follow one action, end to end</h2></div>
+    <div class="sec-head"><h2>Follow one action, end to end</h2></div>
     <p class="lead">Press begin. The journey moves slowly on purpose: a principal issues a credential, an agent carries it, a wrapper holds the downstream secret, and an auditor re-derives the result. Every step comes from a real Go run on deploy.</p>
     <div class="journey-controls" role="group" aria-label="Journey controls">
       <button type="button" id="journey-begin" class="flow-btn active">Begin the journey</button>
@@ -175,11 +212,12 @@ PII: subject refs pseudonymous by default
 
 <section id="run">
   <div class="wrap">
-    <div class="sec-head"><span class="sec-num">05</span><h2>Run it from a cold clone</h2></div>
-    <p class="lead">Go 1.27. Standard-library core. The same commands run in CI on every push.</p>
+    <div class="sec-head"><h2>From cold clone to a verified receipt</h2></div>
+    <p class="lead">Go 1.27. Standard-library core. No cloud account, no SDK. The same commands run in CI on every push.</p>
     <div class="quickstart-bar mono"><span>bash</span><button type="button" class="copy-btn" data-copy-source="quickstart-code" aria-label="Copy quickstart commands">copy</button></div>
     <pre class="quickstart mono" id="quickstart-code">git clone https://github.com/rajat397/agentid-core.git
 cd agentid-core
+go run ./cmd/agentid quickstart --out ./quickstart
 go test ./...
 go run ./cmd/agentid demo
 go run ./cmd/agentid evidence export --demo --out bundle.json
@@ -205,7 +243,7 @@ agentid — the full lifecycle, running against real Go code
 <section id="evidence">
   <div class="wrap">
     <div id="adapters" class="adapters-block">
-      <div class="sec-head"><span class="sec-num">06</span><h2>Bring your harness. It is just a tool call.</h2></div>
+      <div class="sec-head"><h2>Bring your harness. It is just a tool call.</h2></div>
       <p class="lead">One Go decision core. Click a harness to get the exact setup you can paste into your project.</p>
       <div class="adapter-pills" role="tablist" aria-label="Adapter setup">
         <button type="button" id="adapter-tab-mcp" class="active" data-adapter="mcp" role="tab" aria-selected="true" aria-controls="adapter-panel" tabindex="0">MCP</button>
@@ -231,6 +269,10 @@ agentid — the full lifecycle, running against real Go code
       <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md"><div class="ev-k mono">STANDARDS</div><div class="ev-t">Claim → source → code</div><div class="ev-d">Every NIST/IETF statement mapped to what is implemented and what is not, with our own corrections recorded.</div><div class="ev-arrow mono">→</div></a>
       <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/hardening.md"><div class="ev-k mono">HONEST LIMITS</div><div class="ev-t">Hardening report</div><div class="ev-d">Coverage gaps, unresolved CMS chain verification and second-language PQ limits stated plainly.</div><div class="ev-arrow mono">→</div></a>
       <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md"><div class="ev-k mono">VERIFICATION API</div><div class="ev-t">Check it yourself</div><div class="ev-d">Mount /receipts/verify and /v1/keys so a third party can verify decisions without calling us.</div><div class="ev-arrow mono">→</div></a>
+    </div>
+    <div class="limits-band">
+      <div><h3>What we do not claim</h3><p>Receipts are tamper-evident, not tamper-proof storage. This is not a certified product, and there is no hosted verification path.</p></div>
+      <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/hardening.md">Read the hardening report →</a>
     </div>
     <div class="community-band">
       <div class="community-intro"><h3>Read the source, not the pitch.</h3><span>Generated outputs are refreshed from the Go CLI on every deploy.</span></div>
