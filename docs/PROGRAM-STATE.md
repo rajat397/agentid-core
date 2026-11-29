@@ -28,9 +28,15 @@ Take every UI/UX asset in `rajat397/agentid-core` (local checkout `/home/rajat/a
 ## Final review
 - Adversarial reviewer returned **SHIP**: all five P2 and three P3 findings verified resolved. Residual documentation drift (stale 19/19 and adapter wording) was cleaned; no UI findings remain.
 
+## Deployed
+- Commit `88ae691` (`feat: rebuild playground landing page around protocol lanes`) pushed to `main`.
+- First Pages deployment succeeded, but CI's rendered design gate failed on aphoristic cadence in the built HTML. Fixed in commit `7b9de38` (`fix: satisfy rendered design gate on playground`) and pushed.
+- Final Pages run `46285334408` succeeded; final CI run `46285334383` succeeded (both jobs, including rendered gate, screenshot smoke and regenerated-artifact gate).
+- Live site `https://rajat397.github.io/agentid-core/` verified by fetching HTML/CSS and a headless 1440px screenshot: Protocol-lanes world, qualified NIST thesis, denial CTA, honest-limits band and 9-harnesses wording all present.
+
 ## Pending / deferred (not blocking)
-- No push or GitHub Pages deploy was performed (not requested).
 - No axe-core WCAG run was available; accessibility evidence is keyboard tests, focus CSS, contrast computation and visual inspection.
+- Pre-existing unrelated uncommitted Go/docs work in the local checkout was deliberately left untouched and uncommitted.
 
 ## Resume pointers
 - Final page: `http://127.0.0.1:5173/` (dev server on port 5173). No variant harness files or shipped `__variant` behavior remain; the string survives only in guard/test text.
