@@ -64,6 +64,13 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: playground/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: typecheck, test and build playground
         working-directory: playground
         run: npm ci && npm run typecheck && npm test && npm run build
@@ -71,5 +78,15 @@ jobs:
         run: npx --yes impeccable@4.12.0 detect playground/src
       - name: impeccable rendered gate
         run: npx --yes impeccable@4.12.0 detect playground/dist/index.html
+      - name: CSS regression guards
+        run: bash scripts/check-ux-regressions.sh
       - name: screenshot smoke at 1440/768/390
         run: bash scripts/check-playground-screenshots.sh
+      - name: gate regenerated deployment artifact
+        env:
+          PLAYGROUND_INDEX: index.build.html
+        run: |
+          PLAYGROUND_INDEX_OUT=playground/index.build.html bash scripts/sync-playground-captures.sh
+          (cd playground && npm run build && mv dist/index.build.html dist/index.html)
+          npx --yes impeccable@4.12.0 detect playground/dist/index.html
+          bash scripts/check-playground-screenshots.sh

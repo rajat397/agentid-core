@@ -293,6 +293,7 @@ function begin(): void {
 schedule3d();
 renderSequence();
 renderProgress();
+if (steps[0]) updateCertificate(steps[0]);
 beginBtn?.addEventListener("click", begin);
 backBtn?.addEventListener("click", () => { takeControl(); setStep(Math.max(0, current - 1), true); });
 nextBtn?.addEventListener("click", () => { takeControl(); setStep(Math.min(steps.length - 1, current + 1), true); });

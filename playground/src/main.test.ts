@@ -14,7 +14,7 @@ const fixture = {
   mode: "allow",
   outcome: "ALLOWED",
   steps: [
-    { id: "principal", actor: "Principal", node: "principal", title: "Step one", detail: "first", artifacts: [{ label: "Request", value: { x: 1 } }] },
+    { id: "principal", actor: "Principal", node: "principal", title: "Step one", detail: "first", artifacts: [{ label: "Request (natural language)", value: { x: 1 } }] },
     { id: "validate", actor: "Validator", node: "validator", title: "Decision", detail: "decision", artifacts: [{ label: "Decision", value: { result: "allow" } }] },
     { id: "audit", actor: "Auditor", node: "audit", title: "Step three", detail: "last", artifacts: [{ label: "Evidence", value: { y: 2 } }] },
   ],
@@ -113,10 +113,12 @@ describe("guided journey interactions", () => {
     expect(document.getElementById("journey-count")?.textContent).toBe("01 / 03");
   });
 
-  it("starts the certificate at step zero and exposes a quickstart copy button", async () => {
+  it("starts the certificate at step zero with its artifact body filled", async () => {
     await loadApp();
     expect(document.getElementById("cert-title")?.textContent).toBe("Request (natural language)");
     expect(document.getElementById("cert-actor")?.textContent).toBe("PRINCIPAL");
+    expect((document.getElementById("cert-body")?.textContent ?? "").length).toBeGreaterThan(0);
+    expect(document.querySelector(".cert-kicker")?.textContent).toBe("CURRENT ARTIFACT");
     expect(document.querySelector('[data-copy-source="quickstart-code"]')).not.toBeNull();
   });
 
