@@ -38,7 +38,8 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain('id="thesis"');
     expect(sourceHtml).toContain("February 2026");
     expect(sourceHtml).toContain("NIST NCCoE");
-    expect(sourceHtml).toContain("not NIST endorsement");
+    expect(sourceHtml).toContain("no NIST endorsement");
+    expect(sourceHtml).toContain("Verification does not call a vendor service");
     expect(sourceHtml).toContain("quickstart --out ./quickstart");
     expect(sourceHtml).toContain("<b>9</b> harnesses");
     expect(sourceHtml).toContain("harnesses, 8 adapters");

@@ -46,7 +46,7 @@
       <span class="hline">An agent acted.</span>
       <span class="hline"><span class="grad">Prove who authorized it.</span></span>
     </h1>
-    <p class="sub">Agents act on delegated authority; their logs are not proof. Tokens answer <em>who</em>. agentid answers <em>which agent, on whose behalf, under which exact constraints</em> — and gives an auditor evidence they can re-derive offline, from a cold clone with no cloud account. No vendor service in the verification path.</p>
+    <p class="sub">Agents act on delegated authority; their logs are not proof. Tokens answer <em>who</em>. agentid answers <em>which agent, on whose behalf, under which exact constraints</em> — and gives an auditor evidence they can re-derive offline, from a cold clone with no cloud account. Verification does not call a vendor service.</p>
     <div class="hero-ctas">
       <a class="btn primary" href="#run">Get started <span aria-hidden="true">→</span></a>
       <a class="btn ghost" id="denial-cta" href="#flow">See the denial</a>
@@ -91,7 +91,7 @@
 <section id="thesis" class="thesis-section">
   <div class="wrap">
     <div class="sec-head"><h2>The category is being defined in public.</h2></div>
-    <p class="lead">In February 2026, a draft NIST NCCoE concept paper asked how an agent proves authority for a specific action, binds that authority to a human, and logs actions so they can be verified. It is a draft, not NIST endorsement or evidence of engagement with agentid. agentid implements the verification slice today: a deterministic decision boundary, hash-chained receipts, and an offline verifier. Every claim is mapped to the normative text, with our gaps recorded.</p>
+    <p class="lead">In February 2026, a draft NIST NCCoE concept paper asked how an agent proves authority for a specific action, binds that authority to a human, and logs actions so they can be verified. The paper is a draft. It carries no NIST endorsement and shows no engagement with agentid. agentid implements the verification slice today: a deterministic decision boundary, hash-chained receipts, and an offline verifier. Every claim is mapped to the normative text, with our gaps recorded.</p>
     <div class="thesis-links">
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md">Claim → source → code →</a>
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture and scope →</a>
@@ -119,7 +119,7 @@
     <div class="sec-head"><h2>Three ways in</h2></div>
     <div class="path-grid">
       <a class="path-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md"><span class="path-k mono">STANDARDS REVIEWER</span><h3>Claim → source → code</h3><p>Every NIST/IETF statement mapped to what is implemented and what is not, with the audit trail of our own corrections.</p><span class="path-arrow mono">read the matrix →</span></a>
-      <a class="path-card" href="#run"><span class="path-k mono">DEVELOPER</span><h3>From clone to a verified receipt</h3><p>Clone, run <code>quickstart</code>, inspect a real receipt. No cloud account, no SDK, no hosted service.</p><span class="path-arrow mono">run it →</span></a>
+      <a class="path-card" href="#run"><span class="path-k mono">DEVELOPER</span><h3>From clone to a verified receipt</h3><p>Clone the repo, run <code>quickstart</code>, inspect a receipt. Everything runs from the repository with a local Go toolchain.</p><span class="path-arrow mono">run it →</span></a>
       <a class="path-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/security/threat-model.md"><span class="path-k mono">AUDITOR</span><h3>Threat model and evidence</h3><p>Ten threats, control mappings, executable mutants, and receipts an auditor can verify offline.</p><span class="path-arrow mono">read the threat model →</span></a>
     </div>
   </div>
@@ -151,7 +151,7 @@ PII: subject refs pseudonymous by default
 <section id="moat" class="moat-section">
   <div class="wrap">
     <div class="sec-head"><h2>Why this is hard to copy.</h2></div>
-    <p class="lead">The advantage is not a secret model. It is a verification path that does not depend on us, and a public record of every standards claim we make.</p>
+    <p class="lead">The advantage is a verification path that does not depend on us, backed by a public record of every standards claim we make.</p>
     <div class="moat-grid">
       <article class="moat-item"><span class="mono">NO TTP</span><h3>Nothing to call</h3><p>Verification needs the bundle and a verifier, not our service. Third parties can mount <code>/receipts/verify</code> themselves.</p></article>
       <article class="moat-item"><span class="mono">TWO FAMILIES</span><h3>Classical and post-quantum</h3><p>ES256 and ML-DSA-65 signatures on the same receipt, checked together in one Go verifier.</p></article>
@@ -271,11 +271,11 @@ agentid — the full lifecycle, running against real Go code
       <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md"><div class="ev-k mono">VERIFICATION API</div><div class="ev-t">Check it yourself</div><div class="ev-d">Mount /receipts/verify and /v1/keys so a third party can verify decisions without calling us.</div><div class="ev-arrow mono">→</div></a>
     </div>
     <div class="limits-band">
-      <div><h3>What we do not claim</h3><p>Receipts are tamper-evident, not tamper-proof storage. This is not a certified product, and there is no hosted verification path.</p></div>
+      <div><h3>What we do not claim</h3><p>The project offers tamper-evidence rather than tamper-proof storage. It is uncertified, and verification runs without a hosted service.</p></div>
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/hardening.md">Read the hardening report →</a>
     </div>
     <div class="community-band">
-      <div class="community-intro"><h3>Read the source, not the pitch.</h3><span>Generated outputs are refreshed from the Go CLI on every deploy.</span></div>
+      <div class="community-intro"><h3>Audit the source and the evidence.</h3><span>Generated outputs are refreshed from the Go CLI on every deploy.</span></div>
       <a href="https://github.com/rajat397/agentid-core"><b>GitHub</b><span>rajat397/agentid-core</span></a>
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md"><b>Standards matrix</b><span>claims checked against source</span></a>
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/security/threat-model.md"><b>Threat model</b><span>ten threats, control mappings</span></a>
