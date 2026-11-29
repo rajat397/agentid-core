@@ -8,6 +8,7 @@ on:
       - scripts/**
       - internal/**
       - cmd/**
+      - tools/**
       - go.mod
       - .github/workflows/pages.yml
   workflow_dispatch:
@@ -41,11 +42,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: sync real CLI captures
-        run: bash scripts/sync-playground-captures.sh
-      - name: build playground
+      - name: sync real CLI captures into a build-only file
+        run: PLAYGROUND_INDEX_OUT=playground/index.build.html bash scripts/sync-playground-captures.sh
+      - name: build playground from regenerated captures
         working-directory: playground
-        run: npm ci && npm run build
+        env:
+          PLAYGROUND_INDEX: index.build.html
+        run: |
+          npm ci && npm run build
+          mv dist/index.build.html dist/index.html
       - uses: actions/configure-pages@v5
         with:
           enablement: true

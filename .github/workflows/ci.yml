@@ -54,3 +54,22 @@ jobs:
           grep -q "Four questions" /tmp/demo.txt
           go run ./cmd/agentid evidence export --demo --out /tmp/bundle.json
           go run ./cmd/agentid evidence verify --file /tmp/bundle.json
+
+  playground:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: playground/package-lock.json
+      - name: typecheck, test and build playground
+        working-directory: playground
+        run: npm ci && npm run typecheck && npm test && npm run build
+      - name: impeccable design detector (source)
+        run: npx --yes impeccable@4.12.0 detect playground/src
+      - name: impeccable rendered gate
+        run: npx --yes impeccable@4.12.0 detect playground/dist/index.html
+      - name: screenshot smoke at 1440/768/390
+        run: bash scripts/check-playground-screenshots.sh

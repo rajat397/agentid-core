@@ -1,14 +1,9 @@
 import { gsap } from "gsap";
 import type { JourneyScene } from "./journey3d";
-
-type Artifact = { label: string; value: unknown };
-type Step = { id: string; actor: string; node: string; title: string; detail: string; artifacts: Artifact[] };
-type Branch = { title: string; detail: string; artifacts: Artifact[] };
-type Journey = { mode: string; outcome: string; steps: Step[]; branch: Branch };
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
+import {
+  branchStepIndex, escapeHtml, shouldInit3d, supportsWebGL,
+  type Step, type Branch, type Journey,
+} from "./journey-model";
 
 function loadJourney(): Journey | null {
   const raw = document.getElementById("flow-allow-data")?.textContent?.replace(/<!--.*?-->/g, "") ?? "";
@@ -21,6 +16,7 @@ function loadJourney(): Journey | null {
 
 const journey = loadJourney();
 const steps = journey?.steps ?? [];
+const branchAt = branchStepIndex(journey);
 const sequenceEl = document.getElementById("flow-sequence");
 const progressEl = document.getElementById("journey-progress");
 const countEl = document.getElementById("journey-count");
@@ -44,10 +40,18 @@ const certActor = document.getElementById("cert-actor");
 const certBody = document.getElementById("cert-body");
 let scene: JourneyScene | null = null;
 let current = -1;
-let artifactIndex = 0;
 let branchOpen = false;
 let autoTimer: number | null = null;
 let started = false;
+let pausedByInteraction = false;
+let userControl = false;
+
+const announcementEl = document.getElementById("journey-announcement");
+const detailPanel = document.querySelector<HTMLElement>(".flow-detail");
+
+function announce(message: string): void {
+  if (announcementEl) announcementEl.textContent = message;
+}
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function pretty(value: unknown): string {
@@ -78,6 +82,25 @@ async function init3d(): Promise<void> {
   }
 }
 
+/** Defer the heavy chunk until the scene is actually near the viewport. */
+function schedule3d(): void {
+  if (!mount3d || steps.length === 0) return;
+  const width = window.innerWidth;
+  if (width <= 980 || reduced) return;
+  if (!shouldInit3d({ width, reducedMotion: reduced, webgl: supportsWebGL(() => document.createElement("canvas")) })) return;
+  if (typeof IntersectionObserver === "undefined") {
+    void init3d();
+    return;
+  }
+  const observer = new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) {
+      observer.disconnect();
+      void init3d();
+    }
+  }, { rootMargin: "200px" });
+  observer.observe(document.getElementById("flow") ?? mount3d);
+}
+
 function renderSequence(): void {
   if (!sequenceEl) return;
   sequenceEl.innerHTML = steps.map((step, i) => `
@@ -89,9 +112,9 @@ function renderSequence(): void {
     </button>`).join("");
   sequenceEl.querySelectorAll<HTMLButtonElement>(".sequence-step").forEach((row) => {
     row.addEventListener("click", () => {
-      stopAuto();
+      takeControl();
       branchOpen = false;
-      setStep(Number(row.dataset.step));
+      setStep(Number(row.dataset.step), true);
     });
   });
 }
@@ -140,7 +163,6 @@ function showArtifact(index: number, animate = true): void {
   const source = branchOpen ? journey?.branch : steps[current];
   const artifact = source?.artifacts[index];
   if (!artifact) return;
-  artifactIndex = index;
   if (artifactLabelEl) artifactLabelEl.textContent = artifact.label;
   if (artifactEl) artifactEl.textContent = pretty(artifact.value);
   if (animate && !reduced && artifactEl) {
@@ -148,11 +170,12 @@ function showArtifact(index: number, animate = true): void {
   }
 }
 
-function setStep(index: number): void {
+function setStep(index: number, userInitiated = false): void {
   if (index < 0 || index >= steps.length) return;
+  const step = steps[index];
+  if (!step) return;
   branchOpen = false;
   current = index;
-  const step = steps[index];
   if (outcomeEl) {
     outcomeEl.textContent = journey?.outcome ?? "ALLOWED";
     outcomeEl.className = `fd-outcome mono ${(journey?.outcome ?? "").toLowerCase()}`;
@@ -171,12 +194,13 @@ function setStep(index: number): void {
     dot.classList.toggle("active", i === index);
     dot.classList.toggle("done", i < index);
   });
-  if (branchBtn) branchBtn.hidden = step.id !== "validate";
+  if (branchBtn) branchBtn.hidden = branchAt < 0 || index !== branchAt;
   if (returnBtn) returnBtn.hidden = true;
   if (backBtn) backBtn.disabled = index === 0;
   if (nextBtn) nextBtn.disabled = index === steps.length - 1;
   if (beginBtn) beginBtn.hidden = true;
   if (replayBtn) replayBtn.disabled = false;
+  if (userInitiated) announce(`${step.title}. ${step.detail}`);
   updatePauseButton();
   scene?.setStep(index);
   if (!reduced) {
@@ -197,6 +221,7 @@ function openBranch(): void {
   if (detailEl) detailEl.textContent = journey.branch.detail;
   showArtifact(0, false);
   if (journey) updateCertificate(journey.branch, "Approval workflow");
+  announce(`${journey.branch.title}. ${journey.branch.detail}`);
   if (branchBtn) branchBtn.hidden = true;
   if (returnBtn) returnBtn.hidden = false;
 }
@@ -223,14 +248,37 @@ function updatePauseButton(): void {
 function startAuto(): void {
   if (reduced || started === false || current >= steps.length - 1) return;
   stopAuto();
+  pausedByInteraction = false;
+  userControl = false;
   autoTimer = window.setInterval(() => {
     if (current >= steps.length - 1) {
       stopAuto();
       updatePauseButton();
       return;
     }
+    // Autoplay must not rewrite the polite live region.
     setStep(current + 1);
   }, 2600);
+  updatePauseButton();
+}
+
+function pauseForInteraction(): void {
+  if (autoTimer === null) return;
+  stopAuto();
+  pausedByInteraction = true;
+  updatePauseButton();
+}
+
+function resumeAfterInteraction(): void {
+  if (!pausedByInteraction || userControl) return;
+  pausedByInteraction = false;
+  startAuto();
+}
+
+function takeControl(): void {
+  userControl = true;
+  pausedByInteraction = false;
+  stopAuto();
   updatePauseButton();
 }
 
@@ -238,27 +286,33 @@ function begin(): void {
   if (steps.length === 0) return;
   started = true;
   document.body.classList.add("journey-started");
-  setStep(0);
+  setStep(0, true);
   startAuto();
 }
 
-void init3d();
+schedule3d();
 renderSequence();
 renderProgress();
 beginBtn?.addEventListener("click", begin);
-backBtn?.addEventListener("click", () => { stopAuto(); setStep(Math.max(0, current - 1)); });
-nextBtn?.addEventListener("click", () => { stopAuto(); setStep(Math.min(steps.length - 1, current + 1)); });
-replayBtn?.addEventListener("click", () => { stopAuto(); setStep(0); startAuto(); });
-branchBtn?.addEventListener("click", () => { stopAuto(); openBranch(); });
+backBtn?.addEventListener("click", () => { takeControl(); setStep(Math.max(0, current - 1), true); });
+nextBtn?.addEventListener("click", () => { takeControl(); setStep(Math.min(steps.length - 1, current + 1), true); });
+replayBtn?.addEventListener("click", () => { stopAuto(); setStep(0, true); startAuto(); });
+branchBtn?.addEventListener("click", () => { takeControl(); openBranch(); });
 pauseBtn?.addEventListener("click", () => {
   if (autoTimer !== null) {
-    stopAuto();
-    updatePauseButton();
+    takeControl();
     return;
   }
   startAuto();
 });
-returnBtn?.addEventListener("click", () => setStep(Math.max(0, current)));
+returnBtn?.addEventListener("click", () => { takeControl(); setStep(Math.max(0, current), true); });
+
+detailPanel?.addEventListener("mouseenter", pauseForInteraction);
+detailPanel?.addEventListener("mouseleave", resumeAfterInteraction);
+detailPanel?.addEventListener("focusin", pauseForInteraction);
+detailPanel?.addEventListener("focusout", (event) => {
+  if (!detailPanel.contains((event as FocusEvent).relatedTarget as Node | null)) resumeAfterInteraction();
+});
 
 /* ── terminal reveal on scroll ─────────────────────────────────── */
 const demoPre = document.getElementById("demo-capture");
@@ -487,14 +541,20 @@ const adapterNote = document.getElementById("adapter-note");
 const adapterLang = document.getElementById("adapter-lang");
 const adapterCode = document.getElementById("adapter-code");
 
-function selectAdapter(id: string): void {
+function selectAdapter(id: string, focus = false): void {
   const setup = adapterSetups[id];
   if (!setup) return;
-  document.querySelectorAll<HTMLButtonElement>(".adapter-pills button").forEach((button) => {
+  const tabs = document.querySelectorAll<HTMLButtonElement>(".adapter-pills button[data-adapter]");
+  tabs.forEach((button) => {
     const active = button.dataset.adapter === id;
     button.classList.toggle("active", active);
     button.setAttribute("aria-selected", String(active));
+    button.tabIndex = active ? 0 : -1;
+    if (active && focus) button.focus();
   });
+  const activeTab = Array.from(tabs).find((button) => button.dataset.adapter === id);
+  const panel = document.getElementById("adapter-panel");
+  if (activeTab && panel) panel.setAttribute("aria-labelledby", activeTab.id);
   if (adapterKicker) adapterKicker.textContent = setup.kicker;
   if (adapterTitle) adapterTitle.textContent = setup.title;
   if (adapterNote) adapterNote.textContent = setup.note;
@@ -503,7 +563,20 @@ function selectAdapter(id: string): void {
   if (adapterDoc) adapterDoc.href = setup.doc;
 }
 
-document.querySelectorAll<HTMLButtonElement>(".adapter-pills button[data-adapter]").forEach((button) => {
+const adapterTabs = document.querySelectorAll<HTMLButtonElement>(".adapter-pills button[data-adapter]");
+adapterTabs.forEach((button, i) => {
   button.addEventListener("click", () => selectAdapter(button.dataset.adapter ?? "mcp"));
+  button.addEventListener("keydown", (event) => {
+    const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+    const last = adapterTabs.length - 1;
+    const nextIndex = event.key === "Home" ? 0
+      : event.key === "End" ? last
+      : event.key === "ArrowRight" ? (i + 1) % adapterTabs.length
+      : (i - 1 + adapterTabs.length) % adapterTabs.length;
+    const next = adapterTabs[nextIndex];
+    if (next?.dataset.adapter) selectAdapter(next.dataset.adapter, true);
+  });
 });
 selectAdapter("mcp");

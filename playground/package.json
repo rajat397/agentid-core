@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "gen:capture": "bash ../scripts/sync-playground-captures.sh"
   },
@@ -15,6 +16,8 @@
     "three": "^0.178.0"
   },
   "devDependencies": {
+    "@types/three": "^0.187.0",
+    "jsdom": "^31.0.1",
     "typescript": "^5.6.0",
     "vite": "^6.0.0",
     "vitest": "^5.1.0"
