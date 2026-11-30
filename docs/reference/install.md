@@ -75,6 +75,17 @@ cd dist/release && sha256sum -c SHA256SUMS
 
 The build sets `agentid.BuildVersion` through linker flags, so `agentid version` reports the release tag.
 
+## Homebrew formula (generated)
+
+Each release publishes `agentid.rb`, generated from that release's `SHA256SUMS` by `scripts/generate-homebrew-formula.sh`. The formula contains real digests for darwin/amd64, darwin/arm64, linux/amd64 and linux/arm64; it is a release asset, not an external tap update.
+
+```bash
+VERSION=v1.2.3
+brew install "https://github.com/rajat397/agentid-core/releases/download/${VERSION}/agentid.rb"
+```
+
+Homebrew verifies the formula's SHA-256 before installing. Verify the release checksum manifest with cosign as above if you are installing outside Homebrew.
+
 ## Planned surfaces
 
-Release binaries are the canonical artifact. The convenience installer, signed container images, package-manager formulas, Helm chart and upgrade matrix are derived from these artifacts and are tracked in `agent-identity/docs/INSTALL-ARTIFACT-STRATEGY.md`. Do not treat a planned surface as shipped.
+Release binaries are the canonical artifact. The convenience installer, signed container images, generated Homebrew formula, upgrade matrix and release verification are derived from these artifacts. Signed apt/rpm repositories, Helm chart and external tap updates remain planned and are tracked in `agent-identity/docs/INSTALL-ARTIFACT-STRATEGY.md`. Do not treat a planned surface as shipped.
