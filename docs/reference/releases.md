@@ -23,6 +23,30 @@ The release checklist below is mandatory before tagging.
 5. Confirm the container signature verifies by digest.
 6. Publish release notes with the verified artifact list.
 
+## SBOM and provenance
+
+Container images are built with `sbom: true` and `provenance: mode=max`, then signed by digest. SBOM and provenance therefore ride on the image build path; the workflow does not publish them as standalone downloadable release files. Verify them with the image digest:
+
+```bash
+cosign verify-attestation \
+  --type slsaprovenance \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp "^https://github.com/rajat397/agentid-core/.github/workflows/release.yml@refs/tags/v.*" \
+  "${IMAGE}@${DIGEST}"
+```
+
+Verify the SBOM attestation on the same digest. The predicate type must match what the image build pipeline emitted; this command template has not been executed against a real release in this session:
+
+```bash
+cosign verify-attestation \
+  --type spdx \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp "^https://github.com/rajat397/agentid-core/.github/workflows/release.yml@refs/tags/v.*" \
+  "${IMAGE}@${DIGEST}"
+```
+
+SBOM and provenance attach to image builds only if a release tag ran the release workflow; a tag alone is not evidence that it did. Standalone downloadable SBOM/provenance files are not published as release assets by this workflow.
+
 ## Security release
 
 A security release must name the affected versions, the fixed version and the exposure window. Security release notes must instruct operators to upgrade and redeploy by digest; rebuilding from a mutable tag is not evidence.
