@@ -97,7 +97,7 @@ decided. Not blocking; flagged.
 
 ## V7.2 — RFC 8693 (OAuth 2.0 Token Exchange)
 
-**Source read:** RFC 8693, "OAuth 2.0 Token Exchange", April 2020 —
+**Source read:** RFC 8693, "OAuth 2.0 Token Exchange", January 2020 —
 `references/rfc8693-token-exchange.txt`
 
 This RFC carries the delegation model, which is the load-bearing piece of our
@@ -161,8 +161,9 @@ most wrong**.
 If a later revision of RFC 8693 (or an OAuth extension such as an
 "Authorization Server Metadata for Delegation" profile) specifies chain depth
 limits or constraint inheritance, our extensions become redundant rather than
-wrong — and would need to be reconciled. RFC 8693 is Informational, not a
-Standard, so this is more likely than for the OAuth 2.x track.
+wrong — and would need to be reconciled. RFC 8693 is Standards Track, but it
+leaves token syntax, trust model and chain-depth policy to profiles, so this
+remains plausible.
 
 ### Unknown
 

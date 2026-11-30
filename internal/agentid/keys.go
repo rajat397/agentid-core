@@ -113,6 +113,20 @@ func VerifyRaw(key *ecdsa.PublicKey, data []byte, signature string) bool {
 	return ecdsa.Verify(key, hash[:], sig.R, sig.S)
 }
 
+func VerifyJOSESignature(key *ecdsa.PublicKey, data []byte, signature string) bool {
+	if key == nil {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(signature)
+	if err != nil || len(raw) != 64 {
+		return false
+	}
+	r := new(big.Int).SetBytes(raw[:32])
+	s := new(big.Int).SetBytes(raw[32:])
+	hash := sha256.Sum256(data)
+	return ecdsa.Verify(key, hash[:], r, s)
+}
+
 // Sign signs the canonical JSON of payload.
 func Sign(key *ecdsa.PrivateKey, payload any) (string, error) {
 	data, err := CanonicalJSON(payload)

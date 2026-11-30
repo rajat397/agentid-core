@@ -1,9 +1,11 @@
-# PROGRAM STATE — agentid-core UI/UX redesign
+# PROGRAM STATE — agentid-core
 
-Updated: 2026-11-29 (final build)
+Updated: 2026-11-30
+
+> Canonical cross-repo program state lives in `/home/rajat/agent-identity/docs/PROGRAM-STATE.md`. This file retains the historical UI/UX task record below.
 
 ## Current task
-Take every UI/UX asset in `rajat397/agentid-core` (local checkout `/home/rajat/agentid-core`) and develop the deployed technical-startup landing page into a stunning, verified page.
+SPIFFE ID verifier slice: DONE in `internal/agentid/spiffe.go` and `api/api.go`; evidence in `docs/reference/spiffe-verifier-evidence.md`; adversarial PASS with no P0/P1. Canonical cross-repo state is in `agent-identity/docs/PROGRAM-STATE.md`.
 
 ## Assumption ledger (deep-steering)
 - KNOWN (source): local clone at `/home/rajat/agentid-core`; GitHub remote `rajat397/agentid-core` (gh CLI). `playground/` is a Vite + TypeScript site deployed to GitHub Pages by `.github/workflows/pages.yml`. Tests: `playground/src/main.test.ts`, `ux-regressions.test.ts`, `journey-model.test.ts`. CSS guard: `scripts/check-ux-regressions.sh`. Working tree has pre-existing uncommitted Go/docs changes; none are UI files and they were not touched.

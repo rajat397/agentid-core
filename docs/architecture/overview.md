@@ -1,8 +1,8 @@
 # Architecture — Agent Identity & Authorization Control Plane
 
-**Status:** Draft v0.1 (steering document)
-**Product form:** Standards-based control plane (Okta-style), SaaS-delivered
-**Standards implemented:** MCP · OAuth 2.1 (+ extensions) · OIDC · SPIFFE/SPIRE · SCIM · NGAC
+**Status:** Draft v0.1 (steering document; design target, not shipped product form)
+**Product form:** Self-hosted `agentid-core` verifier + private `agentid-enterprise` operator layer. SaaS, SPIRE, NGAC and KMS/HSM are design targets or optional commercial deployment layers, not shipped in V1.
+**Standards in scope:** MCP · OAuth 2.1 (+ extensions) · OIDC · SPIFFE/SPIRE · SCIM · NGAC. Only the public proof/verification slice is implemented; the rest are design commitments.
 **Primary source:** NIST NCCoE concept paper, "Accelerating the Adoption of Software and AI Agent Identity and Authorization" (DRAFT, February 2026)
 
 > **Scope note.** This describes the target control plane. What this repository implements is the
@@ -23,7 +23,7 @@ NIST's concept paper does not describe a product. It poses questions:
 
 The paper then names six standards it "is currently considering" (p.7–8): MCP, OAuth 2.0/2.1, OIDC, SPIFFE/SPIRE, SCIM, NGAC. It says it "will also apply relevant guidelines from SP 800-207 Zero Trust Architecture, SP 800-63-4 Digital Identity Guidelines, NISTIR 8587 Protecting Tokens and Assertions from Forgery, Theft, and Misuse" (p.8).
 
-**This control plane's architectural thesis: the four questions a post-incident investigation asks map one-to-one onto four standards NIST named. We implement the standards, and the questions answer themselves.**
+**This control plane's architectural thesis: the four questions a post-incident investigation asks map one-to-one onto four standards NIST named. We implement the proof/authorization primitives and an RFC 8693 verifier slice; the remaining standards are target integration profiles.**
 
 | Investigation question | Standard that answers it | Control-plane component |
 |---|---|---|
@@ -39,7 +39,7 @@ The paper then names six standards it "is currently considering" (p.7–8): MCP,
 These are non-negotiable. Every architectural decision traces to one of them.
 
 ### C1 — Standards-native, not standards-inspired
-NIST names the standards; we implement them. We do not invent a proprietary identity model that later has to be reconciled with MCP's OAuth dependency or SPIFFE's SVID issuance. *Rationale: NIST p.7–8 explicitly notes MCP "relies on existing identity standards such as Open Authorization (OAuth) and Open ID Connect (OIDC) for rights delegation and authentication." A proprietary model would be dead on arrival with enterprise buyers and with the NCCoE.*
+NIST names the standards; we implement the verifiable proof slice and design toward the rest. We do not invent a proprietary identity model that later has to be reconciled with MCP's OAuth dependency or SPIFFE's SVID issuance. *Rationale: NIST p.7–8 explicitly notes MCP "relies on existing identity standards such as Open Authorization (OAuth) and Open ID Connect (OIDC) for rights delegation and authentication." A proprietary model would be dead on arrival with enterprise buyers and with the NCCoE.*
 
 ### C2 — Enterprise-controlled agents only
 NIST scopes the initial effort to "enterprise use-cases where greater control and visibility can be maintained over agents and the systems they access" (p.8) and explicitly excludes "external agents from untrusted sources" (p.8). Our V1 refuses to issue identities to agents the enterprise cannot attest. *Rationale: mirrors NIST scope; keeps the trust model closed; avoids the hardest unsolved problem (attesting agents you don't control) out of V1.*

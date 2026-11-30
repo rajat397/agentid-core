@@ -33,6 +33,8 @@ type ToolMapping struct {
 	DownstreamURL    string   `json:"downstream_url"`
 	DownstreamMethod string   `json:"downstream_method"`
 	CredentialEnv    string   `json:"credential_env"`
+	ToolSchema       any      `json:"tool_schema,omitempty"`
+	ToolSchemaDigest string   `json:"tool_schema_digest,omitempty"`
 }
 
 // MCPWrapperConfig supplies the evidence and policy inputs to the wrapper.
@@ -165,16 +167,16 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		policy = resolved
 	}
 	var approval map[string]any
+	schemaDrift := false
+	manifestDrift := false
 	if id := stringField(AsMap(params["arguments"]), "approval_request_id"); id != "" && w.config.ApprovalWorkflow != nil {
 		request, err := w.config.ApprovalWorkflow.Get(id)
 		if err != nil || request.Status != "approved" {
 			return rpcError(id, -32000, "approval request is not approved", "")
 		}
-		digest, _ := EnvelopeDigest(action)
-		if request.EnvelopeDigest != digest {
-			return rpcError(id, -32000, "approval does not bind this action", "")
-		}
 		approval = request.Approval
+		schemaDrift = request.ToolSchemaDigest != "" && request.ToolSchemaDigest != stringField(action, "tool_schema_digest")
+		manifestDrift = request.ToolManifestDigest != "" && request.ToolManifestDigest != stringField(action, "tool_manifest_digest")
 	}
 	statusLookup := w.currentStatusLookup()
 	_, result, err := Act(w.ledger, w.config.Chain, action, policy,
@@ -189,15 +191,22 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		return rpcError(id, -32000, "receipt failed: "+err.Error(), "")
 	}
 	receipt := w.ledger.Receipts[len(w.ledger.Receipts)-1]
+	if schemaDrift {
+		return rpcError(id, -32000, "tool schema drift after approval", receipt.ID)
+	}
+	if manifestDrift {
+		return rpcError(id, -32000, "tool manifest drift after approval", receipt.ID)
+	}
 	if result.Outcome != "valid" {
 		response := rpcError(id, -32000, "blocked: "+result.Reason, receipt.ID)
 		if w.config.ApprovalWorkflow != nil {
 			obligation := firstObligationType(result.Obligations)
 			if obligation != "" {
 				if digest, err := EnvelopeDigest(action); err == nil {
-					request, err := w.config.ApprovalWorkflow.Request(
+					request, err := w.config.ApprovalWorkflow.RequestWithSchema(
 						stringField(action, "action"), stringField(action, "system"),
 						w.config.Chain[len(w.config.Chain)-1].ID, digest,
+						stringField(action, "tool_schema_digest"), stringField(action, "tool_manifest_digest"),
 						obligation, result.Reason)
 					if err == nil {
 						AsMap(AsMap(response["error"])["data"])["approval_request_id"] = request.ID
@@ -267,6 +276,12 @@ func (w *MCPWrapper) actionFrom(mapping ToolMapping, arguments map[string]any) (
 	}
 	if mapping.BudgetKey != "" {
 		action["budget_key"] = mapping.BudgetKey
+	}
+	if schemaDigest := ToolSchemaDigest(mapping); schemaDigest != "" {
+		action["tool_schema_digest"] = schemaDigest
+	}
+	if manifestDigest := ToolManifestDigest(mapping); manifestDigest != "" {
+		action["tool_manifest_digest"] = manifestDigest
 	}
 	if mapping.Action == "" || mapping.System == "" {
 		return nil, errors.New("tool mapping is missing action or system")

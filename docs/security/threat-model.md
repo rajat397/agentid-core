@@ -453,6 +453,8 @@ our design.
 
 ## 5. Cryptographic posture
 
+The following table is the **target design**, not a shipped-in-V1 capability list. SPIFFE/SVID, OAuth/OIDC wire integrations, KMS/HSM custody and SOC 2 controls are design targets or customer deployment responsibilities. V1 ships the public verifier, receipt format, local signer, evidence bundle and offline verification; hardened local keys with rotation are allowed by Tier 2.
+
 | Purpose | Algorithm | Notes |
 |---|---|---|
 | Delegation & receipt signing | ES256 (P-256, ECDSA) | FIPS 186-4 compliant; broadly supported for offline verification |

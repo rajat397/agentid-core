@@ -1,0 +1,57 @@
+{
+  "schema_version": "agentid-adapter/v1",
+  "name": "purchase_ad_credit",
+  "description": "Reference adapter for a consequential ad-credit purchase tool call.",
+  "transport": "guardrail-http",
+  "tool": {
+    "name": "purchase_ad_credit",
+    "mapping": {
+      "name": "purchase_ad_credit",
+      "action": "ad.credit.purchase",
+      "system": "meta-ads",
+      "resource_type": "ad_credit_account",
+      "resource_id_field": "account_id",
+      "allowed_args": ["amount", "currency", "aud"],
+      "stage": "side-effect",
+      "provenance": "trusted",
+      "sensitivity_tier": "confidential",
+      "budget_key": "ad_spend",
+      "downstream_url": "https://example.invalid/tools/purchase",
+      "downstream_method": "POST",
+      "credential_env": "META_ADS_TOKEN",
+      "tool_schema": {
+        "type": "object",
+        "properties": {
+          "account_id": { "type": "string" },
+          "amount": { "type": "string" },
+          "currency": { "type": "string" }
+        },
+        "required": ["account_id", "amount", "currency"]
+      }
+    }
+  },
+  "authority": {
+    "source": "operator_config",
+    "agent_supplied_authority_allowed": false
+  },
+  "credentials": {
+    "env": ["META_ADS_TOKEN"],
+    "values_allowed": false
+  },
+  "verification": {
+    "receipt_id_meta": "result._meta.receipt_id",
+    "offline_required": true
+  },
+  "tests": {
+    "must_pass": [
+      "allow",
+      "over-cap denial",
+      "wrong audience",
+      "revoked identity",
+      "injected tool output",
+      "schema drift",
+      "offline verify",
+      "credential hygiene"
+    ]
+  }
+}

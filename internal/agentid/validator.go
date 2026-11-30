@@ -494,6 +494,14 @@ func checkApproval(approval map[string]any, leaf Delegation, action map[string]a
 		if err != nil || digest != want {
 			return false, "approval digest does not bind this action envelope"
 		}
+		if schemaDigest := stringField(approval, "tool_schema_digest"); schemaDigest != "" &&
+			schemaDigest != stringField(action, "tool_schema_digest") {
+			return false, "tool schema drift after approval"
+		}
+		if manifestDigest := stringField(approval, "tool_manifest_digest"); manifestDigest != "" &&
+			manifestDigest != stringField(action, "tool_manifest_digest") {
+			return false, "tool manifest drift after approval"
+		}
 		return true, "envelope-bound approval"
 	}
 	if atom.Path == "/attributes/amount" {
@@ -533,6 +541,14 @@ func checkUntrustedApproval(approval map[string]any, leaf Delegation,
 	want, err := EnvelopeDigest(action)
 	if err != nil || digest != want {
 		return false, "approval digest does not bind this action envelope"
+	}
+	if schemaDigest := stringField(approval, "tool_schema_digest"); schemaDigest != "" &&
+		schemaDigest != stringField(action, "tool_schema_digest") {
+		return false, "tool schema drift after approval"
+	}
+	if manifestDigest := stringField(approval, "tool_manifest_digest"); manifestDigest != "" &&
+		manifestDigest != stringField(action, "tool_manifest_digest") {
+		return false, "tool manifest drift after approval"
 	}
 	if expiry := stringField(approval, "expires_at"); expiry != "" {
 		if parsed, err := time.Parse(timeLayout, expiry); err == nil && parsed.Before(now) {

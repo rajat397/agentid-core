@@ -43,6 +43,57 @@ func (b EvidenceBundle) body() map[string]any {
 }
 
 // ToMap returns the full bundle including its manifest.
+type evidenceBundleJSON struct {
+	Version      string            `json:"version"`
+	CreatedAt    string            `json:"created_at"`
+	Fleet        string            `json:"fleet"`
+	Receipts     []map[string]any  `json:"receipts"`
+	Delegations  []map[string]any  `json:"delegations"`
+	Profile      map[string]any    `json:"profile"`
+	Profiles     []map[string]any  `json:"profiles,omitempty"`
+	Anchors      []map[string]any  `json:"anchors"`
+	StatusTokens []string          `json:"status_tokens"`
+	SignerKeys   map[string]string `json:"signer_keys"`
+	Manifest     map[string]any    `json:"manifest"`
+}
+
+func EvidenceBundleFromMap(raw map[string]any) (EvidenceBundle, error) {
+	data, err := CanonicalJSON(raw)
+	if err != nil {
+		return EvidenceBundle{}, err
+	}
+	var wire evidenceBundleJSON
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&wire); err != nil {
+		return EvidenceBundle{}, err
+	}
+	return EvidenceBundle{
+		Version: wire.Version, CreatedAt: wire.CreatedAt, Fleet: wire.Fleet,
+		Receipts: wire.Receipts, Delegations: wire.Delegations,
+		Profile: wire.Profile, Profiles: wire.Profiles, Anchors: wire.Anchors,
+		StatusTokens: wire.StatusTokens, SignerKeys: wire.SignerKeys,
+		Manifest: wire.Manifest,
+	}, nil
+}
+
+func VerifyEvidenceBundleFile(path string) (bool, []string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, []string{err.Error()}
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		return false, []string{err.Error()}
+	}
+	bundle, err := EvidenceBundleFromMap(AsMap(value))
+	if err != nil {
+		return false, []string{err.Error()}
+	}
+	problems := VerifyEvidenceBundle(bundle)
+	return len(problems) == 0, problems
+}
+
 func (b EvidenceBundle) ToMap() map[string]any {
 	out := b.body()
 	if len(b.Profiles) > 0 {

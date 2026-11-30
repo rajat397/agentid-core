@@ -9,23 +9,26 @@ import (
 
 // ApprovalRequest is a reviewable obligation raised by the PEP.
 type ApprovalRequest struct {
-	ID             string         `json:"id"`
-	Action         string         `json:"action"`
-	System         string         `json:"system"`
-	DelegationID   string         `json:"delegation_id"`
-	EnvelopeDigest string         `json:"envelope_digest"`
-	Obligation     string         `json:"obligation"`
-	Reason         string         `json:"reason"`
-	Status         string         `json:"status"`
-	CreatedAt      string         `json:"created_at"`
-	ExpiresAt      string         `json:"expires_at"`
-	Approval       map[string]any `json:"approval,omitempty"`
+	ID                 string         `json:"id"`
+	Action             string         `json:"action"`
+	System             string         `json:"system"`
+	DelegationID       string         `json:"delegation_id"`
+	EnvelopeDigest     string         `json:"envelope_digest"`
+	ToolSchemaDigest   string         `json:"tool_schema_digest,omitempty"`
+	ToolManifestDigest string         `json:"tool_manifest_digest,omitempty"`
+	Obligation         string         `json:"obligation"`
+	Reason             string         `json:"reason"`
+	Status             string         `json:"status"`
+	CreatedAt          string         `json:"created_at"`
+	ExpiresAt          string         `json:"expires_at"`
+	Approval           map[string]any `json:"approval,omitempty"`
 }
 
 func (r ApprovalRequest) ToMap() map[string]any {
 	return map[string]any{
 		"id": r.ID, "action": r.Action, "system": r.System,
 		"delegation_id": r.DelegationID, "envelope_digest": r.EnvelopeDigest,
+		"tool_schema_digest": r.ToolSchemaDigest, "tool_manifest_digest": r.ToolManifestDigest,
 		"obligation": r.Obligation, "reason": r.Reason, "status": r.Status,
 		"created_at": r.CreatedAt, "expires_at": r.ExpiresAt,
 	}
@@ -46,6 +49,11 @@ func NewApprovalWorkflow() *ApprovalWorkflow {
 // Request creates a pending review item for an indeterminate decision.
 func (w *ApprovalWorkflow) Request(action, system, delegationID, envelopeDigest,
 	obligation, reason string) (*ApprovalRequest, error) {
+	return w.RequestWithSchema(action, system, delegationID, envelopeDigest, "", "", obligation, reason)
+}
+
+func (w *ApprovalWorkflow) RequestWithSchema(action, system, delegationID, envelopeDigest,
+	toolSchemaDigest, toolManifestDigest, obligation, reason string) (*ApprovalRequest, error) {
 	if envelopeDigest == "" {
 		return nil, errors.New("approval request needs an action envelope digest")
 	}
@@ -56,7 +64,8 @@ func (w *ApprovalWorkflow) Request(action, system, delegationID, envelopeDigest,
 	id := fmt.Sprintf("apr_req_%08d", w.counter)
 	request := &ApprovalRequest{
 		ID: id, Action: action, System: system, DelegationID: delegationID,
-		EnvelopeDigest: envelopeDigest, Obligation: obligation, Reason: reason,
+		EnvelopeDigest: envelopeDigest, ToolSchemaDigest: toolSchemaDigest, ToolManifestDigest: toolManifestDigest,
+		Obligation: obligation, Reason: reason,
 		Status: "pending", CreatedAt: now.Format(timeLayout),
 		ExpiresAt: now.Add(15 * time.Minute).Format(timeLayout),
 	}
@@ -112,6 +121,7 @@ func (w *ApprovalWorkflow) Review(id string, approve bool,
 	approval := map[string]any{
 		"id": "apr_" + request.ID, "delegation_id": request.DelegationID,
 		"action": request.Action, "envelope_digest": request.EnvelopeDigest,
+		"tool_schema_digest": request.ToolSchemaDigest, "tool_manifest_digest": request.ToolManifestDigest,
 		"approver": reviewer.Kid(), "nonce": request.ID,
 		"approves_request_id": request.ID, "expires_at": request.ExpiresAt,
 	}

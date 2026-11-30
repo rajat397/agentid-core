@@ -23,7 +23,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|flow-demo|serve|mock-ads|hook-serve>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|flow-demo|serve|mock-ads|hook-serve>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -39,6 +39,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdDemo(stdout, stderr)
 	case "quickstart":
 		return cmdQuickstart(args[1:], stdout, stderr)
+	case "w5-demo":
+		return cmdW5Demo(args[1:], stdout, stderr)
 	case "verify-anchor":
 		return cmdVerifyAnchor(args[1:], stdout)
 	case "evidence":

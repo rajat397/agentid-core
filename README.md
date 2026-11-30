@@ -80,12 +80,15 @@ go run ./cmd/agentid verify-signed --artifact <file>
 
 # Lifecycle and public verification
 go run ./cmd/agentid demo
+go run ./cmd/agentid w5-demo --out ./w5-artifact
 go run ./cmd/agentid serve --bundle bundle.json --addr 127.0.0.1:8080
 
 # Adapters
 go run ./cmd/agentid wrap --config <profile> -- <mcp-server>
 go run ./cmd/agentid claude-hook
 ```
+
+`w5-demo` writes `evidence-bundle.json` and `receipt.json` showing a tool schema change after approval denied before downstream credential use, with an offline-verifiable signed receipt.
 
 The commercial operator layer lives in the private `agentid-enterprise` module and is available only under a written license. See [reference/licensing.md](docs/reference/licensing.md).
 

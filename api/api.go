@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/ecdsa"
 	"io"
 	"time"
 
@@ -8,30 +9,40 @@ import (
 )
 
 type (
-	Ledger            = agentid.Ledger
-	Receipt           = agentid.Receipt
-	Signer            = agentid.Signer
-	Signature         = agentid.Signature
-	Profile           = agentid.Profile
-	PolicyBundle  = agentid.PolicyBundle
-	PolicyCache   = agentid.PolicyCache
-	BucketStamp   = agentid.BucketStamp
-	TimestampInfo     = agentid.TimestampInfo
-	ToolMapping       = agentid.ToolMapping
-	Delegation        = agentid.Delegation
-	DelegationOptions = agentid.DelegationOptions
-	ActOptions        = agentid.ActOptions
-	ValidationResult  = agentid.ValidationResult
-	Mismatch          = agentid.Mismatch
-	CommandHandler    = agentid.CommandHandler
+	Ledger                = agentid.Ledger
+	Receipt               = agentid.Receipt
+	Signer                = agentid.Signer
+	Signature             = agentid.Signature
+	Profile               = agentid.Profile
+	PolicyBundle          = agentid.PolicyBundle
+	PolicyCache           = agentid.PolicyCache
+	BucketStamp           = agentid.BucketStamp
+	TimestampInfo         = agentid.TimestampInfo
+	ToolMapping           = agentid.ToolMapping
+	Delegation            = agentid.Delegation
+	DelegationOptions     = agentid.DelegationOptions
+	ActOptions            = agentid.ActOptions
+	ValidationResult      = agentid.ValidationResult
+	Mismatch              = agentid.Mismatch
+	CommandHandler        = agentid.CommandHandler
+	TokenIdentity         = agentid.TokenIdentity
+	TokenExchangeRequest  = agentid.TokenExchangeRequest
+	TokenExchangeResponse = agentid.TokenExchangeResponse
+	VerifiedToken         = agentid.VerifiedToken
+	OIDCVerifierOptions   = agentid.OIDCVerifierOptions
+	VerifiedIDToken       = agentid.VerifiedIDToken
+	SPIFFEID              = agentid.SPIFFEID
 )
 
 const (
-	OperatorModeEnforce = agentid.OperatorModeEnforce
-	OperatorModeShadow  = agentid.OperatorModeShadow
-	StatusRevoked       = agentid.StatusRevoked
-	DefaultTSA          = agentid.DefaultTSA
-	ZeroHash            = agentid.ZeroHash
+	OperatorModeEnforce    = agentid.OperatorModeEnforce
+	OperatorModeShadow     = agentid.OperatorModeShadow
+	StatusRevoked          = agentid.StatusRevoked
+	DefaultTSA             = agentid.DefaultTSA
+	ZeroHash               = agentid.ZeroHash
+	TokenExchangeGrantType = agentid.TokenExchangeGrantType
+	TokenTypeJWT           = agentid.TokenTypeJWT
+	TokenTypeAccessToken   = agentid.TokenTypeAccessToken
 )
 
 func BuildVersion() string { return agentid.BuildVersion }
@@ -41,6 +52,16 @@ func TimestampNow() string { return agentid.TimestampNow() }
 func CanonicalJSON(value any) ([]byte, error) { return agentid.CanonicalJSON(value) }
 
 func GenerateKeyPair() ([]byte, []byte, error) { return agentid.GenerateKeyPair() }
+
+func ParsePrivatePEM(data []byte) (*ecdsa.PrivateKey, error) { return agentid.ParsePrivatePEM(data) }
+
+func ParsePublicPEM(data []byte) (*ecdsa.PublicKey, error) { return agentid.ParsePublicPEM(data) }
+
+func SignRaw(key *ecdsa.PrivateKey, data []byte) (string, error) { return agentid.SignRaw(key, data) }
+
+func VerifyJOSESignature(key *ecdsa.PublicKey, data []byte, signature string) bool {
+	return agentid.VerifyJOSESignature(key, data, signature)
+}
 
 func NewDevSigner(privatePEM, publicPEM []byte, kid string) (Signer, error) {
 	return agentid.NewDevSigner(privatePEM, publicPEM, kid)
@@ -162,4 +183,26 @@ func CreateDelegation(privatePEM []byte, subject map[string]any, actorID string,
 func Act(ledger *Ledger, chain []Delegation, action map[string]any, profile Profile,
 	publicPEM []byte, opts ActOptions) (*Receipt, ValidationResult, error) {
 	return agentid.Act(ledger, chain, action, profile, publicPEM, opts)
+}
+
+func VerifyTokenExchange(request TokenExchangeRequest, keys map[string]*ecdsa.PublicKey, expectedAudience string, now time.Time) (VerifiedToken, error) {
+	return agentid.VerifyTokenExchange(request, keys, expectedAudience, now)
+}
+
+func VerifyJWT(token string, keys map[string]*ecdsa.PublicKey, expectedAudience string, now time.Time) (VerifiedToken, error) {
+	return agentid.VerifyJWT(token, keys, expectedAudience, now)
+}
+
+func VerifyIDToken(token string, keys map[string]*ecdsa.PublicKey, options OIDCVerifierOptions, now time.Time) (VerifiedIDToken, error) {
+	return agentid.VerifyIDToken(token, keys, options, now)
+}
+
+func ParseSPIFFEID(raw string) (SPIFFEID, error) { return agentid.ParseSPIFFEID(raw) }
+
+func VerifySPIFFEID(raw string, allowedTrustDomains []string) (SPIFFEID, error) {
+	return agentid.VerifySPIFFEID(raw, allowedTrustDomains)
+}
+
+func VerifySPIFFEIDBinding(actorID, attestationID string, allowedTrustDomains []string) (SPIFFEID, error) {
+	return agentid.VerifySPIFFEIDBinding(actorID, attestationID, allowedTrustDomains)
 }
