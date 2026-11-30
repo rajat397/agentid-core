@@ -1,8 +1,8 @@
 # Architecture — Agent Identity & Authorization Control Plane
 
 **Status:** Draft v0.1 (steering document; design target, not shipped product form)
-**Product form:** Self-hosted `agentid-core` verifier + private `agentid-enterprise` operator layer. SaaS, SPIRE, NGAC and KMS/HSM are design targets or optional commercial deployment layers, not shipped in V1.
-**Standards in scope:** MCP · OAuth 2.1 (+ extensions) · OIDC · SPIFFE/SPIRE · SCIM · NGAC. Only the public proof/verification slice is implemented; the rest are design commitments.
+**Product form:** Self-hosted `agentid-core` verifier + private `agentid-enterprise` operator layer. SaaS, SPIRE, full NGAC/ANSI conformance and KMS/HSM are design targets or optional commercial deployment layers, not shipped in V1.
+**Standards in scope:** MCP · OAuth 2.1 (+ extensions) · OIDC · SPIFFE/SPIRE · SCIM · NGAC. Public verification slices ship for RFC 8693, OIDC ID tokens, SPIFFE IDs, SCIM lifecycle and NGAC-style graphs; full IdP/AS, SPIRE, provisioning stack and ANSI NGAC remain design commitments.
 **Primary source:** NIST NCCoE concept paper, "Accelerating the Adoption of Software and AI Agent Identity and Authorization" (DRAFT, February 2026)
 
 > **Scope note.** This describes the target control plane. What this repository implements is the
@@ -589,7 +589,7 @@ These are unresolved and need answers before V1 scope is locked.
 | Q5 | What happens when the control plane is down? | Fail-closed blocks all agent activity; fail-open defeats the control | Fail-closed by default; explicitly-configured fail-open for read-only action types only |
 | Q6 | Multi-hop delegation depth limit | Deeper chains = larger blast radius and harder reconstruction | V1: 3 hops max; pilot data to revisit |
 | Q7 | How are agent versions distinguished? | "Which agent" is insufficient if the agent changed between grant and action | Include build/version digest in SVID selector; receipts reference the version |
-| Q8 | What is the PDP's combining algorithm? | With multiple policies per fleet and an explicit deny, resolution order is undefined. ABAC treats rule- and policy-combining algorithms as a core element (SP 800-162 §3). **Default should be deny-overrides**, which also matches the fail-closed posture — but it is not yet specified, and an unspecified PDP is an implementation waiting to diverge | **Must be specified before V1 freeze.** Newly surfaced by V7.6 |
+| Q8 | What is the PDP's combining algorithm? | An explicit deny dominates every permit; indeterminate dominates absence of permit; no permit is implicit deny. ABAC treats rule- and policy-combining algorithms as a core element (SP 800-162 §3). | **Resolved in code:** `combine.go` pins `deny-overrides`; `policy.go` rejects other algorithms. Full ABAC complexity remains deferred. |
 | Q9 | Should we adopt a token status list instead of max-token-age containment? | NISTIR 8587 §5.3.1.2 points at the IETF Token Status List and the Global Token Revocation drafts for faster revocation. Our max-token-age rule is the fallback NIST prescribes for stateless implementations. Both are Internet-Drafts in development | V1.1 decision; track both drafts |
 
 ---

@@ -32,6 +32,11 @@ type (
 	OIDCVerifierOptions   = agentid.OIDCVerifierOptions
 	VerifiedIDToken       = agentid.VerifiedIDToken
 	SPIFFEID              = agentid.SPIFFEID
+	SCIMUser              = agentid.SCIMUser
+	SCIMLifecycleIntent   = agentid.SCIMLifecycleIntent
+	NGACGraph             = agentid.NGACGraph
+	NGACRequest           = agentid.NGACRequest
+	Decision              = agentid.Decision
 )
 
 const (
@@ -43,6 +48,9 @@ const (
 	TokenExchangeGrantType = agentid.TokenExchangeGrantType
 	TokenTypeJWT           = agentid.TokenTypeJWT
 	TokenTypeAccessToken   = agentid.TokenTypeAccessToken
+	SCIMUserSchema         = agentid.SCIMUserSchema
+	SCIMGroupSchema        = agentid.SCIMGroupSchema
+	SCIMPatchOpSchema      = agentid.SCIMPatchOpSchema
 )
 
 func BuildVersion() string { return agentid.BuildVersion }
@@ -205,4 +213,24 @@ func VerifySPIFFEID(raw string, allowedTrustDomains []string) (SPIFFEID, error) 
 
 func VerifySPIFFEIDBinding(actorID, attestationID string, allowedTrustDomains []string) (SPIFFEID, error) {
 	return agentid.VerifySPIFFEIDBinding(actorID, attestationID, allowedTrustDomains)
+}
+
+func VerifySCIMUserResource(raw map[string]any) (SCIMUser, error) {
+	return agentid.VerifySCIMUserResource(raw)
+}
+
+func VerifySCIMUserDeactivation(raw map[string]any) (SCIMLifecycleIntent, error) {
+	return agentid.VerifySCIMUserDeactivation(raw)
+}
+
+func VerifySCIMDeactivationPatch(raw map[string]any, resourceID string) (SCIMLifecycleIntent, error) {
+	return agentid.VerifySCIMDeactivationPatch(raw, resourceID)
+}
+
+func VerifyNGACPolicyGraph(raw map[string]any) (NGACGraph, error) {
+	return agentid.VerifyNGACPolicyGraph(raw)
+}
+
+func EvaluateNGACRequest(graph NGACGraph, request NGACRequest) (Decision, error) {
+	return agentid.EvaluateNGACRequest(graph, request)
 }
