@@ -79,16 +79,16 @@ Core mechanism:
 
 | # | Tenet | Status | Evidence |
 |---|---|---|---|
-| 1 | Distinct Agent Identification | partial | unique key identities; `actor`/`spiffe_id`; pinned `issuer.kid`; no workload-env approved-config full binding; no DID requirement. |
-| 2 | Agent Linking, Delegation & Attenuation | implemented | chain + scoped constraints + attenuation + signed actor links; pseudonymous subjects optional. |
-| 3 | Least & Zero Standing Privilege | partial | scoped narrow grants + expiry + no credentials to agent; no zero-standing-privilege runtime/JIT issuer. |
-| 4 | Short-Lived, Dynamic & Revocable Authorization | partial | expiry + `max_token_lifetime` + status lists + `RefreshStatus` + revocation; agentid does not issue JIT tokens; caller grants need short TTL. |
-| 5 | Human-in-the-Loop Triggers | partial | `cosign_above`, `cosign_untrusted`, `ApprovalWorkflow`, signed approvals; thresholds caller-defined; no consent-fatigue UX; no universal high-impact classification. |
-| 6 | Mandates and Constraints | partial | signed delegation + constraints + approvals + intent layer; no full mandate schema; no privacy-preserving consumer mandate. |
-| 7 | Architectural Separation of Policy from Reasoning | implemented | PEP; agent cannot expand permissions; model cannot override. |
-| 8 | Deterministic Access Decisions | implemented | deterministic validator; no model-primary decision. |
-| 9 | Continuous Monitoring | partial | OTel evidence + reconciliation; enterprise `agentid_mismatch_count`; no full anomaly detection/kill-switch. |
-| 10 | Immutable Evidence | implemented | append-only hash chain + signatures + evidence bundle + independent ledger; no production storage independence by itself. |
+| 1 | Distinct Agent Identification | partial | unique key identities (`internal/agentid/keys.go`); `actor`/`spiffe_id` (`internal/agentid/delegation.go`); pinned `issuer.kid`; no workload-env approved-config full binding; no DID requirement. |
+| 2 | Agent Linking, Delegation & Attenuation | implemented | chain + scoped constraints + attenuation + signed actor links (`internal/agentid/delegation.go`, `approval_workflow.go`); pseudonymous subjects optional. |
+| 3 | Least & Zero Standing Privilege | partial | scoped narrow grants + expiry + no credentials to agent (`internal/agentid/delegation.go`, `policy.go`); no zero-standing-privilege runtime/JIT issuer. |
+| 4 | Short-Lived, Dynamic & Revocable Authorization | partial | expiry + `max_token_lifetime` + status lists + `RefreshStatus` + revocation (`internal/agentid/status.go`); agentid does not issue JIT tokens; caller grants need short TTL. |
+| 5 | Human-in-the-Loop Triggers | partial | `cosign_above`, `cosign_untrusted`, `ApprovalWorkflow`, signed approvals (`internal/agentid/approval_workflow.go`, `constraints.go`); thresholds caller-defined; no consent-fatigue UX; no universal high-impact classification. |
+| 6 | Mandates and Constraints | partial | signed delegation + constraints + approvals + intent layer (`internal/agentid/delegation.go`, `intent.go`); no full mandate schema; no privacy-preserving consumer mandate. |
+| 7 | Architectural Separation of Policy from Reasoning | implemented | PEP gate separate from the agent (`internal/agentid/mcp.go`, `policy.go`); agent cannot expand permissions; model cannot override. |
+| 8 | Deterministic Access Decisions | implemented | deterministic validator (`internal/agentid/validator.go`, `combine.go`); no model-primary decision. |
+| 9 | Continuous Monitoring | partial | OTel evidence + reconciliation (`internal/agentid/otel_evidence.go`, `observability.go`); enterprise `agentid_mismatch_count`; no full anomaly detection/kill-switch. |
+| 10 | Immutable Evidence | implemented | append-only hash chain + signatures + evidence bundle + independent ledger (`internal/agentid/ledger.go`, `evidence.go`); no production storage independence by itself. |
 
 ## Remaining gaps
 
@@ -114,6 +114,7 @@ Core mechanism:
 
 Full stable AISVS 1.0 row-level matrix in `aisvs-1.0-conformance.md`. Summary:
 
-- **agentid-relevant partial rows:** C5.2.5, C9.2.1, C9.2.2, C9.2.5, C9.2.8, C9.2.9, C9.3.2, C9.3.3, C9.3.4, C9.3.5, C9.3.6, C9.4.1, C9.4.2, C9.5.1, C9.5.2, C9.5.3, C9.5.4, C9.5.5, C9.5.6, C9.6.2, C10.1.1, C10.1.2, C10.2.1, C10.2.2, C10.2.3, C10.2.4, C10.2.5, C10.2.7, C10.4.1, C10.4.3, C10.4.4, C10.4.8, C12.1.1, C12.1.2, C12.1.3, C12.2.1, C12.2.3, C12.4.2, C12.4.3.
+- **agentid-relevant partial rows:** C5.2.5, C9.2.1, C9.2.2, C9.2.5, C9.2.8, C9.2.9, C9.3.3, C9.3.4, C9.3.5, C9.3.6, C9.4.1, C9.4.2, C9.5.1, C9.5.2, C9.5.3, C9.5.4, C9.5.5, C9.5.6, C9.6.2, C10.1.1, C10.1.2, C10.2.1, C10.2.2, C10.2.3, C10.2.4, C10.2.5, C10.2.7, C10.4.1, C10.4.3, C10.4.4, C10.4.8, C12.1.1, C12.1.2, C12.1.3, C12.4.2.
+- **agent-relevant but absent (explicit gaps, corrected 2026-12-02):** C9.3.2 (no output validation), C12.2.1/C12.2.3 (no injection/jailbreak detector), C12.4.3 (no kill-switch/override surface) — previously marked partial, demoted on evidence review.
 - **not claimed:** model training, model lifecycle, infrastructure/GPU/edge security, supply-chain AI BOM, model output safety, RAG, vector DB, adversarial robustness, model extraction, general AISVS app requirements.
 - **C10.4.8:** partial/strongly relevant; tool-definition snapshot + re-approval before modified tool; W5 denies schema/manifest mismatch; no automatic re-approval request for drift.

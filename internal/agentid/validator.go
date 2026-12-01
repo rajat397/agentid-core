@@ -462,6 +462,24 @@ func toDecimalValue(value any, err error) (*big.Rat, error) {
 	return toDecimal(value)
 }
 
+// checkApprovalExpiry enforces a parseable, unexpired TTL on every approval.
+// Missing or malformed expiry fails closed: an approval that never expires
+// is an indefinite grant, and an unparseable one cannot be bounded.
+func checkApprovalExpiry(approval map[string]any, now time.Time) (bool, string) {
+	expiry := stringField(approval, "expires_at")
+	if expiry == "" {
+		return false, "approval has no expiry"
+	}
+	parsed, err := time.Parse(timeLayout, expiry)
+	if err != nil {
+		return false, "approval expiry is not a valid timestamp"
+	}
+	if parsed.Before(now) {
+		return false, "approval expired"
+	}
+	return true, ""
+}
+
 func checkApproval(approval map[string]any, leaf Delegation, action map[string]any,
 	atom Atom, observed *big.Rat, now time.Time, requireSigned bool) (bool, string) {
 	if approval == nil {
@@ -484,10 +502,8 @@ func checkApproval(approval map[string]any, leaf Delegation, action map[string]a
 	if stringField(approval, "nonce") == "" {
 		return false, "approval has no nonce"
 	}
-	if expiry := stringField(approval, "expires_at"); expiry != "" {
-		if parsed, err := time.Parse(timeLayout, expiry); err == nil && parsed.Before(now) {
-			return false, "approval expired"
-		}
+	if ok, reason := checkApprovalExpiry(approval, now); !ok {
+		return false, reason
 	}
 	if digest := stringField(approval, "envelope_digest"); digest != "" {
 		want, err := EnvelopeDigest(action)
@@ -550,10 +566,8 @@ func checkUntrustedApproval(approval map[string]any, leaf Delegation,
 		manifestDigest != stringField(action, "tool_manifest_digest") {
 		return false, "tool manifest drift after approval"
 	}
-	if expiry := stringField(approval, "expires_at"); expiry != "" {
-		if parsed, err := time.Parse(timeLayout, expiry); err == nil && parsed.Before(now) {
-			return false, "approval expired"
-		}
+	if ok, reason := checkApprovalExpiry(approval, now); !ok {
+		return false, reason
 	}
 	return true, "envelope-bound acknowledgement"
 }

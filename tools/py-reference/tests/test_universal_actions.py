@@ -189,6 +189,41 @@ def test_approval_bound_to_envelope_digest(keys):
     assert any(o["status"] == "discharged" for o in second.decision["obligations"])
 
 
+def test_approval_without_expiry_rejected(keys):
+    priv, pub = keys
+    ledger = Ledger()
+    dlg = create_delegation(
+        priv,
+        subject={"type": "human", "id": "oidc|acme-retail|usr_8842"},
+        actor_id="support-agent",
+        constraints={
+            "permissions": [{"action": "support.ticket.purge", "system": "zendesk"}],
+            "predicates": [
+                {"type": "cosign_above", "path": "/attributes/rows", "value": "50"},
+            ],
+        },
+        expires_at=_iso(_now() + timedelta(hours=2)),
+    )
+    request = {
+        "action": "support.ticket.purge", "system": "zendesk",
+        "rows": "80", "resource_type": "ticket", "resource_id": "bulk",
+    }
+    timeless = {
+        "id": "apr_t", "delegation_id": dlg.id, "action": "support.ticket.purge",
+        "envelope_digest": envelope_digest(request),
+        "approver": "oidc|acme-retail|usr_8842", "nonce": "n4",
+    }
+    _, result = act(ledger, [dlg], request, PROFILE, pub, approval=timeless)
+    assert result.outcome == "invalid"
+    assert "expiry" in result.reason
+    for name, expiry in (("unparseable", "not-a-timestamp"),
+                         ("past", "2020-01-01T00:00:00Z")):
+        bad = dict(timeless, id=f"apr_{name}", nonce=f"n-{name}", expires_at=expiry)
+        _, got = act(ledger, [dlg], request, PROFILE, pub, approval=bad)
+        assert got.outcome == "invalid", name
+        assert "expiry" in got.reason or "expired" in got.reason, name
+
+
 def test_expired_approval_rejected(keys):
     priv, pub = keys
     ledger = Ledger()

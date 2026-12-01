@@ -59,6 +59,7 @@ def test_m1_credential_leakage_end_to_end(keys):
         "amount": "1500.00",
         "approver": "oidc|acme-retail|usr_8842",
         "nonce": "nonce-first01",
+        "expires_at": _iso(_now() + timedelta(hours=1)),
         "method": "oidc_consent",
         "acr": "urn:mace:incommon:iap:silver",
     }

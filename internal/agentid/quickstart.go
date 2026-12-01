@@ -98,12 +98,13 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 		return nil, err
 	}
 	approval, err := SignApproval(map[string]any{
-		"id":           "apr_quickstart",
+		"id":            "apr_quickstart",
 		"delegation_id": delegation.ID,
-		"action":       "ad.credit.purchase",
-		"amount":       "2000.00",
-		"approver":     "quickstart|operator",
-		"nonce":        "quickstart-nonce",
+		"action":        "ad.credit.purchase",
+		"amount":        "2000.00",
+		"approver":      "quickstart|operator",
+		"nonce":         "quickstart-nonce",
+		"expires_at":    "2030-01-01T00:00:00Z",
 	}, reviewer)
 	if err != nil {
 		return nil, err

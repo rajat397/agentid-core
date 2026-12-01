@@ -61,7 +61,14 @@ def _check_approval(
         return False, "approval has no approver identity"
     if not approval.get("nonce"):
         return False, "approval has no nonce"
-    if approval.get("expires_at") and _parse(approval["expires_at"]) < now:
+    expiry = approval.get("expires_at")
+    if not expiry:
+        return False, "approval has no expiry"
+    try:
+        parsed = _parse(expiry)
+    except ValueError:
+        return False, "approval expiry is not a valid timestamp"
+    if parsed < now:
         return False, "approval expired"
     digest = approval.get("envelope_digest")
     if digest is not None:

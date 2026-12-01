@@ -44,9 +44,9 @@
       "action": "support.ticket.resolve",
       "count": "1"
     },
-    "private_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgMGJWFwP3Jw1rZZgA\ng0vwTXpCRIQuKLN2BqSzTB04GRGhRANCAASiOkOj3KyO5G9xwiVhd+PwUQM5J/Qd\n0wxGqWeJUoTZx4tiOtmLDYsu166tNrHw5U6zVc2SnJzSm+o+1oBvvWoY\n-----END PRIVATE KEY-----\n",
-    "public_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEojpDo9ysjuRvccIlYXfj8FEDOSf0\nHdMMRqlniVKE2ceLYjrZiw2LLteurTax8OVOs1XNkpyc0pvqPtaAb71qGA==\n-----END PUBLIC KEY-----\n",
-    "signature": "MEYCIQDAmSFU04OfwgBmU4M-zR4cuCYtUzD0ErojZ8tDhXMk4QIhAMw4yXcDvRIArGBBbYBWGGK9FpfviFEfm5obBgNVuGzI",
+    "private_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgQJGsU4RLxvEHIreo\n2jKvgFaRYcVVSUPZEJWmoTKfzcyhRANCAATAVJ2DnP+NCN2nSle6wiBlLBdfMzfL\ncznjcN+CXhr3Jgm8qw67jtL3wWDw3oFodGFK134wU2KAmU/TNAq4s7z6\n-----END PRIVATE KEY-----\n",
+    "public_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwFSdg5z/jQjdp0pXusIgZSwXXzM3\ny3M543Dfgl4a9yYJvKsOu47S98Fg8N6BaHRhStd+MFNigJlP0zQKuLO8+g==\n-----END PUBLIC KEY-----\n",
+    "signature": "MEQCIGdUo5tmKHn5SY-Z5VFr4FbRtp5M4THZoYl2lzil837LAiBqdAtxW01u-zTfZpIqLxTDKXgm8ktVXJY_kINRpcI__A",
     "verifies": true
   },
   "decisions": [
@@ -86,17 +86,17 @@
             }
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_88db67a830293182",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_01855b918b225bef",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_60deb99507ce9c53"
+            "kid": "key_2c11d6ef5d62c02d"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_60deb99507ce9c53",
-            "value": "MEUCIQDRWahrsbv-nOD8ujBohk5G0879VuY4z0jQBuHEDzpnIAIgMXQQwexmEq0nQ5Gewl3R2Vg2CdGmMbP1rP_rDlFVPs0"
+            "kid": "key_2c11d6ef5d62c02d",
+            "value": "MEUCIGNwl69m5OiaS0WnVJdN6jUqcGrq1FgKON5T9EBBB4rCAiEAvyScn6xMOFD3Vwm1-YtlWCldipmB7Nu1Uw-8cc8vVgo"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -134,7 +134,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWoaCShPXJE27ne3hZFHlqiCHy31t\nq2JwT6yFUk4Mo37SVCnHaeL6UXYprhh13KyZdsK0VwFlBIHybio/UkP5nw==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEH9dqFpnIul64qfuUTQeWq4hwnE3u\nYfFjxvunKSC5GFfXV5gdwdyYrAADqlkWY4bBE0WYPQbbIBliEZGPSWbIXw==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -152,7 +152,8 @@
         "action": "ad.credit.purchase",
         "amount": "2000.00",
         "approver": "oidc|acme-retail|usr_8842",
-        "delegation_id": "dlg_88db67a830293182",
+        "delegation_id": "dlg_01855b918b225bef",
+        "expires_at": "2030-01-01T00:00:00Z",
         "id": "apr_v",
         "nonce": "n1"
       },
@@ -181,17 +182,17 @@
             }
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_88db67a830293182",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_01855b918b225bef",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_60deb99507ce9c53"
+            "kid": "key_2c11d6ef5d62c02d"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_60deb99507ce9c53",
-            "value": "MEUCIQDRWahrsbv-nOD8ujBohk5G0879VuY4z0jQBuHEDzpnIAIgMXQQwexmEq0nQ5Gewl3R2Vg2CdGmMbP1rP_rDlFVPs0"
+            "kid": "key_2c11d6ef5d62c02d",
+            "value": "MEUCIGNwl69m5OiaS0WnVJdN6jUqcGrq1FgKON5T9EBBB4rCAiEAvyScn6xMOFD3Vwm1-YtlWCldipmB7Nu1Uw-8cc8vVgo"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -229,7 +230,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWoaCShPXJE27ne3hZFHlqiCHy31t\nq2JwT6yFUk4Mo37SVCnHaeL6UXYprhh13KyZdsK0VwFlBIHybio/UkP5nw==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEH9dqFpnIul64qfuUTQeWq4hwnE3u\nYfFjxvunKSC5GFfXV5gdwdyYrAADqlkWY4bBE0WYPQbbIBliEZGPSWbIXw==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -247,7 +248,8 @@
         "action": "ad.credit.purchase",
         "amount": "100.00",
         "approver": "oidc|acme-retail|usr_8842",
-        "delegation_id": "dlg_88db67a830293182",
+        "delegation_id": "dlg_01855b918b225bef",
+        "expires_at": "2030-01-01T00:00:00Z",
         "id": "apr_bad",
         "nonce": "n2"
       },
@@ -276,17 +278,17 @@
             }
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_88db67a830293182",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_01855b918b225bef",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_60deb99507ce9c53"
+            "kid": "key_2c11d6ef5d62c02d"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_60deb99507ce9c53",
-            "value": "MEUCIQDRWahrsbv-nOD8ujBohk5G0879VuY4z0jQBuHEDzpnIAIgMXQQwexmEq0nQ5Gewl3R2Vg2CdGmMbP1rP_rDlFVPs0"
+            "kid": "key_2c11d6ef5d62c02d",
+            "value": "MEUCIGNwl69m5OiaS0WnVJdN6jUqcGrq1FgKON5T9EBBB4rCAiEAvyScn6xMOFD3Vwm1-YtlWCldipmB7Nu1Uw-8cc8vVgo"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -326,7 +328,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWoaCShPXJE27ne3hZFHlqiCHy31t\nq2JwT6yFUk4Mo37SVCnHaeL6UXYprhh13KyZdsK0VwFlBIHybio/UkP5nw==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEH9dqFpnIul64qfuUTQeWq4hwnE3u\nYfFjxvunKSC5GFfXV5gdwdyYrAADqlkWY4bBE0WYPQbbIBliEZGPSWbIXw==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -344,7 +346,8 @@
         "action": "ad.credit.purchase",
         "amount": "5000.00",
         "approver": "oidc|acme-retail|usr_8842",
-        "delegation_id": "dlg_88db67a830293182",
+        "delegation_id": "dlg_01855b918b225bef",
+        "expires_at": "2030-01-01T00:00:00Z",
         "id": "apr_x",
         "nonce": "n3"
       },
@@ -373,17 +376,17 @@
             }
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_88db67a830293182",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_01855b918b225bef",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_60deb99507ce9c53"
+            "kid": "key_2c11d6ef5d62c02d"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_60deb99507ce9c53",
-            "value": "MEUCIQDRWahrsbv-nOD8ujBohk5G0879VuY4z0jQBuHEDzpnIAIgMXQQwexmEq0nQ5Gewl3R2Vg2CdGmMbP1rP_rDlFVPs0"
+            "kid": "key_2c11d6ef5d62c02d",
+            "value": "MEUCIGNwl69m5OiaS0WnVJdN6jUqcGrq1FgKON5T9EBBB4rCAiEAvyScn6xMOFD3Vwm1-YtlWCldipmB7Nu1Uw-8cc8vVgo"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -423,7 +426,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWoaCShPXJE27ne3hZFHlqiCHy31t\nq2JwT6yFUk4Mo37SVCnHaeL6UXYprhh13KyZdsK0VwFlBIHybio/UkP5nw==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEH9dqFpnIul64qfuUTQeWq4hwnE3u\nYfFjxvunKSC5GFfXV5gdwdyYrAADqlkWY4bBE0WYPQbbIBliEZGPSWbIXw==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -463,17 +466,17 @@
             }
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_88db67a830293182",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_01855b918b225bef",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_60deb99507ce9c53"
+            "kid": "key_2c11d6ef5d62c02d"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_60deb99507ce9c53",
-            "value": "MEUCIQDRWahrsbv-nOD8ujBohk5G0879VuY4z0jQBuHEDzpnIAIgMXQQwexmEq0nQ5Gewl3R2Vg2CdGmMbP1rP_rDlFVPs0"
+            "kid": "key_2c11d6ef5d62c02d",
+            "value": "MEUCIGNwl69m5OiaS0WnVJdN6jUqcGrq1FgKON5T9EBBB4rCAiEAvyScn6xMOFD3Vwm1-YtlWCldipmB7Nu1Uw-8cc8vVgo"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -513,7 +516,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWoaCShPXJE27ne3hZFHlqiCHy31t\nq2JwT6yFUk4Mo37SVCnHaeL6UXYprhh13KyZdsK0VwFlBIHybio/UkP5nw==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEH9dqFpnIul64qfuUTQeWq4hwnE3u\nYfFjxvunKSC5GFfXV5gdwdyYrAADqlkWY4bBE0WYPQbbIBliEZGPSWbIXw==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -532,7 +535,8 @@
         "action": "ad.credit.purchase",
         "amount": "500.00",
         "approver": "oidc|acme-retail|usr_8842",
-        "delegation_id": "dlg_9deae9d79784724e",
+        "delegation_id": "dlg_6f4a000ca5be5e18",
+        "expires_at": "2030-01-01T00:00:00Z",
         "id": "apr_s",
         "nonce": "n4"
       },
@@ -567,17 +571,17 @@
             }
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_9deae9d79784724e",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_6f4a000ca5be5e18",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_60deb99507ce9c53"
+            "kid": "key_2c11d6ef5d62c02d"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_60deb99507ce9c53",
-            "value": "MEUCIQCct2X1rmIEqm66gCrGslGHQy5NAVBRZvrBob_7zCBckAIgEL1slorqCE2QlDgufxPotZbPBJ7yRt_LiNKGdlcAV5g"
+            "kid": "key_2c11d6ef5d62c02d",
+            "value": "MEYCIQC5aNUTiVqGd_cJLKOwXg7oQCotOUXRAJk5DMyvdeqHIwIhAJOxe7GysjRqem8p93G9UAEMUwMx3pGhqb5Z2I4WNYBs"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -617,7 +621,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWoaCShPXJE27ne3hZFHlqiCHy31t\nq2JwT6yFUk4Mo37SVCnHaeL6UXYprhh13KyZdsK0VwFlBIHybio/UkP5nw==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEH9dqFpnIul64qfuUTQeWq4hwnE3u\nYfFjxvunKSC5GFfXV5gdwdyYrAADqlkWY4bBE0WYPQbbIBliEZGPSWbIXw==\n-----END PUBLIC KEY-----\n",
       "seeds": [
         {
           "attributes": {
@@ -685,17 +689,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_0b6fb36cbb35257c",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_7b2e0fa2ae5fc26b",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEYCIQChFYID19UzTgdwP2dgfSxlQ5xcoorub0iqOc7PzZ5-oQIhAORY8tDY0cecRm6rEHQG_rCGIVmo_oxZtcrKERkvzGMO"
+            "kid": "key_8339d55145aea064",
+            "value": "MEQCIAL2iits-lrZNBH2X0nVXkNfZWNegu5G56Q3dmJOg51YAiAPA0IvX7fF9yCa0CgNGU0k8ITlJpqAUc1C832JWfynaQ"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -733,7 +737,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -784,17 +788,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_0b6fb36cbb35257c",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_7b2e0fa2ae5fc26b",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEYCIQChFYID19UzTgdwP2dgfSxlQ5xcoorub0iqOc7PzZ5-oQIhAORY8tDY0cecRm6rEHQG_rCGIVmo_oxZtcrKERkvzGMO"
+            "kid": "key_8339d55145aea064",
+            "value": "MEQCIAL2iits-lrZNBH2X0nVXkNfZWNegu5G56Q3dmJOg51YAiAPA0IvX7fF9yCa0CgNGU0k8ITlJpqAUc1C832JWfynaQ"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -834,7 +838,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -885,17 +889,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_0b6fb36cbb35257c",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_7b2e0fa2ae5fc26b",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEYCIQChFYID19UzTgdwP2dgfSxlQ5xcoorub0iqOc7PzZ5-oQIhAORY8tDY0cecRm6rEHQG_rCGIVmo_oxZtcrKERkvzGMO"
+            "kid": "key_8339d55145aea064",
+            "value": "MEQCIAL2iits-lrZNBH2X0nVXkNfZWNegu5G56Q3dmJOg51YAiAPA0IvX7fF9yCa0CgNGU0k8ITlJpqAUc1C832JWfynaQ"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -935,7 +939,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -986,17 +990,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_0b6fb36cbb35257c",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_7b2e0fa2ae5fc26b",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEYCIQChFYID19UzTgdwP2dgfSxlQ5xcoorub0iqOc7PzZ5-oQIhAORY8tDY0cecRm6rEHQG_rCGIVmo_oxZtcrKERkvzGMO"
+            "kid": "key_8339d55145aea064",
+            "value": "MEQCIAL2iits-lrZNBH2X0nVXkNfZWNegu5G56Q3dmJOg51YAiAPA0IvX7fF9yCa0CgNGU0k8ITlJpqAUc1C832JWfynaQ"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -1036,7 +1040,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -1073,17 +1077,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_cde8a0bc8d708e9d",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_495136725779bbc1",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIE4cYW5G9u2PtKAe29n95DAwgPONYhwyqNwC9JoHofpQAiEAsju9PlXYyXqnJ2cshwVtmbcFWhygODPuHs8AUjrBzE0"
+            "kid": "key_8339d55145aea064",
+            "value": "MEUCIC4c3Shs1WFeTfeB2uBHthiyO_IfS9EZogmNwzJwJD5jAiEA5wJ0Bfhw5816PbhxAEI5jllftdaFpNAIQKBPrl1ahGc"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -1121,7 +1125,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [
         {
           "attributes": {
@@ -1173,17 +1177,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_cde8a0bc8d708e9d",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_495136725779bbc1",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIE4cYW5G9u2PtKAe29n95DAwgPONYhwyqNwC9JoHofpQAiEAsju9PlXYyXqnJ2cshwVtmbcFWhygODPuHs8AUjrBzE0"
+            "kid": "key_8339d55145aea064",
+            "value": "MEUCIC4c3Shs1WFeTfeB2uBHthiyO_IfS9EZogmNwzJwJD5jAiEA5wJ0Bfhw5816PbhxAEI5jllftdaFpNAIQKBPrl1ahGc"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -1223,7 +1227,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [
         {
           "attributes": {
@@ -1269,17 +1273,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_4aba53634377b1e6",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_8a7057963b2bf7a7",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEYCIQCvkld5ozMDEaCezoYQq24H7T_dXdqz44txJ80kBcvOxgIhAIXPICcoc2hDu0_ojIjmYFPwN8iI1sZGQ82aGXhd-guj"
+            "kid": "key_8339d55145aea064",
+            "value": "MEUCIExT7BXe6jeIBSaLQvnWYtBuCthm9o5Y1EDhuCh9PrllAiEAn_H7MeVlI51vZuZDMGPLOsO2juK3dCq6-hSo4aQwDDg"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -1319,7 +1323,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -1354,17 +1358,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_d06cf5dbca082fc5",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_d0bffa0472ddbb19",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIDNAr0KDHqcP6CCXA1k4PYKfk0o0Qvd94gQq40fuS2DNAiEA0LAaN7ibIqaooM88oa6scnQTgKDwW7vjp4egjDrW9y4"
+            "kid": "key_8339d55145aea064",
+            "value": "MEYCIQDl3MMyLyDaNPy4yaF2FvIlMB_32WuYDJ-XvxBzoZ7h8QIhALe2uqYGzxWHZ467UOKsYfCHQ3l6DgZBs17uk7gC9N1i"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -1404,7 +1408,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -1417,8 +1421,9 @@
       "approval": {
         "action": "support.ticket.purge",
         "approver": "oidc|acme-retail|usr_8842",
-        "delegation_id": "dlg_d06cf5dbca082fc5",
+        "delegation_id": "dlg_d0bffa0472ddbb19",
         "envelope_digest": "0d4f6a82467cfac807fa589d30646aaec1677a8d8507d6a3ccd5794ec2f2eb31",
+        "expires_at": "2030-01-01T00:00:00Z",
         "id": "apr_w",
         "nonce": "n5"
       },
@@ -1446,17 +1451,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_d06cf5dbca082fc5",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_d0bffa0472ddbb19",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIDNAr0KDHqcP6CCXA1k4PYKfk0o0Qvd94gQq40fuS2DNAiEA0LAaN7ibIqaooM88oa6scnQTgKDwW7vjp4egjDrW9y4"
+            "kid": "key_8339d55145aea064",
+            "value": "MEYCIQDl3MMyLyDaNPy4yaF2FvIlMB_32WuYDJ-XvxBzoZ7h8QIhALe2uqYGzxWHZ467UOKsYfCHQ3l6DgZBs17uk7gC9N1i"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -1496,7 +1501,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -1509,8 +1514,9 @@
       "approval": {
         "action": "support.ticket.purge",
         "approver": "oidc|acme-retail|usr_8842",
-        "delegation_id": "dlg_d06cf5dbca082fc5",
+        "delegation_id": "dlg_d0bffa0472ddbb19",
         "envelope_digest": "6161ee7424a1901487cde4333ef73de178ccd4e3b9b31ff693067ae6096787e2",
+        "expires_at": "2030-01-01T00:00:00Z",
         "id": "apr_r",
         "nonce": "n6"
       },
@@ -1538,17 +1544,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_d06cf5dbca082fc5",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_d0bffa0472ddbb19",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIDNAr0KDHqcP6CCXA1k4PYKfk0o0Qvd94gQq40fuS2DNAiEA0LAaN7ibIqaooM88oa6scnQTgKDwW7vjp4egjDrW9y4"
+            "kid": "key_8339d55145aea064",
+            "value": "MEYCIQDl3MMyLyDaNPy4yaF2FvIlMB_32WuYDJ-XvxBzoZ7h8QIhALe2uqYGzxWHZ467UOKsYfCHQ3l6DgZBs17uk7gC9N1i"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -1586,7 +1592,99 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
+      "seeds": [],
+      "status_lookup": null
+    },
+    {
+      "action": {
+        "action": "support.ticket.purge",
+        "rows": "80",
+        "system": "zendesk"
+      },
+      "approval": {
+        "action": "support.ticket.purge",
+        "approver": "oidc|acme-retail|usr_8842",
+        "delegation_id": "dlg_d0bffa0472ddbb19",
+        "envelope_digest": "6161ee7424a1901487cde4333ef73de178ccd4e3b9b31ff693067ae6096787e2",
+        "id": "apr_t",
+        "nonce": "n7"
+      },
+      "chain": [
+        {
+          "actor": {
+            "id": "cosign-agent",
+            "spiffe_id": "spiffe://example.trust/agent/cosign-agent",
+            "type": "agent"
+          },
+          "chain_depth": 1,
+          "constraints": {
+            "permissions": [
+              {
+                "action": "support.ticket.purge",
+                "system": "zendesk"
+              }
+            ],
+            "predicates": [
+              {
+                "path": "/attributes/rows",
+                "type": "cosign_above",
+                "value": "50"
+              }
+            ]
+          },
+          "expires_at": "2030-01-01T00:00:00Z",
+          "id": "dlg_d0bffa0472ddbb19",
+          "issued_at": "2026-12-01T21:10:19Z",
+          "issuer": {
+            "id": "oidc|acme-retail|usr_8842",
+            "kid": "key_8339d55145aea064"
+          },
+          "parent_delegation_id": null,
+          "signature": {
+            "alg": "ES256",
+            "kid": "key_8339d55145aea064",
+            "value": "MEYCIQDl3MMyLyDaNPy4yaF2FvIlMB_32WuYDJ-XvxBzoZ7h8QIhALe2uqYGzxWHZ467UOKsYfCHQ3l6DgZBs17uk7gC9N1i"
+          },
+          "subject": {
+            "id": "oidc|acme-retail|usr_8842",
+            "type": "human"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "invalid",
+        "reason_contains": [
+          "no expiry"
+        ]
+      },
+      "name": "approval_no_expiry",
+      "observed_reason": "approval does not satisfy the cosign_above obligation (approval has no expiry)",
+      "profile": {
+        "digest": "252ljJ5uOHskbEleiNmVrRVhRLCAUlnsbILkwYLvIpo",
+        "iss": "example-rp",
+        "max_chain_length": 3,
+        "max_clock_skew": 30,
+        "max_pop_window": 300,
+        "max_status_age": 60,
+        "max_token_lifetime": 900,
+        "predicates": [
+          "eq",
+          "in",
+          "max",
+          "min",
+          "window",
+          "sum_max",
+          "cosign_above"
+        ],
+        "signature_algs": [
+          "ES256"
+        ],
+        "status_values": {
+          "0x02": "suspended"
+        }
+      },
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -1637,17 +1735,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_07e97feb00e1c00a",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_af711458336031df",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIHweyCZZzSvnWmYPl9SiHdxvdkm5x2aB2fRnurKO3IedAiEAwXtwHdXvtqFRpo0Yu5ZGUYu_yOn9ADmHaQXGypre8iQ"
+            "kid": "key_8339d55145aea064",
+            "value": "MEQCIES8v2iaRjTbEsMsu0jEreqJueIeeYp0ZemU4hjWP05bAiBp3bJUKgwtjpnOIPja5gLgQ3oeza3KR0qdu43PSfHzjA"
           },
           "status_list": {
             "idx": 0,
@@ -1689,7 +1787,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": 0
     },
@@ -1740,17 +1838,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_07e97feb00e1c00a",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_af711458336031df",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIHweyCZZzSvnWmYPl9SiHdxvdkm5x2aB2fRnurKO3IedAiEAwXtwHdXvtqFRpo0Yu5ZGUYu_yOn9ADmHaQXGypre8iQ"
+            "kid": "key_8339d55145aea064",
+            "value": "MEQCIES8v2iaRjTbEsMsu0jEreqJueIeeYp0ZemU4hjWP05bAiBp3bJUKgwtjpnOIPja5gLgQ3oeza3KR0qdu43PSfHzjA"
           },
           "status_list": {
             "idx": 0,
@@ -1794,7 +1892,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": 1
     },
@@ -1845,17 +1943,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_07e97feb00e1c00a",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_af711458336031df",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIHweyCZZzSvnWmYPl9SiHdxvdkm5x2aB2fRnurKO3IedAiEAwXtwHdXvtqFRpo0Yu5ZGUYu_yOn9ADmHaQXGypre8iQ"
+            "kid": "key_8339d55145aea064",
+            "value": "MEQCIES8v2iaRjTbEsMsu0jEreqJueIeeYp0ZemU4hjWP05bAiBp3bJUKgwtjpnOIPja5gLgQ3oeza3KR0qdu43PSfHzjA"
           },
           "status_list": {
             "idx": 0,
@@ -1899,7 +1997,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": 2
     },
@@ -1950,17 +2048,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_07e97feb00e1c00a",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_af711458336031df",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIHweyCZZzSvnWmYPl9SiHdxvdkm5x2aB2fRnurKO3IedAiEAwXtwHdXvtqFRpo0Yu5ZGUYu_yOn9ADmHaQXGypre8iQ"
+            "kid": "key_8339d55145aea064",
+            "value": "MEQCIES8v2iaRjTbEsMsu0jEreqJueIeeYp0ZemU4hjWP05bAiBp3bJUKgwtjpnOIPja5gLgQ3oeza3KR0qdu43PSfHzjA"
           },
           "status_list": {
             "idx": 0,
@@ -2004,7 +2102,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -2024,7 +2122,7 @@
             "id": "agent-a",
             "spiffe_id": "spiffe://example.trust/agent/agent-a",
             "type": "agent",
-            "verification_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6Q5ugLRw790j+zzyWKkbmSwX84jG\njwOCY4u9uCoXY0wp033XE/ZYzdtJfPBGXCzTEaKSghSqcgXu11dbybRWZA==\n-----END PUBLIC KEY-----\n"
+            "verification_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEe5vEDlUH/dE0Y5IUu6GwwpAm9Iwi\ngmndnQDiTo0GZIk05UeveXC6S1tYIOzHY+leTrzS1ISoA6463qu8v0mw1g==\n-----END PUBLIC KEY-----\n"
           },
           "chain_depth": 1,
           "constraints": {
@@ -2056,17 +2154,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_c52d0c30803e3f7f",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_075161e0c47c491e",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIQDLn08OLWHlnzpKv2TyV2K1SpnU85EARlhxpmOiBsKxPQIgNB6XAtinldKuaMspUG4tD1xTfwBmR6KWSJ5w8jMYiT8"
+            "kid": "key_8339d55145aea064",
+            "value": "MEQCIBTC0y_nIYW2tR3DHxFnJJnTucVTv8gso4woVq0KW1jmAiAg8ENWmjd3wupmPFBSyU4bMh-6_at5DsB8HXW50jJpAA"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -2078,7 +2176,7 @@
             "id": "agent-b",
             "spiffe_id": "spiffe://example.trust/agent/agent-b",
             "type": "agent",
-            "verification_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9IzLCWx5G+N2lMpxx4g+Wy3wJgYT\nVli3byejs3BYmqNqWs/wcKDbdXwCynqq9TZf9Vg1CqyKC1VbUxyWGvFGiw==\n-----END PUBLIC KEY-----\n"
+            "verification_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE0TUBWExoI0HVEZbhLwmD2saSmRuT\n7h3oxCOYxhonxcHxrmPaLnEXk2jYTVWcZYA6RU3SOsJfqfdolh5kupmdxQ==\n-----END PUBLIC KEY-----\n"
           },
           "chain_depth": 2,
           "constraints": {
@@ -2110,17 +2208,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_ef0dd18528a90500",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_e163882c44bc2c23",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "agent-a",
-            "kid": "key_12d55045d06d292f"
+            "kid": "key_b9e50c75a3d0c856"
           },
-          "parent_delegation_id": "dlg_c52d0c30803e3f7f",
+          "parent_delegation_id": "dlg_075161e0c47c491e",
           "signature": {
             "alg": "ES256",
-            "kid": "key_12d55045d06d292f",
-            "value": "MEUCIC1rOpcuCKD04eIy8XTk8GZ_gPiQv3Rrc-XkBbBgNui_AiEArj8dmIFfB3iEQuJst3MleUa2QAKgPw1hPWKlgliAoyk"
+            "kid": "key_b9e50c75a3d0c856",
+            "value": "MEQCIC-9GnnLRE6WBV9Xz9mw3a1So3Up3LiSyvTSaG_4L9B6AiACog8taYhJ0yr9z3BpNT4Dob45Wx31pttgY0J0UDxLBQ"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -2163,17 +2261,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_5a03fd3326d29c04",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_4d3e919fd8b1132b",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "agent-b",
-            "kid": "key_be21d2d4a5a84ae0"
+            "kid": "key_a2cdbf8aff3282cc"
           },
-          "parent_delegation_id": "dlg_ef0dd18528a90500",
+          "parent_delegation_id": "dlg_e163882c44bc2c23",
           "signature": {
             "alg": "ES256",
-            "kid": "key_be21d2d4a5a84ae0",
-            "value": "MEYCIQD9i07IYWzQIKUO9sunP5OD66f_3yOeDt_qFjlEeMVhrAIhAMKQYlPrU2TsEEwP1dzv74kWXJi9WAu4RiSJwYqjf7nR"
+            "kid": "key_a2cdbf8aff3282cc",
+            "value": "MEUCIQDmkfIGFsix6Ub_TE-o-aINR3wELnx8My_xXGO6kbAfrgIgfGj6QwXUIkTxbdnZXzxx6c5byToIwWJLvXUi1T11heU"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -2211,7 +2309,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -2231,7 +2329,7 @@
             "id": "agent-a",
             "spiffe_id": "spiffe://example.trust/agent/agent-a",
             "type": "agent",
-            "verification_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6Q5ugLRw790j+zzyWKkbmSwX84jG\njwOCY4u9uCoXY0wp033XE/ZYzdtJfPBGXCzTEaKSghSqcgXu11dbybRWZA==\n-----END PUBLIC KEY-----\n"
+            "verification_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEe5vEDlUH/dE0Y5IUu6GwwpAm9Iwi\ngmndnQDiTo0GZIk05UeveXC6S1tYIOzHY+leTrzS1ISoA6463qu8v0mw1g==\n-----END PUBLIC KEY-----\n"
           },
           "chain_depth": 1,
           "constraints": {
@@ -2263,17 +2361,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_c52d0c30803e3f7f",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_075161e0c47c491e",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIQDLn08OLWHlnzpKv2TyV2K1SpnU85EARlhxpmOiBsKxPQIgNB6XAtinldKuaMspUG4tD1xTfwBmR6KWSJ5w8jMYiT8"
+            "kid": "key_8339d55145aea064",
+            "value": "MEQCIBTC0y_nIYW2tR3DHxFnJJnTucVTv8gso4woVq0KW1jmAiAg8ENWmjd3wupmPFBSyU4bMh-6_at5DsB8HXW50jJpAA"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -2285,7 +2383,7 @@
             "id": "agent-b",
             "spiffe_id": "spiffe://example.trust/agent/agent-b",
             "type": "agent",
-            "verification_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9IzLCWx5G+N2lMpxx4g+Wy3wJgYT\nVli3byejs3BYmqNqWs/wcKDbdXwCynqq9TZf9Vg1CqyKC1VbUxyWGvFGiw==\n-----END PUBLIC KEY-----\n"
+            "verification_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE0TUBWExoI0HVEZbhLwmD2saSmRuT\n7h3oxCOYxhonxcHxrmPaLnEXk2jYTVWcZYA6RU3SOsJfqfdolh5kupmdxQ==\n-----END PUBLIC KEY-----\n"
           },
           "chain_depth": 2,
           "constraints": {
@@ -2317,17 +2415,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_ef0dd18528a90500",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_e163882c44bc2c23",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "agent-a",
-            "kid": "key_12d55045d06d292f"
+            "kid": "key_b9e50c75a3d0c856"
           },
-          "parent_delegation_id": "dlg_c52d0c30803e3f7f",
+          "parent_delegation_id": "dlg_075161e0c47c491e",
           "signature": {
             "alg": "ES256",
-            "kid": "key_12d55045d06d292f",
-            "value": "MEUCIC1rOpcuCKD04eIy8XTk8GZ_gPiQv3Rrc-XkBbBgNui_AiEArj8dmIFfB3iEQuJst3MleUa2QAKgPw1hPWKlgliAoyk"
+            "kid": "key_b9e50c75a3d0c856",
+            "value": "MEQCIC-9GnnLRE6WBV9Xz9mw3a1So3Up3LiSyvTSaG_4L9B6AiACog8taYhJ0yr9z3BpNT4Dob45Wx31pttgY0J0UDxLBQ"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -2370,17 +2468,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_5a03fd3326d29c04",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_4d3e919fd8b1132b",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "agent-b",
-            "kid": "key_be21d2d4a5a84ae0"
+            "kid": "key_a2cdbf8aff3282cc"
           },
-          "parent_delegation_id": "dlg_ef0dd18528a90500",
+          "parent_delegation_id": "dlg_e163882c44bc2c23",
           "signature": {
             "alg": "ES256",
-            "kid": "key_be21d2d4a5a84ae0",
-            "value": "MEYCIQD9i07IYWzQIKUO9sunP5OD66f_3yOeDt_qFjlEeMVhrAIhAMKQYlPrU2TsEEwP1dzv74kWXJi9WAu4RiSJwYqjf7nR"
+            "kid": "key_a2cdbf8aff3282cc",
+            "value": "MEUCIQDmkfIGFsix6Ub_TE-o-aINR3wELnx8My_xXGO6kbAfrgIgfGj6QwXUIkTxbdnZXzxx6c5byToIwWJLvXUi1T11heU"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -2423,17 +2521,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_e363b02a5c0eeb71",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_7376f122c038d8b5",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "agent-c",
-            "kid": "key_be21d2d4a5a84ae0"
+            "kid": "key_a2cdbf8aff3282cc"
           },
-          "parent_delegation_id": "dlg_5a03fd3326d29c04",
+          "parent_delegation_id": "dlg_4d3e919fd8b1132b",
           "signature": {
             "alg": "ES256",
-            "kid": "key_be21d2d4a5a84ae0",
-            "value": "MEYCIQDsn3pT_rB37iH8un0BNwXS4zweRoj2byKnV3kCeV84FQIhAKhAySsDULW9XA7N_5dPY-ePGy1SNANhLtVvEzT0I0Qs"
+            "kid": "key_a2cdbf8aff3282cc",
+            "value": "MEYCIQCrnmjJh0SW90XUuZP9aCf37DmZ1kGy_YT1oTSXvKm6tAIhALMhJUoRL5NaHfL36RcCvA6BpoMmQlVqbOiUmUqIyqb5"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -2473,7 +2571,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     },
@@ -2512,17 +2610,17 @@
             ]
           },
           "expires_at": "2030-01-01T00:00:00Z",
-          "id": "dlg_a534dbe7e0bbc2d5",
-          "issued_at": "2026-11-19T21:34:20Z",
+          "id": "dlg_c9b300d604543d8c",
+          "issued_at": "2026-12-01T21:10:19Z",
           "issuer": {
             "id": "oidc|acme-retail|usr_8842",
-            "kid": "key_6fb2e7dbcef7b5f6"
+            "kid": "key_8339d55145aea064"
           },
           "parent_delegation_id": null,
           "signature": {
             "alg": "ES256",
-            "kid": "key_6fb2e7dbcef7b5f6",
-            "value": "MEUCIAT1q6d76dWl5PMrl1zJi89RyjeGtt_WbZ908VePwEIXAiEAxHqqA5ta4l3V7LiXbTAIajz5T_RxXxbhfPR5nyVCBBk"
+            "kid": "key_8339d55145aea064",
+            "value": "MEYCIQCBe9EV2qpoydyV6Qfui_8inM9yWCc9L4ZQ9Cw_bOBNcAIhAK_xNQfo9IUcNiEMQ7Zx8a0Hw4dvYrac2Ezrd2i7zc99"
           },
           "subject": {
             "id": "oidc|acme-retail|usr_8842",
@@ -2556,7 +2654,7 @@
           "0x02": "suspended"
         }
       },
-      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZK5MlC0RPdvVfZ/AUXcynoyF2LK\n5uYv3k0WF15wtXTX9j4v3q7C3zeI1SQ+HQasTYHaBi4XtfVLkGgRugbyVg==\n-----END PUBLIC KEY-----\n",
+      "root_pub": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOkmt2IcACZWjWp7wfDuKJgFarZSH\nhBILF6808WWkcjawe5d+TkzArrA8uOvwHlR8CH/HvMnyN89pcVojElj7dg==\n-----END PUBLIC KEY-----\n",
       "seeds": [],
       "status_lookup": null
     }
@@ -2654,13 +2752,13 @@
     }
   ],
   "status_tokens": {
-    "fresh": "eyJhbGciOiJFUzI1NiIsImtpZCI6InZlY3Rvcl9zdGF0dXNfa2V5IiwidHlwIjoic3RhdHVzbGlzdCtqd3QifQ.eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwic3RhdHVzX2NvdW50IjozLCJzdGF0dXNfbGlzdCI6eyJiaXRzIjoyLCJsc3QiOiJlTnBUQVFBQUpRQWwifSwic3ViIjoiaHR0cHM6Ly9leGFtcGxlLmludmFsaWQvc3RhdHVzIiwidHRsIjozMDB9.MEUCIQDiHwpU3zFW65llYII6DbpNwHk4SpzvHGsSXfVNYhDlPAIgcEor0ZnTNPNPxqOgkrSNjRdkMnTuskGJ9IbLCcsGjQ0",
+    "fresh": "eyJhbGciOiJFUzI1NiIsImtpZCI6InZlY3Rvcl9zdGF0dXNfa2V5IiwidHlwIjoic3RhdHVzbGlzdCtqd3QifQ.eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwic3RhdHVzX2NvdW50IjozLCJzdGF0dXNfbGlzdCI6eyJiaXRzIjoyLCJsc3QiOiJlTnBUQVFBQUpRQWwifSwic3ViIjoiaHR0cHM6Ly9leGFtcGxlLmludmFsaWQvc3RhdHVzIiwidHRsIjozMDB9.MEUCIQD6lOa6XSI0WcWFFZdpEf9V-9-nW67gfiWDNzwur_HeiAIgazroikFEdXQyBAO6-jBfBB_Rt3zu_paKdnP1ycntMMM",
     "max_status_age": 300,
     "now": 1800000000,
     "public_keys": {
-      "vector_status_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWuZd/B3Dq+WooYGJoq2/mk9HobYo\ndcITENjQtamtGN+EwGTm4+b6FbS/1sXLXeKe9KnyOoDl971ANqYkDboaHQ==\n-----END PUBLIC KEY-----\n"
+      "vector_status_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaj4ibZEJhv1QhCfNmhsqHi6Wxrvi\nkUeI32b1vA9LtPe6IOkLyZUou5CrPBCccLvBQr7aX5XKDZQy3RqUIk0DOQ==\n-----END PUBLIC KEY-----\n"
     },
-    "stale": "eyJhbGciOiJFUzI1NiIsImtpZCI6InZlY3Rvcl9zdGF0dXNfa2V5IiwidHlwIjoic3RhdHVzbGlzdCtqd3QifQ.eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTc5OTk5OTAwMCwic3RhdHVzX2NvdW50IjozLCJzdGF0dXNfbGlzdCI6eyJiaXRzIjoyLCJsc3QiOiJlTnBUQVFBQUpRQWwifSwic3ViIjoiaHR0cHM6Ly9leGFtcGxlLmludmFsaWQvc3RhdHVzIiwidHRsIjozMDB9.MEUCIHDGan67iMJvyERhzfex_xl8N74lA0Q6x2xJr2XQ1iLbAiEAqxYLlVnxgb3_zYF9ApVsCdLdo-Z51AQoHZ9X07k7vqE",
+    "stale": "eyJhbGciOiJFUzI1NiIsImtpZCI6InZlY3Rvcl9zdGF0dXNfa2V5IiwidHlwIjoic3RhdHVzbGlzdCtqd3QifQ.eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTc5OTk5OTAwMCwic3RhdHVzX2NvdW50IjozLCJzdGF0dXNfbGlzdCI6eyJiaXRzIjoyLCJsc3QiOiJlTnBUQVFBQUpRQWwifSwic3ViIjoiaHR0cHM6Ly9leGFtcGxlLmludmFsaWQvc3RhdHVzIiwidHRsIjozMDB9.MEUCIQDI4cJfOrCVKDb9Kz8zqhhQUR3qZl6qXp8CSuwhP-nyvwIgdfIDwDndKN55R0l9qisF6LGXDJRlVSAM3BSG_wr3Rqo",
     "status_at_1": 1
   }
 }

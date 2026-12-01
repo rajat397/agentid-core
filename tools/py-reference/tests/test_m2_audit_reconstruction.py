@@ -57,6 +57,7 @@ def test_m2_four_questions_answerable(keys):
         "amount": "2000.00",
         "approver": "oidc|acme-retail|usr_8842",
         "nonce": "nonce-9f3a2b",
+        "expires_at": _iso(_now() + timedelta(hours=1)),
         "method": "oidc_consent",
         "acr": "urn:mace:incommon:iap:silver",
         "auth_time": _iso(_now()),
@@ -205,7 +206,8 @@ def test_m2_root_approval_chain_cannot_escalate_via_budget(keys):
             PROFILE, pub,
             approval={"id": f"apr_{spend}", "delegation_id": with_budget.id,
                       "action": "ad.credit.purchase", "amount": amt,
-                      "approver": "oidc|acme-retail|usr_8842", "nonce": f"n{spend}"},
+                      "approver": "oidc|acme-retail|usr_8842", "nonce": f"n{spend}",
+                      "expires_at": _iso(_now() + timedelta(hours=1))},
         )
         spend += 1
     _, result = act(

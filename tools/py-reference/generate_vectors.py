@@ -162,16 +162,19 @@ def main():
     vectors["decisions"].append(case(
         "legacy_approval_valid", [d], pub, money_action, "valid",
         approval={"id": "apr_v", "delegation_id": d.id, "action": "ad.credit.purchase",
-                  "amount": "2000.00", "approver": HUMAN["id"], "nonce": "n1"}))
+                  "amount": "2000.00", "approver": HUMAN["id"], "nonce": "n1",
+                  "expires_at": "2030-01-01T00:00:00Z"}))
     vectors["decisions"].append(case(
         "legacy_approval_too_small", [d], pub, money_action, "invalid", ["approval"],
         approval={"id": "apr_bad", "delegation_id": d.id, "action": "ad.credit.purchase",
-                  "amount": "100.00", "approver": HUMAN["id"], "nonce": "n2"}))
+                  "amount": "100.00", "approver": HUMAN["id"], "nonce": "n2",
+                  "expires_at": "2030-01-01T00:00:00Z"}))
     vectors["decisions"].append(case(
         "legacy_cap_exceeded", [d], pub, {**money_action, "amount": "5000.00"},
         "invalid", ["max"], approval={"id": "apr_x", "delegation_id": d.id,
                                       "action": "ad.credit.purchase", "amount": "5000.00",
-                                      "approver": HUMAN["id"], "nonce": "n3"}))
+                                      "approver": HUMAN["id"], "nonce": "n3",
+                  "expires_at": "2030-01-01T00:00:00Z"}))
     vectors["decisions"].append(case(
         "legacy_over_threshold_no_approval", [d], pub, money_action,
         "indeterminate", ["no approval supplied"]))
@@ -186,7 +189,8 @@ def main():
                                      "invalid", ["budget exhausted"], seeds=seed,
                                      approval={"id": "apr_s", "delegation_id": bd.id,
                                                "action": "ad.credit.purchase", "amount": "500.00",
-                                               "approver": HUMAN["id"], "nonce": "n4"}))
+                                               "approver": HUMAN["id"], "nonce": "n4",
+                  "expires_at": "2030-01-01T00:00:00Z"}))
 
     # Universal predicates.
     u_priv, u_pub = generate_keypair()
@@ -247,12 +251,19 @@ def main():
         "cosign_digest_wrong", [cd], u_pub, cosign_action, "invalid", ["digest"],
         approval={"id": "apr_w", "delegation_id": cd.id, "action": "support.ticket.purge",
                   "envelope_digest": envelope_digest({**cosign_action, "rows": "10"}),
-                  "approver": HUMAN["id"], "nonce": "n5"}))
+                  "approver": HUMAN["id"], "nonce": "n5",
+                  "expires_at": "2030-01-01T00:00:00Z"}))
     vectors["decisions"].append(case(
         "cosign_digest_right", [cd], u_pub, cosign_action, "valid",
         approval={"id": "apr_r", "delegation_id": cd.id, "action": "support.ticket.purge",
                   "envelope_digest": envelope_digest(cosign_action),
-                  "approver": HUMAN["id"], "nonce": "n6"}))
+                  "approver": HUMAN["id"], "nonce": "n6",
+                  "expires_at": "2030-01-01T00:00:00Z"}))
+    vectors["decisions"].append(case(
+        "approval_no_expiry", [cd], u_pub, cosign_action, "invalid", ["no expiry"],
+        approval={"id": "apr_t", "delegation_id": cd.id, "action": "support.ticket.purge",
+                  "envelope_digest": envelope_digest(cosign_action),
+                  "approver": HUMAN["id"], "nonce": "n7"}))
 
     # Status-list enforcement.
     sd = grant(u_priv, "status-agent", u_constraints, status_idx=0)

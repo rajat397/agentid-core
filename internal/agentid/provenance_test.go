@@ -79,6 +79,7 @@ func TestUntrustedProvenanceRequiresAcknowledgement(t *testing.T) {
 	baseApproval := map[string]any{
 		"id": "apr_prov", "delegation_id": delegation.ID,
 		"action": "support.ticket.resolve", "approver": "usr", "nonce": "n1",
+		"expires_at": "2030-01-01T00:00:00Z",
 	}
 	digest, err := EnvelopeDigest(action)
 	if err != nil {
