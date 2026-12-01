@@ -27,6 +27,8 @@ agentid mock-ads --credential-env MOCK_ADS_TOKEN --addr 127.0.0.1:8091
 agentid mcp-serve --config mcp.json --addr 127.0.0.1:8090
 ```
 
+`GET /healthz` answers `{"status":"ok"}` with no authentication. It is a liveness probe only — it proves the process serves HTTP, nothing about policy, credentials or receipts.
+
 Config file fields: `tools[]`, `delegations` (JSONL), `profile` (JSON),
 `root_key` (PEM), `signer_key` (PEM), optional `status_token`, `status_keys`,
 `approval`, `fleet`. Credentials are referenced by env var name only.

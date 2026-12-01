@@ -335,6 +335,10 @@ func rpcError(id any, code int, message, receiptID string) map[string]any {
 // NewMCPHandler mounts the wrapper as an authenticated JSON-RPC endpoint.
 func NewMCPHandler(wrapper *MCPWrapper) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			HealthCheckHandler().ServeHTTP(w, r)
+			return
+		}
 		token := wrapper.currentAuthToken()
 		if token == "" {
 			http.Error(w, "MCP auth token not configured", http.StatusServiceUnavailable)

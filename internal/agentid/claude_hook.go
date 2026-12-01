@@ -81,6 +81,7 @@ func (a *ClaudeHookAdapter) ProcessHook(ctx context.Context, input []byte) ([]by
 // HTTPHookHandler exposes the framework-neutral decision over localhost.
 func HTTPHookHandler(adapter *ClaudeHookAdapter) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", HealthCheckHandler())
 	mux.HandleFunc("/v1/pre-tool", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

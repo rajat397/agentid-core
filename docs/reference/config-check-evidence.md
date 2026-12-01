@@ -21,7 +21,7 @@ A follow-up RED round tightened the contract after adversarial review: `--file`/
 $ go test ./internal/agentid -run 'TestConfigCheck|TestConfigAccepts' -count=1 -v
 --- PASS: TestConfigCheckAcceptsValidConfig (includes --file and --config spellings)
 --- PASS: TestConfigCheckNamesBadMappingField
---- PASS: TestConfigCheckRejectsInvalidConfigs (bad mode, empty tools, 11 missing/invalid field cases, 4 unreadable-file cases)
+--- PASS: TestConfigCheckRejectsInvalidConfigs (24 negative subcases: bad mode, empty tools, missing/blank/invalid fields, missing + unreadable file paths)
 --- PASS: TestConfigCheckAcceptsBarePositionalPath
 --- PASS: TestConfigCheckRejectsFlagAsValue (incl. 4 duplicate-flag combos)
 --- PASS: TestConfigCheckRequiresSubcommand (exact usage + empty stdout, incl. --file=x, extra args, missing value)
@@ -34,13 +34,13 @@ ok  	github.com/rajat397/agentid-core/internal/agentid
 $ go vet ./... && go build ./... && git diff --check
 (no output — all passed)
 ```
-31 passing test functions/subtests observed in the `-v` run above; digests below were recomputed with `sha256sum` after the final edit.
+36 passing test lines observed in the `-v` run above (12 test functions, 24 negative subcases for the table test); digests below were recomputed with `sha256sum` after the final edit.
 
 ## File digests
 
 ```text
 385760e699db194998353e09062d237c5501a0f1783d479af694def1114e3d43  internal/agentid/config_check.go
-4d5fe42cfd2dbcede9b20668a2d2f14d7cd75bcea0476aa95aea1fbefabe86d5  internal/agentid/config_check_test.go
+bea5b9f26c6594cc95faabe3c53a8e2ec540dadd9926876004f7834d86399ef2  internal/agentid/config_check_test.go
 36de60048c938786bcc9457053b896cc93bd6c8930cb99df9caab4ba72bd  internal/agentid/cli.go
 1f02ae6ebdc14d2b7d97fd2ea9da07c89351631123654d00dd2722c9cea1649d  docs/reference/mcp-wrapper.md
 ce9c98c3e490d2da60a66894913138473ff330a3df91f73ac72aa3284658518f  docs/reference/licensing.md

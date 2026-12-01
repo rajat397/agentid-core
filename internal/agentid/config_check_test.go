@@ -250,7 +250,14 @@ func TestConfigCheckAcceptsConfigFlagAlias(t *testing.T) {
 }
 
 func TestConfigCheckRequiresSubcommand(t *testing.T) {
-	for _, args := range [][]string{{"config"}, {"config", "check"}, {"config", "check", "--file"}} {
+	for _, args := range [][]string{
+		{"config"}, {"config", "check"}, {"config", "check", "--file"},
+		{"config", "check", "mcp.json", "extra"},
+		{"config", "check", "--file", "x", "extra"},
+		{"config", "check", "--file", "a", "--config", "a"},
+		{"config", "check", "--config", "a", "--file", "a"},
+		{"config", "check", "--file", "--config", "a"},
+	} {
 		out, errOut, code := runCLI(t, args...)
 		if code == 0 || out != "" || errOut != "usage: agentid config check [--file|--config] <mcp.json>\n" {
 			t.Fatalf("expected exact usage-only error for %v: %d %q %q", args, code, out, errOut)

@@ -39,10 +39,23 @@ func InferKeyInfo(kid, material string) KeyInfo {
 	return KeyInfo{Kid: kid, Alg: "unknown", Material: material, Format: "unknown"}
 }
 
+// HealthCheckHandler answers load-balancer liveness probes. It carries no
+// authentication requirement and reports only that the process serves HTTP.
+func HealthCheckHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	}
+}
+
 // NewVerificationHandler mounts /receipts/verify and /v1/keys on caller-owned
 // infrastructure. It performs no outbound network calls.
 func NewVerificationHandler(keys map[string]string, metrics ...*Metrics) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", HealthCheckHandler())
 	if len(metrics) > 0 && metrics[0] != nil {
 		mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet {

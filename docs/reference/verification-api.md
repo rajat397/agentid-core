@@ -16,6 +16,8 @@ third party the anchoring decisions reject.
 
 ## Endpoints
 
+`GET /healthz` → `{"status":"ok"}`. No authentication; liveness probe only.
+
 `GET /v1/keys` →
 `{"keys":[{"kid":"…","alg":"ES256","material":"-----BEGIN PUBLIC KEY…","format":"pem"},{"kid":"…","alg":"ML-DSA-65","material":"<base64url>","format":"raw-b64url"}]}`
 
