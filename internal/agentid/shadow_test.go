@@ -179,6 +179,43 @@ func TestEnforceModeNeverEmitsShadowCounters(t *testing.T) {
 	}
 }
 
+func TestShadowModeHookBlocksOperationalError(t *testing.T) {
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	wrapper.config.Mode = OperatorModeShadow
+	t.Setenv("MOCK_ADS_CREDENTIAL", "")
+	adapter := NewClaudeHookAdapter(wrapper)
+	event := map[string]any{
+		"hook_event_name": "PreToolUse",
+		"session_id":      "s1",
+		"tool_name":       "purchase_ad_credit",
+		"tool_input":      map[string]any{"amount": "100.00", "currency": "USD"},
+	}
+	data, err := CanonicalJSON(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision := adapter.Decide(context.Background(), data)
+	if decision.Allow {
+		t.Fatalf("hook must fail closed on shadow operational error: %+v", decision)
+	}
+}
+
+func TestShadowModeHookCarriesAllowVerdict(t *testing.T) {
+	wrapper := hookTestWrapper(t, false)
+	wrapper.config.Mode = OperatorModeShadow
+	adapter := NewClaudeHookAdapter(wrapper)
+	decision := adapter.Decide(context.Background(), hookInput(t, "purchase", "100.00"))
+	if !decision.Allow {
+		t.Fatalf("hook must allow shadow allow-verdict trial: %+v", decision)
+	}
+	if decision.ShadowVerdict != "allow" {
+		t.Fatalf("hook must surface the allow verdict, got %+v", decision)
+	}
+	if decision.Reason != "" {
+		t.Fatalf("allow verdict must not carry a reason, got %+v", decision)
+	}
+}
+
 func TestShadowModeAnnotatesAllowedCall(t *testing.T) {
 	wrapper, calls := shadowTestWrapper(t)
 	response := callRPC(wrapper, 1, map[string]any{

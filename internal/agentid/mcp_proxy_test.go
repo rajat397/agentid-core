@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func proxyTestWrapper(t *testing.T, withWorkflow bool) *MCPWrapper {
@@ -102,6 +103,23 @@ func TestMCPProxyAuthorityFieldsCannotBeOverridden(t *testing.T) {
 	}
 	if !strings.Contains(stringValue(receipt.Decision["constraints_evaluated"]), "meta-ads") {
 		t.Fatal("system mapping was not applied")
+	}
+}
+
+func TestMCPProxyEvictsStalePendingEntries(t *testing.T) {
+	proxy := NewMCPProxy(proxyTestWrapper(t, false))
+	proxy.pendingTTL = time.Millisecond
+	forward, response := proxy.ProcessClient(context.Background(), proxyCall(t, "100.00"))
+	if !forward || response != nil {
+		t.Fatalf("call was not forwarded: %s", response)
+	}
+	time.Sleep(5 * time.Millisecond)
+	out, err := proxy.ProcessServerResponse([]byte(`{"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"ok"}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "receipt_id") {
+		t.Fatalf("stale pending entry was not evicted: %s", out)
 	}
 }
 

@@ -131,6 +131,10 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		if AsMap(response["error"]) != nil {
 			outcome = "deny"
 			if w.config.Mode == OperatorModeShadow {
+				// Intentionally future-proof: no error path annotates a
+				// verdict today, so this branch always yields shadow_error.
+				// If a future path attaches agentid_shadow to an error, it
+				// must count as shadow_deny, never enforce deny.
 				if _, ok := shadowVerdictOf(response); ok {
 					outcome = "shadow_deny"
 				} else {

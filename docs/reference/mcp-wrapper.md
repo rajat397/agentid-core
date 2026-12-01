@@ -67,8 +67,10 @@ surface carries the verdict in `HookDecision.ShadowVerdict`.
 Limitations: receipts are minted only for calls that reach the gate; unknown
 tools and malformed calls fail closed without a receipt. Non-object downstream
 results bypass `_meta` annotation on the stdio path (the ledger receipt row
-remains the audit binding). Switching modes on a long-lived process is
-restart-required; in-flight proxy state is not migrated across a mode flip.
+remains the audit binding). Pending proxy entries expire after 10 minutes, so
+a child that never replies cannot grow proxy memory without bound. Switching
+modes on a long-lived process is restart-required; in-flight proxy state is
+not migrated across a mode flip.
 
 ## Falsifier
 

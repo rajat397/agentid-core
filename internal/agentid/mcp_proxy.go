@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // MCPProxy sits between an MCP client and a server. It forwards every message
@@ -14,6 +15,8 @@ type MCPProxy struct {
 	wrapper        *MCPWrapper
 	mu             sync.Mutex
 	pending        map[string]string
+	pendingAt      map[string]time.Time
+	pendingTTL     time.Duration
 	shadowVerdicts map[string]string
 }
 
@@ -22,7 +25,22 @@ func NewMCPProxy(wrapper *MCPWrapper) *MCPProxy {
 	return &MCPProxy{
 		wrapper:        wrapper,
 		pending:        map[string]string{},
+		pendingAt:      map[string]time.Time{},
+		pendingTTL:     10 * time.Minute,
 		shadowVerdicts: map[string]string{},
+	}
+}
+
+// evictStale drops pending entries (and their shadow verdicts) older than
+// the TTL, so a child that never replies cannot grow the maps without bound.
+// Callers must hold p.mu.
+func (p *MCPProxy) evictStale(now time.Time) {
+	for key, at := range p.pendingAt {
+		if now.Sub(at) > p.pendingTTL {
+			delete(p.pending, key)
+			delete(p.pendingAt, key)
+			delete(p.shadowVerdicts, key)
+		}
 	}
 }
 
@@ -54,7 +72,9 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 			return false, mustJSON(response)
 		}
 		p.mu.Lock()
+		p.evictStale(time.Now())
 		p.pending[key] = receiptID
+		p.pendingAt[key] = time.Now()
 		p.shadowVerdicts[key] = verdict
 		p.mu.Unlock()
 		return true, nil
@@ -64,7 +84,9 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 	}
 	if receiptID != "" {
 		p.mu.Lock()
+		p.evictStale(time.Now())
 		p.pending[key] = receiptID
+		p.pendingAt[key] = time.Now()
 		p.mu.Unlock()
 	}
 	return true, nil
@@ -97,10 +119,12 @@ func (p *MCPProxy) ProcessServerResponse(line []byte) ([]byte, error) {
 	object := AsMap(value)
 	key := requestIDKey(object["id"])
 	p.mu.Lock()
+	p.evictStale(time.Now())
 	receiptID, ok := p.pending[key]
 	shadowVerdict, shadowed := p.shadowVerdicts[key]
 	if ok {
 		delete(p.pending, key)
+		delete(p.pendingAt, key)
 	}
 	if shadowed {
 		delete(p.shadowVerdicts, key)
