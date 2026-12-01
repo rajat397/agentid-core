@@ -368,17 +368,36 @@ func evidenceBundleFromMap(raw map[string]any) EvidenceBundle {
 	for kid, material := range AsMap(raw["signer_keys"]) {
 		bundle.SignerKeys[kid] = stringValue(material)
 	}
+	// Preserve empty-but-present arrays: the manifest digest covers the exact
+	// canonical body, where an empty array ("[]") differs from a missing one
+	// ("null"). Appending onto a nil slice would silently convert [] to null
+	// and break manifest verification after a file round-trip.
+	if raw["receipts"] != nil {
+		bundle.Receipts = []map[string]any{}
+	}
 	for _, item := range AsSlice(raw["receipts"]) {
 		bundle.Receipts = append(bundle.Receipts, AsMap(item))
+	}
+	if raw["delegations"] != nil {
+		bundle.Delegations = []map[string]any{}
 	}
 	for _, item := range AsSlice(raw["delegations"]) {
 		bundle.Delegations = append(bundle.Delegations, AsMap(item))
 	}
+	if raw["profiles"] != nil {
+		bundle.Profiles = []map[string]any{}
+	}
 	for _, item := range AsSlice(raw["profiles"]) {
 		bundle.Profiles = append(bundle.Profiles, AsMap(item))
 	}
+	if raw["anchors"] != nil {
+		bundle.Anchors = []map[string]any{}
+	}
 	for _, item := range AsSlice(raw["anchors"]) {
 		bundle.Anchors = append(bundle.Anchors, AsMap(item))
+	}
+	if raw["status_tokens"] != nil {
+		bundle.StatusTokens = []string{}
 	}
 	for _, item := range AsSlice(raw["status_tokens"]) {
 		bundle.StatusTokens = append(bundle.StatusTokens, stringValue(item))

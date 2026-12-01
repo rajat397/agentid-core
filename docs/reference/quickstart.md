@@ -36,7 +36,6 @@ This is not an animated demo. The deny/allow outcomes and downstream call counts
 
 ```bash
 go run ./cmd/agentid evidence verify --file ./quickstart/quickstart-bundle.json
-go run ./cmd/agentid verify-signed --artifact ./quickstart/quickstart-bundle.json
 ```
 
 ## Next

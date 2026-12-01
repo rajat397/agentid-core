@@ -47,6 +47,22 @@ func TestRealQuickstartGatesDownstreamAndVerifiesReceipt(t *testing.T) {
 	}
 }
 
+func TestQuickstartBundleVerifiesThroughFileRoundTrip(t *testing.T) {
+	outDir := t.TempDir()
+	const credentialEnv = "AGENTID_QUICKSTART_TEST_TOKEN"
+	t.Setenv(credentialEnv, "quickstart-secret")
+	if _, err := RunQuickstart(outDir, credentialEnv); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := LoadEvidenceBundle(filepath.Join(outDir, "quickstart-bundle.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := VerifyEvidenceBundle(bundle); len(problems) > 0 {
+		t.Fatalf("exported bundle does not verify after file round-trip: %v", problems)
+	}
+}
+
 func TestCLIQuickstartUsesRealPath(t *testing.T) {
 	outDir := t.TempDir()
 	out, errOut, code := runCLI(t, "quickstart", "--out", outDir)

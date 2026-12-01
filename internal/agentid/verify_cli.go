@@ -20,6 +20,14 @@ func VerifySignedArtifact(path string) ([]string, error) {
 	if err := decoder.Decode(&artifact); err != nil {
 		return nil, err
 	}
+	// Bundle-shaped input (receipts plus a manifest) is an evidence bundle,
+	// which verifies with `evidence verify`. A bare "receipts" key alone is
+	// not enough to redirect: future crosstest emitters may embed one.
+	if _, ok := artifact["receipts"]; ok {
+		if _, ok := artifact["manifest"]; ok {
+			return nil, errors.New("not a signed crosstest artifact: evidence bundles verify with `agentid evidence verify --file <bundle>`")
+		}
+	}
 	keys := map[string]string{}
 	for kid, material := range AsMap(artifact["signer_keys"]) {
 		keys[kid] = stringValue(material)
