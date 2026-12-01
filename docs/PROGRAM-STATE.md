@@ -1,6 +1,6 @@
 # PROGRAM STATE — agentid-core
 
-Updated: 2026-11-30
+Updated: 2026-12-02
 
 > Canonical cross-repo program state lives in `/home/rajat/agent-identity/docs/PROGRAM-STATE.md`. This file retains the historical UI/UX task record below.
 
