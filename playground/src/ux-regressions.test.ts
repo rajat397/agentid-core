@@ -62,6 +62,14 @@ describe("live-page critique regressions", () => {
     expect(hero).toContain("docs/security/threat-model.md");
   });
 
+  it("keeps the signed-release download section present", () => {
+    expect(sourceHtml).toContain('id="download"');
+    expect(sourceHtml).toContain("DOWNLOAD_CAPTURE_START");
+    expect(sourceHtml).toContain("DOWNLOAD_CAPTURE_END");
+    expect(sourceHtml).toContain("releases/download");
+    expect(sourceHtml).toContain("INSTALL_DIR=");
+  });
+
   it("keeps the footer deduplicated and the verify CTA present", () => {
     expect(sourceHtml).not.toContain("<b>Review</b>");
     expect(sourceHtml).toContain("Verify a receipt without our service");

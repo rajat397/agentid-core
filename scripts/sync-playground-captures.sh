@@ -21,16 +21,26 @@ evidence_html="$("$GO_BIN" run ./cmd/agentid evidence verify --file "$TMP/bundle
 "$GO_BIN" run ./tools/crosstest > "$TMP/cross.json" 2>/dev/null
 pq_html="$("$GO_BIN" run ./cmd/agentid verify-signed --artifact "$TMP/cross.json" 2>/dev/null | escape)"
 flow_allow="$("$GO_BIN" run ./cmd/agentid flow-demo --mode allow 2>/dev/null)"
+tag="$(git describe --tags --abbrev=0 2>/dev/null || echo dev)"
+download_html="$(printf '%s\n' \
+  "export AGENTID_VERSION=${tag} INSTALL_DIR=\"\$HOME/.agentid/bin\"" \
+  'curl -fsSL https://raw.githubusercontent.com/rajat397/agentid-core/main/scripts/install.sh -o /tmp/agentid-install.sh' \
+  'AGENTID_VERSION="$AGENTID_VERSION" INSTALL_DIR="$INSTALL_DIR" bash /tmp/agentid-install.sh' \
+  '# direct binaries, Homebrew and container for the same tag:' \
+  "https://github.com/rajat397/agentid-core/releases/tag/${tag}" \
+  "brew install https://github.com/rajat397/agentid-core/releases/download/${tag}/agentid.rb" \
+  "docker pull ghcr.io/rajat397/agentid-core:${tag}" | escape)"
 
-python3 - "$OUT" "$demo_html" "$evidence_html" "$pq_html" "$flow_allow" <<'PYEOF'
+python3 - "$OUT" "$demo_html" "$evidence_html" "$pq_html" "$flow_allow" "$download_html" <<'PYEOF'
 import sys, re
-path, demo, evidence, pq, flow_allow = sys.argv[1:6]
+path, demo, evidence, pq, flow_allow, download = sys.argv[1:7]
 s = open(path, encoding="utf-8").read()
 markers = {
     "DEMO_CAPTURE": demo,
     "EVIDENCE_CAPTURE": evidence,
     "PQ_CAPTURE": pq,
     "FLOW_ALLOW_DATA": flow_allow,
+    "DOWNLOAD_CAPTURE": download,
 }
 for name, body in markers.items():
     pattern = rf"(<!-- {name}_START -->).*?(<!-- {name}_END -->)"
