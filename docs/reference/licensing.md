@@ -22,7 +22,7 @@ The default build (`go test ./...`, `go build ./cmd/agentid`) contains only Apac
 
 Commercial source lives in the separate private module `github.com/rajat397/agentid-enterprise`, not in this repository. It is for operator burden, not for the verifier:
 
-- operator config validation and health commands;
+- operator config execution and health commands (read-only validation such as `agentid config check` stays in the open core);
 - local key lifecycle, rotation and public-key publishing commands;
 - hosted or managed control plane and policy distribution;
 - KMS/HSM adapters and rotation automation;
@@ -32,6 +32,8 @@ Commercial source lives in the separate private module `github.com/rajat397/agen
 - reconciliation dashboards, OEM/embedded licensing, certified channels and support.
 
 The public CLI contains interface commands only. Enterprise commands are registered by the private module under a written license.
+
+Boundary note: `agentid config check` is an interface command — it verifies operator config files offline without executing operator actions, mutating files, or calling downstream systems. Operator `config`, `health` and `key` execution commands live in the private module; where both are linked, the enterprise `config` handler takes precedence for those verbs.
 
 ## Contributions
 

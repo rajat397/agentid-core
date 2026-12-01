@@ -31,6 +31,23 @@ Config file fields: `tools[]`, `delegations` (JSONL), `profile` (JSON),
 `root_key` (PEM), `signer_key` (PEM), optional `status_token`, `status_keys`,
 `approval`, `fleet`. Credentials are referenced by env var name only.
 
+Validate a config before wiring it:
+
+```
+agentid config check --file mcp.json
+# config ok: 1 tool, mode enforce, fleet ads
+```
+
+Both `--file` and `--config` are accepted for the config path (the enterprise
+binary documents `--config`; the core command accepts either). The check parses
+the file, validates mode, every tool mapping field (including a strict
+environment-variable name for `credential_env` and `downstream_url` for
+`side_effect` tools), the delegation chain, profile, keys and status-token
+pairing, and reports the exact bad tool and field (for example
+`tools[0] (buy_ads): system is required`). Every validation failure starts
+with `config invalid:`; only usage errors print the usage line instead. It
+makes no network calls and writes nothing.
+
 ## Falsifier
 
 An unauthorized `tools/call` reaches downstream, a denial has no receipt, an

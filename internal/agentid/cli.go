@@ -23,7 +23,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|flow-demo|serve|mock-ads|hook-serve>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|flow-demo|serve|mock-ads|hook-serve|config>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -61,10 +61,59 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdClaudeHook(args[1:], stdout, stderr)
 	case "hook-serve":
 		return cmdHookServe(args[1:], stdout, stderr)
+	case "config":
+		return cmdConfig(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
 	}
+}
+
+func cmdConfig(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "check" {
+		fmt.Fprintln(stderr, "usage: agentid config check [--file|--config] <mcp.json>")
+		return 2
+	}
+	flagPath := ""
+	positional := ""
+	positionalCount := 0
+	reject := false
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--file", "--config":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") || flagPath != "" {
+				reject = true
+				break
+			}
+			flagPath = args[i+1]
+			i++
+		default:
+			if strings.HasPrefix(args[i], "-") {
+				reject = true
+				break
+			}
+			positionalCount++
+			positional = args[i]
+		}
+		if reject {
+			break
+		}
+	}
+	path := flagPath
+	if path == "" {
+		path = positional
+	}
+	if reject || path == "" || positionalCount > 1 || (flagPath != "" && positionalCount > 0) {
+		fmt.Fprintln(stderr, "usage: agentid config check [--file|--config] <mcp.json>")
+		return 2
+	}
+	summary, err := CheckMCPConfigFile(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 2
+	}
+	fmt.Fprintln(stdout, summary)
+	return 0
 }
 
 func cmdProfile(stdout io.Writer) int {
