@@ -40,17 +40,23 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 	response := p.wrapper.HandleRPC(ctx, request)
 	receiptID := receiptIDFromRPC(response)
 	key := requestIDKey(request["id"])
+	if mapping, ok := p.wrapper.tool(stringField(AsMap(request["params"]), "name")); ok && mapping.DownstreamURL != "" {
+		// HandleRPC already executed the HTTP downstream (or failed trying).
+		// Forwarding the same call to the child would execute the tool a
+		// second time, so the gate response goes back to the client directly.
+		return false, mustJSON(response)
+	}
 	if p.wrapper.config.Mode == OperatorModeShadow {
-		verdict := "allow"
-		if AsMap(response["error"]) != nil {
-			verdict = "deny"
+		verdict, ok := shadowVerdictOf(response)
+		if !ok {
+			// Fail closed: drift, credential, downstream-fail and other
+			// errors without a gate verdict never reach the child.
+			return false, mustJSON(response)
 		}
-		if receiptID != "" {
-			p.mu.Lock()
-			p.pending[key] = receiptID
-			p.shadowVerdicts[key] = verdict
-			p.mu.Unlock()
-		}
+		p.mu.Lock()
+		p.pending[key] = receiptID
+		p.shadowVerdicts[key] = verdict
+		p.mu.Unlock()
 		return true, nil
 	}
 	if AsMap(response["error"]) != nil {
@@ -69,6 +75,17 @@ func receiptIDFromRPC(response map[string]any) string {
 		return stringField(AsMap(errObj["data"]), "receipt_id")
 	}
 	return stringField(AsMap(AsMap(response["result"])["_meta"]), "receipt_id")
+}
+
+// shadowVerdictOf reads the verdict annotation that HandleRPC attaches to
+// shadow-mode responses, so the stdio proxy annotates the real downstream
+// reply with the gate's actual verdict instead of inferring it.
+func shadowVerdictOf(response map[string]any) (string, bool) {
+	verdict := stringField(AsMap(AsMap(AsMap(response["result"])["_meta"])["agentid_shadow"]), "verdict")
+	if verdict == "" {
+		return "", false
+	}
+	return verdict, true
 }
 
 // ProcessServerResponse annotates a server reply for an allowed call.

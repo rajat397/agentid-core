@@ -130,6 +130,18 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		outcome := "allow"
 		if AsMap(response["error"]) != nil {
 			outcome = "deny"
+			if w.config.Mode == OperatorModeShadow {
+				if _, ok := shadowVerdictOf(response); ok {
+					outcome = "shadow_deny"
+				} else {
+					// Drift, credential and downstream failures carry no
+					// gate verdict; counting them as enforce denials would
+					// pollute production dashboards from a trial run.
+					outcome = "shadow_error"
+				}
+			}
+		} else if verdict, ok := shadowVerdictOf(response); ok && w.config.Mode == OperatorModeShadow {
+			outcome = "shadow_" + verdict
 		}
 		w.metrics.RecordDecision(outcome)
 		w.metrics.RecordLatency(time.Since(started))
@@ -197,7 +209,11 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	if manifestDrift {
 		return rpcError(id, -32000, "tool manifest drift after approval", receipt.ID)
 	}
+	verdict := "allow"
 	if result.Outcome != "valid" {
+		verdict = "deny"
+	}
+	if result.Outcome != "valid" && w.config.Mode != OperatorModeShadow {
 		response := rpcError(id, -32000, "blocked: "+result.Reason, receipt.ID)
 		if w.config.ApprovalWorkflow != nil {
 			obligation := firstObligationType(result.Obligations)
@@ -217,12 +233,16 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		return response
 	}
 	if mapping.DownstreamURL == "" {
-		return map[string]any{
+		success := map[string]any{
 			"jsonrpc": "2.0", "id": id,
 			"result": map[string]any{
 				"_meta": map[string]any{"receipt_id": receipt.ID},
 			},
 		}
+		if w.config.Mode == OperatorModeShadow {
+			return withShadowVerdict(success, verdict, receipt.ID)
+		}
+		return success
 	}
 	credential := os.Getenv(mapping.CredentialEnv)
 	if credential == "" {
@@ -232,13 +252,32 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	if err != nil {
 		return rpcError(id, -32000, "downstream call failed", receipt.ID)
 	}
-	return map[string]any{
+	success := map[string]any{
 		"jsonrpc": "2.0", "id": id,
 		"result": map[string]any{
 			"content": []any{map[string]any{"type": "text", "text": responseBody}},
 			"_meta":   map[string]any{"receipt_id": receipt.ID},
 		},
 	}
+	if w.config.Mode == OperatorModeShadow {
+		return withShadowVerdict(success, verdict, receipt.ID)
+	}
+	return success
+}
+
+// withShadowVerdict annotates a successful shadow-mode response with the
+// verdict the gate would have returned in enforce mode. The downstream call
+// has already happened; the annotation is the audit trail.
+func withShadowVerdict(response map[string]any, verdict, receiptID string) map[string]any {
+	if result := AsMap(response["result"]); result != nil {
+		meta := AsMap(result["_meta"])
+		if meta == nil {
+			meta = map[string]any{}
+			result["_meta"] = meta
+		}
+		meta["agentid_shadow"] = map[string]any{"verdict": verdict, "receipt_id": receiptID}
+	}
+	return response
 }
 
 func (w *MCPWrapper) tool(name string) (ToolMapping, bool) {

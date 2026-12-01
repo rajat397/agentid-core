@@ -50,6 +50,26 @@ pairing, and reports the exact bad tool and field (for example
 with `config invalid:`; only usage errors print the usage line instead. It
 makes no network calls and writes nothing.
 
+## Shadow mode
+
+`mode: "shadow"` wires the gate without blocking production traffic. The
+verdict is still computed and receipted, but a denied call is forwarded
+downstream (stdio proxy) or executed (HTTP handler) instead of blocked, and
+the response carries `agentid_shadow: {"verdict": "allow"|"deny",
+"receipt_id": "<id>"}` under `_meta`. Metrics record `shadow_allow` /
+`shadow_deny` separately from enforce counters; operational errors without a
+gate verdict (schema/manifest drift, missing credential, downstream failure)
+count as `shadow_error` and are blocked, never forwarded. Mappings with a
+`downstream_url` are executed once by the gate itself; the proxy never
+forwards them again, in any mode, so a tool can never run twice. The hook
+surface carries the verdict in `HookDecision.ShadowVerdict`.
+
+Limitations: receipts are minted only for calls that reach the gate; unknown
+tools and malformed calls fail closed without a receipt. Non-object downstream
+results bypass `_meta` annotation on the stdio path (the ledger receipt row
+remains the audit binding). Switching modes on a long-lived process is
+restart-required; in-flight proxy state is not migrated across a mode flip.
+
 ## Falsifier
 
 An unauthorized `tools/call` reaches downstream, a denial has no receipt, an

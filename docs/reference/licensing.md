@@ -35,6 +35,8 @@ The public CLI contains interface commands only. Enterprise commands are registe
 
 Boundary note: `agentid config check` is an interface command — it verifies operator config files offline without executing operator actions, mutating files, or calling downstream systems. Operator `config`, `health` and `key` execution commands live in the private module; where both are linked, the enterprise `config` handler takes precedence for those verbs.
 
+Shadow mode is an interface command (`agentid wrap --mode shadow`). It changes no gate decision: denied trials still execute downstream exactly once, annotated with the would-have-been verdict. Shadow is a trial wiring for policy comparison, not a bypass and not an operator execution path.
+
 ## Contributions
 
 Contributions to the open core are accepted under Apache-2.0 and require a Developer Certificate of Origin sign-off. See [CONTRIBUTING.md](../../CONTRIBUTING.md).

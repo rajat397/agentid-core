@@ -16,12 +16,18 @@ mcp: GET /healthz status = 503
 `HealthCheckHandler` in `httpapi.go` answers 200 `{"status":"ok"}` on GET and 405 otherwise; wired into `NewVerificationHandler`, `NewMCPHandler` (before the auth gate), and `HTTPHookHandler`.
 
 ```text
-$ go test ./internal/agentid -run 'TestHealthEndpoint' -count=1 -v
+$ go test ./internal/agentid -run 'TestHealthEndpoint|TestShadowMode|TestMCPWrapper|TestMCPProxy|TestClaudeHook' -count=1 -v
 --- PASS: TestHealthEndpointIsLive
 --- PASS: TestHealthEndpointRejectsNonGet
 --- PASS: TestHealthEndpointRequiresExactPath
 --- PASS: TestHealthEndpointIgnoresQueryString
 --- PASS: TestHealthEndpointLeavesAuthGateIntact
+--- PASS: TestShadowModeForwardsDeniedCallOverHTTP
+--- PASS: TestShadowModeAnnotatesAllowedCall
+--- PASS: TestShadowModeCountsShadowVerdictsSeparately
+--- PASS: TestShadowModeSurfacesVerdictOnHook
+--- PASS: TestShadowModeStillBlocksUnverdictableError
+[... plus all pre-existing MCP/hook tests]
 ok
 $ go test ./... -count=1
 ok  	github.com/rajat397/agentid-core/api
@@ -35,15 +41,15 @@ $ go vet ./... && go build ./... && git diff --check
 ## File digests
 
 ```text
-70315e8b9246800fd4d120d6f5eb2171096746261f1656d2c89c7d72dbb91c08  internal/agentid/health_test.go
+3d0b1656481b461513a8e8b140be7a2ef081cffeff13f6e4e8f07abf985c1e18  internal/agentid/health_test.go
 28544d5e36eb5ea638e572a5a435f5634ad34ebc2feaadcb22e6033aaa8298eb  internal/agentid/httpapi.go
-76a07f5c2a8f87d5fb80594a911ebbb754b205e31b85e510851f52c71723b799  internal/agentid/mcp.go
-82dc5befaf9ea2e37dbd79998079aa3640e4c16c8c8f8b58d6b874fbbdbe885e  internal/agentid/claude_hook.go
-f407a93aa562b11110a69e7c66053665e62fb320404e8c452e8d5ac40e7fd7b3  docs/reference/mcp-wrapper.md
+dcb2739b1d32b801fee2fb48ecb83134cac5eb141ae3e45a3cd577e45c764243  internal/agentid/mcp.go
+5715f3e3d59bfa339aefcce45972645f80a4b79d4b2bc1ba2f94ca8a20d0456a  internal/agentid/claude_hook.go
+6fa87340b687881dc19a3f476345769e3c11f00deb83f215a42100d6b879c168  docs/reference/mcp-wrapper.md
 c25407ac5140c36daff0a2161d43b6530531f3e6509afd0ade5b37f3899c904a  docs/reference/verification-api.md
-ce9c98c3e490d2da60a66894913138473ff330a3df91f73ac72aa3284658518f  docs/reference/licensing.md
+c127f94bcb4882db57c17c04f565a976e33ad0aae43674b753289e9da2cd3b8b  docs/reference/licensing.md
 ```
-(This block lists only files this task touched; this evidence file itself is excluded because its own hash changes on every edit.)
+(This block lists only files this task touched; this evidence file itself is excluded because its own hash changes on every edit. T3 shadow work lives in `shadow-mode-evidence.md` with its own digests, including `shadow_test.go` and `mcp_proxy.go`.)
 
 ## Shipped behavior
 

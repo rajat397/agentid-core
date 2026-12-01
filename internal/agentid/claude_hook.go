@@ -13,6 +13,9 @@ type HookDecision struct {
 	ReceiptID         string `json:"receipt_id,omitempty"`
 	ApprovalRequestID string `json:"approval_request_id,omitempty"`
 	Reason            string `json:"reason,omitempty"`
+	// ShadowVerdict carries the gate's would-have-been verdict when the
+	// wrapper runs in shadow mode ("allow" or "deny"); empty otherwise.
+	ShadowVerdict string `json:"shadow_verdict,omitempty"`
 }
 
 // ClaudeHookAdapter maps tool events into the same PEP used by MCP.
@@ -44,7 +47,14 @@ func (a *ClaudeHookAdapter) Decide(ctx context.Context, input []byte) HookDecisi
 	response := a.wrapper.HandleRPC(ctx, request)
 	if AsMap(response["error"]) == nil {
 		meta := AsMap(AsMap(response["result"])["_meta"])
-		return HookDecision{Allow: true, ReceiptID: stringField(meta, "receipt_id")}
+		decision := HookDecision{Allow: true, ReceiptID: stringField(meta, "receipt_id")}
+		if verdict, ok := shadowVerdictOf(response); ok {
+			decision.ShadowVerdict = verdict
+			if verdict != "allow" {
+				decision.Reason = "shadow verdict: " + verdict + " (would block in enforce mode)"
+			}
+		}
+		return decision
 	}
 	errorObject := AsMap(response["error"])
 	data := AsMap(errorObject["data"])
