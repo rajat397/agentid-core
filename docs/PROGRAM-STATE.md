@@ -5,7 +5,7 @@ Updated: 2026-11-30
 > Canonical cross-repo program state lives in `/home/rajat/agent-identity/docs/PROGRAM-STATE.md`. This file retains the historical UI/UX task record below.
 
 ## Current task
-T1 `config check` + T2 `GET /healthz`: DONE in `internal/agentid`; adversarial PASS with no P0/P1; D2/D3 closed. Canonical cross-repo state is in `agent-identity/docs/PROGRAM-STATE.md`.
+v0.2.0 released and installer-verified (see `docs/reference/funnel-check-evidence.md`); T29 live leg done. This file is a historical UI/UX record — canonical cross-repo state is in `agent-identity/docs/PROGRAM-STATE.md`.
 
 ## Assumption ledger (deep-steering)
 - KNOWN (source): local clone at `/home/rajat/agentid-core`; GitHub remote `rajat397/agentid-core` (gh CLI). `playground/` is a Vite + TypeScript site deployed to GitHub Pages by `.github/workflows/pages.yml`. Tests: `playground/src/main.test.ts`, `ux-regressions.test.ts`, `journey-model.test.ts`. CSS guard: `scripts/check-ux-regressions.sh`. Working tree has pre-existing uncommitted Go/docs changes; none are UI files and they were not touched.
