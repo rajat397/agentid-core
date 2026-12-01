@@ -5,7 +5,6 @@ COPY go.mod ./
 COPY cmd ./cmd
 COPY internal ./internal
 COPY attest ./attest
-COPY registry ./registry
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/rajat397/agentid-core/internal/agentid.BuildVersion=${VERSION}" -o /out/agentid ./cmd/agentid
 
 FROM gcr.io/distroless/static-debian12:nonroot
