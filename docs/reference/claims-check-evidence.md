@@ -1,4 +1,4 @@
-# T24 claims-register evidence
+# T24 claims-check evidence
 
 `scripts/check-claims.sh` enforces the seven rules in
 `docs/reference/claims-register.md` against every tracked text file
@@ -63,6 +63,17 @@ one at a time with negative controls (violating lines appended to
 - Rule-call count parity added to the Go test; script header records the
   `git ls-files` / `xargs` assumptions.
 
+## Self-trigger fix (third pass)
+
+The re-review caught the evidence file tripping its own gates: quoted
+triage examples contain literal triggers. Fixed by extending the documented
+`SELF` apparatus allowlist to `claims-check-evidence.md` with a recorded
+rationale (enforcement files necessarily name what they forbid; they change
+only under adversarial review), rather than by obfuscating the examples.
+Canonical title aligned to `# T24 claims-check evidence` to match the
+filename and mirror. Re-verified: script green on the tree, exit 1 on an
+injected `We certify SOC 2 readiness with FedRAMP pending` line.
+
 ## GREEN
 
 ```text
@@ -77,8 +88,8 @@ $ go vet ./... && go build ./... && git diff --check
 ## File digests
 
 ```text
-5cfa85e9f72793c59e3bf11955f46aec5ee12cc1144153deee0d9d5a49698156  scripts/check-claims.sh
-7eda2e690c2fa61db6cdac856dabb14baaa3f1fefb40b8fece927e3220d69057  docs/reference/claims-register.md
+4eb65c2ddc7ca47bce5f85c188d3335f6099e0326f174e6ce545a76b5ae6a832  scripts/check-claims.sh
+3a23ae954a17c1b0a13843aff2212d2278dedd56c06715851a76293f396dd146  docs/reference/claims-register.md
 3769fcff756e6536c7702bf3f7a2d0239bbde36dc70ab84f2ca9d0e141b0fc9c  docs/reference/licensing.md
 4018c3d782eb11f0ee938566c09d2822c3b4d352df05add737682b19352f62ea  internal/agentid/claims_check_test.go
 4e47cfa363797c9bbf447f8bd00c5648e15b235ec300ca1976da703061711fd5  .github/workflows/ci.yml

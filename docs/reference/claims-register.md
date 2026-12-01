@@ -10,8 +10,8 @@ allowlists with a recorded rationale. A hit outside those fails the build.
 | ID | Rule | Forbidden pattern | Honest contexts (still allowed) |
 |---|---|---|---|
 | R1 | No product certification claims | `certify`, `certifies`, `certified`, `certification`, `certifier` for the product or us | `uncertified`; X.509 `certificate(s)`; meta-discussion of a superseded position |
-| R2 | No framework coverage claims | `SOC 2`, `ISO 27001`, `ISO 42001` as covering customer deployments or the binary | control mappings explicitly labeled design-targets / customer-deployment-responsibilities (exact phrases only; bare `readiness` does not excuse) |
-| R3 | No regulated-market claims | `FedRAMP`, `HITRUST`, `Common Criteria`, `EUCC` | explicit deferral / inapplicability statements (bare `pending`, `without`, `only if` do not excuse) |
+| R2 | No framework coverage claims | `SOC 2`, `ISO 27001`, `ISO 42001` as covering customer deployments or the binary | control mappings explicitly labeled design-targets / customer-deployment-responsibilities (exact phrases only; bare `readiness` and `not .*cover` do not excuse) |
+| R3 | No regulated-market claims | `FedRAMP`, `HITRUST`, `Common Criteria`, `EUCC` | explicit deferral / inapplicability statements (bare `pending`, `without`, `only if`, `revisit` do not excuse) |
 | R4 | No absolute-protection claims | `tamper-proof`, `unhackable`, `military-grade`, `bank-grade` | explicit negations (`not tamper-proof`, `Not claimed`, `is not that`, `not achievable`, `never overclaim`); `NIST p.5` citations and blockquote quotations (a bare `Source:` mention does not excuse) |
 | R5 | No invented social proof | `trusted by <name>` (any case), `customer logos`, `testimonials` | explicit `Not claimed` / `must not be fabricated` lists; test assertions that the strings are absent (logo images without these strings need reviewer judgment) |
 | R6 | No security-outcome guarantees | `guarantee`, `guarantees`, `guaranteed`, `guaranteeing` | `no <X> guarantee` honesty phrasing |
@@ -23,8 +23,12 @@ allowlists with a recorded rationale. A hit outside those fails the build.
   narrowing" is meta-discussion of a superseded 2026-11-16 product decision,
   not a claim about the product.
 - `docs/reference/claims-register.md`, `scripts/check-claims.sh`,
-  `internal/agentid/claims_check_test.go` (all rules): self-reference —
-  the register must be able to name what it forbids.
+  `internal/agentid/claims_check_test.go`,
+  `docs/reference/claims-check-evidence.md` (all rules): enforcement
+  apparatus — the register must be able to name what it forbids, and the
+  evidence file must be able to quote the violations it triaged. These
+  files change only under adversarial review, which reads them in full; a
+  marketing claim smuggled into them would be caught there, not by grep.
 - `docs/security/threat-model.md` (R2): SOC 2 control mappings in a table
   explicitly labeled "target design, not a shipped-in-V1 capability list"
   with SOC 2 controls called out as "design targets or customer deployment
