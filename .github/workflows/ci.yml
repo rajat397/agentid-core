@@ -48,6 +48,8 @@ jobs:
           go run ./tools/crosstest > /tmp/cross-artifact.json
           python3 tools/py-reference/verify_cross.py /tmp/cross-artifact.json
           go run ./cmd/agentid verify-signed --artifact /tmp/cross-artifact.json
+      - name: claims register enforcement
+        run: bash scripts/check-claims.sh
       - name: CLI and evidence smoke
         run: |
           go run ./cmd/agentid demo > /tmp/demo.txt

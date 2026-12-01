@@ -29,7 +29,7 @@ Commercial source lives in the separate private module `github.com/rajat397/agen
 - anchor management service, dashboards and gap alerting;
 - erasure and retention connectors for real downstream systems;
 - audit export, evidence directory and signer-key directory;
-- reconciliation dashboards, OEM/embedded licensing, certified channels and support.
+- reconciliation dashboards, OEM/embedded licensing, partner channels and support.
 
 The public CLI contains interface commands only. Enterprise commands are registered by the private module under a written license.
 
