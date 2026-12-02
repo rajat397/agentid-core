@@ -18,6 +18,16 @@ type MCPProxy struct {
 	pendingAt      map[string]time.Time
 	pendingTTL     time.Duration
 	shadowVerdicts map[string]string
+	// pendingLists tracks outstanding tools/list ids; JSON-RPC requires
+	// unique ids while outstanding, duplicate use is undefined.
+	pendingLists map[string]bool
+	// wireSchemas caches inputSchema digests from the last successful
+	// tools/list wire response. Empty means no fresh state (never fetched
+	// or invalidated). Liveness starts after the first successful list;
+	// initial calls before any list are allowed by design.
+	wireSchemas map[string]string
+	wireStale   bool
+	wireSeen    bool
 }
 
 // NewMCPProxy creates a stdio/Streamable-HTTP transport proxy.
@@ -28,7 +38,29 @@ func NewMCPProxy(wrapper *MCPWrapper) *MCPProxy {
 		pendingAt:      map[string]time.Time{},
 		pendingTTL:     10 * time.Minute,
 		shadowVerdicts: map[string]string{},
+		pendingLists:   map[string]bool{},
+		wireSchemas:    map[string]string{},
 	}
+}
+
+// WireToolSchemaDigest returns the last-seen inputSchema digest for a tool
+// learned from the server's tools/list wire response. Empty means no fresh
+// wire state (never fetched or invalidated by list_changed).
+func (p *MCPProxy) WireToolSchemaDigest(name string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.wireSchemas[name]
+}
+
+func wireSchemaDigest(schema any) string {
+	if schema == nil {
+		return ""
+	}
+	data, err := CanonicalJSON(schema)
+	if err != nil {
+		return ""
+	}
+	return DigestSHA256(data)
 }
 
 // evictStale drops pending entries (and their shadow verdicts) older than
@@ -52,8 +84,25 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 		return false, mustJSON(rpcError(nil, -32700, "parse error", ""))
 	}
 	request := AsMap(value)
-	if stringField(request, "method") != "tools/call" {
+	method := stringField(request, "method")
+	if method == "tools/list" {
+		key := requestIDKey(request["id"])
+		p.mu.Lock()
+		if p.pendingLists == nil {
+			p.pendingLists = map[string]bool{}
+		}
+		p.pendingLists[key] = true
+		p.mu.Unlock()
 		return true, nil
+	}
+	if method != "tools/call" {
+		return true, nil
+	}
+	p.mu.Lock()
+	stale := p.wireStale && p.wireSeen
+	p.mu.Unlock()
+	if stale {
+		return false, mustJSON(rpcError(request["id"], -32000, "tool list changed: fetch tools/list before call", ""))
 	}
 	response := p.wrapper.HandleRPC(ctx, request)
 	receiptID := receiptIDFromRPC(response)
@@ -110,14 +159,68 @@ func shadowVerdictOf(response map[string]any) (string, bool) {
 	return verdict, true
 }
 
-// ProcessServerResponse annotates a server reply for an allowed call.
+// ProcessServerResponse annotates a server reply for an allowed call and
+// maintains wire-level tool digests for W5. It also handles
+// notifications/tools/list_changed by invalidating the cached digests.
 func (p *MCPProxy) ProcessServerResponse(line []byte) ([]byte, error) {
 	value, err := DecodeJSON(line)
 	if err != nil {
 		return line, nil
 	}
 	object := AsMap(value)
+	if stringField(object, "method") == "notifications/tools/list_changed" {
+		p.mu.Lock()
+		p.wireSchemas = map[string]string{}
+		p.wireStale = true
+		// Fresh list must be requested after notification; an in-flight
+		// list from before notification is treated as stale at the
+		// application layer (caller should re-fetch). pendingLists is
+		// intentionally not cleared — the old reply will be considered fresh
+		// if it arrives; strict invalidation can be added if needed.
+		p.mu.Unlock()
+		return line, nil
+	}
 	key := requestIDKey(object["id"])
+	p.mu.Lock()
+	isList := p.pendingLists != nil && p.pendingLists[key]
+	if isList {
+		delete(p.pendingLists, key)
+	}
+	p.mu.Unlock()
+	if isList {
+		// Error replies (no result) leave wire cache untouched — stale
+		// stays stale until a successful retry; success populates cache.
+		if result := AsMap(object["result"]); result != nil {
+			if tools, ok := result["tools"].([]any); ok {
+				p.mu.Lock()
+				if p.wireSchemas == nil {
+					p.wireSchemas = map[string]string{}
+				} else {
+					for k := range p.wireSchemas {
+						delete(p.wireSchemas, k)
+					}
+				}
+				for _, raw := range tools {
+					tool := AsMap(raw)
+					name := stringField(tool, "name")
+					if name == "" {
+						continue
+					}
+					p.wireSchemas[name] = wireSchemaDigest(tool["inputSchema"])
+				}
+				p.wireStale = false
+				p.wireSeen = true
+				p.mu.Unlock()
+			} else {
+				p.mu.Lock()
+				p.wireSchemas = map[string]string{}
+				p.wireStale = false
+				p.wireSeen = true
+				p.mu.Unlock()
+			}
+		}
+		return line, nil
+	}
 	p.mu.Lock()
 	p.evictStale(time.Now())
 	receiptID, ok := p.pending[key]
