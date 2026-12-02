@@ -49,6 +49,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdServe(args[1:], stdout, stderr)
 	case "mcp-serve":
 		return cmdMCPServe(args[1:], stdout, stderr)
+	case "gateway":
+		return cmdGateway(args[1:], stdout, stderr)
 	case "mock-ads":
 		return cmdMockAds(args[1:], stdout, stderr)
 	case "verify-signed":
@@ -619,6 +621,52 @@ func cmdMCPServe(args []string, stdout, stderr io.Writer) int {
 	wrapper.SetAuthToken(authToken)
 	fmt.Fprintf(stdout, "MCP wrapper mounted on %s (authenticated; credentials held by wrapper)\n", addr)
 	return serveError(http.ListenAndServe(addr, NewMCPHandler(wrapper)))
+}
+
+func cmdGateway(args []string, stdout, stderr io.Writer) int {
+	configPath, addr, authEnv, downstream := "", "127.0.0.1:8090", "", ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--config":
+			if i+1 < len(args) {
+				i++
+				configPath = args[i]
+			}
+		case "--addr":
+			if i+1 < len(args) {
+				i++
+				addr = args[i]
+			}
+		case "--auth-token-env":
+			if i+1 < len(args) {
+				i++
+				authEnv = args[i]
+			}
+		case "--downstream":
+			if i+1 < len(args) {
+				i++
+				downstream = args[i]
+			}
+		}
+	}
+	if configPath == "" || authEnv == "" {
+		fmt.Fprintln(stderr, "gateway requires --config <file> and --auth-token-env <NAME>")
+		return 2
+	}
+	authToken := os.Getenv(authEnv)
+	if authToken == "" {
+		fmt.Fprintf(stderr, "environment variable %s is not set\n", authEnv)
+		return 2
+	}
+	wrapper, err := LoadMCPWrapper(configPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	wrapper.SetAuthToken(authToken)
+	gateway := NewMCPStreamableHTTPGateway(wrapper, downstream)
+	fmt.Fprintf(stdout, "streamable-HTTP gateway on %s (authenticated; credentials held by wrapper)\n", addr)
+	return serveError(http.ListenAndServe(addr, gateway))
 }
 
 func cmdMockAds(args []string, stdout, stderr io.Writer) int {
