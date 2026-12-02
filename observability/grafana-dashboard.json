@@ -1,0 +1,32 @@
+{
+  "title": "agentid — PEP observability",
+  "uid": "agentid-pep",
+  "panels": [
+    {
+      "title": "Decisions by outcome",
+      "targets": [{ "expr": "sum by (outcome) (agentid_decisions_total)" }]
+    },
+    {
+      "title": "Verification failures",
+      "targets": [{ "expr": "agentid_verification_failures_total" }]
+    },
+    {
+      "title": "Status age",
+      "targets": [{ "expr": "agentid_status_age_seconds" }]
+    },
+    {
+      "title": "Anchor gaps",
+      "targets": [{ "expr": "agentid_anchor_gaps" }]
+    },
+    {
+      "title": "Adapter health",
+      "targets": [{ "expr": "agentid_adapter_healthy" }]
+    },
+    {
+      "title": "PEP latency (avg)",
+      "targets": [
+        { "expr": "rate(agentid_pep_latency_seconds_sum[5m]) / rate(agentid_pep_latency_seconds_count[5m])" }
+      ]
+    }
+  ]
+}

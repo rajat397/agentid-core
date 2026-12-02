@@ -1,0 +1,28 @@
+groups:
+  - name: agentid
+    rules:
+      - alert: AgentIDHighDenyRate
+        expr: sum(rate(agentid_decisions_total{outcome="deny"}[5m])) > 0.1
+        for: 5m
+        annotations:
+          summary: "High deny rate"
+      - alert: AgentIDVerificationFailures
+        expr: increase(agentid_verification_failures_total[5m]) > 0
+        annotations:
+          summary: "Verification failures"
+      - alert: AgentIDStatusStale
+        expr: agentid_status_age_seconds > 300
+        annotations:
+          summary: "Status age exceeds max_status_age"
+      - alert: AgentIDAnchorGap
+        expr: agentid_anchor_gaps > 0
+        annotations:
+          summary: "Anchor gap detected"
+      - alert: AgentIDAdapterUnhealthy
+        expr: agentid_adapter_healthy == 0
+        annotations:
+          summary: "Adapter unhealthy"
+      - alert: AgentIDLatencyHigh
+        expr: (rate(agentid_pep_latency_seconds_sum[5m]) / rate(agentid_pep_latency_seconds_count[5m])) > 0.5
+        annotations:
+          summary: "PEP avg latency high"
