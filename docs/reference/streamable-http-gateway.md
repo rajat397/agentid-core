@@ -17,14 +17,17 @@ HTTP path enforced end to end. No downstream credential exposed.
   127.0.0.1:8090 [--downstream <url>]`, analogous to `mcp-serve`, using
   `LoadMCPWrapper` + `SetAuthToken`, serving `gateway` not `NewMCPHandler`.
 - `mcp-serve` unchanged; `wrap` stdio unchanged. Gateway is additive.
+  `--downstream` is reserved for non-consequential reverse-proxying and
+  never executes `tools/call` a second time; mapping-level downstreams
+  are handled inside `MCPWrapper`.
 
 ## Security
 
 - Bearer auth: `Authorization: Bearer <token from auth-token-env>`
-  required when wrapper token set; `/healthz` exempt. Constant-time not
-  claimed for gateway bearer (mcp-serve uses `subtle.ConstantTimeCompare`
-  for its own; gateway compares via string — T12 hardening would port
-  that constant-time check; currently `==` in gateway handler).
+  required when wrapper token set; `/healthz` exempt. Gateway bearer is
+  `==` compared; `mcp-serve` uses `subtle.ConstantTimeCompare` for its
+  own — porting constant-time to gateway is a follow-up. No claim of
+  constant-time here.
 - Credentials (`credential_env`, downstream bearer) held by wrapper,
   never in `GET /v1/keys`, never echoed in response; tests assert no
   `secret-mock-token` / `MOCK_ADS_CREDENTIAL` leak.

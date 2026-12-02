@@ -12,9 +12,10 @@ import (
 // tool surface; consequential calls are validated by the wrapper before
 // downstream execution. No downstream credential is ever exposed to the
 // caller. /healthz is unauthenticated; /mcp and /metrics require bearer
-// when the wrapper has an auth token. downstreamURL, when set, is a
-// gateway-level reverse target; mapping-level downstreams are already
-// handled inside MCPWrapper.
+// when the wrapper has an auth token. downstreamURL is reserved for
+// gateway-level reverse-proxying of NON-consequential methods; it is
+// never used to execute tools/call a second time, and mapping-level
+// downstreams are handled inside MCPWrapper.
 type MCPStreamableHTTPGateway struct {
 	wrapper       *MCPWrapper
 	downstreamURL string
