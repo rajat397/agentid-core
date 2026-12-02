@@ -35,6 +35,10 @@ type ToolMapping struct {
 	CredentialEnv    string   `json:"credential_env"`
 	ToolSchema       any      `json:"tool_schema,omitempty"`
 	ToolSchemaDigest string   `json:"tool_schema_digest,omitempty"`
+	// Connector is an optional real transport adapter. When set, the gate
+	// delegates delivery to it (after the policy decision) instead of the
+	// static bearer call used for local/reference downstreams.
+	Connector *OAuthConnector `json:"-"`
 }
 
 // MCPWrapperConfig supplies the evidence and policy inputs to the wrapper.
@@ -81,7 +85,7 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		ledger = &Ledger{}
 	}
 	wrapper := &MCPWrapper{config: config, metrics: config.Metrics, ledger: ledger,
-		httpClient: &http.Client{}}
+		httpClient: &http.Client{CheckRedirect: SafeRedirect}}
 	if config.StatusToken != "" {
 		if len(config.StatusKeys) == 0 {
 			return nil, errors.New("status token supplied without signing keys")
@@ -241,6 +245,23 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 			"jsonrpc": "2.0", "id": id,
 			"result": map[string]any{
 				"_meta": map[string]any{"receipt_id": receipt.ID},
+			},
+		}
+		if w.config.Mode == OperatorModeShadow {
+			return withShadowVerdict(success, verdict, receipt.ID)
+		}
+		return success
+	}
+	if mapping.Connector != nil {
+		responseBody, err := mapping.Connector.Call(ctx, action)
+		if err != nil {
+			return rpcError(id, -32000, "downstream call failed", receipt.ID)
+		}
+		success := map[string]any{
+			"jsonrpc": "2.0", "id": id,
+			"result": map[string]any{
+				"content": []any{map[string]any{"type": "text", "text": responseBody}},
+				"_meta":   map[string]any{"receipt_id": receipt.ID},
 			},
 		}
 		if w.config.Mode == OperatorModeShadow {
