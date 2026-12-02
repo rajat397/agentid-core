@@ -1,0 +1,36 @@
+{
+  "mode": "enforce",
+  "fleet": "team",
+  "delegations": "delegations.jsonl",
+  "profile": "profile.json",
+  "root_key": "root.pem",
+  "signer_key": "signer.pem",
+  "tools": [
+    {
+      "name": "purchase_ad_credit",
+      "action": "ad.credit.purchase",
+      "system": "meta-ads",
+      "resource_type": "ad_credit_account",
+      "resource_id_field": "account",
+      "allowed_args": ["amount", "currency"],
+      "stage": "side_effect",
+      "provenance": "trusted",
+      "credential_env": "META_ADS_TOKEN",
+      "downstream_url": "https://ads.example.internal/tools/purchase",
+      "downstream_method": "POST"
+    },
+    {
+      "name": "resolve_support_ticket",
+      "action": "support.ticket.resolve",
+      "system": "zendesk",
+      "resource_type": "ticket",
+      "resource_id_field": "ticket_id",
+      "allowed_args": ["ticket_id", "resolution"],
+      "stage": "side_effect",
+      "provenance": "trusted",
+      "credential_env": "ZENDESK_TOKEN",
+      "downstream_url": "https://support.example.internal/tools/resolve",
+      "downstream_method": "POST"
+    }
+  ]
+}

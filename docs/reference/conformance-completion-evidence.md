@@ -20,8 +20,7 @@ Locked by `TestConformanceMatricesAreComplete`.
   accelerators, edge, model safety, supply-chain AI BOM, RAG, adversarial
   robustness, extraction) are `absent` as a class — an identity/PEP layer
   neither trains nor hosts models.
-- All 10 NIST tenets now cite shipped files; no tenet claims a
-  certification or NCCoE endorsement.
+- All 10 NIST tenets now cite shipped files; no tenet claims certification or NCCoE endorsement.
 
 ## RED
 
