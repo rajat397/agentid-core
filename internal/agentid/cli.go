@@ -23,7 +23,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|flow-demo|serve|mock-ads|hook-serve|config>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|flow-demo|serve|mock-ads|hook-serve|config|rotate>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -63,6 +63,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdHookServe(args[1:], stdout, stderr)
 	case "config":
 		return cmdConfig(args[1:], stdout, stderr)
+	case "rotate":
+		return cmdRotate(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
@@ -842,6 +844,45 @@ func cmdClaudeHook(args []string, stdout, stderr io.Writer) int {
 	if len(output) > 0 {
 		fmt.Fprintln(stdout, string(output))
 	}
+	return 0
+}
+
+func cmdRotate(args []string, stdout, stderr io.Writer) int {
+	dir := "./keys"
+	overlap := 3600
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--dir":
+			if i+1 < len(args) {
+				i++
+				dir = args[i]
+			}
+		case "--overlap":
+			if i+1 < len(args) {
+				i++
+				if v, err := fmt.Sscanf(args[i], "%d", &overlap); err != nil || v != 1 {
+					fmt.Fprintln(stderr, "overlap must be seconds (integer)")
+					return 2
+				}
+			}
+		case "--help", "-h":
+			fmt.Fprintln(stdout, "usage: agentid rotate [--dir <keys-dir>] [--overlap <seconds>]")
+			return 0
+		default:
+			fmt.Fprintf(stderr, "unknown flag %q\n", args[i])
+			return 2
+		}
+	}
+	if err := RotateLocalKeys(dir, overlap); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	signer, err := LoadRotatingSigner(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "rotated %s current %s keys %d\n", dir, signer.Kid(), len(signer.PublicKeys()))
 	return 0
 }
 
