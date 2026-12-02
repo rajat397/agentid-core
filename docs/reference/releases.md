@@ -18,10 +18,11 @@ The release checklist below is mandatory before tagging.
 
 1. Update release notes and `UPGRADING.md` if the contract changed.
 2. Run `bash scripts/release-check.sh`.
-3. Tag `vX.Y.Z` and push the tag.
-4. Confirm the release workflow builds binaries, checksums, signature bundle and container image.
-5. Confirm the container signature verifies by digest.
-6. Publish release notes with the verified artifact list.
+3. Run `bash scripts/upgrade-drill.sh` and confirm PASS (upgrade and rollback by digest, evidence VERIFIED) — drill is synthetic (local builds) but proves digest-vs-tag discipline.
+4. Tag `vX.Y.Z` and push the tag.
+5. Confirm the release workflow builds binaries, checksums, signature bundle and container image.
+6. Confirm the container signature verifies by digest.
+7. Publish release notes with the verified artifact list (including verified digests, not tags).
 
 ## SBOM and provenance
 
@@ -54,3 +55,22 @@ A security release must name the affected versions, the fixed version and the ex
 ## Redeploy
 
 Binary users replace the verified binary and restart the gate. Container users pull the new image, verify the digest and redeploy that digest. Key rotation is an operator capability in the private `agentid-enterprise` module.
+
+## Rollback (verified digest, not tag)
+
+Rollback uses the digest you verified at release time, not the mutable tag. The drill `scripts/upgrade-drill.sh` proves upgrade and rollback via digest:
+
+```bash
+DIGEST="sha256:393d7c38a00d066d750c9dd2aeb137c7338560684b781338689171f77cf192e6" # example — replace with digest from SHA256SUMS you verified via cosign for that version
+# binary: reinstall verified binary and restart gate
+cp verified-agentid /usr/local/bin/agentid
+agentid version  # must show rolled-back version
+./bin/agentid evidence verify --file ./quickstart/quickstart-bundle.json
+# container: pull and verify by digest
+docker pull "ghcr.io/rajat397/agentid-core@${DIGEST}"
+cosign verify "ghcr.io/rajat397/agentid-core@${DIGEST}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp "^https://github.com/rajat397/agentid-core/.github/workflows/release.yml@refs/tags/v.*"
+```
+
+Every upgrade should be followed by `agentid quickstart --out /tmp/qq` and `evidence verify` to prove the evidence path still verifies after rollback.
