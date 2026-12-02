@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 )
 
 // CheckMCPConfigFile validates an MCP wrapper configuration file without
 // touching the network or any downstream credential. It returns a summary
 // on success or an error naming the exact bad location.
 var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var toolNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 func CheckMCPConfigFile(path string) (string, error) {
 	if path == "" {
@@ -34,6 +36,9 @@ func CheckMCPConfigFile(path string) (string, error) {
 	}
 	if len(file.Tools) == 0 {
 		return "", errors.New("config invalid: tools: at least one tool required")
+	}
+	if err := checkToolMappings(file.Tools); err != nil {
+		return "", err
 	}
 	for i, mapping := range file.Tools {
 		if err := checkToolMapping(i, mapping); err != nil {
@@ -111,6 +116,34 @@ func checkToolMapping(index int, mapping ToolMapping) error {
 	}
 	if mapping.Stage == StageSideEffect && mapping.DownstreamURL == "" {
 		return fmt.Errorf("config invalid: %s: downstream_url is required for side_effect tools", label)
+	}
+	if !toolNamePattern.MatchString(mapping.Name) {
+		return fmt.Errorf("config invalid: %s: name must match ^[a-z][a-z0-9_]*$ and be <=64 chars", label)
+	}
+	if len(mapping.Name) > 64 {
+		return fmt.Errorf("config invalid: %s: name must be <=64 chars", label)
+	}
+	return nil
+}
+
+func checkToolMappings(mappings []ToolMapping) error {
+	seen := make(map[string]int, len(mappings))
+	for i, m := range mappings {
+		if prev, ok := seen[m.Name]; ok {
+			return fmt.Errorf("config invalid: tools[%d] (%s): duplicate name also at tools[%d]", i, m.Name, prev)
+		}
+		seen[m.Name] = i
+	}
+	if len(mappings) > 50 {
+		for i, m := range mappings {
+			prefix := ""
+			if m.System != "" {
+				prefix = strings.ReplaceAll(m.System, "-", "_") + "__"
+			}
+			if !strings.HasPrefix(m.Name, prefix) {
+				return fmt.Errorf("config invalid: tools[%d] (%s): for >50 tools, name must be namespaced as <system>__<tool> (expected prefix %q)", i, m.Name, prefix)
+			}
+		}
 	}
 	return nil
 }

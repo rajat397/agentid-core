@@ -33,7 +33,7 @@ operator to choose: hardened local rotation or KMS.
 
 `DefaultPQSigner` (`dev_pq_key`, ML-DSA-65) is a development PQ signer.
 Its public material is `raw-b64url`, not PEM, and its stability across
-restarts is not guaranteed (see `docs/reference/key-rotation.md` and
+restarts cannot be assumed (see `docs/reference/key-rotation.md` and
 `docs/reference/long-horizon-evidence.md`). Production PQ requires the
 enterprise PQ path or an explicit external `kid` with stable public
 material. Until that path is productized, PQ in production is documented
