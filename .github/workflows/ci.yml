@@ -50,6 +50,8 @@ jobs:
           go run ./cmd/agentid verify-signed --artifact /tmp/cross-artifact.json
       - name: claims register enforcement
         run: bash scripts/check-claims.sh
+      - name: commercial boundary enforcement
+        run: bash scripts/check-commercial-boundary.sh
       - name: CLI and evidence smoke
         run: |
           go run ./cmd/agentid demo > /tmp/demo.txt
