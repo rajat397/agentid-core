@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -72,29 +73,112 @@ func TestStreamableHTTPGatewayAuthAndHealthz(t *testing.T) {
 	}
 }
 
+func TestStreamableHTTPGatewayRejectsTrailingJSON(t *testing.T) {
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	wrapper.SetAuthToken("mcp-token")
+	gateway := NewMCPStreamableHTTPGateway(wrapper, "")
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}{"extra":1}`))
+	req.Header.Set("Authorization", "Bearer mcp-token")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	gateway.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("trailing JSON not rejected: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestStreamableHTTPGatewayRejectsUnsupportedContentType(t *testing.T) {
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	wrapper.SetAuthToken("mcp-token")
+	gateway := NewMCPStreamableHTTPGateway(wrapper, "")
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("Authorization", "Bearer mcp-token")
+	req.Header.Set("Content-Type", "text/plain")
+	rec := httptest.NewRecorder()
+	gateway.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("unsupported content type not rejected: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestStreamableHTTPGatewayRejectsSpoofedJSONContentType(t *testing.T) {
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	wrapper.SetAuthToken("mcp-token")
+	gateway := NewMCPStreamableHTTPGateway(wrapper, "")
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("Authorization", "Bearer mcp-token")
+	req.Header.Set("Content-Type", "application/jsonfoo")
+	rec := httptest.NewRecorder()
+	gateway.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("spoofed application/jsonfoo accepted: %d", rec.Code)
+	}
+}
+
+func TestStreamableHTTPGatewayRejectsOversizeBody(t *testing.T) {
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	wrapper.SetAuthToken("mcp-token")
+	gateway := NewMCPStreamableHTTPGateway(wrapper, "")
+	// >1 MiB body
+	big := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"pad":"` + strings.Repeat("x", 1<<20) + `"}}`
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(big))
+	req.Header.Set("Authorization", "Bearer mcp-token")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	gateway.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize body not rejected: %d", rec.Code)
+	}
+}
+
 func TestStreamableHTTPGatewayConcurrentCallsPreserveLedger(t *testing.T) {
 	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
 	wrapper.SetAuthToken("mcp-token")
 	gateway := NewMCPStreamableHTTPGateway(wrapper, "")
 	const n = 8
-	done := make(chan int, n)
+	done := make(chan string, n)
 	for i := 0; i < n; i++ {
 		go func(id int) {
 			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":"100.00","currency":"USD"}}}`))
 			req.Header.Set("Authorization", "Bearer mcp-token")
 			rec := httptest.NewRecorder()
 			gateway.ServeHTTP(rec, req)
-			done <- rec.Code
+			// Extract this caller's receipt id.
+			var resp map[string]any
+			_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+			rid := ""
+			if result := AsMap(resp["result"]); result != nil {
+				if meta := AsMap(result["_meta"]); meta != nil {
+					rid = stringField(meta, "receipt_id")
+				}
+			}
+			if errObj := AsMap(resp["error"]); errObj != nil {
+				if data := AsMap(errObj["data"]); data != nil {
+					rid = stringField(data, "receipt_id")
+				}
+			}
+			done <- rid
 		}(i)
 	}
+	seen := map[string]bool{}
 	for i := 0; i < n; i++ {
-		<-done
+		rid := <-done
+		if rid == "" {
+			t.Fatalf("caller %d got no receipt id", i)
+		}
+		if seen[rid] {
+			t.Fatalf("receipt id %s returned to multiple callers", rid)
+		}
+		seen[rid] = true
 	}
 	if problems := wrapper.Ledger().VerifyChain(nil); len(problems) > 0 {
 		t.Fatalf("concurrent calls broke ledger chain: %v", problems)
 	}
 	if len(wrapper.Ledger().Receipts) != n {
 		t.Fatalf("concurrent calls minted %d receipts, want %d", len(wrapper.Ledger().Receipts), n)
+	}
+	if len(seen) != n {
+		t.Fatalf("unique receipts %d != callers %d", len(seen), n)
 	}
 }
 

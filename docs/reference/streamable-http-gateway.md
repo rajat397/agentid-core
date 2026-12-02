@@ -25,9 +25,8 @@ HTTP path enforced end to end. No downstream credential exposed.
 
 - Bearer auth: `Authorization: Bearer <token from auth-token-env>`
   required when wrapper token set; `/healthz` exempt. Gateway bearer is
-  `==` compared; `mcp-serve` uses `subtle.ConstantTimeCompare` for its
-  own — porting constant-time to gateway is a follow-up. No claim of
-  constant-time here.
+  compared with `subtle.ConstantTimeCompare` (same as `mcp-serve`), but
+  this does not hide token length. No constant-time-length claim.
 - Credentials (`credential_env`, downstream bearer) held by wrapper,
   never in `GET /v1/keys`, never echoed in response; tests assert no
   `secret-mock-token` / `MOCK_ADS_CREDENTIAL` leak.

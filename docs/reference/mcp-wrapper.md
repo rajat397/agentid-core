@@ -1,8 +1,10 @@
 # MCP wrapper — the policy enforcement point that holds credentials
 
 The agent talks JSON-RPC to this wrapper. The wrapper holds the downstream
-credential, decides, calls the tool only on allow, and mints a receipt either
-way. The agent has no API to obtain the credential.
+credential and mints a receipt either way. The agent has no API to obtain
+the credential. In enforce (default) the tool is called only on allow; in
+shadow mode policy-denied calls still execute once with `agentid_shadow`
+(see Shadow mode).
 
 ## Trust boundary
 
@@ -52,17 +54,27 @@ makes no network calls and writes nothing.
 
 ## Shadow mode
 
+In **enforce** (default), only allowed calls reach downstream. In **shadow**,
+policy-denied `tools/call` still executes downstream exactly once (see below);
+unknown tools, malformed calls, and operational errors never do.
+
 `mode: "shadow"` wires the gate without blocking production traffic. The
 verdict is still computed and receipted, but a denied call is forwarded
 downstream (stdio proxy) or executed (HTTP handler) instead of blocked, and
 the response carries `agentid_shadow: {"verdict": "allow"|"deny",
-"receipt_id": "<id>"}` under `_meta`. Metrics record `shadow_allow` /
-`shadow_deny` separately from enforce counters; operational errors without a
-gate verdict (schema/manifest drift, missing credential, downstream failure)
-count as `shadow_error` and are blocked, never forwarded. Mappings with a
+"receipt_id": "<id>"}` under `_meta`. In shadow, policy-denied `tools/call`
+is **denied→1, not denied→0** (executed once with `agentid_shadow`); in
+enforce it is denied→0. Operational errors with no gate verdict
+(schema/manifest drift, missing credential, downstream failure, unknown
+tool, malformed input, policy unavailable, approval not approved,
+`receipt failed`) are **always blocked**, in every mode — `shadow_error`,
+never forwarded. Metrics record `shadow_allow` / `shadow_deny` /
+`shadow_error` separately from enforce counters. Mappings with a
 `downstream_url` are executed once by the gate itself; the proxy never
 forwards them again, in any mode, so a tool can never run twice. The hook
-surface carries the verdict in `HookDecision.ShadowVerdict`.
+surface carries the verdict in `HookDecision.ShadowVerdict`. `agentid
+gateway`, `mcp-serve`, and `wrap` inherit `mode` from config; no surface
+forces enforce.
 
 Limitations: receipts are minted only for calls that reach the gate; unknown
 tools and malformed calls fail closed without a receipt. Non-object downstream

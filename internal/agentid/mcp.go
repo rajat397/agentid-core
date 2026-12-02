@@ -208,15 +208,19 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	// appends; concurrent calls would interleave prev_hash and break the
 	// hash chain. The returned receipt is authoritative — never read
 	// len-1 after unlock. Downstream execution stays outside the lock.
+	var receipt *Receipt
+	var result ValidationResult
 	w.mu.Lock()
-	receipt, result, err := Act(w.ledger, w.config.Chain, action, policy,
-		w.config.RootKeyPEM, ActOptions{
-			Fleet: w.config.Fleet, Signer: w.config.Signer,
-			Approval:     firstApproval(approval, w.config.Approval),
-			StatusLookup: statusLookup,
-			Trace:        w.config.Trace,
-		})
-	w.mu.Unlock()
+	func() {
+		defer w.mu.Unlock()
+		receipt, result, err = Act(w.ledger, w.config.Chain, action, policy,
+			w.config.RootKeyPEM, ActOptions{
+				Fleet: w.config.Fleet, Signer: w.config.Signer,
+				Approval:     firstApproval(approval, w.config.Approval),
+				StatusLookup: statusLookup,
+				Trace:        w.config.Trace,
+			})
+	}()
 	if err != nil {
 		w.recordVerificationFailure()
 		return rpcError(id, -32000, "receipt failed: "+err.Error(), "")

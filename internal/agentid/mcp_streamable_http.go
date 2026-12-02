@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"bytes"
+	"mime"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
@@ -60,11 +61,14 @@ func (g *MCPStreamableHTTPGateway) handleMCP(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	// Content-Type must be JSON when set (MCP requirement).
+	// Content-Type must be a JSON media type when set (MCP requirement).
 	ct := r.Header.Get("Content-Type")
-	if ct != "" && !strings.HasPrefix(ct, "application/json") && !strings.HasPrefix(ct, "application/json-rpc") {
-		http.Error(w, "unsupported content type", http.StatusUnsupportedMediaType)
-		return
+	if ct != "" {
+		media, _, err := mime.ParseMediaType(ct)
+		if err != nil || (media != "application/json" && media != "application/json-rpc") {
+			http.Error(w, "unsupported content type", http.StatusUnsupportedMediaType)
+			return
+		}
 	}
 	// 1 MiB cap: reject oversize with 413 rather than truncate.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -91,7 +95,7 @@ func (g *MCPStreamableHTTPGateway) handleMCP(w http.ResponseWriter, r *http.Requ
 	}
 	// Serialize HandleRPC on the gateway; MCPWrapper also serializes Act.
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	response := g.wrapper.HandleRPC(r.Context(), AsMap(value))
-	g.mu.Unlock()
 	writeJSON(w, http.StatusOK, response)
 }
