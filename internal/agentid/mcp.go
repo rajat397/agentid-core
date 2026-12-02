@@ -80,6 +80,11 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	if config.Signer == nil {
 		return nil, errors.New("MCP wrapper needs a signer for receipts")
 	}
+	if config.Fleet == "production" {
+		if _, ok := config.Signer.(*DevSigner); ok {
+			return nil, errors.New("dev keys not allowed in production: use ExternalSigner or RotatingSigner via key rotation")
+		}
+	}
 	ledger := config.Ledger
 	if ledger == nil {
 		ledger = &Ledger{}
