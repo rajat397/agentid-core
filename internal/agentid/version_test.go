@@ -30,13 +30,13 @@ func TestAgentVersionDriftIsAnObligation(t *testing.T) {
 		AgentVersion{Build: "v1", Engine: "runtime-a", Model: "m1"},
 		AgentVersion{Build: "v2", Engine: "runtime-a", Model: "m2"})
 	ledger := &Ledger{}
-	receipt, result, err := Act(ledger, chain, testAction(), ExampleProfile(), pub,
+	_, result, err := Act(ledger, chain, testAction(), ExampleProfile(), pub,
 		ActOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Outcome != "valid" {
-		t.Fatalf("versioned chain rejected: %+v", result)
+	if result.Outcome == "valid" {
+		t.Fatalf("version drift should hard-fail, got valid: %+v", result)
 	}
 	drift := false
 	for _, raw := range result.Obligations {
@@ -46,10 +46,6 @@ func TestAgentVersionDriftIsAnObligation(t *testing.T) {
 	}
 	if !drift {
 		t.Fatalf("version drift not noted: %+v", result.Obligations)
-	}
-	version := AsMap(receipt.Actor["version"])
-	if stringField(version, "build") != "v2" || stringField(version, "model") != "m2" {
-		t.Fatalf("receipt does not record leaf version: %+v", receipt.Actor)
 	}
 }
 

@@ -137,6 +137,12 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			return fail("attenuation violated: child expiry exceeds parent")
 		}
 	}
+	if len(versionDrift) > 0 {
+		return ValidationResult{
+			Outcome: "invalid", Reason: "agent version drift requires re-issuance",
+			Obligations: CanonicalObligations(versionDrift),
+		}
+	}
 
 	// 3. Leaf time and revocation status.
 	leaf := chain[len(chain)-1]
@@ -450,6 +456,8 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 		}
 	}
 
+	// drift already hard-failed above; this append is no-op for drift and
+	// covers residual non-drift obligations only.
 	obligations = append(obligations, versionDrift...)
 	return ValidationResult{Outcome: "valid", Reason: "within constraints",
 		Obligations: CanonicalObligations(obligations), ConstraintsEvaluated: evaluated}
