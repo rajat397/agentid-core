@@ -204,18 +204,23 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		manifestDrift = request.ToolManifestDigest != "" && request.ToolManifestDigest != stringField(action, "tool_manifest_digest")
 	}
 	statusLookup := w.currentStatusLookup()
-	_, result, err := Act(w.ledger, w.config.Chain, action, policy,
+	// Serialize receipt minting: Act reads the current chain head and
+	// appends; concurrent calls would interleave prev_hash and break the
+	// hash chain. The returned receipt is authoritative — never read
+	// len-1 after unlock. Downstream execution stays outside the lock.
+	w.mu.Lock()
+	receipt, result, err := Act(w.ledger, w.config.Chain, action, policy,
 		w.config.RootKeyPEM, ActOptions{
 			Fleet: w.config.Fleet, Signer: w.config.Signer,
 			Approval:     firstApproval(approval, w.config.Approval),
 			StatusLookup: statusLookup,
 			Trace:        w.config.Trace,
 		})
+	w.mu.Unlock()
 	if err != nil {
 		w.recordVerificationFailure()
 		return rpcError(id, -32000, "receipt failed: "+err.Error(), "")
 	}
-	receipt := w.ledger.Receipts[len(w.ledger.Receipts)-1]
 	if schemaDrift {
 		return rpcError(id, -32000, "tool schema drift after approval", receipt.ID)
 	}

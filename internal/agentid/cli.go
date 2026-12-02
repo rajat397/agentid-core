@@ -664,6 +664,9 @@ func cmdGateway(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	wrapper.SetAuthToken(authToken)
+	if wrapper.metrics == nil {
+		wrapper.metrics = NewMetrics()
+	}
 	gateway := NewMCPStreamableHTTPGateway(wrapper, downstream)
 	fmt.Fprintf(stdout, "streamable-HTTP gateway on %s (authenticated; credentials held by wrapper)\n", addr)
 	return serveError(http.ListenAndServe(addr, gateway))

@@ -1,6 +1,9 @@
 package agentid
 
 import (
+	"bytes"
+	"crypto/subtle"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -34,7 +37,7 @@ func (g *MCPStreamableHTTPGateway) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	}
 	token := g.wrapper.currentAuthToken()
 	if token != "" {
-		if r.Header.Get("Authorization") != "Bearer "+token {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -57,16 +60,38 @@ func (g *MCPStreamableHTTPGateway) handleMCP(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, rpcError(nil, -32700, "read error", ""))
+	// Content-Type must be JSON when set (MCP requirement).
+	ct := r.Header.Get("Content-Type")
+	if ct != "" && !strings.HasPrefix(ct, "application/json") && !strings.HasPrefix(ct, "application/json-rpc") {
+		http.Error(w, "unsupported content type", http.StatusUnsupportedMediaType)
 		return
 	}
-	value, err := DecodeJSON(body)
+	// 1 MiB cap: reject oversize with 413 rather than truncate.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, rpcError(nil, -32700, "body too large or read error", ""))
+		return
+	}
+	// Validate exactly one complete JSON value; reject trailing data.
+	dec := json.NewDecoder(bytes.NewReader(body))
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		writeJSON(w, http.StatusBadRequest, rpcError(nil, -32700, "parse error", ""))
+		return
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		writeJSON(w, http.StatusBadRequest, rpcError(nil, -32700, "trailing data after JSON value", ""))
+		return
+	}
+	value, err := DecodeJSON(raw)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, rpcError(nil, -32700, "parse error", ""))
 		return
 	}
+	// Serialize HandleRPC on the gateway; MCPWrapper also serializes Act.
+	g.mu.Lock()
 	response := g.wrapper.HandleRPC(r.Context(), AsMap(value))
+	g.mu.Unlock()
 	writeJSON(w, http.StatusOK, response)
 }

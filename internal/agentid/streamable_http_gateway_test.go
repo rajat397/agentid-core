@@ -72,6 +72,32 @@ func TestStreamableHTTPGatewayAuthAndHealthz(t *testing.T) {
 	}
 }
 
+func TestStreamableHTTPGatewayConcurrentCallsPreserveLedger(t *testing.T) {
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	wrapper.SetAuthToken("mcp-token")
+	gateway := NewMCPStreamableHTTPGateway(wrapper, "")
+	const n = 8
+	done := make(chan int, n)
+	for i := 0; i < n; i++ {
+		go func(id int) {
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":"100.00","currency":"USD"}}}`))
+			req.Header.Set("Authorization", "Bearer mcp-token")
+			rec := httptest.NewRecorder()
+			gateway.ServeHTTP(rec, req)
+			done <- rec.Code
+		}(i)
+	}
+	for i := 0; i < n; i++ {
+		<-done
+	}
+	if problems := wrapper.Ledger().VerifyChain(nil); len(problems) > 0 {
+		t.Fatalf("concurrent calls broke ledger chain: %v", problems)
+	}
+	if len(wrapper.Ledger().Receipts) != n {
+		t.Fatalf("concurrent calls minted %d receipts, want %d", len(wrapper.Ledger().Receipts), n)
+	}
+}
+
 func TestStreamableHTTPGatewayReverseProxiesDownstream(t *testing.T) {
 	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
 	wrapper.SetAuthToken("mcp-token")

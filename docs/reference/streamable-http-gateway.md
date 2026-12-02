@@ -36,11 +36,30 @@ HTTP path enforced end to end. No downstream credential exposed.
 
 ## Falsifier
 
-- Denied `tools/call` reaches downstream, or allowed call reaches
-  downstream not exactly once, or downstream credential appears in
-  gateway response, or `/mcp` without bearer succeeds when token set, or
-  `/healthz` requires auth — `streamable_http_gateway_test.go` attacks.
+- In **enforce** mode (the default for `agentid gateway`): denied
+  `tools/call` reaches downstream, or allowed call reaches downstream not
+  exactly once, or downstream credential appears in gateway response, or
+  `/mcp` without bearer succeeds when token set, or `/healthz` requires
+  auth — `streamable_http_gateway_test.go` attacks. Operational errors
+  with no gate verdict (schema/manifest drift, missing credential,
+  downstream failure, unknown tool, malformed input) are **always**
+  blocked, in every mode — see `mcp-wrapper.md`.
 - `mcp-serve` and `wrap` still pass unchanged.
+
+## Shadow mode (`mode: "shadow"`)
+
+Shadow is **record-only trial wiring**, not a hardened gateway: the
+verdict is still computed and a receipt is still minted, but a denied
+call is **not blocked** — it executes downstream exactly once (or is
+evaluated once) and the response carries `agentid_shadow` under `_meta`.
+So in shadow, **denied→1, not denied→0**. `operational errors without a
+gate verdict (schema/manifest drift, missing credential, downstream
+failure, unknown tool, malformed) are still blocked** (`shadow_error`),
+never forwarded. Metrics `shadow_allow`/`shadow_deny`/`shadow_error` are
+separate. **T12's denied→0 claim applies to enforce (default); a shadow
+gateway is trial-only.** See `mcp-wrapper.md` shadow section. `agentid
+gateway` inherits `mode` from `mcp.json`; it does not force enforce.
+Run `agentid config check` first.
 
 ## Residuals
 
