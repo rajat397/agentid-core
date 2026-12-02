@@ -39,3 +39,7 @@ report.
 The full threat model — trust zones, ten enumerated threats with mitigations,
 residual risks stated plainly — is in `docs/security/threat-model.md`. Several
 of its findings are deliberate, documented limitations, not undisclosed bugs.
+
+## Runbooks
+
+On-call without vendor: `docs/runbooks/incident-playbook.md` (also at `docs/runbooks/incident-playbook.md` — single source, linked here for discoverability).
