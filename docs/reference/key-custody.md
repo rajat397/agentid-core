@@ -29,15 +29,24 @@ automation. Allowing them as the trust anchor in production would make the
 production `root_key` and receipt `kid` repudiable. Fail-closed forces the
 operator to choose: hardened local rotation or KMS.
 
-## PQ stability
+## PQ trust anchor
 
-`DefaultPQSigner` (`dev_pq_key`, ML-DSA-65) is a development PQ signer.
-Its public material is `raw-b64url`, not PEM, and its stability across
-restarts cannot be assumed (see `docs/reference/key-rotation.md` and
-`docs/reference/long-horizon-evidence.md`). Production PQ requires the
-enterprise PQ path or an explicit external `kid` with stable public
-material. Until that path is productized, PQ in production is documented
-as **deferred** — not silently dev.
+Two PQ paths ship, no longer deferred:
+
+- **Hardened local durable PQ trust anchor.** `PQSigner`
+  (`internal/agentid/pq.go`, ML-DSA-65 FIPS 204) with a stable `kid` and
+  stable public material (`raw-b64url`, not PEM). Durable reconstruction:
+  `PQSignerSeed` + `PQSignerFromSeed`, or `LoadOrCreatePQSigner(path,
+  kid)` which writes raw seed `0o600`. Signature verification of
+  `ML-DSA-65` is shipped in both Go and the Python oracle. This is the
+  Tier-2 honest fallback — `PQ verification no longer dev-only`.
+- **KMS/HSM.** inject a stable external `PQSigner` or use
+  `ExternalSigner`; no private key in-process.
+
+`DefaultPQSigner` (`dev_pq_key`, ML-DSA-65) remains a **development**
+PQ signer (process-wide, not durable; `cannot be assumed` across restarts)
+and must not be used as a production trust anchor. Use durable
+`LoadOrCreatePQSigner` or KMS in production.
 
 ## Falsifier
 

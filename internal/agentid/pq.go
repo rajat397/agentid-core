@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 )
 
@@ -28,6 +29,52 @@ func NewPQSigner(kid string) (*PQSigner, error) {
 	}
 	if kid == "" {
 		kid = KeyFingerprint(key.PublicKey().Bytes())
+	}
+	return &PQSigner{private: key, kid: kid}, nil
+}
+
+// PQSignerSeed returns the raw ML-DSA-65 private key bytes (seed) for
+// durable storage. Persistence is caller-owned; production should prefer
+// KMS/HSM. Never publish; pair with stable kid.
+func PQSignerSeed(signer *PQSigner) []byte {
+	if signer == nil || signer.private == nil {
+		return nil
+	}
+	out := make([]byte, len(signer.private.Bytes()))
+	copy(out, signer.private.Bytes())
+	return out
+}
+
+// PQSignerFromSeed reconstructs a PQSigner from raw seed bytes and kid.
+func PQSignerFromSeed(seed []byte, kid string) (*PQSigner, error) {
+	key, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), seed)
+	if err != nil {
+		return nil, err
+	}
+	if kid == "" {
+		kid = KeyFingerprint(key.PublicKey().Bytes())
+	}
+	return &PQSigner{private: key, kid: kid}, nil
+}
+
+// LoadOrCreatePQSigner loads a durable ML-DSA-65 key from path (raw seed)
+// or creates+writes one. File perms 0o600. Production should prefer
+// KMS/HSM; this is the hardened-local durable PQ path. Public material is
+// raw-b64url. The kid is stable across restarts (caller-supplied or
+// fingerprint of stable public).
+func LoadOrCreatePQSigner(path string, kid string) (*PQSigner, error) {
+	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
+		return PQSignerFromSeed(data, kid)
+	}
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		return nil, err
+	}
+	if kid == "" {
+		kid = KeyFingerprint(key.PublicKey().Bytes())
+	}
+	if err := os.WriteFile(path, key.Bytes(), 0o600); err != nil {
+		return nil, err
 	}
 	return &PQSigner{private: key, kid: kid}, nil
 }
