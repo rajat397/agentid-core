@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -128,6 +129,24 @@ func TestStreamableHTTPGatewayRejectsOversizeBody(t *testing.T) {
 	gateway.ServeHTTP(rec, req)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversize body not rejected: %d", rec.Code)
+	}
+}
+
+func TestStreamableHTTPGatewayPreservesJSONRPCIDOnApprovalError(t *testing.T) {
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	wrapper.SetAuthToken("mcp-token")
+	wrapper.config.ApprovalWorkflow = NewApprovalWorkflow()
+	gateway := NewMCPStreamableHTTPGateway(wrapper, "")
+	// approval_request_id references an approval; response id must remain 99.
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":"100.00","currency":"USD","approval_request_id":"apr_nonexistent"}}}`))
+	req.Header.Set("Authorization", "Bearer mcp-token")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	gateway.ServeHTTP(rec, req)
+	var resp map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if fmt.Sprint(resp["id"]) != "99" {
+		t.Fatalf("JSON-RPC id not preserved: got %v want 99 (%s)", resp["id"], rec.Body.String())
 	}
 }
 

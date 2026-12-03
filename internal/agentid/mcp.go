@@ -194,8 +194,8 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	var approval map[string]any
 	schemaDrift := false
 	manifestDrift := false
-	if id := stringField(AsMap(params["arguments"]), "approval_request_id"); id != "" && w.config.ApprovalWorkflow != nil {
-		request, err := w.config.ApprovalWorkflow.Get(id)
+	if approvalRequestID := stringField(AsMap(params["arguments"]), "approval_request_id"); approvalRequestID != "" && w.config.ApprovalWorkflow != nil {
+		request, err := w.config.ApprovalWorkflow.Get(approvalRequestID)
 		if err != nil || request.Status != "approved" {
 			return rpcError(id, -32000, "approval request is not approved", "")
 		}

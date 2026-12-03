@@ -2,10 +2,10 @@ package agentid
 
 import (
 	"bytes"
-	"mime"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 	"sync"
