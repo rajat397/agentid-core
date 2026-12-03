@@ -23,7 +23,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|flow-demo|serve|mock-ads|hook-serve|config|rotate>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -67,6 +67,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdConfig(args[1:], stdout, stderr)
 	case "rotate":
 		return cmdRotate(args[1:], stdout, stderr)
+	case "audit-export":
+		return cmdAuditExport(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
@@ -934,6 +936,28 @@ func cmdRotate(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "rotated %s current %s keys %d\n", dir, signer.Kid(), len(signer.PublicKeys()))
+	return 0
+}
+
+func cmdAuditExport(args []string, stdout, stderr io.Writer) int {
+	outDir := "./audit"
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--out" && i+1 < len(args) {
+			i++
+			outDir = args[i]
+		} else if args[i] == "--help" || args[i] == "-h" {
+			fmt.Fprintln(stdout, "usage: agentid audit-export [--out <directory>]")
+			return 0
+		} else {
+			fmt.Fprintf(stderr, "unknown flag %q\n", args[i])
+			return 2
+		}
+	}
+	if err := ExportAuditBundle(outDir); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "audit bundle written to %s (offline verify: agentid evidence verify --file %s/evidence-bundle.json)\n", outDir, outDir)
 	return 0
 }
 

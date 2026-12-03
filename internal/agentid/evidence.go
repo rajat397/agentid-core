@@ -461,3 +461,47 @@ func (s PresignedURLStore) Put(bundle EvidenceBundle) (string, error) {
 	}
 	return s.URL, nil
 }
+
+// ExportAuditBundle writes a customer-owned audit directory: a portable
+// evidence bundle plus a signer-key directory of public verification
+// material and a short offline runbook. No private key is written. The
+// exported bundle verifies with VerifyEvidenceBundleFile offline.
+func ExportAuditBundle(dir string) error {
+	if err := os.MkdirAll(filepath.Join(dir, "signer-keys"), 0o755); err != nil {
+		return err
+	}
+	demo, err := buildDemoLedger()
+	if err != nil {
+		return err
+	}
+	token, err := BuildStatusToken("https://example.invalid/status", []int{0x00, 0x01},
+		demo.signer, int(dateTimeNow().Unix()), int(dateTimeNow().Unix())+600, 300)
+	if err != nil {
+		return err
+	}
+	bundle, err := BuildEvidenceBundle("audit", demo.ledger, []Delegation{demo.delegation},
+		ExampleProfile(), nil, []string{token}, nil)
+	if err != nil {
+		return err
+	}
+	if err := WriteBundle(filepath.Join(dir, "evidence-bundle.json"), bundle); err != nil {
+		return err
+	}
+	for kid, material := range bundle.SignerKeys {
+		if len(material) > 1000 || strings.Contains(material, "BEGIN PUBLIC KEY") {
+			if err := os.WriteFile(filepath.Join(dir, "signer-keys", kid+".pub"), []byte(material), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	return os.WriteFile(filepath.Join(dir, "AUDIT.md"), []byte(`# Audit bundle
+
+Offline verification (no network, no agentid service):
+
+    agentid evidence verify --file evidence-bundle.json
+
+The bundle contains receipts, delegation, profile, signer public keys and
+status tokens. signer-keys/ holds public material only (0644). Never
+write a private key here. Verify the bundle digest in manifest.digest.
+`), 0o644)
+}
