@@ -63,7 +63,8 @@ describe("live-page critique regressions", () => {
   });
 
   it("keeps incident-led value proposition honest", () => {
-    expect(sourceHtml).toContain("An agent spent money. Can you prove who authorized it?");
+    expect(sourceHtml).toContain("Stop the unauthorized consequential action before it executes");
+    expect(sourceHtml).toContain("prove in five minutes who authorized it if it did");
     expect(sourceHtml).toContain("five minutes");
     expect(sourceHtml).toContain("without calling us");
     expect(sourceHtml).toContain("before it executes");
