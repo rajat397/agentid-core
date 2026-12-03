@@ -39,7 +39,7 @@ rule() {
 
 SELF='^(docs/reference/claims-register\.md|docs/reference/claims-check-evidence\.md|scripts/check-claims\.sh|internal/agentid/claims_check_test\.go):'
 rule "R1" 'certif(y|ies|ied|ication|ier)\b' 'uncertified|certifier narrowing|not .*certif|no .*certif|certificate' "$SELF"
-rule "R2" 'SOC ?2|ISO ?27001|ISO ?42001' 'design targets?|customer deployment responsibilities|not SOC|not a certif' "$SELF"'|^docs/security/threat-model\.md:'
+rule "R2" 'SOC ?2|ISO ?27001|ISO ?42001' 'design targets?|customer deployment responsibilities|not SOC|not a SOC|not a certif|readiness evidence only' "$SELF"'|^docs/security/threat-model\.md:|^docs/reference/soc2-readiness\.md:|^docs/reference/iso-self-gap\.md:|^internal/agentid/(soc2_readiness_test|iso_gap_test)\.go:'
 rule "R3" 'FedRAMP|HITRUST|Common Criteria|EUCC' 'No FedRAMP|deferred|meaningless|structurally|post-funding|named .* requires|not SOC' "$SELF"
 rule "R4" 'tamper-proof|tamper proof|unhackable|military-grade|bank-grade' 'not tamper-proof|not claimed|rather than tamper-proof|is not that|NIST p\.5|How can we ensure|not achievable|never overclaim|p\.5 \(tamper-proof|:[0-9]+: *>' "$SELF"
 rule "R5" 'trusted by [A-Za-z]|customer logos|testimonials' 'Not claimed|must not be fabricated|not\.toContain' "$SELF"'|^playground/src/ux-regressions\.test\.ts:'
