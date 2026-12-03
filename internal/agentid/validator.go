@@ -458,6 +458,32 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 
 	// drift already hard-failed above; this append is no-op for drift and
 	// covers residual non-drift obligations only.
+	// S2-01: universal pre-execution consequential-action gate.
+	// stage=side_effect requires a valid approval when required; fail-closed.
+	if profile.RequireApprovalForSideEffect && stringField(action, "stage") == StageSideEffect {
+		atom := Atom{Path: "/attributes/amount", Value: "0"}
+		ok, why := false, "no approval supplied"
+		if opts.Approval != nil {
+			ok, why = checkApproval(opts.Approval, leaf, action, atom,
+				new(big.Rat).SetInt64(0), now, profile.RequireSignedApprovals)
+		}
+		evaluated = append(evaluated, map[string]any{
+			"constraint": "require_approval_for_side_effect", "satisfied": ok, "reason": why,
+		})
+		if !ok {
+			outcome := "invalid"
+			if opts.Approval == nil {
+				outcome = "indeterminate"
+			}
+			return ValidationResult{Outcome: outcome,
+				Reason:         fmt.Sprintf("stage=side_effect requires approval (%s)", why),
+				Obligations:    CanonicalObligations(append(obligations, versionDrift...)),
+				ConstraintsEvaluated: evaluated}
+		}
+	}
+
+	// drift already hard-failed above; this append is no-op for drift and
+	// covers residual non-drift obligations only.
 	obligations = append(obligations, versionDrift...)
 	return ValidationResult{Outcome: "valid", Reason: "within constraints",
 		Obligations: CanonicalObligations(obligations), ConstraintsEvaluated: evaluated}

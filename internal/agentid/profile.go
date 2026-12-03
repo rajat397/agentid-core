@@ -19,6 +19,10 @@ type Profile struct {
 	PQSign                   bool
 	RequireTrustedProvenance bool
 	RequireSignedApprovals   bool
+	// RequireApprovalForSideEffect: consequential (stage=side_effect)
+	// actions are invalid unless a valid approval is supplied. Fail-closed;
+	// explicit opt-out is recorded in the receipt.
+	RequireApprovalForSideEffect bool
 	StageAllowlist           []string
 	Combining                string
 	TypeProfile              map[string]any
@@ -38,6 +42,7 @@ func (p Profile) document() map[string]any {
 		"pq_sign":                    p.PQSign,
 		"require_trusted_provenance": p.RequireTrustedProvenance,
 		"require_signed_approvals":   p.RequireSignedApprovals,
+		"require_approval_for_side_effect": p.RequireApprovalForSideEffect,
 		"stage_allowlist":            p.StageAllowlist,
 		"combining":                  p.Combining,
 		"type_profile":               p.TypeProfile,
@@ -89,6 +94,12 @@ func ProfileFromMap(raw map[string]any) (Profile, error) {
 			requireSignedApprovals = flag
 		}
 	}
+	requireApprovalForSideEffect := false
+	if value, ok := raw["require_approval_for_side_effect"]; ok {
+		if flag, ok := value.(bool); ok {
+			requireApprovalForSideEffect = flag
+		}
+	}
 	requireTrusted := false
 	if value, ok := raw["require_trusted_provenance"]; ok {
 		if flag, ok := value.(bool); ok {
@@ -115,6 +126,7 @@ func ProfileFromMap(raw map[string]any) (Profile, error) {
 		PQSign:                   pqSign,
 		RequireTrustedProvenance: requireTrusted,
 		RequireSignedApprovals:   requireSignedApprovals,
+		RequireApprovalForSideEffect: requireApprovalForSideEffect,
 		StageAllowlist:           stageAllowlist,
 		Combining:                combining,
 		TypeProfile:              typeProfile,
