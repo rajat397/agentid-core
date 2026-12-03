@@ -44,11 +44,11 @@
 <!-- HERO -->
 <section class="hero-split" id="top">
   <div class="hero-copy">
-    <h1>
-      <span class="hline">An agent acted.</span>
-      <span class="hline"><span class="grad">Prove who authorized it.</span></span>
+    <h1 aria-label="An agent spent money. Can you prove who authorized it?">
+      <span class="hline">An agent spent money. <span class="grad">Can you prove who authorized it?</span></span>
     </h1>
-    <p class="sub">Agents act on delegated authority; their logs are not proof. Tokens answer <em>who</em>. agentid answers <em>which agent, on whose behalf, under which exact constraints</em> — and gives an auditor evidence they can re-derive offline, from a cold clone with no cloud account. Verification does not call a vendor service.</p>
+    <p class="sr-only">An agent spent money. Can you prove who authorized it?</p>
+    <p class="sub">After the incident you have five minutes and one question. agentid gives you the answer in five minutes, without calling us: which agent, on whose behalf, under which exact constraints — evidence an auditor can re-derive offline. And on the next attempt, the unauthorized call is stopped before it executes. Verification does not call a vendor service.</p>
     <div class="hero-ctas">
       <a class="btn primary" href="#run">Get started <span aria-hidden="true">→</span></a>
       <a class="btn ghost" id="denial-cta" href="#flow">See the denial</a>
@@ -66,17 +66,19 @@
   </div>
 
   <div class="hero-diagram" role="img" aria-label="A decision ledger for one action: principal, delegation, enforcement point, two outcomes, and an offline verification invariant.">
-    <div class="ledger">
-      <div class="ledger-top"><span class="ledger-dot"></span><span class="mono">decision ledger · one action</span><span class="ledger-state mono">RECEIPTED</span></div>
-      <div class="ledger-row"><span>PRINCIPAL</span><b>oidc|acme-retail|usr_8842</b></div>
-      <div class="ledger-row"><span>DELEGATION</span><b>dlg_1939a3588a4b5e4a</b></div>
-      <div class="ledger-row"><span>ENVELOPE</span><b>ads.purchase · meta-ads · 2000 EUR</b></div>
-      <div class="ledger-row"><span>POLICY</span><b>deny-overrides · co-sign above 500</b></div>
-      <div class="ledger-outcomes">
-        <div class="ledger-chip denied"><b>✗ DENIED</b><span>over-cap action · receipt + approval request</span></div>
-        <div class="ledger-chip allowed"><b>✓ ALLOWED</b><span>within authority · signed hash-chained receipt</span></div>
+    <div class="ledger-stack">
+      <div class="ledger">
+        <div class="ledger-top"><span class="ledger-dot"></span><span class="mono">decision ledger · one action</span><span class="ledger-state mono">RECEIPTED</span></div>
+        <div class="ledger-row"><span>PRINCIPAL</span><b>oidc|acme-retail|usr_8842</b></div>
+        <div class="ledger-row"><span>DELEGATION</span><b>dlg_1939a3588a4b5e4a</b></div>
+        <div class="ledger-row"><span>ENVELOPE</span><b>ads.purchase · meta-ads · 2000 EUR</b></div>
+        <div class="ledger-row"><span>POLICY</span><b>deny-overrides · co-sign above 500</b></div>
+        <div class="ledger-outcomes">
+          <div class="ledger-chip denied"><b>✗ DENIED</b><span>over-cap action · receipt + approval request</span></div>
+          <div class="ledger-chip allowed"><b>✓ ALLOWED</b><span>within authority · signed hash-chained receipt</span></div>
+        </div>
+        <div class="ledger-foot mono">NO TTP IN VERIFICATION · RE-DERIVE FROM ARTIFACTS</div>
       </div>
-      <div class="ledger-foot mono">NO TTP IN VERIFICATION · RE-DERIVE FROM ARTIFACTS</div>
     </div>
     <p class="ledger-note mono">Illustrative decision ledger — sample fields from the demo flow</p>
   </div>
@@ -87,6 +89,32 @@
   <div class="stat"><span class="stat-val">0</span><span class="stat-desc">hosted services in verification</span></div>
   <div class="stat"><span class="stat-val">2</span><span class="stat-desc">signatures per receipt: ES256 + ML-DSA-65</span></div>
   <div class="stat"><span class="stat-val">1</span><span class="stat-desc">portable bundle, verified offline</span></div>
+</section>
+
+<!-- VALUE PROPOSITION -->
+<section id="value" class="value-section">
+  <div class="wrap">
+    <div class="sec-head"><h2>The 3am question.</h2></div>
+    <p class="lead">An over-cap action fires. An auditor asks what authorized it. Most teams answer with logs. agentid answers with a signed, offline-verifiable decision — and the next unauthorized attempt is stopped before it executes.</p>
+    <div class="value-grid">
+      <article class="value-card">
+        <span class="mono">01 · THE INCIDENT</span>
+        <h3>Human approval, bound to the exact action</h3>
+        <p>Approve a $500 envelope. Then attempt $5,000. The second call is denied, receipted, and never reaches downstream. No Slack button with a stale promise.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">02 · THE BUDGET LINE</span>
+        <h3>Audit evidence, not another identity platform</h3>
+        <p>What teams otherwise build: a policy gate, a ledger, a verification pipeline. What ships here: one CLI core with signed releases and an evidence bundle a third party can re-derive.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">03 · THE UNIT</span>
+        <h3>One consequential path, then expansion</h3>
+        <p>Land a single tool path that moves money or changes production. Expand across paths, not across seats. No per-agent surcharge — growth is the behavior we want.</p>
+      </article>
+    </div>
+    <p class="value-note mono">No invented customers. No certificate claimed. No hosted service in verification.</p>
+  </div>
 </section>
 
 <!-- THESIS -->

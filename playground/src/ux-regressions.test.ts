@@ -62,6 +62,16 @@ describe("live-page critique regressions", () => {
     expect(hero).toContain("docs/security/threat-model.md");
   });
 
+  it("keeps incident-led value proposition honest", () => {
+    expect(sourceHtml).toContain("An agent spent money. Can you prove who authorized it?");
+    expect(sourceHtml).toContain("five minutes");
+    expect(sourceHtml).toContain("without calling us");
+    expect(sourceHtml).toContain("before it executes");
+    expect(sourceHtml).toContain("Human approval, bound to the exact action");
+    expect(sourceHtml).toContain("No invented customers");
+    expect(sourceHtml).not.toContain("SOC 2 certified");
+  });
+
   it("keeps the signed-release download section present", () => {
     expect(sourceHtml).toContain('id="download"');
     expect(sourceHtml).toContain("DOWNLOAD_CAPTURE_START");
