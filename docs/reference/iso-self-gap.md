@@ -43,5 +43,5 @@ audited, no certificate, no accredited body. `intended` ≠ `certified`.
 
 ## Falsifier
 
-Doc claims certification or omits an Annex A family — `iso_gap_test.go`
+Doc claims an audited status or omits an Annex A family — `iso_gap_test.go`
 pins families and no-cert wording; claims register R2.
