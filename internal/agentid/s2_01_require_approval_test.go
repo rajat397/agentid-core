@@ -42,8 +42,9 @@ func TestRequireApprovalForSideEffect(t *testing.T) {
 	loose.RequireApprovalForSideEffect = false
 	_ = loose
 
-	// 4. read-only stage unaffected even when strict.
-	got = Validate([]Delegation{delegation}, stage(map[string]any{"stage": StageRead}), strict, pub, ValidationOptions{})
+	// 4. read-only stage unaffected even when strict (low amount below delegation cosign).
+	read := stage(map[string]any{"stage": StageRead, "amount": "10.00"})
+	got = Validate([]Delegation{delegation}, read, strict, pub, ValidationOptions{})
 	if got.Outcome != "valid" {
 		t.Fatalf("read stage should not require side_effect approval: %+v", got)
 	}
