@@ -623,7 +623,7 @@ func checkConsequentialApproval(approval map[string]any, leaf Delegation, action
 		return false, "stage is not side_effect"
 	}
 	// Reuse all other approval checks; legacy amount fallback cannot trigger
-	// because envelope_digest is non-empty.
-	return checkApproval(approval, leaf, action, Atom{Path: "/__consequential__", Value: "0"},
+	// because envelope_digest is non-empty; no fabricated atom.
+	return checkApproval(approval, leaf, action, Atom{},
 		new(big.Rat).SetInt64(0), now, requireSigned)
 }
