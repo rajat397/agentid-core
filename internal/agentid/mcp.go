@@ -191,6 +191,11 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		}
 		policy = resolved
 	}
+	// S2-01 F1: production consequential actions require approval; no opt-out in production.
+	if w.config.Fleet == "production" {
+		policy.RequireApprovalForSideEffect = true
+		policy.AllowUnapprovedSideEffect = false
+	}
 	var approval map[string]any
 	schemaDrift := false
 	manifestDrift := false
