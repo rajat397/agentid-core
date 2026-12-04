@@ -8,6 +8,12 @@ import (
 	"time"
 )
 
+func proxyProfile() Profile {
+	p := ExampleProfile()
+	p.RequireApprovalForSideEffect = false
+	return p
+}
+
 func proxyTestWrapper(t *testing.T, withWorkflow bool) *MCPWrapper {
 	t.Helper()
 	privatePEM, publicPEM, err := GenerateKeyPair()
@@ -35,7 +41,7 @@ func proxyTestWrapper(t *testing.T, withWorkflow bool) *MCPWrapper {
 			AllowedArgs:  []string{"amount", "currency", "stage", "system", "provenance"},
 			Stage:        StageSideEffect, Provenance: ProvenanceTrusted,
 		}},
-		Chain: []Delegation{delegation}, Profile: ExampleProfile(),
+		Chain: []Delegation{delegation}, Profile: proxyProfile(),
 		RootKeyPEM: publicPEM, Signer: signer,
 	}
 	if withWorkflow {
