@@ -1,9 +1,10 @@
 # T3 shadow-mode evidence
 
 Shadow mode (`mode: "shadow"`) for the HTTP `mcp-serve` handler, the stdio
-proxy, and the Claude hook: denied trials still execute downstream exactly
+proxy, and the Claude hook: denied **non-S2-01** trials still execute downstream exactly
 once, annotated with the would-have-been verdict, counted separately from
-enforce traffic, and fail closed on any error that carries no gate verdict.
+enforce traffic, and fail closed on any error that carries no gate verdict;
+**S2-01 consequential-approval failures block downstream even in shadow.**
 
 ## RED
 

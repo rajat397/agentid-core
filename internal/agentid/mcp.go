@@ -251,7 +251,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	}
 	// finding 3: any consequential S2-01 invalid in shadow must not forward.
 	if result.Outcome != "valid" && policy.RequireApprovalForSideEffect &&
-		stringField(action, "stage") == StageSideEffect && !policy.AllowUnapprovedSideEffect {
+		stringField(action, "stage") == StageSideEffect {
 		s2_01Denied = true
 	}
 	if (result.Outcome != "valid" && w.config.Mode != OperatorModeShadow) || s2_01Denied {
