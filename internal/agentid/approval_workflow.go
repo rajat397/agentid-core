@@ -137,3 +137,14 @@ func (w *ApprovalWorkflow) Review(id string, approve bool,
 	_ = notes
 	return request, nil
 }
+
+// Consume atomically transitions an approved request to used exactly once.
+func (w *ApprovalWorkflow) Consume(id string) (*ApprovalRequest, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	request, ok := w.requests[id]
+	if !ok { return nil, errors.New("approval request not found") }
+	if request.Status != "approved" { return nil, errors.New("approval request is not approved or already used") }
+	request.Status = "used"
+	return request, nil
+}

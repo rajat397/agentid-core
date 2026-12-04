@@ -2,7 +2,6 @@ package agentid
 
 import (
 	"fmt"
-	"strings"
 	"math/big"
 	"time"
 
@@ -462,8 +461,15 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 	// S2-01: universal pre-execution consequential-action gate.
 	// stage=side_effect requires a valid approval when required; fail-closed
 	// `invalid` (not `indeterminate`); explicit opt-out honored.
+	if profile.RequireApprovalForSideEffect && profile.AllowUnapprovedSideEffect {
+		return fail("require_approval_for_side_effect and allow_unapproved_side_effect are mutually exclusive")
+	}
 	if profile.RequireApprovalForSideEffect &&
 		stringField(action, "stage") == StageSideEffect && !profile.AllowUnapprovedSideEffect {
+		// F2 replay: reject an approval already consumed on this ledger.
+		if rk := approvalReplayKey(opts.Approval); rk != "" && opts.Ledger != nil && opts.Ledger.IsApprovalUsed(rk) {
+			return fail("approval replay: already used")
+		}
 		ok, why := checkConsequentialApproval(opts.Approval, leaf, action, now, profile.RequireSignedApprovals)
 		evaluated = append(evaluated, map[string]any{
 			"constraint": "require_approval_for_side_effect", "satisfied": ok, "reason": why,
@@ -473,6 +479,10 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 				Reason:         fmt.Sprintf("stage=side_effect requires approval (%s)", why),
 				Obligations:    CanonicalObligations(append(obligations, versionDrift...)),
 				ConstraintsEvaluated: evaluated}
+		}
+		// consume exactly once on a successful consequential approval
+		if rk := approvalReplayKey(opts.Approval); rk != "" && opts.Ledger != nil {
+			opts.Ledger.MarkApprovalUsed(rk)
 		}
 	}
 
@@ -616,7 +626,7 @@ func checkConsequentialApproval(approval map[string]any, leaf Delegation, action
 	if err != nil {
 		return false, "cannot recompute envelope_digest"
 	}
-	if !strings.EqualFold(strings.TrimSpace(provided), strings.TrimSpace(expected)) {
+	if provided != expected {
 		return false, "approval envelope_digest does not match action"
 	}
 	if stringField(action, "stage") != StageSideEffect {
@@ -626,4 +636,13 @@ func checkConsequentialApproval(approval map[string]any, leaf Delegation, action
 	// because envelope_digest is non-empty; no fabricated atom.
 	return checkApproval(approval, leaf, action, Atom{},
 		new(big.Rat).SetInt64(0), now, requireSigned)
+}
+
+// approvalReplayKey: stable single-use key from id + nonce.
+func approvalReplayKey(approval map[string]any) string {
+	if approval == nil { return "" }
+	id := stringField(approval, "id")
+	nonce := stringField(approval, "nonce")
+	if id == "" && nonce == "" { return "" }
+	return id + "|" + nonce
 }

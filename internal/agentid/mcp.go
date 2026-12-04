@@ -199,6 +199,10 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		if err != nil || request.Status != "approved" {
 			return rpcError(id, -32000, "approval request is not approved", "")
 		}
+		// S2-01/F2: consume exactly once; reject replay.
+		if _, cerr := w.config.ApprovalWorkflow.Consume(request.ID); cerr != nil {
+			return rpcError(id, -32000, cerr.Error(), "")
+		}
 		approval = request.Approval
 		schemaDrift = request.ToolSchemaDigest != "" && request.ToolSchemaDigest != stringField(action, "tool_schema_digest")
 		manifestDrift = request.ToolManifestDigest != "" && request.ToolManifestDigest != stringField(action, "tool_manifest_digest")
@@ -235,7 +239,17 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	if result.Outcome != "valid" {
 		verdict = "deny"
 	}
-	if result.Outcome != "valid" && w.config.Mode != OperatorModeShadow {
+	// S2-01 no-shadow: consequential-approval failure blocks downstream in
+	// every mode, including shadow; shadow stays trial-only otherwise.
+	s2_01Denied := false
+	for _, ev := range result.ConstraintsEvaluated {
+		m := AsMap(ev)
+		if stringField(m, "constraint") == "require_approval_for_side_effect" && m["satisfied"] == false {
+			s2_01Denied = true
+			break
+		}
+	}
+	if (result.Outcome != "valid" && w.config.Mode != OperatorModeShadow) || s2_01Denied {
 		response := rpcError(id, -32000, "blocked: "+result.Reason, receipt.ID)
 		if w.config.ApprovalWorkflow != nil {
 			obligation := firstObligationType(result.Obligations)

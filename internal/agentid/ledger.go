@@ -9,6 +9,8 @@ import (
 type Ledger struct {
 	Receipts   []*Receipt
 	SignerKeys map[string]string
+	// UsedApprovals tracks consumed approval replay keys (in-memory; durable store = S2-11).
+	UsedApprovals map[string]bool
 }
 
 // RegisterKeys records public key material used to sign receipts in this ledger.
@@ -171,4 +173,16 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// IsApprovalUsed reports whether an approval replay key was consumed.
+func (l *Ledger) IsApprovalUsed(key string) bool {
+	if l.UsedApprovals == nil { return false }
+	return l.UsedApprovals[key]
+}
+
+// MarkApprovalUsed records a consumed approval replay key. Not durable here.
+func (l *Ledger) MarkApprovalUsed(key string) {
+	if l.UsedApprovals == nil { l.UsedApprovals = map[string]bool{} }
+	l.UsedApprovals[key] = true
 }
