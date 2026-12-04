@@ -20,9 +20,11 @@ type Profile struct {
 	RequireTrustedProvenance bool
 	RequireSignedApprovals   bool
 	// RequireApprovalForSideEffect: consequential (stage=side_effect)
-	// actions are invalid unless a valid approval is supplied. Fail-closed;
-	// explicit opt-out is recorded in the receipt.
+	// actions are invalid unless a valid approval is supplied. Fail-closed.
 	RequireApprovalForSideEffect bool
+	// AllowUnapprovedSideEffect: explicit opt-out when not
+	// RequireApprovalForSideEffect; mutually exclusive; recorded.
+	AllowUnapprovedSideEffect bool
 	StageAllowlist           []string
 	Combining                string
 	TypeProfile              map[string]any
@@ -43,6 +45,7 @@ func (p Profile) document() map[string]any {
 		"require_trusted_provenance": p.RequireTrustedProvenance,
 		"require_signed_approvals":   p.RequireSignedApprovals,
 		"require_approval_for_side_effect": p.RequireApprovalForSideEffect,
+		"allow_unapproved_side_effect":   p.AllowUnapprovedSideEffect,
 		"stage_allowlist":            p.StageAllowlist,
 		"combining":                  p.Combining,
 		"type_profile":               p.TypeProfile,
@@ -96,9 +99,22 @@ func ProfileFromMap(raw map[string]any) (Profile, error) {
 	}
 	requireApprovalForSideEffect := false
 	if value, ok := raw["require_approval_for_side_effect"]; ok {
-		if flag, ok := value.(bool); ok {
-			requireApprovalForSideEffect = flag
+		flag, ok := value.(bool)
+		if !ok {
+			return Profile{}, errors.New("require_approval_for_side_effect must be a boolean")
 		}
+		requireApprovalForSideEffect = flag
+	}
+	allowUnapprovedSideEffect := false
+	if value, ok := raw["allow_unapproved_side_effect"]; ok {
+		flag, ok := value.(bool)
+		if !ok {
+			return Profile{}, errors.New("allow_unapproved_side_effect must be a boolean")
+		}
+		allowUnapprovedSideEffect = flag
+	}
+	if requireApprovalForSideEffect && allowUnapprovedSideEffect {
+		return Profile{}, errors.New("require_approval_for_side_effect and allow_unapproved_side_effect are mutually exclusive")
 	}
 	requireTrusted := false
 	if value, ok := raw["require_trusted_provenance"]; ok {
@@ -127,6 +143,7 @@ func ProfileFromMap(raw map[string]any) (Profile, error) {
 		RequireTrustedProvenance: requireTrusted,
 		RequireSignedApprovals:   requireSignedApprovals,
 		RequireApprovalForSideEffect: requireApprovalForSideEffect,
+		AllowUnapprovedSideEffect:   allowUnapprovedSideEffect,
 		StageAllowlist:           stageAllowlist,
 		Combining:                combining,
 		TypeProfile:              typeProfile,

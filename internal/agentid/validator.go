@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"fmt"
+	"strings"
 	"math/big"
 	"time"
 
@@ -459,23 +460,16 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 	// drift already hard-failed above; this append is no-op for drift and
 	// covers residual non-drift obligations only.
 	// S2-01: universal pre-execution consequential-action gate.
-	// stage=side_effect requires a valid approval when required; fail-closed.
-	if profile.RequireApprovalForSideEffect && stringField(action, "stage") == StageSideEffect {
-		atom := Atom{Path: "/attributes/amount", Value: "0"}
-		ok, why := false, "no approval supplied"
-		if opts.Approval != nil {
-			ok, why = checkApproval(opts.Approval, leaf, action, atom,
-				new(big.Rat).SetInt64(0), now, profile.RequireSignedApprovals)
-		}
+	// stage=side_effect requires a valid approval when required; fail-closed
+	// `invalid` (not `indeterminate`); explicit opt-out honored.
+	if profile.RequireApprovalForSideEffect &&
+		stringField(action, "stage") == StageSideEffect && !profile.AllowUnapprovedSideEffect {
+		ok, why := checkConsequentialApproval(opts.Approval, leaf, action, now, profile.RequireSignedApprovals)
 		evaluated = append(evaluated, map[string]any{
 			"constraint": "require_approval_for_side_effect", "satisfied": ok, "reason": why,
 		})
 		if !ok {
-			outcome := "invalid"
-			if opts.Approval == nil {
-				outcome = "indeterminate"
-			}
-			return ValidationResult{Outcome: outcome,
+			return ValidationResult{Outcome: "invalid",
 				Reason:         fmt.Sprintf("stage=side_effect requires approval (%s)", why),
 				Obligations:    CanonicalObligations(append(obligations, versionDrift...)),
 				ConstraintsEvaluated: evaluated}
@@ -604,4 +598,32 @@ func checkUntrustedApproval(approval map[string]any, leaf Delegation,
 		return false, reason
 	}
 	return true, "envelope-bound acknowledgement"
+}
+
+// checkConsequentialApproval (S2-01): sound binding for non-amount
+// consequential actions. No synthetic atom; no legacy amount fallback;
+// requires envelope_digest matching EnvelopeDigest(action) + stage=side_effect.
+func checkConsequentialApproval(approval map[string]any, leaf Delegation, action map[string]any,
+	now time.Time, requireSigned bool) (bool, string) {
+	if approval == nil {
+		return false, "no approval supplied"
+	}
+	provided := stringField(approval, "envelope_digest")
+	if provided == "" {
+		return false, "approval is missing envelope_digest"
+	}
+	expected, err := EnvelopeDigest(action)
+	if err != nil {
+		return false, "cannot recompute envelope_digest"
+	}
+	if !strings.EqualFold(strings.TrimSpace(provided), strings.TrimSpace(expected)) {
+		return false, "approval envelope_digest does not match action"
+	}
+	if stringField(action, "stage") != StageSideEffect {
+		return false, "stage is not side_effect"
+	}
+	// Reuse all other approval checks; legacy amount fallback cannot trigger
+	// because envelope_digest is non-empty.
+	return checkApproval(approval, leaf, action, Atom{Path: "/__consequential__", Value: "0"},
+		new(big.Rat).SetInt64(0), now, requireSigned)
 }
