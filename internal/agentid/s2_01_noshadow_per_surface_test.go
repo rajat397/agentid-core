@@ -86,3 +86,30 @@ func spyServer(hit *int32) *httptest.Server {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 }
+
+// combined shadow + allow + mutual-exclusion invalid must not forward.
+func TestS2_01_NoShadow_AllowPlusRequire(t *testing.T) {
+	var hit int32
+	spy := spyServer(&hit)
+	defer spy.Close()
+	signer, _ := newSigner(t, "s2key3")
+	d, _ := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		map[string]any{"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}}},
+		"2030-01-01T00:00:00Z", DelegationOptions{Signer: signer, NoPQ: true})
+	prof := ExampleProfile()
+	prof.RequireApprovalForSideEffect = true
+	prof.AllowUnapprovedSideEffect = true // invalid combo
+	w, _ := NewMCPWrapper(MCPWrapperConfig{
+		Chain: []Delegation{d}, RootKeyPEM: mustPub(t, signer), Profile: prof, Mode: OperatorModeShadow,
+		Tools:  []ToolMapping{{Name: "x.do", Action: "x.do", System: "sys", Stage: StageSideEffect, DownstreamURL: spy.URL}},
+		Signer: signer,
+	})
+	resp := w.HandleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "x.do", "arguments": map[string]any{}}})
+	if resp["error"] == nil {
+		t.Fatalf("shadow+allow+require invalid must block, got %+v", resp)
+	}
+	if atomic.LoadInt32(&hit) != 0 {
+		t.Fatalf("must not forward, hit=%d", hit)
+	}
+}

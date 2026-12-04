@@ -58,12 +58,12 @@ In **enforce** (default), only allowed calls reach downstream. In **shadow**,
 policy-denied `tools/call` still executes downstream exactly once (see below);
 unknown tools, malformed calls, and operational errors never do.
 
-`mode: "shadow"` wires the gate without blocking production traffic. The
-verdict is still computed and receipted, but a denied call is forwarded
-downstream (stdio proxy) or executed (HTTP handler) instead of blocked, and
+`mode: "shadow"` wires the gate without blocking **non-S2-01** production traffic. **S2-01 consequential-approval failures are always blocked, even in shadow.** The
+verdict is still computed and receipted, but a denied **non-S2-01** call is forwarded
+downstream (stdio proxy) or executed (HTTP handler) instead of blocked; a consequential S2-01-invalid call is blocked before downstream, and
 the response carries `agentid_shadow: {"verdict": "allow"|"deny",
 "receipt_id": "<id>"}` under `_meta`. In shadow, policy-denied `tools/call`
-is **denied→1, not denied→0** (executed once with `agentid_shadow`); in
+is **denied→1, not denied→0** for **non-S2-01** (executed once with `agentid_shadow`); S2-01-invalid consequential calls are **denied→0**; in
 enforce it is denied→0. Operational errors with no gate verdict
 (schema/manifest drift, missing credential, downstream failure, unknown
 tool, malformed input, policy unavailable, approval not approved,
