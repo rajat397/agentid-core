@@ -33,7 +33,7 @@ func hookTestWrapper(t *testing.T, withWorkflow bool) *MCPWrapper {
 			AllowedArgs:  []string{"amount", "currency", "stage", "system", "provenance"},
 			Stage:        StageSideEffect, Provenance: ProvenanceTrusted,
 		}},
-		Chain: []Delegation{delegation}, Profile: ExampleProfile(),
+		Chain: []Delegation{delegation}, Profile: hookProfile(),
 		RootKeyPEM: publicPEM, Signer: signer,
 	}
 	if withWorkflow {
@@ -62,6 +62,12 @@ func hookInput(t *testing.T, tool string, amount string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func hookProfile() Profile {
+	p := ExampleProfile()
+	p.RequireApprovalForSideEffect = false
+	return p
 }
 
 func TestClaudeHookAllowsWithoutDecision(t *testing.T) {
