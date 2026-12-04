@@ -11,6 +11,12 @@ import (
 	"time"
 )
 
+func mcpTestProfile() Profile {
+	p := ExampleProfile()
+	p.RequireApprovalForSideEffect = false
+	return p
+}
+
 func mcpTestWrapper(t *testing.T, statusToken string, statusKeys map[string]string,
 	statusIdx *int) (*MCPWrapper, *int64, []byte) {
 	t.Helper()
@@ -50,7 +56,7 @@ func mcpTestWrapper(t *testing.T, statusToken string, statusKeys map[string]stri
 	}
 	config := MCPWrapperConfig{
 		Tools: []ToolMapping{mapping}, Chain: []Delegation{delegation},
-		Profile: ExampleProfile(), RootKeyPEM: pub, Signer: signer,
+		Profile: mcpTestProfile(), RootKeyPEM: pub, Signer: signer,
 		Fleet: "marketing", StatusToken: statusToken, StatusKeys: statusKeys,
 	}
 	wrapper, err := NewMCPWrapper(config)
