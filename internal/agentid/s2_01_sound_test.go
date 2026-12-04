@@ -55,8 +55,10 @@ func TestS2_01_SoundConsequentialApproval(t *testing.T) {
 
 func TestS2_01_StrictBoolParsing(t *testing.T) {
 	_, err := ProfileFromMap(map[string]any{
-		"signature_algs": []any{"ES256"}, "max_chain_length": 3,
-		"max_token_lifetime": 900, "require_approval_for_side_effect": "yes",
+		"uri": "u", "iss": "i", "max_chain_length": 3, "max_token_lifetime": 900,
+		"max_clock_skew": 30, "max_pop_window": 60, "max_status_age": 60,
+		"predicates": []any{"eq"}, "status_values": map[string]any{},
+		"signature_algs": []any{"ES256"}, "require_approval_for_side_effect": "yes",
 	})
 	if err == nil {
 		t.Fatal("non-bool require_approval_for_side_effect should error, not silently false")

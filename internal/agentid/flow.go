@@ -91,6 +91,9 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		"profile_digest":        profileDigest,
 		"constraints_evaluated": result.ConstraintsEvaluated,
 		"obligations":           result.Obligations,
+		// S2-01 finding: explicit recorded approval mode in signed receipt.
+		"require_approval_for_side_effect": profile.RequireApprovalForSideEffect,
+		"allow_unapproved_side_effect":     profile.AllowUnapprovedSideEffect,
 	}
 	if result.Outcome == "valid" {
 		decision["result"] = "allowed"

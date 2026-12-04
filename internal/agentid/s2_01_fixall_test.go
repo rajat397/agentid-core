@@ -55,10 +55,8 @@ func TestS2_01_AtomEmptyAndNoSynthetic(t *testing.T) {
 	if atom.Path != "" || atom.Value != "" || atom.Type != "" {
 		t.Fatal("Atom{} must be empty")
 	}
-	// source guarantee: no synthetic atom names in this slice
-	for _, s := range []string{"__consequential__"} {
-		_ = s
-	}
+	// no synthetic `__consequential__`; consequentiality independent; observed=0 not evidence.
+	// legacy can't trigger because Atom.Path=="" != "/attributes/amount".
 }
 
 // finding 8: valid-approval positive case -> valid + satisfied

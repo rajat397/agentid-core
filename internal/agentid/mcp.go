@@ -249,6 +249,11 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 			break
 		}
 	}
+	// finding 3: any consequential S2-01 invalid in shadow must not forward.
+	if result.Outcome != "valid" && w.config.Profile.RequireApprovalForSideEffect &&
+		stringField(action, "stage") == StageSideEffect && !w.config.Profile.AllowUnapprovedSideEffect {
+		s2_01Denied = true
+	}
 	if (result.Outcome != "valid" && w.config.Mode != OperatorModeShadow) || s2_01Denied {
 		response := rpcError(id, -32000, "blocked: "+result.Reason, receipt.ID)
 		if w.config.ApprovalWorkflow != nil {
