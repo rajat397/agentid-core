@@ -466,8 +466,9 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 	}
 	if profile.RequireApprovalForSideEffect &&
 		stringField(action, "stage") == StageSideEffect && !profile.AllowUnapprovedSideEffect {
-		// F2 replay: reject an approval already consumed on this ledger.
-		if rk := approvalReplayKey(opts.Approval); rk != "" && opts.Ledger != nil && opts.Ledger.IsApprovalUsed(rk) {
+		// F2 replay: atomic single-use; reject already consumed; durable optional.
+		rk := approvalReplayKey(opts.Approval)
+		if rk != "" && opts.Ledger != nil && opts.Ledger.IsApprovalUsed(rk) {
 			return fail("approval replay: already used")
 		}
 		ok, why := checkConsequentialApproval(opts.Approval, leaf, action, now, profile.RequireSignedApprovals)
@@ -480,9 +481,11 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 				Obligations:    CanonicalObligations(append(obligations, versionDrift...)),
 				ConstraintsEvaluated: evaluated}
 		}
-		// consume exactly once on a successful consequential approval
+		// consume exactly once on a successful consequential approval (atomic + optional durable)
 		if rk := approvalReplayKey(opts.Approval); rk != "" && opts.Ledger != nil {
-			opts.Ledger.MarkApprovalUsed(rk)
+			if !opts.Ledger.ConsumeApproval(rk) {
+				return fail("approval replay: already used")
+			}
 		}
 	}
 

@@ -1,6 +1,8 @@
 package agentid
 
 import (
+	"os"
+	"path/filepath"
 	"fmt"
 	"math/big"
 )
@@ -9,8 +11,9 @@ import (
 type Ledger struct {
 	Receipts   []*Receipt
 	SignerKeys map[string]string
-	// UsedApprovals tracks consumed approval replay keys (in-memory; durable store = S2-11).
+	// UsedApprovals tracks consumed approval replay keys; ApprovalStoreDir persists durable O_EXCL markers.
 	UsedApprovals map[string]bool
+	ApprovalStoreDir string
 }
 
 // RegisterKeys records public key material used to sign receipts in this ledger.
@@ -181,8 +184,34 @@ func (l *Ledger) IsApprovalUsed(key string) bool {
 	return l.UsedApprovals[key]
 }
 
-// MarkApprovalUsed records a consumed approval replay key. Not durable here.
+// MarkApprovalUsed records a consumed approval replay key (in-memory).
 func (l *Ledger) MarkApprovalUsed(key string) {
 	if l.UsedApprovals == nil { l.UsedApprovals = map[string]bool{} }
 	l.UsedApprovals[key] = true
+	if l.ApprovalStoreDir != "" { _ = durableConsume(l.ApprovalStoreDir, key) }
+}
+
+// ConsumeApproval atomically marks key used exactly once; returns true if newly
+// consumed, false if replay. In-memory + durable O_EXCL marker; cross-process safe
+// when ApprovalStoreDir is shared.
+func (l *Ledger) ConsumeApproval(key string) bool {
+	if key == "" { return true }
+	if l.IsApprovalUsed(key) { return false }
+	if l.ApprovalStoreDir != "" {
+		ok := durableConsume(l.ApprovalStoreDir, key)
+		if !ok { return false }
+	}
+	if l.UsedApprovals == nil { l.UsedApprovals = map[string]bool{} }
+	l.UsedApprovals[key] = true
+	return true
+}
+
+func durableConsume(dir, key string) bool {
+	if dir == "" { return true }
+	if err := os.MkdirAll(dir, 0o700); err != nil { return true }
+	marker := filepath.Join(dir, DigestSHA256([]byte(key))+".used")
+	f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil { return false } // already exists => replay
+	_ = f.Close()
+	return true
 }
