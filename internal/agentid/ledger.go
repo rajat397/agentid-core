@@ -193,17 +193,12 @@ func (l *Ledger) IsApprovalUsed(key string) bool {
 }
 
 // MarkApprovalUsed records a consumed approval replay key (in-memory).
-func (l *Ledger) MarkApprovalUsed(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.UsedApprovals == nil { l.UsedApprovals = map[string]bool{} }
-	l.UsedApprovals[key] = true
-	if l.ApprovalStoreDir != "" { _ = durableConsume(l.ApprovalStoreDir, key) }
-}
+// MarkApprovalUsed is retained; routes through fail-closed ConsumeApproval.
+func (l *Ledger) MarkApprovalUsed(key string) { _ = l.ConsumeApproval(key) }
 
-// ConsumeApproval atomically marks key used exactly once; returns true if newly
-// consumed, false if replay. In-memory + durable O_EXCL marker; cross-process safe
-// when ApprovalStoreDir is shared.
+// ConsumeApproval marks key used once (single-use replay rejection); atomic in-process
+// Mutex + durable O_EXCL marker on a shared atomic FS; file Sync; fail-closed on error;
+// no directory sync / network absolute / crash absolute / exactly-once downstream.
 func (l *Ledger) ConsumeApproval(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
