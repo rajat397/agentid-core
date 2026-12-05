@@ -481,7 +481,7 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 				Obligations:    CanonicalObligations(append(obligations, versionDrift...)),
 				ConstraintsEvaluated: evaluated}
 		}
-		// consume exactly once on a successful consequential approval (atomic + optional durable)
+		// consume single-use replay key on successful consequential approval; atomic + optional durable; not exactly-once downstream
 		if rk := approvalReplayKey(opts.Approval); rk != "" && opts.Ledger != nil {
 			if !opts.Ledger.ConsumeApproval(rk) {
 				return fail("approval replay: already used")

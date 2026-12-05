@@ -138,7 +138,7 @@ func (w *ApprovalWorkflow) Review(id string, approve bool,
 	return request, nil
 }
 
-// Consume transitions an approved request to used once in-memory; replay rejected; not durable/not exactly-once downstream.
+// Consume transitions an approved request to used once in-memory; replay rejected; not durable; not exactly-once downstream; no crash/network absolute.
 func (w *ApprovalWorkflow) Consume(id string) (*ApprovalRequest, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

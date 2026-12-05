@@ -204,7 +204,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		if err != nil || request.Status != "approved" {
 			return rpcError(id, -32000, "approval request is not approved", "")
 		}
-		// S2-01/F2: consume exactly once; reject replay.
+		// S2-01/F2: single-use replay key consumed at most once; reject replay; not exactly-once downstream.
 		if _, cerr := w.config.ApprovalWorkflow.Consume(request.ID); cerr != nil {
 			return rpcError(id, -32000, cerr.Error(), "")
 		}

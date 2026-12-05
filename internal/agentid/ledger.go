@@ -192,7 +192,7 @@ func (l *Ledger) IsApprovalUsed(key string) bool {
 	return false
 }
 
-// MarkApprovalUsed records a consumed approval replay key (in-memory).
+// MarkApprovalUsed routes through ConsumeApproval; result discarded; inspect ConsumeApproval bool for failure.
 // MarkApprovalUsed is retained; routes through fail-closed ConsumeApproval.
 func (l *Ledger) MarkApprovalUsed(key string) { _ = l.ConsumeApproval(key) }
 
