@@ -26,15 +26,20 @@ func TestDurableApprovalWorkflowRestart(t *testing.T) {
 	if _, err := w.Consume(req.ID); err != nil {
 		t.Fatalf("first consume: %v", err)
 	}
-	// "restart" same dir; request not reconstructed => can't consume unknown;
-	// durable key already used on disk.
+	// "restart" same dir; reconstruct + approve same id, then replay must fail on durable marker.
 	w2 := NewDurableApprovalWorkflow(dir)
-	if _, err := w2.Request("x.do", "sys", "dlg", "sha256:x", "cosign_above", "r"); err != nil {
+	req2, err := w2.Request("x.do", "sys", "dlg", "sha256:x", "cosign_above", "r")
+	if err != nil {
 		t.Fatal(err)
 	}
-	// find id again and try consume unknown id path rejects; replay key file exists.
-	if _, err := w2.Consume(req.ID); err == nil {
-		t.Fatal("restart replay consume should fail")
+	if req2.ID != req.ID {
+		t.Fatalf("id changed on restart: %q vs %q", req2.ID, req.ID)
+	}
+	if _, err := w2.Review(req2.ID, true, dev, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w2.Consume(req2.ID); err == nil {
+		t.Fatal("restart replay consume should fail on durable marker, not unknown id")
 	}
 }
 
@@ -52,5 +57,17 @@ func TestDurableApprovalStoreConsumeKey(t *testing.T) {
 	}
 	if NewDurableApprovalStore(dir).ConsumeKey("a") {
 		t.Fatal("fresh instance replay")
+	}
+}
+
+func TestMarkApprovalUsedDurableRestart(t *testing.T) {
+	dir := t.TempDir()
+	l1 := &Ledger{ApprovalStoreDir: dir}
+	if !l1.MarkApprovalUsed("k") {
+		t.Fatal("first mark should be true")
+	}
+	l2 := &Ledger{ApprovalStoreDir: dir}
+	if l2.MarkApprovalUsed("k") {
+		t.Fatal("restart replay mark should be false")
 	}
 }

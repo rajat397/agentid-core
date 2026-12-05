@@ -98,7 +98,7 @@ Core mechanism:
 - no MCP `evidence` result field.
 - no canonical `invocation_id` across call/result/audit.
 - no `intent_id`, `context_revision`, `policy_version` complete set.
-- approval single-use replay rejection via `Ledger.ConsumeApproval` (+ optional durable `O_EXCL` marker); not durable `ApprovalWorkflow`, not exactly-once downstream; `nonce` required; **F2 scoped**.
+- approval single-use replay rejection via `Ledger.ConsumeApproval` (+ optional durable `O_EXCL` marker); optional durable replay marker; `ApprovalWorkflow` requests in-memory, not exactly-once downstream; `nonce` required; **F2 scoped**.
 - no AI-augmented review required in addition to deterministic gate.
 - no reversibility classification enforcement.
 - no per-tool quota/timeout/sandbox/kill-switch.
