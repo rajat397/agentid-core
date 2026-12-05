@@ -192,7 +192,7 @@ func (l *Ledger) IsApprovalUsed(key string) bool {
 	return false
 }
 
-// MarkApprovalUsed routes through ConsumeApproval; result discarded; inspect ConsumeApproval bool for failure.
+// MarkApprovalUsed best-effort compatibility; discards ConsumeApproval result. Callers requiring replay rejection must call ConsumeApproval and require true. Not exactly-once downstream.
 // MarkApprovalUsed is retained; routes through fail-closed ConsumeApproval.
 func (l *Ledger) MarkApprovalUsed(key string) { _ = l.ConsumeApproval(key) }
 
