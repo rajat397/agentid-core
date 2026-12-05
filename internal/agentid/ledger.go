@@ -192,9 +192,8 @@ func (l *Ledger) IsApprovalUsed(key string) bool {
 	return false
 }
 
-// MarkApprovalUsed best-effort compatibility; discards ConsumeApproval result. Callers requiring replay rejection must call ConsumeApproval and require true. Not exactly-once downstream.
-// MarkApprovalUsed is retained; routes through fail-closed ConsumeApproval.
-func (l *Ledger) MarkApprovalUsed(key string) { _ = l.ConsumeApproval(key) }
+// MarkApprovalUsed routes through ConsumeApproval; returns true iff newly consumed; not exactly-once downstream.
+func (l *Ledger) MarkApprovalUsed(key string) bool { return l.ConsumeApproval(key) }
 
 // ConsumeApproval marks key used once (single-use replay rejection); atomic in-process
 // Mutex + durable O_EXCL marker on a shared atomic FS; file Sync; fail-closed on error;
