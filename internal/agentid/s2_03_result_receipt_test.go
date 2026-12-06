@@ -54,3 +54,23 @@ func TestS2_03_DownstreamResultReceipt(t *testing.T) {
 		t.Fatalf("chain invalid after result: %v", probs)
 	}
 }
+
+// P1 adversarial: S2-03 result receipt must NOT double-count sum_max spend.
+func TestS2_03_ResultReceiptNoDoubleCount(t *testing.T) {
+	signer, _ := newSigner(t, "k")
+	d, _ := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		map[string]any{"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}}, "sum_max": []any{map[string]any{"key": "k", "value": "100.00", "currency": "USD", "path": "/attributes/amount"}}},
+		"2030-01-01T00:00:00Z", DelegationOptions{Signer: signer, NoPQ: true})
+	prof := ExampleProfile()
+	prof.RequireApprovalForSideEffect = false
+	prof.RequireSignedApprovals = false
+	pub := signer.PublicKeys()["k"]
+	w, _ := NewMCPWrapper(MCPWrapperConfig{Chain: []Delegation{d}, RootKeyPEM: []byte(pub), Profile: prof, Signer: signer, Tools: []ToolMapping{{Name: "x.do", Action: "x.do", System: "sys", Stage: StageRead}}})
+	ledger := w.Ledger()
+	action := map[string]any{"action": "x.do", "system": "sys", "stage": StageRead, "amount": "10.00", "currency": "USD", "budget_key": "k"}
+	if _, _, err := Act(ledger, []Delegation{d}, action, prof, []byte(pub), ActOptions{Signer: signer}); err != nil { t.Fatal(err) }
+	before, _ := ledger.TotalFor("/attributes/amount", "k", "", nil, "USD")
+	_ = w.appendDownstreamResult(ledger.Receipts[0], "succeeded", "ok", true, false)
+	after, _ := ledger.TotalFor("/attributes/amount", "k", "", nil, "USD")
+	if before != after { t.Fatalf("double count: before=%s after=%s", before, after) }
+}

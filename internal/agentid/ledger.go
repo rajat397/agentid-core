@@ -142,6 +142,10 @@ func (l *Ledger) TotalFor(path, key, periodStart string, currency *string,
 		if stringField(receipt.Decision, "result") != "allowed" {
 			continue
 		}
+		// S2-03/P1: result receipts (appendDownstreamResult) are not extra spend.
+		if _, hasDownstreamStatus := receipt.Outcome["downstream_status"]; hasDownstreamStatus {
+			continue
+		}
 		attributes := AsMap(AsMap(receipt.Resource)["attributes"])
 		if stringValue(attributes["budget_key"]) != key {
 			continue
