@@ -298,7 +298,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	if mapping.Connector != nil {
 		responseBody, err := mapping.Connector.Call(ctx, action)
 		if err != nil {
-			if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, true); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
+			if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
 			return rpcError(id, -32000, "downstream call failed", receipt.ID)
 		}
 		if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
@@ -321,7 +321,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	}
 	responseBody, err := w.callDownstream(ctx, mapping, action, credential)
 	if err != nil {
-		if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, true); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
+		if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
 		return rpcError(id, -32000, "downstream call failed", receipt.ID)
 	}
 	if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
@@ -731,7 +731,7 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 	out["downstream_status"] = downstreamStatus
 	out["executed"] = executed
 	out["completed_at"] = time.Now().UTC().Format(timeLayout)
-	if len(downstreamRefs) > 0 { out["downstream_ref"] = downstreamRefs[0] } else { out["downstream_ref"] = prev.Outcome["external_ref"] }
+	if len(downstreamRefs) > 0 { out["downstream_ref"] = downstreamRefs[0] } else { out["downstream_ref"] = nil }
 	if mismatch { out["agentid_mismatch"] = true } else { out["agentid_mismatch"] = false }
 	r.Outcome = out
 	dec := map[string]any{}
