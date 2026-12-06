@@ -51,6 +51,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `scripts/check-claims.
   shadow is **not production-safe enforcement**; `Fleet=="production"` + `Mode=="shadow"` not forbidden;
   `Mode=="shadow"` != `Fleet=="production"`.
 
+## S2-11 durable `Ledger` (SQLite) — partial
+- `SQLiteLedger` append-only `receipts`, WAL+FULL, transaction, UNIQUE id, commit-before-ack, restart `VerifyChain`; **NOT exactly-once downstream; no atomic cross-system; not full S2-11.**
+
 ## Concurrency
 - `mcp` serializes `Act` receipt append (`w.mu`); downstream outside lock;
   `ApprovalWorkflow` own mutex; SQLite local atomic; **not exactly-once downstream**.
