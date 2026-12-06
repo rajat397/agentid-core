@@ -20,7 +20,7 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `scripts/check-claims.
 - `AllowUnapprovedSideEffect` only non-production explicit; mutually exclusive.
 
 ## F2 (approval replay) — narrow durable replay marker, NOT exactly-once
-- `nonce` required; **replay key `id|nonce`**; `approval_request_id` separate.
+- `nonce` required; **`mcp` generates deterministic action `nonce` when absent** (retry + replay); `nonce` **uniqueness separate `nonce:` key** + `id|nonce`; `approval_request_id` separate.
 - `Ledger.ConsumeApproval`: atomic mutex; replay rejected; `nonce` checked
   earlier in `checkApproval`; **nil ledger disables replay**; only consequential branch.
 - **optional durable `Ledger.ApprovalStoreDir`: shared-local-FS `O_EXCL`

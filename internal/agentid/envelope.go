@@ -37,6 +37,7 @@ func BuildEnvelope(request map[string]any) (Envelope, error) {
 		}
 	}
 	stage, _ := request["stage"].(string)
+
 	return Envelope{
 		Action: action,
 		System: system,
@@ -77,3 +78,5 @@ func EnvelopeDigest(request map[string]any) (string, error) {
 	}
 	return DigestSHA256(data), nil
 }
+
+func CanonicalJSONorEmpty(v any) string { b, err := CanonicalJSON(v); if err != nil { return "" }; return string(b) }

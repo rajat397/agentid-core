@@ -468,7 +468,8 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 		stringField(action, "stage") == StageSideEffect && !profile.AllowUnapprovedSideEffect {
 		// F2 replay: atomic single-use; reject already consumed; durable optional.
 		rk := approvalReplayKey(opts.Approval)
-		if rk != "" && opts.Ledger != nil && opts.Ledger.IsApprovalUsed(rk) {
+		nk := approvalNonceKey(opts.Approval)
+		if opts.Ledger != nil && ((rk != "" && opts.Ledger.IsApprovalUsed(rk)) || (nk != "" && opts.Ledger.IsApprovalUsed(nk))) {
 			return fail("approval replay: already used")
 		}
 		ok, why := checkConsequentialApproval(opts.Approval, leaf, action, now, profile.RequireSignedApprovals)
@@ -482,10 +483,11 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 				ConstraintsEvaluated: evaluated}
 		}
 		// consume single-use replay key on successful consequential approval; atomic + optional durable; not exactly-once downstream
-		if rk := approvalReplayKey(opts.Approval); rk != "" && opts.Ledger != nil {
-			if !opts.Ledger.ConsumeApproval(rk) {
-				return fail("approval replay: already used")
-			}
+		if opts.Ledger != nil {
+			rk := approvalReplayKey(opts.Approval)
+			nk := approvalNonceKey(opts.Approval)
+			if rk != "" && !opts.Ledger.ConsumeApproval(rk) { return fail("approval replay: already used") }
+			if nk != "" && !opts.Ledger.ConsumeApproval(nk) { return fail("approval replay: nonce already used") }
 		}
 	}
 
@@ -648,4 +650,11 @@ func approvalReplayKey(approval map[string]any) string {
 	nonce := stringField(approval, "nonce")
 	if id == "" && nonce == "" { return "" }
 	return id + "|" + nonce
+}
+
+func approvalNonceKey(approval map[string]any) string {
+	if approval == nil { return "" }
+	nonce := stringField(approval, "nonce")
+	if nonce == "" { return "" }
+	return "nonce:" + nonce
 }

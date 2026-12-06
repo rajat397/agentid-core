@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"crypto/rand"
 	"bytes"
 	"context"
 	"crypto/subtle"
@@ -374,6 +375,13 @@ func (w *MCPWrapper) actionFrom(mapping ToolMapping, arguments map[string]any) (
 			action[key] = value
 		}
 	}
+	// S2-02: generate action nonce when absent (replay); operator can't override.
+	if stringField(action, "nonce") == "" {
+		// deterministic per-identical-call so approval retry binds; replay still single-use.
+		nonceArgs := map[string]any{}
+		for k, v := range arguments { if k != "approval_request_id" { nonceArgs[k] = v } }
+		action["nonce"] = "nonce_" + DigestSHA256([]byte(mapping.Action+mapping.System+stringField(action, "resource_id")+CanonicalJSONorEmpty(nonceArgs)))[:16]
+	}
 	// Authority fields are always overwritten from operator configuration.
 	action["action"] = mapping.Action
 	action["system"] = mapping.System
@@ -735,4 +743,10 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 		r.Signatures = nil
 	}
 	return w.ledger.Append(&r)
+}
+
+func randomToken16() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil { return DigestSHA256([]byte(time.Now().UTC().String()))[:16] }
+	return fmt.Sprintf("%x", b)[:16]
 }
