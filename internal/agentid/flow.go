@@ -156,6 +156,8 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		receipt.Outcome["status"] = "allowed_pending"
 	}
 	if receipt.SignatureAlg == "" { receipt.SignatureAlg = "ES256" }
+	if receipt.SignatureAlg == "" { receipt.SignatureAlg = "ES256" }
+	if receipt.SignatureAlg == "" { receipt.SignatureAlg = "ES256" }
 	if opts.Signer != nil {
 		signature, err := opts.Signer.Sign(receipt.Body())
 		if err != nil {

@@ -45,3 +45,29 @@ v0.2.0 released and installer-verified (see `docs/reference/funnel-check-evidenc
 - UI source: `playground/index.html`, `playground/src/{style.css,main.ts,journey3d.ts,journey-model.ts}`.
 - Regeneration: `scripts/sync-playground-captures.sh` (capture markers in `index.html`).
 - Verification commands: `npm --prefix playground run typecheck`, `npm --prefix playground test`, `npm --prefix playground run build`, `bash scripts/check-ux-regressions.sh`, `impeccable detect http://127.0.0.1:5173`.
+
+## Checkpoint — S2-04 full signed-schema migration + fixtures (2026-12-07)
+
+### Current task
+Answer whether “full migration signed schema + fixtures” can complete in `agentid-core`, using intent-driven phases and no production implementation unless scope is confirmed.
+
+### Finding
+Cannot complete as currently scoped. Current v1 `Receipt.Body()` signs only `action`, `action_type`, `actor`, `decision`, `delegation_id`, `fleet`, `outcome`, `prev_hash`, `resource`; `id`, `issued_at`, `signature_alg`, `system`, `nonce`, schema version, approval/downstream fields are not fully signed. `id` is truncated `rcp_` + body SHA-256 `[:16]`; ID and `signature_alg` are not verified; `envelope_digest` is not recomputed; pre-signed fixtures break on signed-byte changes; S2-04 was reverted. Literal `id` inside `Body` + `id==Hash(Body)` is cryptographically circular; correct form is `id==Hash(Body-without-id)` full digest. Baseline `go test ./... -count=1` is GREEN; pre-existing uncommitted `internal/agentid/flow.go` duplicate `SignatureAlg` line is untouched.
+
+### Decisions
+- Conditional answer only; no production code changed and no signed fixture re-signed.
+- Recommended versioned schema-v2 + explicit v1/v2 compatibility + regenerated v2 fixtures + no append-only history rewrite.
+- Full F11 needs S2-18 time, S2-03 downstream, S2-05 approval evidence decisions or explicit scope cut.
+- No task tool; adversarial fallback `opencode run --agent adversarial-reviewer` failed (`subagent, not a primary agent`, then `UnknownError`, ref `err_b638e396`); no finding report; no P0/P1 cleared.
+
+### Open questions
+Exact scope (full F11 vs smaller slice); strict can't-break-tests vs versioned fixture migration; v1/v2 chain migration; original envelope retention; `signature_alg` semantics for multi-sig/PQ; approval/downstream required fields; key ownership for regenerated fixtures.
+
+### Completed
+Research artifacts `intent-work/s2-04-full-migration/{research-plan,findings,direction,iterations}.md`; source/git/fixture inspection; baseline test.
+
+### Pending / suggestions
+Choose schema scope and compatibility; run TDD RED first; add schema version; fix sign order; verify every signed field; retain exact envelope; regenerate separate v2 fixtures; preserve v1; run full roadmap checks; adversarial review and user confirmation.
+
+### Resume pointers
+Read `intent-work/s2-04-full-migration/direction.md` acceptance criteria and `findings.md`; current production untouched.
