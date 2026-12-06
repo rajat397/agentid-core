@@ -38,7 +38,7 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `scripts/check-claims.
 
 ## Receipt / proof — S2-03 partial
 - **cannot prove exactly-once; local authorization receipt != downstream success; no atomic cross-system proof.**
-- S2-03 `appendDownstreamResult` now **wired** into `mcp.go` downstream paths; **not complete; NOT exactly-once**; receipt-count + concurrency + OTel reconciliation updated + tested; `allowed_pending` + `result`; no atomic cross-system. (no false succeeded first slice; rest open)
+- S2-03 `appendDownstreamResult` now **wired** into `mcp.go` downstream paths; **not complete; NOT exactly-once**; receipt-count + concurrency + OTel reconciliation updated + tested; `allowed_pending` + `result`; no atomic cross-system; append/signing error surfaced not silent; `failed`-result recorded only if append succeeds; NOT exactly-once. (no false succeeded first slice; rest open)
 - receipt currently proves **authorization**, not **execution**; **`allowed_pending`
   not `succeeded` before downstream** (S2-03 first slice); schema drift after append; no full
   `downstream_status`/`agentid_mismatch` execution reconciliation closed.

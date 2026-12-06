@@ -279,7 +279,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		return response
 	}
 	if mapping.DownstreamURL == "" {
-		_ = w.appendDownstreamResult(receipt, "not_executed", "no_downstream", false, false)
+		if aerr := w.appendDownstreamResult(receipt, "not_executed", "no_downstream", false, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
 		success := map[string]any{
 			"jsonrpc": "2.0", "id": id,
 			"result": map[string]any{
@@ -294,10 +294,10 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	if mapping.Connector != nil {
 		responseBody, err := mapping.Connector.Call(ctx, action)
 		if err != nil {
-			_ = w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, true)
+			if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, true); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
 			return rpcError(id, -32000, "downstream call failed", receipt.ID)
 		}
-		_ = w.appendDownstreamResult(receipt, "succeeded", "ok", true, false)
+		if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
 		success := map[string]any{
 			"jsonrpc": "2.0", "id": id,
 			"result": map[string]any{
@@ -312,15 +312,15 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	}
 	credential := os.Getenv(mapping.CredentialEnv)
 	if credential == "" {
-		_ = w.appendDownstreamResult(receipt, "failed", "missing_credential", false, false)
+		if aerr := w.appendDownstreamResult(receipt, "failed", "missing_credential", false, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
 		return rpcError(id, -32000, "downstream credential is not configured", receipt.ID)
 	}
 	responseBody, err := w.callDownstream(ctx, mapping, action, credential)
 	if err != nil {
-		_ = w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, true)
+		if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, true); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
 		return rpcError(id, -32000, "downstream call failed", receipt.ID)
 	}
-	_ = w.appendDownstreamResult(receipt, "succeeded", "ok", true, false)
+	if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
 	success := map[string]any{
 		"jsonrpc": "2.0", "id": id,
 		"result": map[string]any{
