@@ -37,7 +37,7 @@ rule() {
   fi
 }
 
-SELF='^(docs/reference/claims-register\.md|docs/reference/claims-check-evidence\.md|scripts/check-claims\.sh|internal/agentid/claims_check_test\.go|playground/src/ux-regressions\.test\.ts):'
+SELF='^(scripts/check-limitations\.sh:|docs/reference/claims-register\.md|docs/reference/claims-check-evidence\.md|scripts/check-claims\.sh|internal/agentid/claims_check_test\.go|playground/src/ux-regressions\.test\.ts):'
 rule "R1" 'certif(y|ies|ied|ication|ier)\b' 'uncertified|certifier narrowing|not .*certif|no .*certif|certificate' "$SELF"
 rule "R2" 'SOC ?2|ISO ?27001|ISO ?42001' 'design targets?|customer deployment responsibilities|not SOC|not a SOC|not a certif|readiness evidence only' "$SELF"'|^docs/security/threat-model\.md:|^docs/reference/soc2-readiness\.md:|^docs/reference/iso-self-gap\.md:|^internal/agentid/(soc2_readiness_test|iso_gap_test)\.go:'
 rule "R3" 'FedRAMP|HITRUST|Common Criteria|EUCC' 'No FedRAMP|deferred|meaningless|structurally|post-funding|named .* requires|not SOC' "$SELF"
