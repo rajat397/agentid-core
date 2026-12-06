@@ -692,3 +692,34 @@ func (w *MCPWrapper) HasTool(name string) bool {
 	}
 	return false
 }
+
+// appendDownstreamResult (S2-03 second slice): append a signed result receipt
+// after downstream; authorization (allowed_pending) != execution; no exactly-once.
+func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downstreamStatus string, executed bool, mismatch bool) error {
+	if prev == nil { return fmt.Errorf("no prior receipt") }
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	expected := stringsRepeatedZero
+	if len(w.ledger.Receipts) > 0 {
+		h, err := w.ledger.Receipts[len(w.ledger.Receipts)-1].Hash()
+		if err != nil { return err }
+		expected = h
+	}
+	r := *prev
+	r.ID = ""
+	r.PrevHash = expected
+	out := map[string]any{}
+	for k, v := range prev.Outcome { out[k] = v }
+	out["status"] = status
+	out["downstream_status"] = downstreamStatus
+	out["executed"] = executed
+	if mismatch { out["agentid_mismatch"] = true } else { out["agentid_mismatch"] = false }
+	r.Outcome = out
+	if w.config.Signer != nil {
+		sig, err := w.config.Signer.Sign(r.Body())
+		if err != nil { return err }
+		r.Signature = &sig
+		r.Signatures = nil
+	}
+	return w.ledger.Append(&r)
+}
