@@ -33,7 +33,7 @@ func TestS2_03_DownstreamResultReceipt(t *testing.T) {
 	}
 	first := ledger.Receipts[0]
 	before := len(ledger.Receipts)
-	// unit-level appendDownstreamResult (NOT called by mcp downstream in this slice)
+	// unit-level appendDownstreamResult (mcp downstream also calls it in S2-03)
 	if err := w.appendDownstreamResult(first, "succeeded", "ok", true, false); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestS2_03_ResultReceiptNoDoubleCount(t *testing.T) {
 	action := map[string]any{"action": "x.do", "system": "sys", "stage": StageRead, "amount": "10.00", "currency": "USD", "budget_key": "k"}
 	if _, _, err := Act(ledger, []Delegation{d}, action, prof, []byte(pub), ActOptions{Signer: signer}); err != nil { t.Fatal(err) }
 	before, _ := ledger.TotalFor("/attributes/amount", "k", "", nil, "USD")
-	_ = w.appendDownstreamResult(ledger.Receipts[0], "succeeded", "ok", true, false)
+	if err := w.appendDownstreamResult(ledger.Receipts[0], "succeeded", "ok", true, false); err != nil { t.Fatal(err) }
 	after, _ := ledger.TotalFor("/attributes/amount", "k", "", nil, "USD")
 	if before != after { t.Fatalf("double count: before=%s after=%s", before, after) }
 }
