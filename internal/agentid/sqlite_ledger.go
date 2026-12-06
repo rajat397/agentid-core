@@ -9,8 +9,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// S2-11 SQLiteLedger: durable append-only receipt store. SQLite WAL+FULL,
-// BEGIN IMMEDIATE, UNIQUE id + seq; commit-before-ack; NOT exactly-once downstream;
+// S2-11 SQLiteLedger: durable append-only receipt store. SQLite WAL+FULL attempted,
+// plain transaction + UNIQUE id; append-only API (no update/delete); commit-before-ack; NOT exactly-once downstream;
 // no atomic cross-system; verify VerifyChain. Smallest complete durable slice.
 type SQLiteLedger struct {
 	db *sql.DB
