@@ -46,6 +46,9 @@ rule "R5" 'trusted by [A-Za-z]|customer logos|testimonials' 'Not claimed|must no
 rule "R6" 'guarantee(ing|d|s)?\b' 'no .*guarantee' "$SELF"
 rule "R7" 'SLSA ?(Build ?)?(Level|L) ?[123]' 'noXmatchXpossible' "$SELF"
 
+# R8: LIMITATIONS discovered-scope + project-wide update rule.
+bash "$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/check-limitations.sh" || violations=1
+
 if [ "$violations" -ne 0 ]; then
   echo "CLAIMS CHECK FAILED" >&2
   exit 1
