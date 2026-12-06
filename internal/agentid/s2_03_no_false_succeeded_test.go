@@ -16,10 +16,25 @@ func TestS2_03_NoFalseSucceeded(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, _ := rec.Outcome["status"].(string)
-	if status == "succeeded" {
-		t.Fatalf("receipt must not claim succeeded before downstream; got %q", status)
+	if status != "allowed_pending" {
+		t.Fatalf("exact first-slice status must be allowed_pending; got %q", status)
+	}
+	if status == "succeeded" || rec.Decision["result"] == "succeeded" {
+		t.Fatalf("must not claim succeeded before downstream; got status=%q result=%v", status, rec.Decision["result"])
 	}
 	if rec.Decision["result"] != "allowed" {
 		t.Fatalf("authorization allowed should stay allowed, not executed; got %+v", rec.Decision)
+	}
+	if _, ok := rec.Outcome["executed"]; ok {
+		t.Fatalf("no executed field before downstream; got %+v", rec.Outcome)
+	}
+	if _, ok := rec.Outcome["downstream_status"]; ok {
+		t.Fatalf("no downstream_status before downstream; got %+v", rec.Outcome)
+	}
+	if _, ok := rec.Outcome["agentid_mismatch"]; ok {
+		t.Fatalf("agentid_mismatch must not be completed before reconciliation; got %+v", rec.Outcome)
+	}
+	if len(ledger.Receipts) != 1 {
+		t.Fatalf("no second result receipt before downstream; got %d", len(ledger.Receipts))
 	}
 }
