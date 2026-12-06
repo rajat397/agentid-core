@@ -3,7 +3,7 @@ package agentid
 import "testing"
 
 // S2-03 second slice: appendDownstreamResult appends a signed `result` receipt;
-// NOT exactly-once; appendDownstreamResult currently UNWIRED from mcp downstream.
+// NOT exactly-once; appendDownstreamResult wired; this test calls it directly.
 func TestS2_03_DownstreamResultReceipt(t *testing.T) {
 	signer, _ := newSigner(t, "k")
 	d, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
