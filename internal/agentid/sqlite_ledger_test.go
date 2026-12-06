@@ -50,3 +50,14 @@ func TestS2_11_SQLiteLedgerDurableRestart(t *testing.T) {
 		t.Fatal("still rejected")
 	}
 }
+
+// S2-11 hardening: DB-level append-only triggers reject direct UPDATE/DELETE.
+func TestS2_11_AppendOnlyTriggers(t *testing.T) {
+	sl, err := OpenSQLiteLedger(t.TempDir())
+	if err != nil { t.Fatal(err) }
+	defer sl.Close()
+	// insert one receipt row
+	if _, err := sl.db.Exec(`INSERT INTO receipts (id, json, prev_hash) VALUES ('r1','{}','h')`); err != nil { t.Fatal(err) }
+	if _, err := sl.db.Exec(`UPDATE receipts SET json='x' WHERE id='r1'`); err == nil { t.Fatal("UPDATE should be blocked append-only") }
+	if _, err := sl.db.Exec(`DELETE FROM receipts WHERE id='r1'`); err == nil { t.Fatal("DELETE should be blocked append-only") }
+}

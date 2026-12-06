@@ -52,7 +52,7 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `scripts/check-claims.
   `Mode=="shadow"` != `Fleet=="production"`.
 
 ## S2-11 durable `Ledger` (SQLite) — partial
-- `SQLiteLedger` append-only API (no update/delete; not DB-trigger-backed; not claimed tamper-resistant), WAL+FULL attempted not readback, plain transaction + UNIQUE id (not `BEGIN IMMEDIATE` proof), commit-before-ack (not unknown-commit), restart `VerifyChain` (not full field coverage); **NOT exactly-once downstream; no atomic cross-system; not full S2-11.**
+- `SQLiteLedger` append-only API + DB triggers block UPDATE/DELETE; not `DROP TRIGGER`/INSERT-forgery/raw-file resistant; not full tamper-resistant, WAL+FULL attempted not readback, plain transaction + UNIQUE id (not `BEGIN IMMEDIATE` proof), commit-before-ack (not unknown-commit), restart `VerifyChain` (not full field coverage); **NOT exactly-once downstream; no atomic cross-system; not full S2-11.**
 
 ## Concurrency
 - `mcp` serializes `Act` receipt append (`w.mu`); downstream outside lock;

@@ -24,7 +24,9 @@ func OpenSQLiteLedger(dir string) (*SQLiteLedger, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS receipts (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, json TEXT NOT NULL, prev_hash TEXT NOT NULL)`); err != nil {
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS receipts (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, json TEXT NOT NULL, prev_hash TEXT NOT NULL); 
+CREATE TRIGGER IF NOT EXISTS receipts_append_only_update BEFORE UPDATE ON receipts BEGIN SELECT RAISE(ABORT,'append-only'); END; 
+CREATE TRIGGER IF NOT EXISTS receipts_append_only_delete BEFORE DELETE ON receipts BEGIN SELECT RAISE(ABORT,'append-only'); END`); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
