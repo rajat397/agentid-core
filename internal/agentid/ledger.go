@@ -1,20 +1,20 @@
 package agentid
 
 import (
-	"os"
-	"sync"
-	"path/filepath"
 	"fmt"
 	"math/big"
+	"os"
+	"path/filepath"
+	"sync"
 )
 
 // Ledger is an append-only, hash-chained receipt trail.
 type Ledger struct {
-	mu sync.Mutex
+	mu         sync.Mutex
 	Receipts   []*Receipt
 	SignerKeys map[string]string
 	// UsedApprovals tracks consumed approval replay keys; ApprovalStoreDir persists durable O_EXCL markers.
-	UsedApprovals map[string]bool
+	UsedApprovals    map[string]bool
 	ApprovalStoreDir string
 }
 
@@ -184,10 +184,14 @@ func min(a, b int) int {
 func (l *Ledger) IsApprovalUsed(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.UsedApprovals != nil && l.UsedApprovals[key] { return true }
+	if l.UsedApprovals != nil && l.UsedApprovals[key] {
+		return true
+	}
 	if l.ApprovalStoreDir != "" {
 		marker := filepath.Join(l.ApprovalStoreDir, DigestSHA256([]byte(key))+".used")
-		if _, err := os.Stat(marker); err == nil { return true }
+		if _, err := os.Stat(marker); err == nil {
+			return true
+		}
 	}
 	return false
 }
@@ -201,24 +205,43 @@ func (l *Ledger) MarkApprovalUsed(key string) bool { return l.ConsumeApproval(ke
 func (l *Ledger) ConsumeApproval(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if key == "" { return false }
-	if l.UsedApprovals != nil && l.UsedApprovals[key] { return false }
+	if key == "" {
+		return false
+	}
+	if l.UsedApprovals != nil && l.UsedApprovals[key] {
+		return false
+	}
 	if l.ApprovalStoreDir != "" {
 		ok := durableConsume(l.ApprovalStoreDir, key)
-		if !ok { return false }
+		if !ok {
+			return false
+		}
 	}
-	if l.UsedApprovals == nil { l.UsedApprovals = map[string]bool{} }
+	if l.UsedApprovals == nil {
+		l.UsedApprovals = map[string]bool{}
+	}
 	l.UsedApprovals[key] = true
 	return true
 }
 
 func durableConsume(dir, key string) bool {
-	if dir == "" { return true }
-	if err := os.MkdirAll(dir, 0o700); err != nil { return false }
+	if dir == "" {
+		return true
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return false
+	}
 	marker := filepath.Join(dir, DigestSHA256([]byte(key))+".used")
 	f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil { return false } // already exists => replay
-	if syncErr := f.Sync(); syncErr != nil { _ = f.Close(); return false }
-	if closeErr := f.Close(); closeErr != nil { return false }
+	if err != nil {
+		return false
+	} // already exists => replay
+	if syncErr := f.Sync(); syncErr != nil {
+		_ = f.Close()
+		return false
+	}
+	if closeErr := f.Close(); closeErr != nil {
+		return false
+	}
 	return true
 }

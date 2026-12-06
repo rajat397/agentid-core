@@ -39,7 +39,7 @@ func (r ApprovalRequest) ToMap() map[string]any {
 type ApprovalWorkflow struct {
 	mu       sync.Mutex
 	requests map[string]*ApprovalRequest
-	durable *DurableApprovalStore
+	durable  *DurableApprovalStore
 	counter  int
 }
 
@@ -148,10 +148,16 @@ func (w *ApprovalWorkflow) Consume(id string) (*ApprovalRequest, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	request, ok := w.requests[id]
-	if !ok { return nil, errors.New("approval request not found") }
-	if request.Status != "approved" { return nil, errors.New("approval request is not approved or already used") }
+	if !ok {
+		return nil, errors.New("approval request not found")
+	}
+	if request.Status != "approved" {
+		return nil, errors.New("approval request is not approved or already used")
+	}
 	// F2 durable replay rejection across restart/process when durable store set.
-	if w.durable != nil && !w.durable.ConsumeKey("approval_request_id:"+id) { return nil, errors.New("approval replay: already used") }
+	if w.durable != nil && !w.durable.ConsumeKey("approval_request_id:"+id) {
+		return nil, errors.New("approval replay: already used")
+	}
 	request.Status = "used"
 	return request, nil
 }

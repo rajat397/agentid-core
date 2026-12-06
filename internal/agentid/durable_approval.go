@@ -11,8 +11,8 @@ import (
 // replay rejection for consumed approvals; not exactly-once downstream; no
 // network/crash absolute; approval authenticity is separate (signed approvals).
 type DurableApprovalStore struct {
-	mu   sync.Mutex
-	Dir  string
+	mu  sync.Mutex
+	Dir string
 }
 
 func NewDurableApprovalStore(dir string) *DurableApprovalStore {
