@@ -38,8 +38,8 @@ func TestDurableApprovalWorkflowRestart(t *testing.T) {
 	if _, err := w2.Review(req2.ID, true, dev, "ok"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w2.Consume(req2.ID); err == nil {
-		t.Fatal("restart replay consume should fail on durable marker, not unknown id")
+	if _, err := w2.Consume(req2.ID); err == nil || err.Error() != "approval replay: already used" {
+		t.Fatalf("restart replay must fail on durable marker, got %v", err)
 	}
 }
 
