@@ -56,20 +56,20 @@ func TestF1_ProductionScopedNotExampleProfile(t *testing.T) {
 		t.Fatalf("production must not execute, hit=%d", hit)
 	}
 
-	// production explicit opt-out must NOT bypass in production
+	// production explicit opt-out must NOT bypass in production; NewMCPWrapper rejects it
 	p := ExampleProfile()
 	p.RequireApprovalForSideEffect = false
 	p.AllowUnapprovedSideEffect = true
-	resp = call(build("production", p))
-	if resp["error"] == nil {
-		t.Fatalf("production opt-out must not bypass F1: %+v", resp)
+	if _, err := NewMCPWrapper(MCPWrapperConfig{Chain: []Delegation{d}, RootKeyPEM: []byte(pub), Profile: p, Fleet: "production", Signer: extSigner, Tools: []ToolMapping{{Name: "x.do", Action: "x.do", System: "sys", Stage: StageSideEffect}}}); err == nil {
+		t.Fatal("production must reject allow_unapproved_side_effect")
 	}
 	if atomic.LoadInt32(&hit) != 0 {
 		t.Fatalf("production opt-out executed downstream, hit=%d", hit)
 	}
 
-	// non-production unaffected (flag off): call proceeds to spy
-	resp = call(build("dev", ExampleProfile()))
+	// non-production must explicitly opt out; not unaffected by default
+	pnp := ExampleProfile(); pnp.RequireApprovalForSideEffect = false
+	resp = call(build("dev", pnp))
 	t.Logf("dev resp=%+v hit=%d", resp, atomic.LoadInt32(&hit))
 	if atomic.LoadInt32(&hit) < 1 {
 		t.Fatalf("non-production should proceed, hit=%d", hit)
@@ -90,7 +90,7 @@ func TestF1_ProductionShadowNoDownstream(t *testing.T) {
 		"2030-01-01T00:00:00Z", DelegationOptions{Signer: dev, NoPQ: true})
 	prof := ExampleProfile() // NOT relying on fleet; explicit non-require + opt-out still overridden in production
 	prof.RequireApprovalForSideEffect = false
-	prof.AllowUnapprovedSideEffect = true
+	prof.AllowUnapprovedSideEffect = false
 	w, _ := NewMCPWrapper(MCPWrapperConfig{
 		Chain: []Delegation{d}, RootKeyPEM: []byte(pub), Profile: prof, Mode: OperatorModeShadow, Fleet: "production", Signer: ext,
 		Tools: []ToolMapping{{Name: "x.do", Action: "x.do", System: "sys", Stage: StageSideEffect, DownstreamURL: spy.URL, CredentialEnv: "F1_CRED"}},

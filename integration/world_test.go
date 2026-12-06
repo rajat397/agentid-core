@@ -73,6 +73,7 @@ func NewWorld(t *testing.T) *World {
 		t.Fatal(err)
 	}
 	profile := agentid.ExampleProfile()
+	profile.RequireApprovalForSideEffect = false
 	trace, err := agentid.NewTraceContext()
 	if err != nil {
 		t.Fatal(err)

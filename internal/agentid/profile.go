@@ -97,7 +97,7 @@ func ProfileFromMap(raw map[string]any) (Profile, error) {
 			requireSignedApprovals = flag
 		}
 	}
-	requireApprovalForSideEffect := false
+	requireApprovalForSideEffect := true
 	if value, ok := raw["require_approval_for_side_effect"]; ok {
 		flag, ok := value.(bool)
 		if !ok {
@@ -165,6 +165,7 @@ func ExampleProfile() Profile {
 		SignatureAlgs:          []string{"ES256"},
 		PQSign:                 true,
 		RequireSignedApprovals: true,
+		RequireApprovalForSideEffect: true,
 		Combining:              CombiningDenyOverrides,
 	}
 }

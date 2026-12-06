@@ -126,7 +126,7 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 			CredentialEnv:    credentialEnv,
 		}},
 		Chain:      []Delegation{delegation},
-		Profile:    ExampleProfile(),
+		Profile:    qp(),
 		RootKeyPEM: publicPEM,
 		Signer:     signer,
 		Approval:   approval,
@@ -179,7 +179,7 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 		return nil, err
 	}
 	bundle, err := BuildEvidenceBundle("quickstart", wrapper.Ledger(),
-		[]Delegation{delegation}, ExampleProfile(), nil, nil, nil)
+		[]Delegation{delegation}, qp(), nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}

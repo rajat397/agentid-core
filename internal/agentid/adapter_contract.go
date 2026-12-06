@@ -107,6 +107,7 @@ func newAdapterScenario(config adapterScenarioConfig) (*adapterScenario, error) 
 	ledger := &Ledger{}
 	workflow := NewApprovalWorkflow()
 	profile := ExampleProfile()
+	profile.RequireApprovalForSideEffect = false
 	if provenance != ProvenanceTrusted {
 		profile.RequireTrustedProvenance = true
 	}
@@ -301,7 +302,7 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 		drift.mapping.ToolSchema = adapterSchemaV2()
 		wrapper, err := NewMCPWrapper(MCPWrapperConfig{
 			Mode: OperatorModeEnforce, Tools: []ToolMapping{drift.mapping},
-			Chain: []Delegation{drift.delegation}, Profile: ExampleProfile(),
+			Chain: []Delegation{drift.delegation}, Profile: noSideEffectApprovalProfile(),
 			RootKeyPEM: drift.rootPub, Signer: drift.receiptSigner,
 			Ledger: drift.ledger, ApprovalWorkflow: drift.workflow,
 		})
@@ -333,7 +334,7 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 		fail("offline verify", strings.Join(problems, "; "))
 	} else {
 		bundle, err := BuildEvidenceBundle("adapter-contract", offline.ledger,
-			[]Delegation{offline.delegation}, ExampleProfile(), nil, nil, nil)
+			[]Delegation{offline.delegation}, noSideEffectApprovalProfile(), nil, nil, nil)
 		if err != nil {
 			fail("offline verify", err.Error())
 		} else if problems := VerifyEvidenceBundle(bundle); len(problems) > 0 {
@@ -383,3 +384,5 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 
 	return results, nil
 }
+
+func noSideEffectApprovalProfile() Profile { p := ExampleProfile(); p.RequireApprovalForSideEffect = false; return p }

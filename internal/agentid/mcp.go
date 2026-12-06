@@ -84,6 +84,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		if _, ok := config.Signer.(*DevSigner); ok {
 			return nil, errors.New("dev keys not allowed in production: use ExternalSigner or RotatingSigner via key rotation")
 		}
+		if config.Profile.AllowUnapprovedSideEffect {
+			return nil, errors.New("allow_unapproved_side_effect is not allowed in production")
+		}
 	}
 	ledger := config.Ledger
 	if ledger == nil {

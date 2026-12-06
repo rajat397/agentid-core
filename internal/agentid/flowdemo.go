@@ -119,7 +119,7 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 	}
 	ledger := &Ledger{}
 	receipt, result, err := Act(ledger, []Delegation{delegation}, action,
-		ExampleProfile(), publicPEM, ActOptions{
+		qp(), publicPEM, ActOptions{
 			Signer: signer, Approval: approval, StatusLookup: statusLookup,
 			Trace: &trace,
 		})
@@ -128,7 +128,7 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 	}
 	receiptHash, _ := receipt.Hash()
 	delegationDigest := DigestSHA256(mustCanonical(delegation.UnsignedBody()))
-	profileDigest, _ := ExampleProfile().Digest()
+	profileDigest, _ := qp().Digest()
 
 	downstreamText := "not called — no allowed receipt"
 	if result.Outcome == "valid" {
@@ -161,7 +161,7 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 		"signer_public": signer.PublicKeys()[signer.Kid()],
 	}
 	bundle, err := BuildEvidenceBundle("rp_acme", ledger, []Delegation{delegation},
-		ExampleProfile(), []map[string]any{anchorStamp}, []string{token}, signer.PublicKeys())
+		qp(), []map[string]any{anchorStamp}, []string{token}, signer.PublicKeys())
 	if err != nil {
 		return flowTrace{}, err
 	}
@@ -238,7 +238,7 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 					"token": token, "decoded": statusPayload,
 				}},
 				{Label: "Validation Profile", Value: map[string]any{
-					"digest": profileDigest, "document": ExampleProfile().Document(),
+					"digest": profileDigest, "document": qp().Document(),
 				}},
 			},
 		},
@@ -289,7 +289,7 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 	}
 	branchLedger := &Ledger{}
 	branchReceipt, branchResult, err := Act(branchLedger, []Delegation{delegation},
-		branchAction, ExampleProfile(), publicPEM, ActOptions{
+		branchAction, qp(), publicPEM, ActOptions{
 			Signer: signer, StatusLookup: statusLookup,
 		})
 	if err != nil {
