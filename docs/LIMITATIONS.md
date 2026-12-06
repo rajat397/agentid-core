@@ -36,6 +36,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
   no reconciliation complete; no crash-with-downstream; no network/crash absolute.**
 - approval authenticity **separate** (F4/F5/F13); signed ≠ trusted approver.
 
+## S2-04 signed `issued_at` + `signature_alg`
+- `Receipt.Body` now signs `issued_at`,`signature_alg`,`system`,`nonce` (additive); no users yet; schema version not full; `id` NOT in `Body`/`id==Hash` not proven; `approval*`,`downstream_status`,`envelope_digest` recompute not fully; `id` `rcp_` truncated `[:16]`; `issued_at` unsigned historical? `issued_at` now signed; `MaxClockSkew` not checked; NOT exactly-once.
+
 ## Receipt / proof — S2-03 partial
 - **cannot prove exactly-once; local authorization receipt != downstream success; no atomic cross-system proof.**
 - S2-03 `appendDownstreamResult` now **wired** into `mcp.go` downstream paths; **not complete; NOT exactly-once**; receipt-count + concurrency + OTel reconciliation updated + tested; `allowed_pending` + `result`; no atomic cross-system; append/signing error surfaced not silent; `failed`-result recorded only if append succeeds; NOT exactly-once. (no false succeeded first slice; rest open)

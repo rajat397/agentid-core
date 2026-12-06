@@ -269,3 +269,14 @@ func attestationFromMap(value any) *attest.Attestation {
 		Evidence:         stringField(raw, "evidence"),
 	}
 }
+
+// ActionSystem returns resource system or action system.
+func (r Receipt) ActionSystem() string {
+	if v := stringField(r.Resource, "system"); v != "" { return v }
+	return stringField(AsMap(r.Resource["attributes"]), "system")
+}
+
+// EnvelopeNonce returns recorded envelope nonce if present.
+func (r Receipt) EnvelopeNonce() string {
+	return stringField(AsMap(r.Resource["attributes"]), "nonce")
+}
