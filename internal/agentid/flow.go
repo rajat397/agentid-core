@@ -152,7 +152,8 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		SignatureAlg: "ES256",
 	}
 	if result.Outcome == "valid" {
-		receipt.Outcome["status"] = "succeeded"
+		// S2-03: do NOT claim `succeeded` before downstream; authorization != execution.
+		receipt.Outcome["status"] = "allowed_pending"
 	}
 	if opts.Signer != nil {
 		signature, err := opts.Signer.Sign(receipt.Body())

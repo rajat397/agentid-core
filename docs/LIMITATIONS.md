@@ -36,9 +36,9 @@ Rule is documented policy + review, **not** a CI `git diff`-per-task enforcer.
   no reconciliation complete; no crash-with-downstream; no network/crash absolute.**
 - approval authenticity **separate** (F4/F5/F13); signed ≠ trusted approver.
 
-## Receipt / proof — NOT YET (S2-03 open)
-- receipt currently proves **authorization**, not **execution**; `succeeded`
-  may be set before downstream confirms; schema drift after append; no full
+## Receipt / proof — S2-03 partial (no false succeeded first slice; rest open)
+- receipt currently proves **authorization**, not **execution**; **`allowed_pending`
+  not `succeeded` before downstream** (S2-03 first slice); schema drift after append; no full
   `downstream_status`/`agentid_mismatch` execution reconciliation closed.
 - signed hash chain + offline verify = proof of recorded evidence, not proof
   no unwrapped path; **not** global no-unapproved; not KMS.
