@@ -77,8 +77,9 @@ func TestClaudeHookAllowsWithoutDecision(t *testing.T) {
 	if err != nil || len(out) != 0 {
 		t.Fatalf("allowed hook returned a decision: %s %v", out, err)
 	}
-	if len(wrapper.Ledger().Receipts) != 1 {
-		t.Fatalf("allowed hook minted no receipt: %d", len(wrapper.Ledger().Receipts))
+	// S2-03: allowed_pending + result receipt; no claim of no-double beyond chain.
+	if len(wrapper.Ledger().Receipts) != 2 {
+		t.Fatalf("allowed hook receipt count: %d", len(wrapper.Ledger().Receipts))
 	}
 }
 

@@ -279,6 +279,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		return response
 	}
 	if mapping.DownstreamURL == "" {
+		_ = w.appendDownstreamResult(receipt, "not_executed", "no_downstream", false, false)
 		success := map[string]any{
 			"jsonrpc": "2.0", "id": id,
 			"result": map[string]any{
@@ -293,8 +294,10 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	if mapping.Connector != nil {
 		responseBody, err := mapping.Connector.Call(ctx, action)
 		if err != nil {
+			_ = w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, true)
 			return rpcError(id, -32000, "downstream call failed", receipt.ID)
 		}
+		_ = w.appendDownstreamResult(receipt, "succeeded", "ok", true, false)
 		success := map[string]any{
 			"jsonrpc": "2.0", "id": id,
 			"result": map[string]any{
@@ -309,12 +312,15 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	}
 	credential := os.Getenv(mapping.CredentialEnv)
 	if credential == "" {
+		_ = w.appendDownstreamResult(receipt, "failed", "missing_credential", false, false)
 		return rpcError(id, -32000, "downstream credential is not configured", receipt.ID)
 	}
 	responseBody, err := w.callDownstream(ctx, mapping, action, credential)
 	if err != nil {
+		_ = w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, true)
 		return rpcError(id, -32000, "downstream call failed", receipt.ID)
 	}
+	_ = w.appendDownstreamResult(receipt, "succeeded", "ok", true, false)
 	success := map[string]any{
 		"jsonrpc": "2.0", "id": id,
 		"result": map[string]any{
@@ -715,6 +721,10 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 	out["executed"] = executed
 	if mismatch { out["agentid_mismatch"] = true } else { out["agentid_mismatch"] = false }
 	r.Outcome = out
+	dec := map[string]any{}
+	for k, v := range prev.Decision { dec[k] = v }
+	delete(dec, "trace_id") // result receipt: no separate OTel span binding; not reconciled as mismatch
+	r.Decision = dec
 	if w.config.Signer != nil {
 		sig, err := w.config.Signer.Sign(r.Body())
 		if err != nil { return err }

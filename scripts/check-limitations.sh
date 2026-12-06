@@ -23,7 +23,7 @@ grep -qi "no atomic cross-system proof" "$LIM" || fail "must record no atomic cr
 grep -qi "local authorization receipt" "$LIM" || fail "must record local authorization receipt != downstream success"
 grep -qi "allowed_pending" "$LIM" || fail "must record S2-03 allowed_pending"
 grep -qiE "NOT exactly-once|not exactly-once" "$LIM" || fail "must record NOT exactly-once"
-grep -qiE "appendDownstreamResult.*unwired|appendDownstreamResult.*not.*wired|unwired" "$LIM" || fail "must record appendDownstreamResult unwired / S2-03 partial"
+grep -qiE "appendDownstreamResult" "$LIM" || fail "must record appendDownstreamResult scope"
 grep -qi "S2-03 partial" "$LIM" || fail "must record S2-03 partial"
 grep -qiE "not KMS/HSM|not KMS|not SOC2|not published" "$LIM" || fail "must record honesty scope"
 

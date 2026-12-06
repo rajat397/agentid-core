@@ -193,8 +193,9 @@ func TestStreamableHTTPGatewayConcurrentCallsPreserveLedger(t *testing.T) {
 	if problems := wrapper.Ledger().VerifyChain(nil); len(problems) > 0 {
 		t.Fatalf("concurrent calls broke ledger chain: %v", problems)
 	}
-	if len(wrapper.Ledger().Receipts) != n {
-		t.Fatalf("concurrent calls minted %d receipts, want %d", len(wrapper.Ledger().Receipts), n)
+	// S2-03: each call now emits allowed_pending + result; chain must stay valid.
+	if len(wrapper.Ledger().Receipts) != 2*n {
+		t.Fatalf("concurrent calls minted %d receipts, want %d", len(wrapper.Ledger().Receipts), 2*n)
 	}
 	if len(seen) != n {
 		t.Fatalf("unique receipts %d != callers %d", len(seen), n)
