@@ -43,7 +43,7 @@ func (l *SQLiteLedger) AppendReceipt(r *Receipt) error {
 	if err != nil {
 		return err
 	}
-	// SQLite serializes writers; a single insert under transaction + UNIQUE.
+	// plain transaction + UNIQUE id; concurrency not claimed here.
 	if _, err := tx.Exec(`INSERT INTO receipts (id, json, prev_hash) VALUES (?,?,?)`, r.ID, string(data), r.PrevHash); err != nil {
 		_ = tx.Rollback()
 		return err
