@@ -27,3 +27,8 @@ Scratch `/tmp/opencode/ledgercheck`, modernc.org/sqlite v1.64.0, file WAL DB.
 
 ## Limiting factor now
 Implementation of the chosen slice (and running repo gates) requires explicit confirmation; no repo edit made. Not a technical bottleneck; a scope/authority gate.
+
+## Reconciliation (applied after recommendation)
+- Production `agentid-core` WAS subsequently modified: append-only DB triggers; `busy_timeout=5000`; concurrency test; `LIMITATIONS`. 
+- `BEGIN IMMEDIATE` NOT implemented; plain `db.Begin`; not no-`SQLITE_BUSY`/full concurrency; not tamper-resistant; not full S2-11; NOT exactly-once. 
+- Recommendation-only sections above retained as history, not current state.

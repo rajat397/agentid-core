@@ -41,8 +41,8 @@ func (l *SQLiteLedger) AppendReceipt(r *Receipt) error {
 	if err != nil {
 		return err
 	}
-	// S2-11: BEGIN IMMEDIATE acquires write lock upfront (fewer SQLITE_BUSY);
-	// honest: concurrency not fully proven; not exactly-once.
+	// S2-11: `busy_timeout=5000`; plain `db.Begin` (NOT `BEGIN IMMEDIATE`);
+	// honest: no-`SQLITE_BUSY`/full concurrency not proven; not exactly-once.
 	if _, err := l.db.Exec(`PRAGMA busy_timeout=5000`); err != nil { return err }
 	tx, err := l.db.Begin()
 	if err != nil { return err }

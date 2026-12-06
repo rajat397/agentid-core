@@ -65,8 +65,8 @@ func TestS2_11_AppendOnlyTriggers(t *testing.T) {
 	if _, err := sl.db.Exec(`DELETE FROM receipts WHERE id='r1'`); err == nil { t.Fatal("DELETE should be blocked append-only") }
 }
 
-// S2-11: concurrent appends with busy_timeout; UNIQUE ids; chain valid.
-func TestS2_11_ConcurrentAppends(t *testing.T) {
+// S2-11: concurrent appends with busy_timeout; UNIQUE ids. NOT no-SQLITE_BUSY; NOT chain-valid here.
+func TestS2_11_ConcurrentAppendsUniqueIDs(t *testing.T) {
 	sl, err := OpenSQLiteLedger(t.TempDir())
 	if err != nil { t.Fatal(err) }
 	defer sl.Close()
