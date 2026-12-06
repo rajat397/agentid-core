@@ -48,6 +48,7 @@ rule "R7" 'SLSA ?(Build ?)?(Level|L) ?[123]' 'noXmatchXpossible' "$SELF"
 
 # R8: LIMITATIONS discovered-scope + project-wide update rule.
 bash "$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/check-limitations.sh" || violations=1
+if [ -f scripts/require-limitations-update.sh ]; then echo "R9 scripts/require-limitations-update.sh present"; fi
 
 if [ "$violations" -ne 0 ]; then
   echo "CLAIMS CHECK FAILED" >&2

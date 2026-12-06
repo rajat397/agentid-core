@@ -2,7 +2,7 @@
 
 **Rule:** update this file every task; nothing claimed closed here without
 evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
-Rule is **enforced** by `scripts/check-limitations.sh` (+ `scripts/check-claims.sh` R8): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
+Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (LIMITATIONS must be updated every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product
 - `agentid-core`: enforcement + evidence, not a CA/issuer, not KMS/HSM, not

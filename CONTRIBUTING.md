@@ -73,3 +73,5 @@ npm run build
 Update `docs/LIMITATIONS.md` on **every** task. Nothing is claimed closed
 without evidence. Keep `scripts/check-claims.sh` green. User can check
 `docs/LIMITATIONS.md` anytime. Honest scope over marketing.
+
+**Enforced:** `scripts/require-limitations-update.sh` + `.githooks/pre-commit`. `git config core.hooksPath .githooks`.
