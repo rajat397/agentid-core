@@ -138,6 +138,8 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 			"type":       action["resource_type"],
 			"id":         action["resource_id"],
 			"attributes": attributes,
+			"system":     stringField(action, "system"),
+			"nonce":      action["nonce"],
 			"amount":     amount,
 			"currency":   currency,
 		},
@@ -155,6 +157,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		// S2-03: do NOT claim `succeeded` before downstream; authorization != execution.
 		receipt.Outcome["status"] = "allowed_pending"
 	}
+	if receipt.SignatureAlg == "" { receipt.SignatureAlg = "ES256" }
 	if receipt.SignatureAlg == "" { receipt.SignatureAlg = "ES256" }
 	if receipt.SignatureAlg == "" { receipt.SignatureAlg = "ES256" }
 	if receipt.SignatureAlg == "" { receipt.SignatureAlg = "ES256" }

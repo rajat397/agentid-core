@@ -121,7 +121,7 @@ func VerifyReceiptExternal(receipt Receipt, keys map[string]string) verifyRespon
 	if receipt.ID == "" {
 		add("receipt_id", false, "missing receipt id")
 	} else {
-		add("receipt_id", receipt.ID == "rcp_"+bodyHash[:16], "id must be the body digest prefix")
+		add("receipt_id", receipt.ID == "rcp_"+bodyHash, "id must be full body digest")
 	}
 	decision := AsMap(receipt.Decision)
 	profileDigest := stringField(decision, "profile_digest")

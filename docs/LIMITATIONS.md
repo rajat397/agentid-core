@@ -36,8 +36,8 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
   no reconciliation complete; no crash-with-downstream; no network/crash absolute.**
 - approval authenticity **separate** (F4/F5/F13); signed ≠ trusted approver.
 
-## S2-04 signed `issued_at` + `signature_alg`
-- S2-04 attempted `issued_at`,`signature_alg`,`system`,`nonce`; **NOT added; `Body` unchanged; pre-signed fixtures break; reverted; NOT full S2-04; `demo-anchor` RFC3161 TSA cannot re-sign; fresh RFC3161 for new head + external CMS verify; original v1 preserved.** no users yet; schema version not full; `id` NOT in `Body`/`id==Hash` not proven; `approval*`,`downstream_status`,`envelope_digest` recompute not fully; `id` `rcp_` truncated `[:16]`; `issued_at` unsigned historical? `issued_at` not added to `Body`; `MaxClockSkew` not checked; NOT exactly-once.
+## S2-04 signed schema migration
+- `Body` adds `issued_at`,`signature_alg`,`system`,`nonce`; `system`/`nonce` populated; `id` full digest `rcp_`+Hash; `httpapi` full; `testdata/vectors` + `demo-anchor*` regen (own mock not external TSA); **`demo-anchor` RFC3161 not real external TSA; external CMS verify not proven.** `approval*`,`downstream_status`,`envelope_digest` recompute + `MaxClockSkew` not fully closed; `id` NOT in `Body`; NOT exactly-once.
 
 ## Receipt / proof — S2-03 partial
 - **cannot prove exactly-once; local authorization receipt != downstream success; no atomic cross-system proof.**

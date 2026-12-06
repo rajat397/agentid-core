@@ -109,6 +109,10 @@ func (r Receipt) Body() map[string]any {
 		"outcome":       r.Outcome,
 		"prev_hash":     r.PrevHash,
 		"resource":      r.Resource,
+		"issued_at":     r.IssuedAt,
+		"signature_alg": r.SignatureAlg,
+		"system":        r.ActionSystem(),
+		"nonce":         r.EnvelopeNonce(),
 	}
 }
 

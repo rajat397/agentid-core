@@ -42,6 +42,10 @@ class Receipt:
             "outcome": self.outcome,
             "prev_hash": self.prev_hash,
             "resource": self.resource,
+            "issued_at": self.issued_at,
+            "signature_alg": self.signature_alg,
+            "system": (self.resource.get("system") or (self.resource.get("attributes") or {}).get("system") or ""),
+            "nonce": ((self.resource.get("attributes") or {}).get("nonce") or ""),
         }
 
     @property

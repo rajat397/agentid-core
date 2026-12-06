@@ -46,7 +46,7 @@ func (l *Ledger) Append(receipt *Receipt) error {
 		if err != nil {
 			return err
 		}
-		receipt.ID = "rcp_" + DigestSHA256(data)[:16]
+		receipt.ID = "rcp_" + DigestSHA256(data)
 	}
 	l.Receipts = append(l.Receipts, receipt)
 	return nil
