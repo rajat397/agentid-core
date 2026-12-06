@@ -1,0 +1,57 @@
+# Limitations (kept current)
+
+**Rule:** update this file every task; nothing claimed closed here without
+evidence; user can check anytime. Claims gate must stay green.
+
+## Scope / product
+- `agentid-core`: enforcement + evidence, not a CA/issuer, not KMS/HSM, not
+  trusted-approver key registry, not SOC2/ISO/FedRAMP, no market validation.
+- not published/telemetry; shadow is trial.
+
+## F1 (consequential-action control) — production scoped, not global
+- **`stage=side_effect` needs valid approval only when `RequireApprovalForSideEffect`**;
+  forced **on in production `Fleet=="production"`** (no opt-out in production),
+  **not** default-on everywhere; non-production + read/plan unaffected.
+- no-shadow for S2-01: unapproved consequential blocked even in shadow.
+- "stop" = deny-before-downstream on **wrapped, fail-closed, non-shadow
+  production** path; **not** stop unwrapped actions; **not** no-incident guarantee.
+- production rejects `*DevSigner`; `ExternalSigner` ≠ proven KMS/HSM.
+- `AllowUnapprovedSideEffect` only non-production explicit; mutually exclusive.
+
+## F2 (approval replay) — narrow durable replay marker, NOT exactly-once
+- `nonce` required; **replay key `id|nonce`**; `approval_request_id` separate.
+- `Ledger.ConsumeApproval`: atomic mutex; replay rejected; `nonce` checked
+  earlier in `checkApproval`; **nil ledger disables replay**; only consequential branch.
+- **optional durable `Ledger.ApprovalStoreDir`: shared-local-FS `O_EXCL`
+  `.used` marker + fsync + fail-closed** — **NOT SQLite**, not network, not crash-absolute.
+- **separate `DurableApprovalStore`: modernc SQLite `approvals.db`, WAL+FULL
+  attempted not readback, `key TEXT PRIMARY KEY`, `INSERT OR IGNORE` atomic,
+  sha256 key, fail-closed** — **separate namespace/store**, not the same as `Ledger`.
+- `ApprovalWorkflow.Consume` single-use in-memory; `ApprovalWorkflow` requests
+  in-memory; optional durable replay marker; **not full workflow persistence**.
+- `MarkApprovalUsed` bool; best-effort; use `ConsumeApproval==true`.
+- `ConsumeKey=false` loses cause; **fail-closed on consume, not read-only `Used`**.
+- **NOT exactly-once downstream; no no-downstream-on-failure ordering complete;
+  no reconciliation complete; no crash-with-downstream; no network/crash absolute.**
+- approval authenticity **separate** (F4/F5/F13); signed ≠ trusted approver.
+
+## Receipt / proof — NOT YET (S2-03 open)
+- receipt currently proves **authorization**, not **execution**; `succeeded`
+  may be set before downstream confirms; schema drift after append; no full
+  `downstream_status`/`agentid_mismatch` execution reconciliation closed.
+- signed hash chain + offline verify = proof of recorded evidence, not proof
+  no unwrapped path; **not** global no-unapproved; not KMS.
+
+## F3 shadow
+- shadow = forward-with-verdict trial; denied **non-S2-01** can execute once;
+  operational errors blocked; **S2-01 unapproved consequential blocked in shadow**;
+  not production.
+
+## Concurrency
+- `mcp` serializes `Act` receipt append (`w.mu`); downstream outside lock;
+  `ApprovalWorkflow` own mutex; SQLite local atomic; **not exactly-once downstream**.
+
+## Honesty
+- "F1 production scoped" + "F2 narrow SQLite replay marker" only; **P0 F1/F2
+  not globally closed**; adversarial repeatedly PARTIAL on verification scope,
+  not proof. See `docs/reference/claims-register.md`, `scripts/check-claims.sh`.

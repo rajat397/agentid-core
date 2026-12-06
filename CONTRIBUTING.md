@@ -67,3 +67,9 @@ npm run build
 - Changes that hide known limitations to make the project look finished.
 - Contributions without DCO sign-off.
 - Contributions under a license incompatible with Apache-2.0.
+
+## Project-wide rule: keep LIMITATIONS current
+
+Update `docs/LIMITATIONS.md` on **every** task. Nothing is claimed closed
+without evidence. Keep `scripts/check-claims.sh` green. User can check
+`docs/LIMITATIONS.md` anytime. Honest scope over marketing.
