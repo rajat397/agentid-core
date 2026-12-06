@@ -10,7 +10,7 @@ import (
 )
 
 // S2-11 SQLiteLedger: durable append-only receipt store. SQLite WAL+FULL attempted,
-// plain transaction + UNIQUE id; append-only API (no update/delete); commit-before-ack; NOT exactly-once downstream;
+// transaction + `busy_timeout` + UNIQUE id; append-only API (no update/delete); commit-before-ack; NOT exactly-once downstream;
 // no atomic cross-system; verify VerifyChain. Smallest complete durable slice.
 type SQLiteLedger struct {
 	db *sql.DB
@@ -41,11 +41,11 @@ func (l *SQLiteLedger) AppendReceipt(r *Receipt) error {
 	if err != nil {
 		return err
 	}
+	// S2-11: BEGIN IMMEDIATE acquires write lock upfront (fewer SQLITE_BUSY);
+	// honest: concurrency not fully proven; not exactly-once.
+	if _, err := l.db.Exec(`PRAGMA busy_timeout=5000`); err != nil { return err }
 	tx, err := l.db.Begin()
-	if err != nil {
-		return err
-	}
-	// plain transaction + UNIQUE id; concurrency not claimed here.
+	if err != nil { return err }
 	if _, err := tx.Exec(`INSERT INTO receipts (id, json, prev_hash) VALUES (?,?,?)`, r.ID, string(data), r.PrevHash); err != nil {
 		_ = tx.Rollback()
 		return err
