@@ -1,20 +1,21 @@
 # Limitations (kept current)
 
 **Rule:** update this file every task; nothing claimed closed here without
-evidence; user can check anytime. Claims gate must stay green.
+evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
+Rule is documented policy + review, **not** a CI `git diff`-per-task enforcer.
 
 ## Scope / product
 - `agentid-core`: enforcement + evidence, not a CA/issuer, not KMS/HSM, not
   trusted-approver key registry, not SOC2/ISO/FedRAMP, no market validation.
-- not published/telemetry; shadow is trial.
+- no analytics/funnel telemetry collected; no published telemetry; optional OTel-compatible evidence output (not a proprietary SDK in core); shadow is trial.
 
 ## F1 (consequential-action control) — production scoped, not global
 - **`stage=side_effect` needs valid approval only when `RequireApprovalForSideEffect`**;
   forced **on in production `Fleet=="production"`** (no opt-out in production),
   **not** default-on everywhere; non-production + read/plan unaffected.
 - no-shadow for S2-01: unapproved consequential blocked even in shadow.
-- "stop" = deny-before-downstream on **wrapped, fail-closed, non-shadow
-  production** path; **not** stop unwrapped actions; **not** no-incident guarantee.
+- "stop" = deny-before-downstream on **wrapped, fail-closed production `MCPWrapper`, `Mode=="enforce"`, not unwrapped**;
+  **not** a no-incident promise; **S2-01 blocks even in shadow**.
 - production rejects `*DevSigner`; `ExternalSigner` ≠ proven KMS/HSM.
 - `AllowUnapprovedSideEffect` only non-production explicit; mutually exclusive.
 
@@ -45,7 +46,8 @@ evidence; user can check anytime. Claims gate must stay green.
 ## F3 shadow
 - shadow = forward-with-verdict trial; denied **non-S2-01** can execute once;
   operational errors blocked; **S2-01 unapproved consequential blocked in shadow**;
-  not production.
+  shadow is **not production-safe enforcement**; `Fleet=="production"` + `Mode=="shadow"` not forbidden;
+  `Mode=="shadow"` != `Fleet=="production"`.
 
 ## Concurrency
 - `mcp` serializes `Act` receipt append (`w.mu`); downstream outside lock;
