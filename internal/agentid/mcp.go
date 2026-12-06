@@ -712,7 +712,7 @@ func (w *MCPWrapper) HasTool(name string) bool {
 
 // appendDownstreamResult (S2-03 second slice): append a signed result receipt
 // after downstream; authorization (allowed_pending) != execution; no exactly-once.
-func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downstreamStatus string, executed bool, mismatch bool) error {
+func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downstreamStatus string, executed bool, mismatch bool, downstreamRefs ...string) error {
 	if prev == nil { return fmt.Errorf("no prior receipt") }
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -730,6 +730,8 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 	out["status"] = status
 	out["downstream_status"] = downstreamStatus
 	out["executed"] = executed
+	out["completed_at"] = time.Now().UTC().Format(timeLayout)
+	if len(downstreamRefs) > 0 { out["downstream_ref"] = downstreamRefs[0] } else { out["downstream_ref"] = prev.Outcome["external_ref"] }
 	if mismatch { out["agentid_mismatch"] = true } else { out["agentid_mismatch"] = false }
 	r.Outcome = out
 	dec := map[string]any{}
