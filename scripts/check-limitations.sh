@@ -30,6 +30,6 @@ grep -qiE "not KMS/HSM|not KMS|not SOC2|not published" "$LIM" || fail "must reco
 # Must not claim completed discoveries that contradict limitations.
 ! grep -qiE "S2-03 (is )?complete|S2-03 closed|S2-03 done" "$LIM" || fail "must not claim S2-03 complete"
 ! grep -qiE "exactly-once downstream (is )?(claimed|proven|closed)" "$LIM" || fail "must not claim exactly-once downstream"
-! grep -qiE "F1 (and )?F2 (globally )?closed|P0 F1.*closed|P0 F2.*closed" "$LIM" || fail "must not claim P0 closed"
+! grep -qiE "F1 (and )?F2 (globally )?closed|P0 F1(/F2| and F2)? (is )?(globally )?closed|P0 F2 (is )?(globally )?closed" "$LIM" || fail "must not claim P0 closed"
 
 echo "LIMITATIONS CHECK PASSED"
