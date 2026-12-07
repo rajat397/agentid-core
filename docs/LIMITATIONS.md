@@ -108,4 +108,4 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 
 
 ## S2-06 checks (partial)
-- `checkTrustedApprover` **not wired into `Validate`/`mcp`.** Adds trusted key presence + key match + `approver != actor`. NOT full KMS + revocation + `schema_version=2` + policy + `approver_key` + key trust. 
+- `checkTrustedApprover` opt-in `Validate` + production `mcp` `RequireTrustedApprover` + `TrustedApproverKeys`. Adds trusted key presence + unconditional key match + `approver != actor`; approval-embedded `approver_keys` not trusted. NOT full KMS + revocation + `schema_version=2` + policy + `approver_key` + key trust + profile digest. 

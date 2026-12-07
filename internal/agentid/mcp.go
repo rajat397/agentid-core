@@ -59,6 +59,8 @@ type MCPWrapperConfig struct {
 	Trace            *TraceContext
 	PolicyProvider   func() (Profile, error)
 	ApprovalWorkflow *ApprovalWorkflow
+	RequireTrustedApprover bool
+	TrustedApproverKeys map[string]string
 }
 
 // MCPWrapper is the policy enforcement point for an MCP tool surface.
@@ -229,6 +231,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 				Approval:     firstApproval(approval, w.config.Approval),
 				StatusLookup: statusLookup,
 				Trace:        w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,
+				RequireTrustedApprover: w.config.RequireTrustedApprover, TrustedApproverKeys: w.config.TrustedApproverKeys,
 			})
 	}()
 	if err != nil {

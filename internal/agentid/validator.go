@@ -13,6 +13,8 @@ const timeLayout = "2006-01-02T15:04:05Z"
 // ValidationOptions carries optional evidence into validation.
 type ValidationOptions struct {
 	SkipReplayConsume bool
+	RequireTrustedApprover bool
+	TrustedApproverKeys map[string]string
 	Ledger       *Ledger
 	Approval     map[string]any
 	At           string
@@ -473,7 +475,10 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 		if opts.Ledger != nil && ((rk != "" && opts.Ledger.IsApprovalUsed(rk)) || (nk != "" && opts.Ledger.IsApprovalUsed(nk))) {
 			return fail("approval replay: already used")
 		}
-		ok, why := checkConsequentialApproval(opts.Approval, leaf, action, now, profile.RequireSignedApprovals)
+		ok, why := checkConsequentialApproval(opts.Approval, leaf, action, now, profile.RequireSignedApprovals || opts.RequireTrustedApprover)
+		if ok && opts.RequireTrustedApprover {
+			ok, why = checkTrustedApprover(opts.Approval, leaf, opts.TrustedApproverKeys)
+		}
 		evaluated = append(evaluated, map[string]any{
 			"constraint": "require_approval_for_side_effect", "satisfied": ok, "reason": why,
 		})
@@ -669,12 +674,10 @@ func checkTrustedApprover(approval map[string]any, leaf Delegation, trustedAppro
 	actorID := stringField(leaf.Actor, "id")
 	if actorID != "" && approver == actorID { return false, "approval approver must not equal actor" }
 	trustedKey, ok := trustedApproverKeys[approver]
-	if !ok { return false, "approver is not trusted" }
-	if trustedKey != "" {
-		sig := AsMap(approval["signature"])
-		kid := stringField(sig, "kid")
-		keys := AsMap(approval["approver_keys"])
-		if kid == "" || keys[kid] != trustedKey { return false, "approver key does not match trusted key" }
-	}
+	if !ok || trustedKey == "" { return false, "approver key is not trusted" }
+	sig := AsMap(approval["signature"])
+	kid := stringField(sig, "kid")
+	keys := AsMap(approval["approver_keys"])
+	if kid == "" || keys[kid] != trustedKey { return false, "approver key does not match trusted key" }
 	return true, "trusted approver"
 }

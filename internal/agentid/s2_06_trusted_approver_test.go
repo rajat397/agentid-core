@@ -25,6 +25,9 @@ func TestS2_06_TrustedApproverAndNoSelfSign(t *testing.T) {
 	}
 	// trusted approver
 	humanSigner, _ := newSigner(t, "human_key")
+	humanKid := humanSigner.Kid()
+	humanPub, _ := humanSigner.PublicKey(humanKid)
+	trusted["human"] = humanPub
 	humanSigned, _ := SignApproval(mk("human"), humanSigner)
 	if ok, why := checkTrustedApprover(humanSigned, d, trusted); !ok {
 		t.Fatalf("trusted approver rejected: %s", why)
