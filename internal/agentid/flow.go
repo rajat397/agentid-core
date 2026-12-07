@@ -173,6 +173,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		if profile.PQSign {
 			pq := opts.PQSigner
 			if pq == nil {
+				if opts.Fleet == "production" { return nil, ValidationResult{}, fmt.Errorf("PQ signer: production forbids DefaultPQSigner; supply PQSigner") }
 				pq, err = DefaultPQSigner()
 				if err != nil {
 					return nil, ValidationResult{}, fmt.Errorf("PQ signer: %w", err)

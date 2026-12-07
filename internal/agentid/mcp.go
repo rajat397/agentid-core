@@ -52,6 +52,7 @@ type MCPWrapperConfig struct {
 	Profile          Profile
 	RootKeyPEM       []byte
 	Signer           Signer
+	PQSigner         Signer
 	Fleet            string
 	StatusToken      string
 	StatusKeys       map[string]string
@@ -235,7 +236,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		defer w.mu.Unlock()
 		receipt, result, err = Act(w.ledger, w.config.Chain, action, policy,
 			w.config.RootKeyPEM, ActOptions{
-				Fleet: w.config.Fleet, Signer: w.config.Signer,
+				Fleet: w.config.Fleet, Signer: w.config.Signer, PQSigner: w.config.PQSigner,
 				Approval:     firstApproval(approval, w.config.Approval),
 				StatusLookup: statusLookup,
 				Trace:        w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,

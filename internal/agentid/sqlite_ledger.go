@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"strings"
+	"time"
 	"path/filepath"
 
 	_ "modernc.org/sqlite"
@@ -47,7 +49,13 @@ func (l *SQLiteLedger) AppendReceipt(r *Receipt) error {
 	conn, err := l.db.Conn(context.Background())
 	if err != nil { return err }
 	defer conn.Close()
-	if _, err := conn.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil { return err }
+	var beginErr error
+	for attempt := 0; attempt < 50; attempt++ {
+		if _, beginErr = conn.ExecContext(context.Background(), `BEGIN IMMEDIATE`); beginErr == nil { break }
+		if !strings.Contains(beginErr.Error(), "SQLITE_BUSY") && !strings.Contains(beginErr.Error(), "database is locked") { return beginErr }
+		time.Sleep(10 * time.Millisecond)
+	}
+	if beginErr != nil { return beginErr }
 	if _, err := conn.ExecContext(context.Background(), `INSERT INTO receipts (id, json, prev_hash) VALUES (?,?,?)`, r.ID, string(data), r.PrevHash); err != nil {
 		_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
 		return err
