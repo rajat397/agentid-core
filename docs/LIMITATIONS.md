@@ -100,6 +100,7 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - **Unwrapped + policy + no incident + production `F1`,`F2`,`S2-11`,`S2-03`,`S2-04`,`S2-23`.** F1 prod `mcp`, F2 narrow replay; `SQLiteLedger` chain not `BEGIN IMMEDIATE` + `VerifyChain` full; no full S2-04; no exactly-once. 
 
 ## Concrete ordering (partial mitigated)
+- `ApprovalWorkflow.ToMap` includes `approval`.
 - `approval_request_id` no longer `Consume`d before `Act`. 
 - `Act` `ConsumeApproval(rk/nk)` only after `checkConsequentialApproval`; MCP `approval_request_id` `SkipReplayConsume`. 
 - current ordering checks `Act` + `schemaDrift` + `manifestDrift`, then `Consume` `approval_request_id`, `rk`,`nk`. NOT full atomic + rollback + downstream. 

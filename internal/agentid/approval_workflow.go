@@ -29,7 +29,7 @@ func (r ApprovalRequest) ToMap() map[string]any {
 		"id": r.ID, "action": r.Action, "system": r.System,
 		"delegation_id": r.DelegationID, "envelope_digest": r.EnvelopeDigest,
 		"tool_schema_digest": r.ToolSchemaDigest, "tool_manifest_digest": r.ToolManifestDigest,
-		"obligation": r.Obligation, "reason": r.Reason, "status": r.Status,
+		"obligation": r.Obligation, "reason": r.Reason, "approval": r.Approval, "status": r.Status,
 		"created_at": r.CreatedAt, "expires_at": r.ExpiresAt,
 	}
 }
