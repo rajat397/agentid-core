@@ -516,11 +516,10 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "verify":
 		path := ""
+		requireAnchors := false
 		for i := 1; i < len(args); i++ {
-			if args[i] == "--file" && i+1 < len(args) {
-				i++
-				path = args[i]
-			}
+			if args[i] == "--file" && i+1 < len(args) { i++; path = args[i] }
+			if args[i] == "--require-anchors" { requireAnchors = true }
 		}
 		if path == "" {
 			fmt.Fprintln(stderr, "evidence verify requires --file")
@@ -532,6 +531,7 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		problems := VerifyEvidenceBundle(bundle)
+		if requireAnchors && len(bundle.Anchors) == 0 { problems = append(problems, "no anchors; --require-anchors") }
 		if len(problems) > 0 {
 			for _, problem := range problems {
 				fmt.Fprintf(stdout, "FAILED: %s\n", problem)

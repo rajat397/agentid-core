@@ -511,3 +511,10 @@ status tokens. signer-keys/ holds public material only (0644). Never
 write a private key here. Verify the bundle digest in manifest.digest.
 `), 0o644)
 }
+
+// VerifyEvidenceBundleRequireAnchors verifies bundle + requires at least one anchor.
+func VerifyEvidenceBundleRequireAnchors(bundle EvidenceBundle) []string {
+	problems := VerifyEvidenceBundle(bundle)
+	if len(bundle.Anchors) == 0 { problems = append(problems, "no anchors; --require-anchors") }
+	return problems
+}
