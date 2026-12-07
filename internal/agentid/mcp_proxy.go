@@ -254,7 +254,15 @@ func (p *MCPProxy) ProcessServerResponse(line []byte) ([]byte, error) {
 	return mustJSON(object), nil
 }
 
-func requestIDKey(id any) string { return fmt.Sprint(id) }
+func requestIDKey(id any) string {
+	// JSON-RPC id type-preserving key; number 1 vs string "1" distinct; null explicit.
+	data, err := CanonicalJSON(id); if err != nil { return fmt.Sprintf("%T:%s", id, fmt.Sprint(id)) }
+	switch id.(type) {
+	case string: return "string:" + string(data)
+	case nil: return "null"
+	default: return fmt.Sprintf("%T:%s", id, string(data))
+	}
+}
 
 func mustJSON(value any) []byte {
 	data, err := CanonicalJSON(value)

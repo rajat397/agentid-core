@@ -681,3 +681,22 @@ func checkTrustedApprover(approval map[string]any, leaf Delegation, trustedAppro
 	if kid == "" || keys[kid] != trustedKey { return false, "approver key does not match trusted key" }
 	return true, "trusted approver"
 }
+
+// checkChainStructureS2_20 verifies parent link + depth + attenuation for full
+// chain. `Validate` has `AttenuationViolation` at issuance; this rechecks an
+// already-issued chain.
+func checkChainStructureS2_20(chain []Delegation) []string {
+	problems := []string{}
+	for i, d := range chain {
+		if i == 0 {
+			if d.ChainDepth != 1 { problems = append(problems, "root chain_depth not 1") }
+			if d.ParentDelegationID != "" { problems = append(problems, "root has parent_delegation_id") }
+			continue
+		}
+		prev := chain[i-1]
+		if d.ParentDelegationID != prev.ID { problems = append(problems, fmt.Sprintf("hop %d parent_delegation_id mismatch", i)) }
+		if d.ChainDepth != i+1 { problems = append(problems, fmt.Sprintf("hop %d chain_depth mismatch", i)) }
+		if v := AttenuationViolation(d.Constraints, prev.Constraints); v != "" { problems = append(problems, v) }
+	}
+	return problems
+}

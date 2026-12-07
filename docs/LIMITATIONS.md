@@ -117,6 +117,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 ## S2-18 partial
 - `VerifyChainSkew` `MaxClockSkew`. `TotalFor`. NOT `timeLayout`. no.
 
+## S2-21
+- `requestIDKey`. no `DecodeJSON`. `list_changed`. `json`.
+
 ## Concrete ordering (partial mitigated)
 - `ApprovalWorkflow.ToMap` includes `approval`.
 - `approval_request_id` no longer `Consume`d before `Act`. 
