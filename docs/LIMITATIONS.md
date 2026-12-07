@@ -89,6 +89,16 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - **`PROGRAM-STATE` reconciliation** — partial done; old checkpoint conflicts recorded not fully cleaned. 
 
 
+## Hard blocker root causes (from current code + adversarial)
+- **`approval*`,`approver`,`approver_key`,`approval_id`,`approval_request_id`,`approval_digest`,`approval_signature`,`approver_keys`,`nonce`,`expires_at`,`envelope_digest`,`tool_schema_digest`,`tool_manifest_digest`,`approval.signature`,`approval.approver != actor`, `notes`** — `Receipt` has no `approval`; `approval_request_id` transient + reserved in `envelope`, not retained; generated approval uses `id`,`approves_request_id`,`approver_keys`, no `approval_id`,`approval_request_id`,`approver_key`,`notes`; key verification uses `approval`-embedded `approver_keys`, no external trust. 
+- **`schema_version=2` + `approval` + `downstream` + `envelope` + `id`,`nonce`,`system`,`approval`,`downstream_status`,`envelope_digest`** — `schema_version` passthrough only + `Body` no full fields; id + `id==Hash` v1; canonicalization + `ReceiptFromMap` + `ToMap` + `EvidenceBundle` + `httpapi` + `VerifyChain` + PQ + `append-only` can’t silently change; original envelope not retained; no `schema_version=2` anywhere. 
+- **Durable `ApprovalWorkflow` + `approval_id` + `approval_request_id` + key registry + `ApprovalWorkflow`** — in-memory `requests` + separate replay key only; `Request`,`Review`,`Consume`,`Reject`,`List`,`Get` not persisted; no `approval_id`, key pinning; ordering + replay + atomic `approved→used` + downstream ordering + no rollback + no `agentid_mismatch`. 
+- **`downstream_status` + `agentid_mismatch` + `downstream_ref` + `executed` + `completed_at`** — S2-03 `appendDownstreamResult` + `allowed_pending` + `not_executed` + `failed` + `succeeded`; `mismatch=false` hardcoded; no `unknown`; no `downstream_request/response` + idempotency + reconciliation; append after downstream can lose/cross-system; **NOT exactly-once.** 
+- **`MaxClockSkew`,`issued_at`,`TotalFor`,time** — signed `issued_at` not checked; seconds-only; no fractional + robust time; no `MaxClockSkew`. 
+- **CMS external** — in-process `VerifyAnchor` binding + local `VerifyAnchorCMS` only; no real external TSA + pinned CA + `openssl` trust chain + rotation + revocation + CI + regen. 
+- **KMS/HSM + key trust + PQ + multi-sig** — `ExternalSigner`,`RotatingSigner`; `DefaultPQSigner`, `PQSigner`, `ML-DSA-65`, `DualSign`; no KMS/HSM production; no trusted key registry; no key ownership + rotation + revocation; Python `v1`. 
+- **Unwrapped + policy + no incident + production `F1`,`F2`,`S2-11`,`S2-03`,`S2-04`,`S2-23`.** F1 prod `mcp`, F2 narrow replay; `SQLiteLedger` chain not `BEGIN IMMEDIATE` + `VerifyChain` full; no full S2-04; no exactly-once. 
+
 ## Concrete ordering (partial mitigated)
 - `approval_request_id` no longer `Consume`d before `Act`. 
 - `Act` `ConsumeApproval(rk/nk)` only after `checkConsequentialApproval`; MCP `approval_request_id` `SkipReplayConsume`. 
