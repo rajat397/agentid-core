@@ -1,9 +1,9 @@
 package agentid
 
 import (
-	"crypto/rand"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -45,24 +45,24 @@ type ToolMapping struct {
 
 // MCPWrapperConfig supplies the evidence and policy inputs to the wrapper.
 type MCPWrapperConfig struct {
-	Mode             string
-	Metrics          *Metrics
-	Tools            []ToolMapping
-	Chain            []Delegation
-	Profile          Profile
-	RootKeyPEM       []byte
-	Signer           Signer
-	PQSigner         Signer
-	Fleet            string
-	StatusToken      string
-	StatusKeys       map[string]string
-	Approval         map[string]any
-	Ledger           *Ledger
-	Trace            *TraceContext
-	PolicyProvider   func() (Profile, error)
-	ApprovalWorkflow *ApprovalWorkflow
+	Mode                   string
+	Metrics                *Metrics
+	Tools                  []ToolMapping
+	Chain                  []Delegation
+	Profile                Profile
+	RootKeyPEM             []byte
+	Signer                 Signer
+	PQSigner               Signer
+	Fleet                  string
+	StatusToken            string
+	StatusKeys             map[string]string
+	Approval               map[string]any
+	Ledger                 *Ledger
+	Trace                  *TraceContext
+	PolicyProvider         func() (Profile, error)
+	ApprovalWorkflow       *ApprovalWorkflow
 	RequireTrustedApprover bool
-	TrustedApproverKeys map[string]string
+	TrustedApproverKeys    map[string]string
 }
 
 // MCPWrapper is the policy enforcement point for an MCP tool surface.
@@ -250,9 +250,15 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		return rpcError(id, -32000, "receipt failed: "+err.Error(), "")
 	}
 	if schemaDrift {
+		if err := w.appendDownstreamResult(receipt, "not_executed", "not_executed", false, false); err != nil {
+			return rpcError(id, -32000, "receipt failed: "+err.Error(), receipt.ID)
+		}
 		return rpcError(id, -32000, "tool schema drift after approval", receipt.ID)
 	}
 	if manifestDrift {
+		if err := w.appendDownstreamResult(receipt, "not_executed", "not_executed", false, false); err != nil {
+			return rpcError(id, -32000, "receipt failed: "+err.Error(), receipt.ID)
+		}
 		return rpcError(id, -32000, "tool manifest drift after approval", receipt.ID)
 	}
 	if result.Outcome == "valid" && approvalRequestID != "" && w.config.ApprovalWorkflow != nil {
@@ -262,8 +268,12 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		// consume validated approval replay keys now (deferred from Act)
 		if policy.RequireApprovalForSideEffect && stringField(action, "stage") == StageSideEffect && !policy.AllowUnapprovedSideEffect {
 			if appr := firstApproval(approval, w.config.Approval); appr != nil {
-				if rk := approvalReplayKey(appr); rk != "" && !w.ledger.ConsumeApproval(rk) { return rpcError(id, -32000, "approval replay: already used", receipt.ID) }
-				if nk := approvalNonceKey(appr); nk != "" && !w.ledger.ConsumeApproval(nk) { return rpcError(id, -32000, "approval replay: nonce already used", receipt.ID) }
+				if rk := approvalReplayKey(appr); rk != "" && !w.ledger.ConsumeApproval(rk) {
+					return rpcError(id, -32000, "approval replay: already used", receipt.ID)
+				}
+				if nk := approvalNonceKey(appr); nk != "" && !w.ledger.ConsumeApproval(nk) {
+					return rpcError(id, -32000, "approval replay: nonce already used", receipt.ID)
+				}
 			}
 		}
 	}
@@ -306,7 +316,9 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		return response
 	}
 	if mapping.DownstreamURL == "" {
-		if aerr := w.appendDownstreamResult(receipt, "not_executed", "no_downstream", false, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
+		if aerr := w.appendDownstreamResult(receipt, "not_executed", "no_downstream", false, false); aerr != nil {
+			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+		}
 		success := map[string]any{
 			"jsonrpc": "2.0", "id": id,
 			"result": map[string]any{
@@ -321,10 +333,14 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	if mapping.Connector != nil {
 		responseBody, err := mapping.Connector.Call(ctx, action)
 		if err != nil {
-			if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
+			if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil {
+				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+			}
 			return rpcError(id, -32000, "downstream call failed", receipt.ID)
 		}
-		if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
+		if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false); aerr != nil {
+			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+		}
 		success := map[string]any{
 			"jsonrpc": "2.0", "id": id,
 			"result": map[string]any{
@@ -339,15 +355,21 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	}
 	credential := os.Getenv(mapping.CredentialEnv)
 	if credential == "" {
-		if aerr := w.appendDownstreamResult(receipt, "failed", "missing_credential", false, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
+		if aerr := w.appendDownstreamResult(receipt, "failed", "missing_credential", false, false); aerr != nil {
+			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+		}
 		return rpcError(id, -32000, "downstream credential is not configured", receipt.ID)
 	}
 	responseBody, err := w.callDownstream(ctx, mapping, action, credential)
 	if err != nil {
-		if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
+		if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil {
+			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+		}
 		return rpcError(id, -32000, "downstream call failed", receipt.ID)
 	}
-	if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false); aerr != nil { return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID) }
+	if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false); aerr != nil {
+		return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+	}
 	success := map[string]any{
 		"jsonrpc": "2.0", "id": id,
 		"result": map[string]any{
@@ -402,8 +424,12 @@ func (w *MCPWrapper) actionFrom(mapping ToolMapping, arguments map[string]any) (
 	if stringField(action, "nonce") == "" {
 		// deterministic per-identical-call so approval retry binds; replay still single-use.
 		nonceArgs := map[string]any{}
-		for k, v := range arguments { if k != "approval_request_id" { nonceArgs[k] = v } }
-		action["nonce"] = "nonce_" + DigestSHA256([]byte(mapping.Action+mapping.System+stringField(action, "resource_id")+CanonicalJSONorEmpty(nonceArgs)))[:16]
+		for k, v := range arguments {
+			if k != "approval_request_id" {
+				nonceArgs[k] = v
+			}
+		}
+		action["nonce"] = "nonce_" + DigestSHA256([]byte(mapping.Action + mapping.System + stringField(action, "resource_id") + CanonicalJSONorEmpty(nonceArgs)))[:16]
 	}
 	// Authority fields are always overwritten from operator configuration.
 	action["action"] = mapping.Action
@@ -438,7 +464,9 @@ func (w *MCPWrapper) callDownstream(ctx context.Context, mapping ToolMapping,
 		if parsed.Scheme != "https" {
 			host := parsed.Hostname()
 			loopback := host == "127.0.0.1" || host == "localhost" || host == "::1"
-			if parsed.Scheme != "http" || !loopback { return "", errors.New("downstream URL must use HTTPS (or loopback http)") }
+			if parsed.Scheme != "http" || !loopback {
+				return "", errors.New("downstream URL must use HTTPS (or loopback http)")
+			}
 		}
 	}
 	method := mapping.DownstreamMethod
@@ -744,34 +772,52 @@ func (w *MCPWrapper) HasTool(name string) bool {
 // appendDownstreamResult (S2-03 second slice): append a signed result receipt
 // after downstream; authorization (allowed_pending) != execution; no exactly-once.
 func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downstreamStatus string, executed bool, mismatch bool, downstreamRefs ...string) error {
-	if prev == nil { return fmt.Errorf("no prior receipt") }
+	if prev == nil {
+		return fmt.Errorf("no prior receipt")
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	expected := stringsRepeatedZero
 	if len(w.ledger.Receipts) > 0 {
 		h, err := w.ledger.Receipts[len(w.ledger.Receipts)-1].Hash()
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		expected = h
 	}
 	r := *prev
 	r.ID = ""
 	r.PrevHash = expected
 	out := map[string]any{}
-	for k, v := range prev.Outcome { out[k] = v }
+	for k, v := range prev.Outcome {
+		out[k] = v
+	}
 	out["status"] = status
 	out["downstream_status"] = downstreamStatus
 	out["executed"] = executed
 	out["completed_at"] = time.Now().UTC().Format(timeLayout)
-	if len(downstreamRefs) > 0 { out["downstream_ref"] = downstreamRefs[0] } else { out["downstream_ref"] = nil }
-	if mismatch { out["agentid_mismatch"] = true } else { out["agentid_mismatch"] = false }
+	if len(downstreamRefs) > 0 {
+		out["downstream_ref"] = downstreamRefs[0]
+	} else {
+		out["downstream_ref"] = nil
+	}
+	if mismatch {
+		out["agentid_mismatch"] = true
+	} else {
+		out["agentid_mismatch"] = false
+	}
 	r.Outcome = out
 	dec := map[string]any{}
-	for k, v := range prev.Decision { dec[k] = v }
+	for k, v := range prev.Decision {
+		dec[k] = v
+	}
 	delete(dec, "trace_id") // result receipt: no separate OTel span binding; not reconciled as mismatch
 	r.Decision = dec
 	if w.config.Signer != nil {
 		sig, err := w.config.Signer.Sign(r.Body())
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		r.Signature = &sig
 		r.Signatures = nil
 	}
@@ -780,6 +826,8 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 
 func randomToken16() string {
 	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil { return DigestSHA256([]byte(time.Now().UTC().String()))[:16] }
+	if _, err := rand.Read(b); err != nil {
+		return DigestSHA256([]byte(time.Now().UTC().String()))[:16]
+	}
 	return fmt.Sprintf("%x", b)[:16]
 }

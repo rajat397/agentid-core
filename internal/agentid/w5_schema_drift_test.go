@@ -105,11 +105,11 @@ func TestW5SchemaDriftAfterApprovalDeniesBeforeDownstream(t *testing.T) {
 	if atomic.LoadInt64(&downstreamCalls) != 0 {
 		t.Fatal("schema drift reached downstream without credential use")
 	}
-	if len(ledger.Receipts) != before+1 {
-		t.Fatalf("schema drift did not emit exactly one signed receipt: before=%d after=%d", before, len(ledger.Receipts))
+	if len(ledger.Receipts) != before+2 {
+		t.Fatalf("schema drift did not emit act + result receipts: before=%d after=%d", before, len(ledger.Receipts))
 	}
 	receipt := ledger.Receipts[len(ledger.Receipts)-1]
-	if len(receipt.Signatures) == 0 {
+	if receipt.Signature == nil && len(receipt.Signatures) == 0 {
 		t.Fatal("schema-drift receipt is not signed")
 	}
 	if problems := ledger.VerifyChain(nil); len(problems) > 0 {

@@ -25,9 +25,9 @@ func TestW5ManifestDriftAfterApprovalDeniesBeforeDownstream(t *testing.T) {
 	}
 
 	schema := map[string]any{
-		"type": "object",
+		"type":       "object",
 		"properties": map[string]any{"ticket_id": map[string]any{"type": "string"}},
-		"required": []any{"ticket_id"},
+		"required":   []any{"ticket_id"},
 	}
 	mapping := ToolMapping{
 		Name: "resolve_ticket", Action: "support.ticket.resolve", System: "zendesk", ResourceType: "ticket",
@@ -105,11 +105,11 @@ func TestW5ManifestDriftAfterApprovalDeniesBeforeDownstream(t *testing.T) {
 	if atomic.LoadInt64(&downstreamCalls) != 0 {
 		t.Fatal("manifest drift reached downstream without credential use")
 	}
-	if len(ledger.Receipts) != before+1 {
-		t.Fatalf("manifest drift did not emit exactly one signed receipt: before=%d after=%d", before, len(ledger.Receipts))
+	if len(ledger.Receipts) != before+2 {
+		t.Fatalf("manifest drift did not emit act + result receipts: before=%d after=%d", before, len(ledger.Receipts))
 	}
 	receipt := ledger.Receipts[len(ledger.Receipts)-1]
-	if len(receipt.Signatures) == 0 {
+	if receipt.Signature == nil && len(receipt.Signatures) == 0 {
 		t.Fatal("manifest-drift receipt is not signed")
 	}
 	if problems := ledger.VerifyChain(nil); len(problems) > 0 {
