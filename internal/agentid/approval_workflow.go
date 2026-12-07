@@ -160,7 +160,10 @@ func (w *ApprovalWorkflow) Consume(id string) (*ApprovalRequest, error) {
 		return nil, errors.New("approval replay: already used")
 	}
 	request.Status = "used"
-	return request, nil
+	// S2-22 immutable return.
+	copy := *request
+	if request.Approval != nil { approvalCopy := map[string]any{}; for k, v := range request.Approval { approvalCopy[k]=v }; copy.Approval=approvalCopy }
+	return &copy, nil
 }
 
 // Reject marks a pending request rejected; `notes` recorded, not authority.

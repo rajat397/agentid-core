@@ -120,6 +120,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 ## S2-21
 - `requestIDKey`. no `DecodeJSON`. `list_changed`. `json`.
 
+## S2-22 partial
+- `ApprovalWorkflow` `notes`,`reject`,`ToMap`, `Get`, `Consume`. `Consume`. `approval`. `id`. no.
+
 ## Concrete ordering (partial mitigated)
 - `ApprovalWorkflow.ToMap` includes `approval`.
 - `approval_request_id` no longer `Consume`d before `Act`. 
