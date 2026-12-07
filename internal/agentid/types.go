@@ -81,6 +81,7 @@ func DelegationFromMap(raw map[string]any) (Delegation, error) {
 
 // Receipt is the signed, hash-chained evidence artifact for one action.
 type Receipt struct {
+	SchemaVersion int
 	ID           string
 	IssuedAt     string
 	Fleet        string
@@ -99,7 +100,7 @@ type Receipt struct {
 
 // Body is the signed payload (signatures are deliberately excluded).
 func (r Receipt) Body() map[string]any {
-	return map[string]any{
+	b := map[string]any{
 		"action":        r.Action,
 		"action_type":   r.ActionType,
 		"actor":         r.Actor,
@@ -114,6 +115,8 @@ func (r Receipt) Body() map[string]any {
 		"system":        r.ActionSystem(),
 		"nonce":         r.EnvelopeNonce(),
 	}
+	if r.SchemaVersion >= 2 { b["schema_version"] = r.SchemaVersion }
+	return b
 }
 
 // Hash is the content-address of the receipt body.
@@ -147,6 +150,7 @@ type ValidationResult struct {
 // ReceiptFromMap reconstructs a receipt from stored JSON.
 func ReceiptFromMap(raw map[string]any) Receipt {
 	receipt := Receipt{
+		SchemaVersion: intValue(raw["schema_version"]),
 		ID:           stringField(raw, "id"),
 		IssuedAt:     stringField(raw, "issued_at"),
 		Fleet:        stringField(raw, "fleet"),
@@ -171,6 +175,7 @@ func ReceiptFromMap(raw map[string]any) Receipt {
 // ToMap returns the stored JSON form of a receipt (lowercase field names).
 func (r Receipt) ToMap() map[string]any {
 	out := map[string]any{
+		"schema_version": r.SchemaVersion,
 		"id": r.ID, "issued_at": r.IssuedAt, "fleet": r.Fleet,
 		"actor": r.Actor, "delegation_id": r.DelegationID, "action": r.Action,
 		"resource": r.Resource, "decision": r.Decision, "outcome": r.Outcome,

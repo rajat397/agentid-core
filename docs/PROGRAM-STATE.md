@@ -94,3 +94,8 @@ TDD: `internal/agentid/s2_04_remaining_test.go` RED→GREEN; `go test ./... -cou
 - `VerifyAnchorCMS` local OpenSSL `VerifyAnchorCMS` + `-CAfile` + `-untrusted` + local TSA + generated CMS test; **not** real external TSA; **not** `VerifyAnchor` in-process; **not** push.
 - Remaining NOT full S2-04 + NOT exactly-once + CMS real trusted TSA + pinned CA + real RFC3161 + rotation + revocation + CI + changed-head regen + envelope_digest + approval* + downstream + MaxClockSkew + schema-v2 + key custody + PQ/multi-sig + Python v1.
 - Stale earlier `S2-04` checkpoint lines marked historical; current recorded facts here + `docs/LIMITATIONS`. 
+
+
+## Current task — S2-05 schema-v2 + full production approval evidence
+- accepted `docs/DECISIONS.md` D-S2-05-schema-v2; no repeat. 
+- implement `schema_version=2`, full S2-05 approval + evidence + durable + replay + ordering + trusted keys + downstream reconciliation; v1 separate; no overclaim. 
