@@ -105,6 +105,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 ## S2-12
 - `VerifyEvidenceBundleRequireAnchors` + CLI `evidence verify --require-anchors`. NOT full retention + approval + downstream + agentid_mismatch reconciliation.
 
+## S2-13
+- `VerifyEvidenceBundleTrustedKeys` + CLI `--keys`. external `SignerKeys`. NOT `Manifest` signed + no self-crafted unless trusted keys + verification + source separate.
+
 ## Concrete ordering (partial mitigated)
 - `ApprovalWorkflow.ToMap` includes `approval`.
 - `approval_request_id` no longer `Consume`d before `Act`. 

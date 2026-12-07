@@ -518,3 +518,15 @@ func VerifyEvidenceBundleRequireAnchors(bundle EvidenceBundle) []string {
 	if len(bundle.Anchors) == 0 { problems = append(problems, "no anchors; --require-anchors") }
 	return problems
 }
+
+// VerifyEvidenceBundleTrustedKeys verifies with external trusted keys instead
+// of self-supplied `SignerKeys`; rejects self-crafted bundle keys. NOT claiming
+// signed `Manifest`. 
+func VerifyEvidenceBundleTrustedKeys(bundle EvidenceBundle, trustedKeys map[string]string) []string {
+	trusted := map[string]string{}
+	for k, v := range trustedKeys { trusted[k] = v }
+	if len(trusted) == 0 { return []string{"trusted keys required"} }
+	// strict no-self-crafted: replace bundle keys with trusted
+	bundle.SignerKeys = trusted
+	return VerifyEvidenceBundle(bundle)
+}

@@ -517,9 +517,11 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 	case "verify":
 		path := ""
 		requireAnchors := false
+		trustedKeysFile := ""
 		for i := 1; i < len(args); i++ {
 			if args[i] == "--file" && i+1 < len(args) { i++; path = args[i] }
 			if args[i] == "--require-anchors" { requireAnchors = true }
+			if args[i] == "--keys" && i+1 < len(args) { i++; trustedKeysFile = args[i] }
 		}
 		if path == "" {
 			fmt.Fprintln(stderr, "evidence verify requires --file")
@@ -530,7 +532,12 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		problems := VerifyEvidenceBundle(bundle)
+		var problems []string
+		if trustedKeysFile != "" {
+			keysJSON, err := os.ReadFile(trustedKeysFile); if err != nil { fmt.Fprintln(stderr, err); return 1 }
+			trustedKeys := map[string]string{}; if err := json.Unmarshal(keysJSON, &trustedKeys); err != nil { fmt.Fprintln(stderr, err); return 1 }
+			problems = VerifyEvidenceBundleTrustedKeys(bundle, trustedKeys)
+		} else { problems = VerifyEvidenceBundle(bundle) }
 		if requireAnchors && len(bundle.Anchors) == 0 { problems = append(problems, "no anchors; --require-anchors") }
 		if len(problems) > 0 {
 			for _, problem := range problems {
