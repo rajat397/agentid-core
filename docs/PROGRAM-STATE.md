@@ -86,3 +86,11 @@ Baseline `go test ./... -count=1` GREEN incl `integration`. Current `Body` signs
 
 ### Next move
 TDD: `internal/agentid/s2_04_remaining_test.go` RED→GREEN; `go test ./... -count=1`; `go test ./integration/...`; `check-claims`+`check-limitations`; update LIMITATIONS; intent-work artifacts; adversarial review.
+
+
+## S2-04 current-state reconciliation (2026-12-04)
+- `Receipt.Body` 13 fields incl `issued_at`,`signature_alg`,`system`,`nonce`; `id` derived full-digest `rcp_`+SHA256(Body-without-id); `id` NOT in `Body` (not circular); `id` checked in `VerifyChain`,`VerifyHashes`,`VerifyReceiptExternal`,`Ledger.Append`.
+- `VerifyChain` requires `signature_alg`, `signature_alg==signature.alg`, primary `Signature`, `Signatures`, `VerifySignature`; `VerifyReceiptExternal` checks `id`,`signature_alg`,`Signature`,`Signatures`,`VerifySignature`; `VerifyEvidenceBundle` rejects missing `id`.
+- `VerifyAnchorCMS` local OpenSSL `VerifyAnchorCMS` + `-CAfile` + `-untrusted` + local TSA + generated CMS test; **not** real external TSA; **not** `VerifyAnchor` in-process; **not** push.
+- Remaining NOT full S2-04 + NOT exactly-once + CMS real trusted TSA + pinned CA + real RFC3161 + rotation + revocation + CI + changed-head regen + envelope_digest + approval* + downstream + MaxClockSkew + schema-v2 + key custody + PQ/multi-sig + Python v1.
+- Stale earlier `S2-04` checkpoint lines marked historical; current recorded facts here + `docs/LIMITATIONS`. 

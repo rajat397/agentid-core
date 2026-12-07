@@ -120,6 +120,8 @@ func VerifyReceiptExternal(receipt Receipt, keys map[string]string) verifyRespon
 	add("body_hash", err == nil, errString(err))
 	if receipt.ID == "" {
 		add("receipt_id", false, "missing receipt id")
+	} else if err != nil {
+		add("receipt_id", false, errString(err))
 	} else {
 		add("receipt_id", receipt.ID == "rcp_"+bodyHash, "id must be full body digest")
 	}
