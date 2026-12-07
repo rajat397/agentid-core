@@ -67,3 +67,20 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - "F1 production scoped" + "F2 narrow SQLite replay marker" only; **P0 F1/F2
   not globally closed**; adversarial repeatedly PARTIAL on verification scope,
   not proof. See `docs/reference/claims-register.md`, `scripts/check-claims.sh`.
+
+
+## Hard blockers for full production / full S2-04 (not claimable)
+- **Real external TSA + pinned trusted CA + real RFC3161** — local generated CMS proves verifier path only; no real external TSA trust. `CMS SignedData` digest binding `VerifyAnchor` ≠ trusted time. 
+- **Trusted-time CMS verification `openssl ts -verify` + trust root** — local `-CAfile` + `-untrusted`; needs real CA + TSA cert + trust policy. 
+- **Trust-root provisioning + key ownership + rotation + revocation + CI + changed-head regen** — needs keys infra; no hardcoded secrets. 
+- **`envelope_digest` recompute** — needs full original canonical envelope retained + reserved-key policy + schema-v2 + append-only migration + tests. 
+- **`approval*`,`approval_id`,`approval_digest`,`approver`,`approval_signature`,`approval_request_id`** — needs schema-v2 + S2-05 durable trusted approval + key trust + linkage + replay + tests. 
+- **`downstream_status`,`downstream_ref`,`executed`,`agentid_mismatch`, downstream reconciliation** — S2-03 result + `agentid_mismatch` partial; needs durable result linkage + no-downstream-on-failure + reconciliation; **NOT exactly-once**. 
+- **`MaxClockSkew`,`issued_at`** — not checked + `timeLayout` seconds-only + no fractional + `TotalFor` string; needs S2-18 time + migration + tests. 
+- **`schema_version`,schema-v2** — v1 signed fields can't change silently; needs versioned v1/v2 verifier + regen + append-only history. 
+- **KMS/HSM + key custody** — `DevSigner` rejected production; `ExternalSigner` not proven KMS/HSM; `RotatingSigner`; production key ownership unresolved. 
+- **Multi-sig + PQ full** — `SignatureAlg`, `Signatures`, `DualSign`, `PQSign`, `ML-DSA-65`, key persistence/trust anchor not full; `DefaultPQSigner` ephemeral; no second-language PQ. 
+- **Go/Python v1 parity** — Python `tools/py-reference` remains v1/frozen; not full S2-04. 
+- **exactly-once** — can't prove local authorization receipt + downstream + crash + retry + network + atomic cross-system. 
+- **unwrapped paths + policy correctness** — can't stop/prove what isn't wrapped + fail-closed + correctly configured. 
+- **`PROGRAM-STATE` reconciliation** — partial done; old checkpoint conflicts recorded not fully cleaned. 
