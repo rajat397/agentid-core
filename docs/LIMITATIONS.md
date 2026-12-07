@@ -69,6 +69,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
   not proof. See `docs/reference/claims-register.md`, `scripts/check-claims.sh`.
 
 
+## Chosen migration
+- **`schema_version=2` + full S2-05** (not piecemeal v1); full S2-04 v2 retained; verify v1 separately; append-only history not rewritten. `docs/DECISIONS.md`.
+
 ## Hard blockers for full production / full S2-04 (not claimable)
 - **Real external TSA + pinned trusted CA + real RFC3161** — local generated CMS proves verifier path only; no real external TSA trust. `CMS SignedData` digest binding `VerifyAnchor` ≠ trusted time. 
 - **Trusted-time CMS verification `openssl ts -verify` + trust root** — local `-CAfile` + `-untrusted`; needs real CA + TSA cert + trust policy. 
