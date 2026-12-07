@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -41,16 +42,18 @@ func (l *SQLiteLedger) AppendReceipt(r *Receipt) error {
 	if err != nil {
 		return err
 	}
-	// S2-11: `busy_timeout=5000`; plain `db.Begin` (NOT `BEGIN IMMEDIATE`);
-	// honest: no-`SQLITE_BUSY`/full concurrency not proven; not exactly-once.
+	// S2-11: `BEGIN IMMEDIATE` + `busy_timeout=5000`; acquires write lock upfront.
 	if _, err := l.db.Exec(`PRAGMA busy_timeout=5000`); err != nil { return err }
-	tx, err := l.db.Begin()
+	conn, err := l.db.Conn(context.Background())
 	if err != nil { return err }
-	if _, err := tx.Exec(`INSERT INTO receipts (id, json, prev_hash) VALUES (?,?,?)`, r.ID, string(data), r.PrevHash); err != nil {
-		_ = tx.Rollback()
+	defer conn.Close()
+	if _, err := conn.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil { return err }
+	if _, err := conn.ExecContext(context.Background(), `INSERT INTO receipts (id, json, prev_hash) VALUES (?,?,?)`, r.ID, string(data), r.PrevHash); err != nil {
+		_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
 		return err
 	}
-	return tx.Commit() // ack only after durable commit
+	if _, err := conn.ExecContext(context.Background(), `COMMIT`); err != nil { return err }
+	return nil // ack only after durable commit
 }
 
 // Load reads append-only receipts ordered by seq for restart recovery.
