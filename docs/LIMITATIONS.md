@@ -111,6 +111,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 ## S2-14
 - `PQSigner` accepted in `MCPWrapper`. production `Act` rejects `DefaultPQSigner` when `PQSign`. NOT KMS + trusted registry + rotation + revocation.
 
+## S2-16
+- `mcp_proxy.list_changed` strict invalidation `pendingLists`. schema + manifest + `appendDownstreamResult`. NOT `BEGIN IMMEDIATE`.
+
 ## Concrete ordering (partial mitigated)
 - `ApprovalWorkflow.ToMap` includes `approval`.
 - `approval_request_id` no longer `Consume`d before `Act`. 

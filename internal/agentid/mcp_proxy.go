@@ -172,11 +172,9 @@ func (p *MCPProxy) ProcessServerResponse(line []byte) ([]byte, error) {
 		p.mu.Lock()
 		p.wireSchemas = map[string]string{}
 		p.wireStale = true
-		// Fresh list must be requested after notification; an in-flight
-		// list from before notification is treated as stale at the
-		// application layer (caller should re-fetch). pendingLists is
-		// intentionally not cleared — the old reply will be considered fresh
-		// if it arrives; strict invalidation can be added if needed.
+		// S2-16 strict invalidation: drop in-flight list replies so a pre-notification
+		// list response can't re-populate `wireSchemas`.
+		p.pendingLists = map[string]bool{}
 		p.mu.Unlock()
 		return line, nil
 	}
