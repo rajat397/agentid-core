@@ -52,7 +52,7 @@
 - `reconciliation`. replay. unknown. no-downstream-on-failure. no atomic cross-system. no exactly-once. **not complete.**
 
 ## S2-04 [P1/F11] Signed receipt fields + `envelope_digest`
-**Currently v1 signed `Body` + additive S2-04 fields.** `schema_version`. `SchemaVersion`. **Not v2 full.**  
+**Currently v1 + additive S2-04 + `schema_version`,`issued_at`,`signature_alg`,`system`,`nonce`.** No `schema_version=2`. **Not v2 full.**  
 
 **Required e2e:**
 - `Receipt.Body`. `Receipt`. `ReceiptFromMap`. `ToMap`. `id`. `prev_hash`. `issued_at`. `signature_alg`. `signature`. `signatures`. `system`. `nonce`. `approval`. `approval_id`. `approval_request_id`. `approver`. `approver_key`. `approver_keys`. `approval_digest`. `approval_signature`. `expires_at`. `envelope_digest`. `tool_schema_digest`. `tool_manifest_digest`. `downstream_status`. `downstream_ref`. `executed`. `agentid_mismatch`. `completed_at`. `outcome`. `decision`. `action`. `resource`. 
@@ -144,7 +144,7 @@
 - test `http`. `https`. `SafeRedirect`. `CredentialEnv`. no leak. 
 
 ## S2-11 [P1/F9] Durable append-only `Ledger` + `SQLiteLedger`
-**Currently:** `SQLiteLedger`. `append-only`. triggers. `UNIQUE id`. `BEGIN IMMEDIATE`. `busy_timeout`. `WAL+FULL`. `commit-before-ack`. `Load`. `Rebuild`. `VerifyChain`. `TotalFor`. no-double. **Not** `BEGIN IMMEDIATE`.** partial.**  
+**Currently:** `SQLiteLedger`. `append-only`. triggers. `UNIQUE id`. `BEGIN IMMEDIATE`. `busy_timeout`. `WAL+FULL`. `commit-before-ack`. `Load`. `Rebuild`. `VerifyChain`. `TotalFor`. no-double. partial.**  
 
 **Required e2e:**
 - `Ledger`. `Receipt`. `ToMap`. `ReceiptFromMap`. `id`. `prev_hash`. `issued_at`. `signature`. `signatures`. `signature_alg`. `system`. `nonce`. `schema_version`. `Decision`. `Outcome`. `Resource`. `chain`. 

@@ -107,7 +107,7 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 	response := p.wrapper.HandleRPC(ctx, request)
 	receiptID := receiptIDFromRPC(response)
 	key := requestIDKey(request["id"])
-	if mapping, ok := p.wrapper.tool(stringField(AsMap(request["params"]), "name")); ok && mapping.DownstreamURL != "" {
+	if mapping, ok := p.wrapper.tool(stringField(AsMap(request["params"]), "name")); ok && (mapping.DownstreamURL != "" || mapping.Connector != nil) {
 		// HandleRPC already executed the HTTP downstream (or failed trying).
 		// Forwarding the same call to the child would execute the tool a
 		// second time, so the gate response goes back to the client directly.
