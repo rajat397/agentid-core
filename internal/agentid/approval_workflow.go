@@ -18,6 +18,7 @@ type ApprovalRequest struct {
 	ToolManifestDigest string         `json:"tool_manifest_digest,omitempty"`
 	Obligation         string         `json:"obligation"`
 	Reason             string         `json:"reason"`
+	Notes              string         `json:"notes,omitempty"`
 	Status             string         `json:"status"`
 	CreatedAt          string         `json:"created_at"`
 	ExpiresAt          string         `json:"expires_at"`
@@ -29,7 +30,7 @@ func (r ApprovalRequest) ToMap() map[string]any {
 		"id": r.ID, "action": r.Action, "system": r.System,
 		"delegation_id": r.DelegationID, "envelope_digest": r.EnvelopeDigest,
 		"tool_schema_digest": r.ToolSchemaDigest, "tool_manifest_digest": r.ToolManifestDigest,
-		"obligation": r.Obligation, "reason": r.Reason, "approval": r.Approval, "status": r.Status,
+		"obligation": r.Obligation, "reason": r.Reason, "notes": r.Notes, "approval": r.Approval, "status": r.Status,
 		"created_at": r.CreatedAt, "expires_at": r.ExpiresAt,
 	}
 }
@@ -139,7 +140,7 @@ func (w *ApprovalWorkflow) Review(id string, approve bool,
 	}
 	request.Approval = signed
 	request.Status = "approved"
-	_ = notes
+	request.Notes = notes
 	return request, nil
 }
 
@@ -159,5 +160,17 @@ func (w *ApprovalWorkflow) Consume(id string) (*ApprovalRequest, error) {
 		return nil, errors.New("approval replay: already used")
 	}
 	request.Status = "used"
+	return request, nil
+}
+
+// Reject marks a pending request rejected; `notes` recorded, not authority.
+func (w *ApprovalWorkflow) Reject(id string, notes string) (*ApprovalRequest, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	request, ok := w.requests[id]
+	if !ok { return nil, errors.New("approval request not found") }
+	if request.Status != "pending" { return nil, errors.New("approval request is not pending") }
+	request.Status = "rejected"
+	request.Notes = notes
 	return request, nil
 }

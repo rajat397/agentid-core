@@ -659,3 +659,22 @@ func approvalNonceKey(approval map[string]any) string {
 	if nonce == "" { return "" }
 	return "nonce:" + nonce
 }
+
+// checkTrustedApprover (S2-06): external pinned trusted key registry +
+// approver != actor; approval-embedded keys are not trust.
+func checkTrustedApprover(approval map[string]any, leaf Delegation, trustedApproverKeys map[string]string) (bool, string) {
+	if approval == nil { return false, "no approval supplied" }
+	approver := stringField(approval, "approver")
+	if approver == "" { return false, "approval has no approver identity" }
+	actorID := stringField(leaf.Actor, "id")
+	if actorID != "" && approver == actorID { return false, "approval approver must not equal actor" }
+	trustedKey, ok := trustedApproverKeys[approver]
+	if !ok { return false, "approver is not trusted" }
+	if trustedKey != "" {
+		sig := AsMap(approval["signature"])
+		kid := stringField(sig, "kid")
+		keys := AsMap(approval["approver_keys"])
+		if kid == "" || keys[kid] != trustedKey { return false, "approver key does not match trusted key" }
+	}
+	return true, "trusted approver"
+}

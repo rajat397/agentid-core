@@ -105,6 +105,7 @@ func ProfileFromMap(raw map[string]any) (Profile, error) {
 		}
 		requireApprovalForSideEffect = flag
 	}
+
 	allowUnapprovedSideEffect := false
 	if value, ok := raw["allow_unapproved_side_effect"]; ok {
 		flag, ok := value.(bool)

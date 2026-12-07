@@ -80,3 +80,4 @@ func TestS2_11_ConcurrentAppendsUniqueIDs(t *testing.T) {
 	}
 	for i := 0; i < n; i++ { if err := <-errs; err != nil { t.Fatalf("concurrent append failed: %v", err) } }
 }
+

@@ -105,3 +105,7 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - `Act` `ConsumeApproval(rk/nk)` only after `checkConsequentialApproval`; MCP `approval_request_id` `SkipReplayConsume`. 
 - current ordering checks `Act` + `schemaDrift` + `manifestDrift`, then `Consume` `approval_request_id`, `rk`,`nk`. NOT full atomic + rollback + downstream. 
 - v1 partial + v2 full. 
+
+
+## S2-06 checks (partial)
+- `checkTrustedApprover` **not wired into `Validate`/`mcp`.** Adds trusted key presence + key match + `approver != actor`. NOT full KMS + revocation + `schema_version=2` + policy + `approver_key` + key trust. 
