@@ -125,6 +125,7 @@ func VerifyReceiptExternal(receipt Receipt, keys map[string]string) verifyRespon
 	}
 	decision := AsMap(receipt.Decision)
 	profileDigest := stringField(decision, "profile_digest")
+	add("signature_alg", receipt.SignatureAlg != "" && receipt.Signature != nil && receipt.SignatureAlg == receipt.Signature.Alg, "signature_alg must match signature.alg")
 	add("profile_digest", len(profileDigest) == 43 || len(profileDigest) == 64,
 		"receipt must name a SHA-256 profile digest (base64url or hex)")
 	envelopeDigest := stringField(decision, "envelope_digest")

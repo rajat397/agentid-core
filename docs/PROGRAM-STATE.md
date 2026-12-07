@@ -71,3 +71,18 @@ Choose schema scope and compatibility; run TDD RED first; add schema version; fi
 
 ### Resume pointers
 Read `intent-work/s2-04-full-migration/direction.md` acceptance criteria and `findings.md`; current production untouched.
+
+## Checkpoint — S2-04 remaining (2026-12-07, this session)
+
+### Current task
+S2-04 remaining; no push; full correctness + integration; honest: can all `NOT` close? `CMS` external TSA? no network.
+
+### Finding so far
+Baseline `go test ./... -count=1` GREEN incl `integration`. Current `Body` signs `action,action_type,actor,decision,delegation_id,fleet,outcome,prev_hash,resource,issued_at,signature_alg,system,nonce`; `id=rcp_`+full sha256(`Body`-without-id); `id` NOT in `Body`; `VerifyReceiptExternal` already checks `id==rcp_+Hash`; `VerifyChain`/`VerifyHashes` do NOT verify `id` or `signature_alg`; `MaxClockSkew`(profile=30) NOT applied to `issued_at`; `timeLayout` no fractional; `TotalFor` string-compares `issued_at`; `envelope_digest` recorded + checked for approvals but NOT in signed `Body`/not recomputed from receipt; `approval*`,`downstream_status` not separately verified (approval durable = S2-05); `CMS` external TSA NOT verified offline (`BuildMockTimestampResponse` own-mock; `ParseTimestampResp` structural only; comment says CMS chain-of-trust = external openssl; `DefaultTSA=https://freetsa.org/tsr`, no network); NOT exactly-once. Pre-existing uncommitted changes (ledger.go/types.go/LIMITATIONS/fixtures) left intact. NOTE pre-existing flow.go has 4 duplicate `if receipt.SignatureAlg==""...` lines at HEAD (not my change; untouched).
+
+### Decisions
+- Cannot close ALL `NOT`. Close only offline non-schema-changing ones with TDD: `VerifyChain`+`VerifyHashes` verify `id==rcp_+Hash(Body-without-id)`; `VerifyChain` verify `signature_alg` non-empty + `==Signature.Alg` (primary; additional dual-sig algs unaffected). 
+- NOT closing (honest hard limits/needs scope+S2-18/S2-03/S2-05 + fixture schema-v2 + keys): `MaxClockSkew`/`issued_at` time policy (S2-18); `timeLayout` fractional; `TotalFor` robust time; `envelope_digest` in signed Body + recompute (schema change); `approver`/`approval_id`/`approval_digest`/`downstream_status` extra signing (schema + S2-05/S2-03); `CMS` external TSA trust root offline/no network; exactly-once; full S2-04.
+
+### Next move
+TDD: `internal/agentid/s2_04_remaining_test.go` RED→GREEN; `go test ./... -count=1`; `go test ./integration/...`; `check-claims`+`check-limitations`; update LIMITATIONS; intent-work artifacts; adversarial review.

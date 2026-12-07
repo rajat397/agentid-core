@@ -282,5 +282,6 @@ func (r Receipt) ActionSystem() string {
 
 // EnvelopeNonce returns recorded envelope nonce if present.
 func (r Receipt) EnvelopeNonce() string {
+	if v := stringField(r.Resource, "nonce"); v != "" { return v }
 	return stringField(AsMap(r.Resource["attributes"]), "nonce")
 }

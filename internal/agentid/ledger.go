@@ -41,14 +41,30 @@ func (l *Ledger) Append(receipt *Receipt) error {
 	if receipt.PrevHash != expected {
 		return fmt.Errorf("prev_hash does not match the current chain head")
 	}
+	data, err := CanonicalJSON(receipt.Body())
+	if err != nil {
+		return err
+	}
+	wantID := "rcp_" + DigestSHA256(data)
 	if receipt.ID == "" {
-		data, err := CanonicalJSON(receipt.Body())
-		if err != nil {
-			return err
-		}
-		receipt.ID = "rcp_" + DigestSHA256(data)
+		receipt.ID = wantID
+	} else if receipt.ID != wantID {
+		// S2-04 full-digest id; reject wrong/truncated id.
+		return fmt.Errorf("receipt id must be full body digest %q", wantID)
 	}
 	l.Receipts = append(l.Receipts, receipt)
+	return nil
+}
+
+// checkReceiptID enforces S2-04 id integrity: id == "rcp_" + Hash(Body-without-id), full digest.
+func checkReceiptID(receipt *Receipt, hash string, i int) []string {
+	want := "rcp_" + hash
+	if receipt.ID == "" {
+		return []string{fmt.Sprintf("receipt[%d] id missing: want %q", i, want)}
+	}
+	if receipt.ID != want {
+		return []string{fmt.Sprintf("receipt[%d] id %q != %q (full body digest)", i, receipt.ID, want)}
+	}
 	return nil
 }
 
@@ -70,6 +86,10 @@ func (l *Ledger) VerifyHashes() []string {
 		hash, err := receipt.Hash()
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("receipt[%d] hash failed: %v", i, err))
+			break
+		}
+		if problems2 := checkReceiptID(receipt, hash, i); len(problems2) > 0 {
+			problems = append(problems, problems2...)
 			break
 		}
 		expected = hash
@@ -95,7 +115,24 @@ func (l *Ledger) VerifyChain(publicKeys map[string]string) []string {
 		if keys == nil {
 			keys = l.SignerKeys
 		}
+		hash, err := receipt.Hash()
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("receipt[%d] hash failed: %v", i, err))
+			break
+		}
+		// S2-04: id integrity — id == "rcp_" + Hash(Body-without-id), full digest.
+		problems = append(problems, checkReceiptID(receipt, hash, i)...)
+		// S2-04: signature_alg consistency — signed `signature_alg` must be
+		// non-empty and match unsigned `signature.alg` for the primary signature.
+		if receipt.SignatureAlg == "" {
+			problems = append(problems, fmt.Sprintf("receipt[%d] signature_alg empty", i))
+		}
 		if receipt.Signature != nil {
+			if receipt.Signature.Alg != receipt.SignatureAlg {
+				problems = append(problems, fmt.Sprintf(
+					"receipt[%d] signature_alg %q != signature.alg %q",
+					i, receipt.SignatureAlg, receipt.Signature.Alg))
+			}
 			material, ok := keys[receipt.Signature.Kid]
 			if !ok {
 				problems = append(problems, fmt.Sprintf(
@@ -116,11 +153,6 @@ func (l *Ledger) VerifyChain(publicKeys map[string]string) []string {
 				problems = append(problems, fmt.Sprintf(
 					"receipt[%d] additional signature[%d] invalid", i, j))
 			}
-		}
-		hash, err := receipt.Hash()
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("receipt[%d] hash failed: %v", i, err))
-			break
 		}
 		expected = hash
 	}
