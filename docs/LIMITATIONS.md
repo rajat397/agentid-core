@@ -99,6 +99,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - **KMS/HSM + key trust + PQ + multi-sig** — `ExternalSigner`,`RotatingSigner`; `DefaultPQSigner`, `PQSigner`, `ML-DSA-65`, `DualSign`; no KMS/HSM production; no trusted key registry; no key ownership + rotation + revocation; Python `v1`. 
 - **Unwrapped + policy + no incident + production `F1`,`F2`,`S2-11`,`S2-03`,`S2-04`,`S2-23`.** F1 prod `mcp`, F2 narrow replay; `SQLiteLedger` chain not `BEGIN IMMEDIATE` + `VerifyChain` full; no full S2-04; no exactly-once. 
 
+## S2-10
+- `callDownstream` requires `https` for non-loopback static `DownstreamURL`; `http` loopback dev; `SafeRedirect`; `CredentialEnv`. NOT KMS.
+
 ## Concrete ordering (partial mitigated)
 - `ApprovalWorkflow.ToMap` includes `approval`.
 - `approval_request_id` no longer `Consume`d before `Act`. 

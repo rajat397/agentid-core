@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"sync"
 
@@ -429,6 +430,14 @@ func (w *MCPWrapper) actionFrom(mapping ToolMapping, arguments map[string]any) (
 
 func (w *MCPWrapper) callDownstream(ctx context.Context, mapping ToolMapping,
 	action map[string]any, credential string) (string, error) {
+	// S2-10: HTTPS required for non-loopback static downstream; loopback dev ok.
+	if parsed, err := url.Parse(mapping.DownstreamURL); err == nil {
+		if parsed.Scheme != "https" {
+			host := parsed.Hostname()
+			loopback := host == "127.0.0.1" || host == "localhost" || host == "::1"
+			if parsed.Scheme != "http" || !loopback { return "", errors.New("downstream URL must use HTTPS (or loopback http)") }
+		}
+	}
 	method := mapping.DownstreamMethod
 	if method == "" {
 		method = http.MethodPost
