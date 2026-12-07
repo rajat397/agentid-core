@@ -234,7 +234,13 @@ func VerifyEvidenceBundle(bundle EvidenceBundle) []string {
 
 	ledger := &Ledger{SignerKeys: bundle.SignerKeys}
 	for i, raw := range bundle.Receipts {
-		receipt := ReceiptFromMap(AsMap(raw))
+		rawMap := AsMap(raw)
+		receipt := ReceiptFromMap(rawMap)
+		// verify-only: reject missing/empty id instead of Ledger.Append auto-assign.
+		if stringField(rawMap, "id") == "" {
+			problems = append(problems, fmt.Sprintf("receipt[%d] missing receipt id", i))
+			continue
+		}
 		if err := ledger.Append(&receipt); err != nil {
 			problems = append(problems, fmt.Sprintf("receipt[%d] broken chain link: %v", i, err))
 			continue

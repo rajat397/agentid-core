@@ -127,7 +127,9 @@ func (l *Ledger) VerifyChain(publicKeys map[string]string) []string {
 		if receipt.SignatureAlg == "" {
 			problems = append(problems, fmt.Sprintf("receipt[%d] signature_alg empty", i))
 		}
-		if receipt.Signature != nil {
+		if receipt.Signature == nil {
+			problems = append(problems, fmt.Sprintf("receipt[%d] missing primary signature", i))
+		} else {
 			if receipt.Signature.Alg != receipt.SignatureAlg {
 				problems = append(problems, fmt.Sprintf(
 					"receipt[%d] signature_alg %q != signature.alg %q",
