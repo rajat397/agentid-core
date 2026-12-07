@@ -54,7 +54,7 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - shadow = forward-with-verdict trial; denied **non-S2-01** can execute once;
   operational errors blocked; **S2-01 unapproved consequential blocked in shadow**;
   shadow is **not production-safe enforcement**; `Fleet=="production"` + `Mode=="shadow"` not forbidden;
-  `Mode=="shadow"` != `Fleet=="production"`.
+  `Mode=="shadow"` != `Fleet=="production"`. **S2-08 production `mcp` rejects `Mode==shadow`**; no-shadow remains.
 
 ## S2-11 durable `Ledger` (SQLite) — partial
 - `SQLiteLedger` append-only API + DB triggers block UPDATE/DELETE; not `DROP TRIGGER` (stale `appendDownstreamResult` comments removed)/INSERT-forgery/raw-file resistant; not full tamper-resistant, WAL+FULL attempted not readback, `busy_timeout=5000` + UNIQUE id (not full `BEGIN IMMEDIATE`/no-`SQLITE_BUSY` proof), commit-before-ack (not unknown-commit), restart `VerifyChain` (not full field coverage); **NOT exactly-once downstream; no atomic cross-system; not full S2-11.**
@@ -109,3 +109,8 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 
 ## S2-06 checks (partial)
 - `checkTrustedApprover` opt-in `Validate` + production `mcp` `RequireTrustedApprover` + `TrustedApproverKeys`. Adds trusted key presence + unconditional key match + `approver != actor`; approval-embedded `approver_keys` not trusted. NOT full KMS + revocation + `schema_version=2` + policy + `approver_key` + key trust + profile digest. 
+
+
+## S2-07 status
+- production `mcp`: `RequireSignedApprovals`,`RequireTrustedProvenance`,`RequireApprovalForSideEffect`. `RequireTrustedApprover`. 
+- `checkConsequential`. NOT full `allow_legacy_amount_approval`. `checkApproval`. `ExampleProfile`. `schema`. no. 

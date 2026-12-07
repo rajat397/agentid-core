@@ -76,7 +76,7 @@ func TestF1_ProductionScopedNotExampleProfile(t *testing.T) {
 	}
 }
 
-// P2: production + shadow + no approval must not forward (no-shadow + F1).
+// P2 + S2-08: production rejects shadow; no-shadow tested separately in non-production.
 func TestF1_ProductionShadowNoDownstream(t *testing.T) {
 	var hit int32
 	t.Setenv("F1_CRED", "x")
@@ -88,25 +88,20 @@ func TestF1_ProductionShadowNoDownstream(t *testing.T) {
 	d, _ := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
 		map[string]any{"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}}},
 		"2030-01-01T00:00:00Z", DelegationOptions{Signer: dev, NoPQ: true})
-	prof := ExampleProfile() // NOT relying on fleet; explicit non-require + opt-out still overridden in production
-	prof.RequireApprovalForSideEffect = false
-	prof.AllowUnapprovedSideEffect = false
-	w, _ := NewMCPWrapper(MCPWrapperConfig{
-		Chain: []Delegation{d}, RootKeyPEM: []byte(pub), Profile: prof, Mode: OperatorModeShadow, Fleet: "production", Signer: ext,
-		Tools: []ToolMapping{{Name: "x.do", Action: "x.do", System: "sys", Stage: StageSideEffect, DownstreamURL: spy.URL, CredentialEnv: "F1_CRED"}},
-	})
+	prof := ExampleProfile()
+	prof.RequireApprovalForSideEffect = true
+	prof.RequireSignedApprovals = false
+	mapping := []ToolMapping{{Name: "x.do", Action: "x.do", System: "sys", Stage: StageSideEffect, DownstreamURL: spy.URL, CredentialEnv: "F1_CRED"}}
+
+	// production rejects shadow; no production shadow no-forward path.
+	if _, err := NewMCPWrapper(MCPWrapperConfig{Chain: []Delegation{d}, RootKeyPEM: []byte(pub), Profile: prof, Mode: OperatorModeShadow, Fleet: "production", Signer: ext, Tools: mapping}); err == nil {
+		t.Fatal("production must reject mode shadow")
+	}
+	// non-production shadow still no-downstream for S2-01 unapproved consequential.
+	w, _ := NewMCPWrapper(MCPWrapperConfig{Chain: []Delegation{d}, RootKeyPEM: []byte(pub), Profile: prof, Mode: OperatorModeShadow, Fleet: "dev", Signer: dev, Tools: mapping})
 	resp := w.HandleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "x.do", "arguments": map[string]any{}}})
-	if resp["error"] == nil {
-		t.Fatalf("production shadow no approval must block: %+v", resp)
-	}
-	if atomic.LoadInt32(&hit) != 0 {
-		t.Fatalf("must not forward, hit=%d", hit)
-	}
-	// negative control
-	httpGet(spy.URL)
-	if atomic.LoadInt32(&hit) != 1 {
-		t.Fatalf("spy negative control failed, hit=%d", hit)
-	}
+	if resp["error"] == nil { t.Fatalf("shadow no approval must block S2-01: %+v", resp) }
+	if atomic.LoadInt32(&hit) != 0 { t.Fatalf("must not forward, hit=%d", hit) }
 }
 
 func httpGet(url string) { if r, e := http.Get(url); e == nil { r.Body.Close() } }

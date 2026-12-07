@@ -90,6 +90,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		if config.Profile.AllowUnapprovedSideEffect {
 			return nil, errors.New("allow_unapproved_side_effect is not allowed in production")
 		}
+		if config.Mode == OperatorModeShadow {
+			return nil, errors.New("mode shadow is not allowed in production; shadow is trial-only")
+		}
 	}
 	ledger := config.Ledger
 	if ledger == nil {
@@ -201,6 +204,10 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	if w.config.Fleet == "production" {
 		policy.RequireApprovalForSideEffect = true
 		policy.AllowUnapprovedSideEffect = false
+		// S2-07 strict: signed + trusted provenance + trusted approver; no legacy.
+		policy.RequireSignedApprovals = true
+		policy.RequireTrustedProvenance = true
+		// policy.RequireTrustedApprover is set from w.config for production.
 	}
 	var approval map[string]any
 	schemaDrift := false
