@@ -203,14 +203,11 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	var approval map[string]any
 	schemaDrift := false
 	manifestDrift := false
-	if approvalRequestID := stringField(AsMap(params["arguments"]), "approval_request_id"); approvalRequestID != "" && w.config.ApprovalWorkflow != nil {
+	approvalRequestID := ""
+	if approvalRequestID = stringField(AsMap(params["arguments"]), "approval_request_id"); approvalRequestID != "" && w.config.ApprovalWorkflow != nil {
 		request, err := w.config.ApprovalWorkflow.Get(approvalRequestID)
 		if err != nil || request.Status != "approved" {
 			return rpcError(id, -32000, "approval request is not approved", "")
-		}
-		// S2-01/F2: single-use replay key consumed at most once; reject replay; not exactly-once downstream.
-		if _, cerr := w.config.ApprovalWorkflow.Consume(request.ID); cerr != nil {
-			return rpcError(id, -32000, cerr.Error(), "")
 		}
 		approval = request.Approval
 		schemaDrift = request.ToolSchemaDigest != "" && request.ToolSchemaDigest != stringField(action, "tool_schema_digest")
@@ -231,7 +228,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 				Fleet: w.config.Fleet, Signer: w.config.Signer,
 				Approval:     firstApproval(approval, w.config.Approval),
 				StatusLookup: statusLookup,
-				Trace:        w.config.Trace,
+				Trace:        w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,
 			})
 	}()
 	if err != nil {
@@ -243,6 +240,18 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	}
 	if manifestDrift {
 		return rpcError(id, -32000, "tool manifest drift after approval", receipt.ID)
+	}
+	if result.Outcome == "valid" && approvalRequestID != "" && w.config.ApprovalWorkflow != nil {
+		if _, err := w.config.ApprovalWorkflow.Consume(approvalRequestID); err != nil {
+			return rpcError(id, -32000, err.Error(), receipt.ID)
+		}
+		// consume validated approval replay keys now (deferred from Act)
+		if policy.RequireApprovalForSideEffect && stringField(action, "stage") == StageSideEffect && !policy.AllowUnapprovedSideEffect {
+			if appr := firstApproval(approval, w.config.Approval); appr != nil {
+				if rk := approvalReplayKey(appr); rk != "" && !w.ledger.ConsumeApproval(rk) { return rpcError(id, -32000, "approval replay: already used", receipt.ID) }
+				if nk := approvalNonceKey(appr); nk != "" && !w.ledger.ConsumeApproval(nk) { return rpcError(id, -32000, "approval replay: nonce already used", receipt.ID) }
+			}
+		}
 	}
 	verdict := "allow"
 	if result.Outcome != "valid" {

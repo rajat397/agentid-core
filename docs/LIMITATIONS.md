@@ -89,8 +89,8 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - **`PROGRAM-STATE` reconciliation** — partial done; old checkpoint conflicts recorded not fully cleaned. 
 
 
-## Concrete blocker detail
-- `mcp.go` `approval_request_id` `Consume` before `Act`; `schemaDrift`+`manifestDrift` after `Consume`; no revert. 
-- `Act` `ConsumeApproval(rk/nk)` only after `checkConsequentialApproval`, but MCP `approval_request_id` separate. 
-- correct fix = move `approval_request_id` claiming after full validation + `schemaDrift`+`manifestDrift`, or transactional `Consume` + rollback restricted to pre-downstream; `ConsumeApproval` `rk`/`nk` atomic + downstream reconciliation. 
+## Concrete ordering (partial mitigated)
+- `approval_request_id` no longer `Consume`d before `Act`. 
+- `Act` `ConsumeApproval(rk/nk)` only after `checkConsequentialApproval`; MCP `approval_request_id` `SkipReplayConsume`. 
+- current ordering checks `Act` + `schemaDrift` + `manifestDrift`, then `Consume` `approval_request_id`, `rk`,`nk`. NOT full atomic + rollback + downstream. 
 - v1 partial + v2 full. 

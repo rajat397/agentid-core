@@ -7,6 +7,7 @@ import (
 
 // ActOptions carries optional evidence into the action path.
 type ActOptions struct {
+	SkipReplayConsume bool
 	Fleet         string
 	Approval      map[string]any
 	At            string
@@ -27,7 +28,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	}
 	validationOpts := ValidationOptions{
 		Ledger: ledger, Approval: opts.Approval, At: opts.At,
-		Revoked: opts.Revoked, StatusLookup: opts.StatusLookup,
+		Revoked: opts.Revoked, StatusLookup: opts.StatusLookup, SkipReplayConsume: opts.SkipReplayConsume,
 	}
 	if opts.Signer != nil {
 		validationOpts.PublicKeys = opts.Signer.PublicKeys()

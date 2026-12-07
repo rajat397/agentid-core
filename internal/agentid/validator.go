@@ -12,6 +12,7 @@ const timeLayout = "2006-01-02T15:04:05Z"
 
 // ValidationOptions carries optional evidence into validation.
 type ValidationOptions struct {
+	SkipReplayConsume bool
 	Ledger       *Ledger
 	Approval     map[string]any
 	At           string
@@ -483,7 +484,7 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 				ConstraintsEvaluated: evaluated}
 		}
 		// consume single-use replay key on successful consequential approval; atomic + optional durable; not exactly-once downstream
-		if opts.Ledger != nil {
+		if opts.Ledger != nil && !opts.SkipReplayConsume {
 			rk := approvalReplayKey(opts.Approval)
 			nk := approvalNonceKey(opts.Approval)
 			if rk != "" && !opts.Ledger.ConsumeApproval(rk) { return fail("approval replay: already used") }
