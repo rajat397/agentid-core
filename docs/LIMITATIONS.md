@@ -127,6 +127,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - Python `tools/py-reference` S2-23 full checks **FAIL**: `test_anchor` `test_fixture_anchor_verifies_offline`, `test_fixture_response_parses_and_binding_matches`, `test_anchor_rejects_head_mismatch`. cause = `tests/fixtures/demo-anchor*` v1 + anchor + `VerifyChain` schema-v2 + separate v1 paths; not full.
 - promise restricted honestly; claims checks `check-claims`,`check-limitations`,`require-limitations-update`. page no approval. `PRODUCT`. NOT full.
 
+## S2 E2E
+- `docs/reference/s2-e2e-behavior.md`. no full.
+
 ## Concrete ordering (partial mitigated)
 - `ApprovalWorkflow.ToMap` includes `approval`.
 - `approval_request_id` no longer `Consume`d before `Act`. 
