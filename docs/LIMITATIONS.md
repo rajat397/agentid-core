@@ -123,6 +123,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 ## S2-22 partial
 - `ApprovalWorkflow` `notes`,`reject`,`ToMap`, `Get`, `Consume`. `Consume`. `approval`. `id`. no.
 
+## S2-23 re-scope (in progress)
+- promise restricted honestly; claims checks `check-claims`,`check-limitations`,`require-limitations-update`. page no approval. `PRODUCT`. NOT full.
+
 ## Concrete ordering (partial mitigated)
 - `ApprovalWorkflow.ToMap` includes `approval`.
 - `approval_request_id` no longer `Consume`d before `Act`. 
