@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,13 +28,37 @@ func NewClaudeHookAdapter(wrapper *MCPWrapper) *ClaudeHookAdapter {
 	return &ClaudeHookAdapter{wrapper: wrapper}
 }
 
+func parseClaudeHookEvent(raw []byte) (map[string]any, error) {
+	if !json.Valid(raw) {
+		return nil, fmt.Errorf("invalid JSON")
+	}
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, err
+	}
+	event, ok := value.(map[string]any)
+	if !ok || event == nil {
+		return nil, fmt.Errorf("event must be object")
+	}
+	if name, exists := event["tool_name"]; exists {
+		if _, ok := name.(string); !ok {
+			return nil, fmt.Errorf("tool_name must be string")
+		}
+	}
+	if input, exists := event["tool_input"]; exists {
+		if _, ok := input.(map[string]any); !ok {
+			return nil, fmt.Errorf("tool_input must be object")
+		}
+	}
+	return event, nil
+}
+
 // Decide is the framework-neutral pre-tool decision. Denial fails closed.
 func (a *ClaudeHookAdapter) Decide(ctx context.Context, input []byte) HookDecision {
-	value, err := DecodeJSON(input)
+	event, err := parseClaudeHookEvent(input)
 	if err != nil {
 		return HookDecision{Reason: "malformed hook input"}
 	}
-	event := AsMap(value)
 	toolName := stringField(event, "tool_name")
 	if toolName == "" || !a.wrapper.HasTool(toolName) {
 		return HookDecision{Allow: true}

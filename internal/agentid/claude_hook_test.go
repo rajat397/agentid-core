@@ -127,6 +127,19 @@ func TestClaudeHookUnmappedToolAndMalformedInput(t *testing.T) {
 	}
 }
 
+func TestClaudeHookRejectsMalformedEventShapes(t *testing.T) {
+	adapter := NewClaudeHookAdapter(hookTestWrapper(t, false))
+	for _, raw := range []string{"{broken", "null", "[]", "1", `"x"`, "{}x", `{"tool_name":1}`, `{"tool_name":"Read","tool_input":1}`} {
+		out, err := adapter.ProcessHook(context.Background(), []byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(out), "deny") {
+			t.Fatalf("malformed event %q allowed: %s", raw, out)
+		}
+	}
+}
+
 func TestClaudeHookApprovalRequest(t *testing.T) {
 	adapter := NewClaudeHookAdapter(hookTestWrapper(t, true))
 	out, err := adapter.ProcessHook(context.Background(), hookInput(t, "purchase", "1500.00"))

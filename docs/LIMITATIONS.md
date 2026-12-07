@@ -129,6 +129,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 ## S2-16 schema/manifest
 - schema + manifest drift append `not_executed`. S2-16 still partial.
 
+## Strict Claude hook
+- malformed + valid non-event + `tool_input`. `schema_version`. S2-04.
+
 ## S2-23 re-scope (FAIL recorded)
 - Python `tools/py-reference` S2-23 full checks **FAIL**: `test_anchor` `test_fixture_anchor_verifies_offline`, `test_fixture_response_parses_and_binding_matches`, `test_anchor_rejects_head_mismatch`. cause = `tests/fixtures/demo-anchor*` v1 + anchor + `VerifyChain` schema-v2 + separate v1 paths; not full.
 - promise restricted honestly; claims checks `check-claims`,`check-limitations`,`require-limitations-update`. page no approval. `PRODUCT`. NOT full.

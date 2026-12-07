@@ -46,7 +46,7 @@ v0.2.0 released and installer-verified (see `docs/reference/funnel-check-evidenc
 - Regeneration: `scripts/sync-playground-captures.sh` (capture markers in `index.html`).
 - Verification commands: `npm --prefix playground run typecheck`, `npm --prefix playground test`, `npm --prefix playground run build`, `bash scripts/check-ux-regressions.sh`, `impeccable detect http://127.0.0.1:5173`.
 
-## Checkpoint — S2-04 full signed-schema migration + fixtures (2026-12-07)
+## [historical/superseded] Checkpoint — S2-04 full signed-schema migration + fixtures (2026-12-07)
 
 ### Current task
 Answer whether “full migration signed schema + fixtures” can complete in `agentid-core`, using intent-driven phases and no production implementation unless scope is confirmed.
@@ -72,7 +72,7 @@ Choose schema scope and compatibility; run TDD RED first; add schema version; fi
 ### Resume pointers
 Read `intent-work/s2-04-full-migration/direction.md` acceptance criteria and `findings.md`; current production untouched.
 
-## Checkpoint — S2-04 remaining (2026-12-07, this session)
+## [historical/superseded] Checkpoint — S2-04 remaining (2026-12-07, this session)
 
 ### Current task
 S2-04 remaining; no push; full correctness + integration; honest: can all `NOT` close? `CMS` external TSA? no network.
@@ -88,7 +88,7 @@ Baseline `go test ./... -count=1` GREEN incl `integration`. Current `Body` signs
 TDD: `internal/agentid/s2_04_remaining_test.go` RED→GREEN; `go test ./... -count=1`; `go test ./integration/...`; `check-claims`+`check-limitations`; update LIMITATIONS; intent-work artifacts; adversarial review.
 
 
-## S2-04 current-state reconciliation (2026-12-04)
+## S2-04 current-state reconciliation (2026-12-04; older than 2026-12-07 checkpoints; `docs/LIMITATIONS` + appended current checkpoints control)
 - `Receipt.Body` 13 fields incl `issued_at`,`signature_alg`,`system`,`nonce`; `id` derived full-digest `rcp_`+SHA256(Body-without-id); `id` NOT in `Body` (not circular); `id` checked in `VerifyChain`,`VerifyHashes`,`VerifyReceiptExternal`,`Ledger.Append`.
 - `VerifyChain` requires `signature_alg`, `signature_alg==signature.alg`, primary `Signature`, `Signatures`, `VerifySignature`; `VerifyReceiptExternal` checks `id`,`signature_alg`,`Signature`,`Signatures`,`VerifySignature`; `VerifyEvidenceBundle` rejects missing `id`.
 - `VerifyAnchorCMS` local OpenSSL `VerifyAnchorCMS` + `-CAfile` + `-untrusted` + local TSA + generated CMS test; **not** real external TSA; **not** `VerifyAnchor` in-process; **not** push.
