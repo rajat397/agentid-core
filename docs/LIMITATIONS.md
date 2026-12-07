@@ -73,31 +73,31 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - **`schema_version=2` + full S2-05** (not piecemeal v1); full S2-04 v2 retained; verify v1 separately; append-only history not rewritten. `docs/DECISIONS.md`.
 
 ## Hard blockers for full production / full S2-04 (not claimable)
-- **Real external TSA + pinned trusted CA + real RFC3161** — local generated CMS proves verifier path only; no real external TSA trust. `CMS SignedData` digest binding `VerifyAnchor` ≠ trusted time. 
-- **Trusted-time CMS verification `openssl ts -verify` + trust root** — local `-CAfile` + `-untrusted`; needs real CA + TSA cert + trust policy. 
-- **Trust-root provisioning + key ownership + rotation + revocation + CI + changed-head regen** — needs keys infra; no hardcoded secrets. 
-- **`envelope_digest` recompute** — needs full original canonical envelope retained + reserved-key policy + schema-v2 + append-only migration + tests. 
-- **`approval*`,`approval_id`,`approval_digest`,`approver`,`approval_signature`,`approval_request_id`** — needs schema-v2 + S2-05 durable trusted approval + key trust + linkage + replay + tests. 
-- **`downstream_status`,`downstream_ref`,`executed`,`agentid_mismatch`, downstream reconciliation** — S2-03 result + `agentid_mismatch` partial; needs durable result linkage + no-downstream-on-failure + reconciliation; **NOT exactly-once**. 
-- **`MaxClockSkew`,`issued_at`** — not checked + `timeLayout` seconds-only + no fractional + `TotalFor` string; needs S2-18 time + migration + tests. 
-- **`schema_version`,schema-v2** — v1 signed fields can't change silently; needs versioned v1/v2 verifier + regen + append-only history. 
-- **KMS/HSM + key custody** — `DevSigner` rejected production; `ExternalSigner` not proven KMS/HSM; `RotatingSigner`; production key ownership unresolved. 
-- **Multi-sig + PQ full** — `SignatureAlg`, `Signatures`, `DualSign`, `PQSign`, `ML-DSA-65`, key persistence/trust anchor not full; `DefaultPQSigner` ephemeral; no second-language PQ. 
-- **Go/Python v1 parity** — Python `tools/py-reference` remains v1/frozen; not full S2-04. 
-- **exactly-once** — can't prove local authorization receipt + downstream + crash + retry + network + atomic cross-system. 
-- **unwrapped paths + policy correctness** — can't stop/prove what isn't wrapped + fail-closed + correctly configured. 
-- **`PROGRAM-STATE` reconciliation** — partial done; old checkpoint conflicts recorded not fully cleaned. 
+- **Real external TSA + pinned trusted CA + real RFC3161** — local generated CMS proves verifier path only; no real external TSA trust. `CMS SignedData` digest binding `VerifyAnchor` ≠ trusted time.
+- **Trusted-time CMS verification `openssl ts -verify` + trust root** — local `-CAfile` + `-untrusted`; needs real CA + TSA cert + trust policy.
+- **Trust-root provisioning + key ownership + rotation + revocation + CI + changed-head regen** — needs keys infra; no hardcoded secrets.
+- **`envelope_digest` recompute** — needs full original canonical envelope retained + reserved-key policy + schema-v2 + append-only migration + tests.
+- **`approval*`,`approval_id`,`approval_digest`,`approver`,`approval_signature`,`approval_request_id`** — needs schema-v2 + S2-05 durable trusted approval + key trust + linkage + replay + tests.
+- **`downstream_status`,`downstream_ref`,`executed`,`agentid_mismatch`, downstream reconciliation** — S2-03 result + `agentid_mismatch` partial; needs durable result linkage + no-downstream-on-failure + reconciliation; **NOT exactly-once**.
+- **`MaxClockSkew`,`issued_at`** — not checked + `timeLayout` seconds-only + no fractional + `TotalFor` string; needs S2-18 time + migration + tests.
+- **`schema_version`,schema-v2** — v1 signed fields can't change silently; needs versioned v1/v2 verifier + regen + append-only history.
+- **KMS/HSM + key custody** — `DevSigner` rejected production; `ExternalSigner` not proven KMS/HSM; `RotatingSigner`; production key ownership unresolved.
+- **Multi-sig + PQ full** — `SignatureAlg`, `Signatures`, `DualSign`, `PQSign`, `ML-DSA-65`, key persistence/trust anchor not full; `DefaultPQSigner` ephemeral; no second-language PQ.
+- **Go/Python v1 parity** — Python `tools/py-reference` remains v1/frozen; not full S2-04.
+- **exactly-once** — can't prove local authorization receipt + downstream + crash + retry + network + atomic cross-system.
+- **unwrapped paths + policy correctness** — can't stop/prove what isn't wrapped + fail-closed + correctly configured.
+- **`PROGRAM-STATE` reconciliation** — partial done; old checkpoint conflicts recorded not fully cleaned.
 
 
 ## Hard blocker root causes (from current code + adversarial)
-- **`approval*`,`approver`,`approver_key`,`approval_id`,`approval_request_id`,`approval_digest`,`approval_signature`,`approver_keys`,`nonce`,`expires_at`,`envelope_digest`,`tool_schema_digest`,`tool_manifest_digest`,`approval.signature`,`approval.approver != actor`, `notes`** — `Receipt` has no `approval`; `approval_request_id` transient + reserved in `envelope`, not retained; generated approval uses `id`,`approves_request_id`,`approver_keys`, no `approval_id`,`approval_request_id`,`approver_key`,`notes`; key verification uses `approval`-embedded `approver_keys`, no external trust. 
-- **`schema_version=2` + `approval` + `downstream` + `envelope` + `id`,`nonce`,`system`,`approval`,`downstream_status`,`envelope_digest`** — `schema_version` passthrough only + `Body` no full fields; id + `id==Hash` v1; canonicalization + `ReceiptFromMap` + `ToMap` + `EvidenceBundle` + `httpapi` + `VerifyChain` + PQ + `append-only` can’t silently change; original envelope not retained; no `schema_version=2` anywhere. 
-- **Durable `ApprovalWorkflow` + `approval_id` + `approval_request_id` + key registry + `ApprovalWorkflow`** — in-memory `requests` + separate replay key only; `Request`,`Review`,`Consume`,`Reject`,`List`,`Get` not persisted; no `approval_id`, key pinning; ordering + replay + atomic `approved→used` + downstream ordering + no rollback + no `agentid_mismatch`. 
-- **`downstream_status` + `agentid_mismatch` + `downstream_ref` + `executed` + `completed_at`** — S2-03 `appendDownstreamResult` + `allowed_pending` + `not_executed` + `failed` + `succeeded`; `mismatch=false` hardcoded; no `unknown`; no `downstream_request/response` + idempotency + reconciliation; append after downstream can lose/cross-system; **NOT exactly-once.** 
-- **`MaxClockSkew`,`issued_at`,`TotalFor`,time** — signed `issued_at` not checked; seconds-only; no fractional + robust time; no `MaxClockSkew`. 
-- **CMS external** — in-process `VerifyAnchor` binding + local `VerifyAnchorCMS` only; no real external TSA + pinned CA + `openssl` trust chain + rotation + revocation + CI + regen. 
-- **KMS/HSM + key trust + PQ + multi-sig** — `ExternalSigner`,`RotatingSigner`; `DefaultPQSigner`, `PQSigner`, `ML-DSA-65`, `DualSign`; no KMS/HSM production; no trusted key registry; no key ownership + rotation + revocation; Python `v1`. 
-- **Unwrapped + policy + no incident + production `F1`,`F2`,`S2-11`,`S2-03`,`S2-04`,`S2-23`.** F1 prod `mcp`, F2 narrow replay; `SQLiteLedger` `BEGIN IMMEDIATE` but `VerifyChain` not full; no full S2-04; no exactly-once. 
+- **`approval*`,`approver`,`approver_key`,`approval_id`,`approval_request_id`,`approval_digest`,`approval_signature`,`approver_keys`,`nonce`,`expires_at`,`envelope_digest`,`tool_schema_digest`,`tool_manifest_digest`,`approval.signature`,`approval.approver != actor`, `notes`** — `Receipt` has no `approval`; `approval_request_id` transient + reserved in `envelope`, not retained; generated approval uses `id`,`approves_request_id`,`approver_keys`, no `approval_id`,`approval_request_id`,`approver_key`,`notes`; key verification uses `approval`-embedded `approver_keys`, no external trust.
+- **`schema_version=2` + `approval` + `downstream` + `envelope` + `id`,`nonce`,`system`,`approval`,`downstream_status`,`envelope_digest`** — `schema_version` passthrough only + `Body` no full fields; id + `id==Hash` v1; canonicalization + `ReceiptFromMap` + `ToMap` + `EvidenceBundle` + `httpapi` + `VerifyChain` + PQ + `append-only` can’t silently change; original envelope not retained; no `schema_version=2` anywhere.
+- **Durable `ApprovalWorkflow` + `approval_id` + `approval_request_id` + key registry + `ApprovalWorkflow`** — in-memory `requests` + separate replay key only; `Request`,`Review`,`Consume`,`Reject`,`List`,`Get` not persisted; no `approval_id`, key pinning; ordering + replay + atomic `approved→used` + downstream ordering + no rollback + no `agentid_mismatch`.
+- **`downstream_status` + `agentid_mismatch` + `downstream_ref` + `executed` + `completed_at`** — S2-03 `appendDownstreamResult` + `allowed_pending` + `not_executed` + `failed` + `succeeded`; `mismatch=false` hardcoded; no `unknown`; no `downstream_request/response` + idempotency + reconciliation; append after downstream can lose/cross-system; **NOT exactly-once.**
+- **`MaxClockSkew`,`issued_at`,`TotalFor`,time** — signed `issued_at` not checked; seconds-only; no fractional + robust time; no `MaxClockSkew`.
+- **CMS external** — in-process `VerifyAnchor` binding + local `VerifyAnchorCMS` only; no real external TSA + pinned CA + `openssl` trust chain + rotation + revocation + CI + regen.
+- **KMS/HSM + key trust + PQ + multi-sig** — `ExternalSigner`,`RotatingSigner`; `DefaultPQSigner`, `PQSigner`, `ML-DSA-65`, `DualSign`; no KMS/HSM production; no trusted key registry; no key ownership + rotation + revocation; Python `v1`.
+- **Unwrapped + policy + no incident + production `F1`,`F2`,`S2-11`,`S2-03`,`S2-04`,`S2-23`.** F1 prod `mcp`, F2 narrow replay; `SQLiteLedger` `BEGIN IMMEDIATE` but `VerifyChain` not full; no full S2-04; no exactly-once.
 
 ## S2-10
 - `callDownstream` requires `https` for non-loopback static `DownstreamURL`; `http` loopback dev; `SafeRedirect`; `CredentialEnv`. NOT KMS.
@@ -138,16 +138,32 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 
 ## Concrete ordering (partial mitigated)
 - `ApprovalWorkflow.ToMap` includes `approval`.
-- `approval_request_id` no longer `Consume`d before `Act`. 
-- `Act` `ConsumeApproval(rk/nk)` only after `checkConsequentialApproval`; MCP `approval_request_id` `SkipReplayConsume`. 
-- current ordering checks `Act` + `schemaDrift` + `manifestDrift`, then `Consume` `approval_request_id`, `rk`,`nk`. NOT full atomic + rollback + downstream. 
-- v1 partial + v2 full. 
+- `approval_request_id` no longer `Consume`d before `Act`.
+- `Act` `ConsumeApproval(rk/nk)` only after `checkConsequentialApproval`; MCP `approval_request_id` `SkipReplayConsume`.
+- current ordering checks `Act` + `schemaDrift` + `manifestDrift`, then `Consume` `approval_request_id`, `rk`,`nk`. NOT full atomic + rollback + downstream.
+- v1 partial + v2 full.
 
 
 ## S2-06 checks (partial)
-- `checkTrustedApprover` opt-in `Validate` + production `mcp` `RequireTrustedApprover` + `TrustedApproverKeys`. Adds trusted key presence + unconditional key match + `approver != actor`; approval-embedded `approver_keys` not trusted. NOT full KMS + revocation + `schema_version=2` + policy + `approver_key` + key trust + profile digest. 
+- `checkTrustedApprover` opt-in `Validate` + production `mcp` `RequireTrustedApprover` + `TrustedApproverKeys`. Adds trusted key presence + unconditional key match + `approver != actor`; approval-embedded `approver_keys` not trusted. NOT full KMS + revocation + `schema_version=2` + policy + `approver_key` + key trust + profile digest.
 
 
 ## S2-07 status
-- production `mcp`: `RequireSignedApprovals`,`RequireTrustedProvenance`,`RequireApprovalForSideEffect`. `RequireTrustedApprover`. 
-- `checkConsequential`. NOT full `allow_legacy_amount_approval`. `checkApproval`. `ExampleProfile`. `schema`. no. 
+- production `mcp`: `RequireSignedApprovals`,`RequireTrustedProvenance`,`RequireApprovalForSideEffect`. `RequireTrustedApprover`.
+- `checkConsequential`. NOT full `allow_legacy_amount_approval`. `checkApproval`. `ExampleProfile`. `schema`. no.
+
+
+## Full S2 hard blockers
+- `schema_version=2`, full `approval`, `approval_request_id`, `approval_id`, `approver`, `approver_key`, `approver_keys`, `approval_digest`, `approval_signature`, `nonce`, `expires_at`, `envelope_digest`, `tool_schema_digest`, `tool_manifest_digest`, `approval.signature`, `approval.approver != actor`, `notes`, `stage`, `system`, `resource`, `action`, `approval_request_id`, key registry.
+- Durable trusted `ApprovalWorkflow`; `approval_request_id`; `approval_id`; `Review`,`Consume`,`Reject`,`Get`,`List`; `approved→used`; `Reject`; replay; restart; expiry; immutable copies; no-downstream-on-failure; ordering; no atomic cross-system; **no exactly-once.**
+- `downstream`, `downstream_status`, `downstream_ref`, `executed`, `completed_at`, `agentid_mismatch`, `downstream_request`, `downstream_response`, `downstream_request_digest`, `downstream_response_digest`, `downstream_idempotency_key`, reconciliation, `mismatch=true`, proven `mismatch=false`, `unknown`, `not_executed`, `failed`, `succeeded`, result receipt + append + signing error + no-loss + rollback.
+- `mcp-serve`, `wrap`, `gateway`, `hook`, `mcp_proxy`, `Connector`, `DownstreamURL`, `callDownstream`, `appendDownstreamResult`, `CredentialEnv`, `Authorization`, `Content-Type`, `SafeRedirect`, `DownstreamMethod`. `hook` `Claude hook allows unrecognized/malformed`. `hook` no unwrapped.
+- production trust root; `ExternalSigner`; KMS/HSM; no private key at rest; key ownership; key fingerprint; trusted key; trusted key registry; `approver_key` + `approver_keys` + `kid` + key match; `approver` + `approver_key`; key trust.
+- `RotatingSigner`. No `*DevSigner`, incl inside `RotatingSigner`; production rejection conflict `TestDevKeysFailClosedInProduction`. `DefaultPQSigner`. production `PQSigner`. `ML-DSA-65`. `DualSign`. PQ multi-sig. rotation; revocation; `StatusList`; `CheckStatusLive`; `MaxStatusAge`; `Revoked`; backup + recovery + CI trust + cert provisioning.
+- `MaxClockSkew`. `issued_at`. `not_before`. `timeLayout`. `created_at`. `completed_at`. `expires_at`. `periodStart`. `period`. `TotalFor`. `VerifyChain`. `VerifyChainSkew`. `VerifyHashes`. `VerifyReceiptExternal`. `MaxClockSkew`. robust time.
+- `mode shadow`. shadow trial. shadow not production-safe. shadow per-surface + `appendDownstreamResult`. production `mode shadow` rejected; `AllowUnapprovedSideEffect` rejected; production `RequireApprovalForSideEffect`.
+- No incident proof. no `succeeded` unless `executed`. no policy-correctness. no `unwrapped`. no `downstream-status`. no `not_executed` claimed `succeeded`. no `unknown` claimed.
+- external trusted TSA. CMS external TSA + pinned CA + trust chain + revocation + key rotation + fixture regeneration + real external anchor. `VerifyAnchor`. `VerifyAnchorCMS`. `VerifyEvidenceBundleRequireAnchors`. `RFC3161`.
+- `Python v1 test_anchor`. canonical `tools/py-reference` `test_anchor` FAILED `test_fixture_anchor_verifies_offline`, `test_fixture_response_parses_and_binding_matches`, `test_anchor_rejects_head_mismatch`; broken `receipt[1].prev_hash`, old `demo-anchor` fixture vs v1/v2; not evidence of complete evidence verification.
+- `SQLITE_BUSY`. `SQLITE`. `SQLite`. `BEGIN IMMEDIATE`. `COMMIT`. `ROLLBACK`. commit-before-ack. unknown-commit. full ordering. `SQLiteLedger`. `UNIQUE`. `append-only`. `DROP TRIGGER`. `INSERT OR REPLACE`. schema migration. `WAL`. `FULL`. backup. restore.
+- Full `S2-01..S2-23`. no hardcoded secrets. no claim certification.
