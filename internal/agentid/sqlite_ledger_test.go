@@ -63,6 +63,7 @@ func TestS2_11_AppendOnlyTriggers(t *testing.T) {
 	if _, err := sl.db.Exec(`INSERT INTO receipts (id, json, prev_hash) VALUES ('r1','{}','h')`); err != nil { t.Fatal(err) }
 	if _, err := sl.db.Exec(`UPDATE receipts SET json='x' WHERE id='r1'`); err == nil { t.Fatal("UPDATE should be blocked append-only") }
 	if _, err := sl.db.Exec(`DELETE FROM receipts WHERE id='r1'`); err == nil { t.Fatal("DELETE should be blocked append-only") }
+	if _, err := sl.db.Exec(`UPDATE receipts SET prev_hash='tampered' WHERE id='r1'`); err == nil { t.Fatal("UPDATE prev_hash should be blocked append-only") }
 }
 
 // S2-11: concurrent appends with busy_timeout; UNIQUE ids. NOT no-SQLITE_BUSY; NOT chain-valid here.

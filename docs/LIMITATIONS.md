@@ -97,7 +97,7 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - **`MaxClockSkew`,`issued_at`,`TotalFor`,time** — signed `issued_at` not checked; seconds-only; no fractional + robust time; no `MaxClockSkew`. 
 - **CMS external** — in-process `VerifyAnchor` binding + local `VerifyAnchorCMS` only; no real external TSA + pinned CA + `openssl` trust chain + rotation + revocation + CI + regen. 
 - **KMS/HSM + key trust + PQ + multi-sig** — `ExternalSigner`,`RotatingSigner`; `DefaultPQSigner`, `PQSigner`, `ML-DSA-65`, `DualSign`; no KMS/HSM production; no trusted key registry; no key ownership + rotation + revocation; Python `v1`. 
-- **Unwrapped + policy + no incident + production `F1`,`F2`,`S2-11`,`S2-03`,`S2-04`,`S2-23`.** F1 prod `mcp`, F2 narrow replay; `SQLiteLedger` chain not `BEGIN IMMEDIATE` + `VerifyChain` full; no full S2-04; no exactly-once. 
+- **Unwrapped + policy + no incident + production `F1`,`F2`,`S2-11`,`S2-03`,`S2-04`,`S2-23`.** F1 prod `mcp`, F2 narrow replay; `SQLiteLedger` `BEGIN IMMEDIATE` but `VerifyChain` not full; no full S2-04; no exactly-once. 
 
 ## S2-10
 - `callDownstream` requires `https` for non-loopback static `DownstreamURL`; `http` loopback dev; `SafeRedirect`; `CredentialEnv`. NOT KMS.
