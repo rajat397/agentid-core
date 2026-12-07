@@ -96,6 +96,7 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		if config.Mode == OperatorModeShadow {
 			return nil, errors.New("mode shadow is not allowed in production; shadow is trial-only")
 		}
+
 	}
 	ledger := config.Ledger
 	if ledger == nil {

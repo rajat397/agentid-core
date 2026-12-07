@@ -114,6 +114,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 ## S2-16
 - `mcp_proxy.list_changed` strict invalidation `pendingLists`. schema + manifest + `appendDownstreamResult`. NOT `BEGIN IMMEDIATE`.
 
+## S2-18 partial
+- `VerifyChainSkew` `MaxClockSkew`. `TotalFor`. NOT `timeLayout`. no.
+
 ## Concrete ordering (partial mitigated)
 - `ApprovalWorkflow.ToMap` includes `approval`.
 - `approval_request_id` no longer `Consume`d before `Act`. 

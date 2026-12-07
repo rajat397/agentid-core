@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"time"
 	"fmt"
 	"math/big"
 	"os"
@@ -190,8 +191,12 @@ func (l *Ledger) TotalFor(path, key, periodStart string, currency *string,
 		if currency != nil && stringValue(attributes["currency"]) != *currency {
 			continue
 		}
-		if receipt.IssuedAt < periodStart {
-			continue
+		if periodStart != "" {
+			if ps, err := time.Parse(timeLayout, periodStart); err == nil {
+				if issued, err2 := time.Parse(timeLayout, receipt.IssuedAt); err2 == nil {
+					if issued.Before(ps) { continue }
+				} else { continue }
+			} else if receipt.IssuedAt < periodStart { continue } // legacy honesty; invalid timestamps not counted
 		}
 		observed, err := Resolve(map[string]any{"attributes": attributes}, path)
 		if err != nil {
@@ -282,4 +287,27 @@ func durableConsume(dir, key string) bool {
 		return false
 	}
 	return true
+}
+
+// VerifyChainSkew verifies chain + issued_at not in future beyond maxClockSkew seconds
+// + issued_at valid + issued_at order. Additive (no schema change).
+func (l *Ledger) VerifyChainSkew(publicKeys map[string]string, maxClockSkew int) []string {
+	problems := l.VerifyChain(publicKeys)
+	now := time.Now().UTC()
+	var last time.Time
+	for i, receipt := range l.Receipts {
+		ts, err := time.Parse(timeLayout, receipt.IssuedAt)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("receipt[%d] invalid issued_at %q", i, receipt.IssuedAt))
+			continue
+		}
+		if ts.After(now.Add(time.Duration(maxClockSkew) * time.Second)) {
+			problems = append(problems, fmt.Sprintf("receipt[%d] issued_at too far in future", i))
+		}
+		if i > 0 && !last.IsZero() && ts.Before(last) {
+			problems = append(problems, fmt.Sprintf("receipt[%d] issued_at before previous", i))
+		}
+		last = ts
+	}
+	return problems
 }
