@@ -2,7 +2,7 @@
 
 *An agent acted. Prove who authorized it.*
 
-**Block the over-cap agent call before it runs. Prove it offline.**
+**Stop the agent action you never approved. Prove everything you did.**
 
 *Only calls routed through the gate are covered; unwrapped paths are out of scope. Every claim above is proven live in your pilot, not promised here.*
 

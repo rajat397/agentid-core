@@ -63,8 +63,8 @@ describe("live-page critique regressions", () => {
   });
 
   it("keeps incident-led value proposition honest", () => {
-    expect(sourceHtml).toContain("Block the over-cap agent call before it runs");
-    expect(sourceHtml).toContain("Prove it offline");
+    expect(sourceHtml).toContain("Stop the agent action you never approved");
+    expect(sourceHtml).toContain("Prove everything you did");
     expect(sourceHtml).toContain("You wire one tool path through the gate");
     expect(sourceHtml).toContain("Unwired paths stay uncovered");
     expect(sourceHtml).toContain("Pilot proves it on your tools");
