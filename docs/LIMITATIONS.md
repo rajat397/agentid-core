@@ -170,3 +170,6 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - `Python v1 test_anchor`. canonical `tools/py-reference` `test_anchor` FAILED `test_fixture_anchor_verifies_offline`, `test_fixture_response_parses_and_binding_matches`, `test_anchor_rejects_head_mismatch`; broken `receipt[1].prev_hash`, old `demo-anchor` fixture vs v1/v2; not evidence of complete evidence verification.
 - `SQLITE_BUSY`. `SQLITE`. `SQLite`. `BEGIN IMMEDIATE`. `COMMIT`. `ROLLBACK`. commit-before-ack. unknown-commit. full ordering. `SQLiteLedger`. `UNIQUE`. `append-only`. `DROP TRIGGER`. `INSERT OR REPLACE`. schema migration. `WAL`. `FULL`. backup. restore.
 - Full `S2-01..S2-23`. no hardcoded secrets. no claim certification.
+
+## Public value surfaces (README + Pages hero, 2026-12-08)
+- Headline "every consequential call approved, bound to what ran, and provable offline" is scoped by adjacent copy: only calls routed through the gate are covered; unwrapped paths are out of scope. "Bound to what ran" = envelope + schema digest binding where implemented (S2-01/S2-16 partials), not full schema-v2 + durable approval + key registry. "Provable offline" = portable bundles + offline verifier, not auditor acceptance (unproven with real auditors). Starter answers state binding/revocation/anchoring as partial; the pilot, not the page, proves what is real.

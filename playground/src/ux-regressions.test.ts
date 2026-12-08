@@ -63,14 +63,25 @@ describe("live-page critique regressions", () => {
   });
 
   it("keeps incident-led value proposition honest", () => {
-    expect(sourceHtml).toContain("Stop the unauthorized consequential action before it executes");
-    expect(sourceHtml).toContain("prove in five minutes who authorized it if it did");
-    expect(sourceHtml).toContain("five minutes");
-    expect(sourceHtml).toContain("without calling us");
-    expect(sourceHtml).toContain("before it executes");
+    expect(sourceHtml).toContain("The gate that lets enterprises run agents");
+    expect(sourceHtml).toContain("every consequential call approved, bound to what ran, and provable offline");
+    expect(sourceHtml).toContain("bound to what ran");
+    expect(sourceHtml).toContain("Only calls routed through the gate are covered");
+    expect(sourceHtml).toContain("proven live in your pilot");
     expect(sourceHtml).toContain("Human approval, bound to the exact action");
     expect(sourceHtml).toContain("No invented customers");
     expect(sourceHtml).not.toContain("SOC 2 certified");
+  });
+
+  it("keeps the start-here answers present and honest", () => {
+    expect(sourceHtml).toContain('id="start"');
+    expect(sourceHtml).toContain("Start here. Six answers, each under thirty words.");
+    expect(sourceHtml).toContain("A fail-closed gate for agent tool calls");
+    expect(sourceHtml).toContain("Teams running agents with side effects");
+    expect(sourceHtml).toContain("Who authorized what, in minutes");
+    expect(sourceHtml).toContain("Only gated paths are covered");
+    expect(sourceHtml).toContain("One path, one week, shadow mode");
+    expect(sourceHtml).toContain("No rip-and-replace, no sales call required");
   });
 
   it("keeps the signed-release download section present", () => {

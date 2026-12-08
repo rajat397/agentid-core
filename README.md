@@ -2,6 +2,17 @@
 
 **An agent acted. Prove who authorized it.**
 
+**The gate that lets enterprises run agents: every consequential call approved, bound to what ran, and provable offline.**
+
+*Only calls routed through the gate are covered; unwrapped paths are out of scope. Every claim above is proven live in your pilot, not promised here.*
+
+- **What is it?** A fail-closed gate for AI agent tool calls: each consequential call is checked before it runs, with signed proof.
+- **Who is it for?** Platform teams running agents with real side effects, and the security reviewers who must approve them.
+- **How does it work?** Route a tool path through the gate. It validates, requires approval for side effects, denies drift, and receipts everything.
+- **What do I get?** Fewer midnight pages: denials with reasons, plus who-authorized-what in minutes when something happens.
+- **What's the catch?** Only gated paths are covered. Binding, revocation, and anchoring are partial — the pilot proves what's real.
+- **How do I try it?** Run one tool path in shadow mode for a week; read the verdicts; then decide.
+
 > Status: open-core early access. Apache-2.0 interface; commercial operator layer by contact.
 
 `agentid` makes a consequential agent action re-derivable instead of merely logged. It binds a signed, narrow envelope to a tool call, gates execution at a credential-holding enforcement point, and emits receipts an auditor can verify offline without trusting a hosted service.
