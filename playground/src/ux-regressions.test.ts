@@ -64,8 +64,8 @@ describe("live-page critique regressions", () => {
 
   it("keeps incident-led value proposition honest", () => {
     expect(sourceHtml).toContain("The gate that lets enterprises run agents");
-    expect(sourceHtml).toContain("every consequential call approved, bound to what ran, and provable offline");
-    expect(sourceHtml).toContain("bound to what ran");
+    expect(sourceHtml).toContain("every consequential call approved, bound to the approved envelope, and provable offline");
+    expect(sourceHtml).toContain("bound to the approved envelope");
     expect(sourceHtml).toContain("Only calls routed through the gate are covered");
     expect(sourceHtml).toContain("proven live in your pilot");
     expect(sourceHtml).toContain("Human approval, bound to the exact action");
@@ -78,10 +78,12 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("Start here. Six answers, each under thirty words.");
     expect(sourceHtml).toContain("A fail-closed gate for agent tool calls");
     expect(sourceHtml).toContain("Teams running agents with side effects");
-    expect(sourceHtml).toContain("Who authorized what, in minutes");
+    expect(sourceHtml).toContain("One receipt per decision");
     expect(sourceHtml).toContain("Only gated paths are covered");
     expect(sourceHtml).toContain("One path, one week, shadow mode");
+    expect(sourceHtml).toContain("Unapproved consequential calls still block");
     expect(sourceHtml).toContain("No rip-and-replace, no sales call required");
+    expect(sourceHtml).toContain("enterprise agent policy is being set");
   });
 
   it("keeps the signed-release download section present", () => {

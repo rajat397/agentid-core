@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>agentid — prove who authorized an agent action</title>
-<meta name="description" content="The gate that lets enterprises run agents: every consequential call approved, bound to what ran, and provable offline." />
+<meta name="description" content="The gate that lets enterprises run agents: every consequential call approved, bound to the approved envelope, and provable offline." />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill='%232DD4BF' d='M50 4 88 18v28c0 24-16 40-38 50C28 86 12 70 12 46V18z'/><path fill='%230A0E14' d='M44 62 28 46l7-7 9 9 21-21 7 7z'/></svg>" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -44,11 +44,11 @@
 <!-- HERO -->
 <section class="hero-split" id="top">
   <div class="hero-copy">
-    <h1 aria-label="The gate that lets enterprises run agents: every consequential call approved, bound to what ran, and provable offline.">
+    <h1 aria-label="The gate that lets enterprises run agents: every consequential call approved, bound to the approved envelope, and provable offline.">
       <span class="hline">The gate that lets enterprises run agents:</span>
-      <span class="hline"><span class="grad">every consequential call approved, bound to what ran, and provable offline.</span></span>
+      <span class="hline"><span class="grad">every consequential call approved, bound to the approved envelope, and provable offline.</span></span>
     </h1>
-    <p class="sr-only">The gate that lets enterprises run agents: every consequential call approved, bound to what ran, and provable offline.</p>
+    <p class="sr-only">The gate that lets enterprises run agents: every consequential call approved, bound to the approved envelope, and provable offline.</p>
     <p class="sub">Only calls routed through the gate are covered; unwrapped paths are out of scope. Every claim above is proven live in your pilot, not promised here. Verification does not call a vendor service.</p>
     <div class="hero-ctas">
       <a class="btn primary" href="#run">Get started <span aria-hidden="true">→</span></a>
@@ -107,8 +107,8 @@
       </article>
       <article class="value-card">
         <span class="mono">04 · WHAT DO YOU GET</span>
-        <h3>Who authorized what, in minutes</h3>
-        <p>Fewer midnight pages. When something happens, one receipt answers agent, principal, credential, and approval — offline.</p>
+        <h3>One receipt per decision</h3>
+        <p>Denials arrive with reasons. One receipt per decision names agent, principal, credential, and approval — verifiable offline.</p>
       </article>
       <article class="value-card">
         <span class="mono">05 · WHAT IS THE CATCH</span>
@@ -118,7 +118,7 @@
       <article class="value-card">
         <span class="mono">06 · HOW DO YOU TRY IT</span>
         <h3>One path, one week, shadow mode</h3>
-        <p>Run a live tool path in shadow mode, read the verdicts, then decide. No rip-and-replace, no sales call required.</p>
+        <p>Run a live tool path in shadow mode, read the verdicts, then decide. No rip-and-replace, no sales call required. Unapproved consequential calls still block, even in shadow.</p>
       </article>
     </div>
   </div>
@@ -127,7 +127,7 @@
 <section class="stats-band" aria-label="Project facts">
   <div class="stat"><span class="stat-val">9</span><span class="stat-desc">harnesses, 8 adapters, one CLI core</span></div>
   <div class="stat"><span class="stat-val">0</span><span class="stat-desc">hosted services in verification</span></div>
-  <div class="stat"><span class="stat-val">2</span><span class="stat-desc">signatures per receipt: ES256 + ML-DSA-65</span></div>
+  <div class="stat"><span class="stat-val">1→N</span><span class="stat-desc">paths: land one tool path, expand across every consequential call</span></div>
   <div class="stat"><span class="stat-val">1</span><span class="stat-desc">portable bundle, verified offline</span></div>
 </section>
 
@@ -161,7 +161,7 @@
 <section id="thesis" class="thesis-section">
   <div class="wrap">
     <div class="sec-head"><h2>The category is being defined in public.</h2></div>
-    <p class="lead">In February 2026, a draft NIST NCCoE concept paper asked how an agent proves authority for a specific action, binds that authority to a human, and logs actions so they can be verified. The paper is a draft. It carries no NIST endorsement and shows no engagement with agentid. agentid implements the verification slice today: a deterministic decision boundary, hash-chained receipts, and an offline verifier. Every claim is mapped to the normative text, with our gaps recorded.</p>
+    <p class="lead">In February 2026, a draft NIST NCCoE concept paper asked how an agent proves authority for a specific action, binds that authority to a human, and logs actions so they can be verified. The paper is a draft. It carries no NIST endorsement and shows no engagement with agentid. agentid implements the verification slice today: a deterministic decision boundary, hash-chained receipts, and an offline verifier. Every claim is mapped to the normative text, with our gaps recorded. Our read (inference, not NIST): enterprise agent policy is being set in the next 12–24 months; after that, this is a checkbox.</p>
     <div class="thesis-links">
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md">Claim → source → code →</a>
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture and scope →</a>
