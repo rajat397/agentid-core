@@ -2,16 +2,16 @@
 
 *An agent acted. Prove who authorized it.*
 
-**The gate that lets enterprises run agents: every consequential call approved, bound to the approved envelope, and provable offline.**
+**Block the over-cap agent call before it runs. Prove it offline.**
 
 *Only calls routed through the gate are covered; unwrapped paths are out of scope. Every claim above is proven live in your pilot, not promised here.*
 
-- **What is it?** A fail-closed gate for AI agent tool calls: each consequential call is checked before it runs, with signed proof.
-- **Who is it for?** Platform teams running agents with real side effects, and the security reviewers who must approve them.
-- **How does it work?** Route a tool path through the gate. It validates, requires approval for side effects, denies drift, and receipts everything.
-- **What do I get?** Denials with reasons, plus one receipt per decision that names agent, principal, credential, and approval.
+- **What is it?** A gate that routes one tool call through checks before downstream; denials get a signed receipt with reason.
+- **Who is it for?** You own the agent rollout. Security must sign off before money moves or production changes.
+- **How does it work?** Map tools to envelopes. Side effects need approval. Drift denies. Every verdict writes a receipt.
+- **What do I get?** A signed receipt naming agent, principal, key, approval. Verify offline without our service.
 - **What's the catch?** Only gated paths are covered. Binding, revocation, and anchoring are partial — the pilot proves what's real.
-- **How do I try it?** Run one tool path in shadow mode for a week; read the verdicts; then decide. (Unapproved consequential calls still block, even in shadow.)
+- **How do I try it?** Wire one live path. Read verdicts for a week. Then enforce. Consequential calls still block in shadow.
 
 ### Prove it in 60 seconds
 

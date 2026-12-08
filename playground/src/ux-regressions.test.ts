@@ -63,11 +63,11 @@ describe("live-page critique regressions", () => {
   });
 
   it("keeps incident-led value proposition honest", () => {
-    expect(sourceHtml).toContain("The gate that lets enterprises run agents");
-    expect(sourceHtml).toContain("every consequential call approved, bound to the approved envelope, and provable offline");
-    expect(sourceHtml).toContain("bound to the approved envelope");
-    expect(sourceHtml).toContain("Only calls routed through the gate are covered");
-    expect(sourceHtml).toContain("proven live in your pilot");
+    expect(sourceHtml).toContain("Block the over-cap agent call before it runs");
+    expect(sourceHtml).toContain("Prove it offline");
+    expect(sourceHtml).toContain("You wire one tool path through the gate");
+    expect(sourceHtml).toContain("Unwired paths stay uncovered");
+    expect(sourceHtml).toContain("Pilot proves it on your tools");
     expect(sourceHtml).toContain("Human approval, bound to the exact action");
     expect(sourceHtml).toContain("No invented customers");
     expect(sourceHtml).not.toContain("SOC 2 certified");
@@ -76,14 +76,16 @@ describe("live-page critique regressions", () => {
   it("keeps the start-here answers present and honest", () => {
     expect(sourceHtml).toContain('id="start"');
     expect(sourceHtml).toContain("Start here. Six answers, each under thirty words.");
-    expect(sourceHtml).toContain("A fail-closed gate for agent tool calls");
-    expect(sourceHtml).toContain("Teams running agents with side effects");
+    expect(sourceHtml).toContain("A gate that denies bad tool calls first");
+    expect(sourceHtml).toContain("Platform teams shipping agents that spend or change prod");
+    expect(sourceHtml).toContain("Map tools to envelopes");
     expect(sourceHtml).toContain("One receipt per decision");
+    expect(sourceHtml).toContain("A signed receipt naming agent, principal, key, approval");
     expect(sourceHtml).toContain("Only gated paths are covered");
-    expect(sourceHtml).toContain("One path, one week, shadow mode");
-    expect(sourceHtml).toContain("Unapproved consequential calls still block");
-    expect(sourceHtml).toContain("No rip-and-replace, no sales call required");
+    expect(sourceHtml).toContain("Wire a live tool path. Read verdicts for a week. Then enforce");
+    expect(sourceHtml).toContain("Consequential calls still block in shadow");
     expect(sourceHtml).toContain("enterprise agent policy is being set");
+    expect(sourceHtml).toContain("bundle an auditor re-derives offline");
   });
 
   it("keeps the signed-release download section present", () => {

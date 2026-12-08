@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>agentid — prove who authorized an agent action</title>
-<meta name="description" content="The gate that lets enterprises run agents: every consequential call approved, bound to the approved envelope, and provable offline." />
+<meta name="description" content="Block the over-cap agent call before it runs. Prove it offline." />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill='%232DD4BF' d='M50 4 88 18v28c0 24-16 40-38 50C28 86 12 70 12 46V18z'/><path fill='%230A0E14' d='M44 62 28 46l7-7 9 9 21-21 7 7z'/></svg>" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -44,14 +44,14 @@
 <!-- HERO -->
 <section class="hero-split" id="top">
   <div class="hero-copy">
-    <h1 aria-label="The gate that lets enterprises run agents: every consequential call approved, bound to the approved envelope, and provable offline.">
-      <span class="hline">The gate that lets enterprises run agents:</span>
-      <span class="hline"><span class="grad">every consequential call approved, bound to the approved envelope, and provable offline.</span></span>
+    <h1 aria-label="Block the over-cap agent call before it runs. Prove it offline.">
+      <span class="hline">Block the over-cap agent call before it runs.</span>
+      <span class="hline"><span class="grad">Prove it offline.</span></span>
     </h1>
-    <p class="sr-only">The gate that lets enterprises run agents: every consequential call approved, bound to the approved envelope, and provable offline.</p>
-    <p class="sub">Only calls routed through the gate are covered; unwrapped paths are out of scope. Every claim above is proven live in your pilot, not promised here. Verification does not call a vendor service.</p>
+    <p class="sr-only">Block the over-cap agent call before it runs. Prove it offline.</p>
+    <p class="sub">You wire one tool path through the gate. Unwired paths stay uncovered. Pilot proves it on your tools. Verification does not call a vendor service.</p>
     <div class="hero-ctas">
-      <a class="btn primary" href="#run">Get started <span aria-hidden="true">→</span></a>
+      <a class="btn primary" href="#run">Wire one path <span aria-hidden="true">→</span></a>
       <a class="btn ghost" id="denial-cta" href="#flow">See the denial</a>
     </div>
     <nav class="audience-tabs" aria-label="Choose your route">
@@ -78,7 +78,7 @@
           <div class="ledger-chip denied"><b>✗ DENIED</b><span>over-cap action · receipt + approval request</span></div>
           <div class="ledger-chip allowed"><b>✓ ALLOWED</b><span>within authority · signed hash-chained receipt</span></div>
         </div>
-        <div class="ledger-foot mono">NO TTP IN VERIFICATION · RE-DERIVE FROM ARTIFACTS</div>
+        <div class="ledger-foot mono">NO VENDOR CALLS IN VERIFICATION · VERIFY FROM ARTIFACTS</div>
       </div>
     </div>
     <p class="ledger-note mono">Illustrative decision ledger — sample fields from the demo flow</p>
@@ -90,25 +90,25 @@
   <div class="wrap">
     <div class="sec-head"><h2>Start here. Six answers, each under thirty words.</h2></div>
     <div class="value-grid">
-      <article class="value-card">
-        <span class="mono">01 · WHAT IS IT</span>
-        <h3>A fail-closed gate for agent tool calls</h3>
-        <p>Each consequential call is checked before it runs, with signed proof. Denials arrive with reasons, not silence.</p>
-      </article>
-      <article class="value-card">
-        <span class="mono">02 · WHO IS IT FOR</span>
-        <h3>Teams running agents with side effects</h3>
-        <p>Platform teams whose agents move money, data, or production — and the security reviewers who must approve them.</p>
-      </article>
+              <article class="value-card">
+                <span class="mono">01 · WHAT IS IT</span>
+                <h3>A gate that denies bad tool calls first</h3>
+                <p>Routes one tool call through checks before downstream. Denied calls get a signed receipt with reason.</p>
+              </article>
+              <article class="value-card">
+                <span class="mono">02 · WHO IS IT FOR</span>
+                <h3>Platform teams shipping agents that spend or change prod</h3>
+                <p>You own the agent rollout. Security must sign off before money moves or production changes.</p>
+              </article>
       <article class="value-card">
         <span class="mono">03 · HOW DOES IT WORK</span>
-        <h3>Route a path through the gate</h3>
-        <p>It validates, requires approval for side effects, denies drift, and receipts everything. One path first, then expansion.</p>
+                <h3>Route a path through the gate</h3>
+                <p>Map tools to envelopes. Side effects need approval. Drift denies. Every verdict writes a receipt.</p>
       </article>
       <article class="value-card">
         <span class="mono">04 · WHAT DO YOU GET</span>
-        <h3>One receipt per decision</h3>
-        <p>Denials arrive with reasons. One receipt per decision names agent, principal, credential, and approval — verifiable offline.</p>
+                <h3>One receipt per decision</h3>
+                <p>A signed receipt naming agent, principal, key, approval. Verify offline without our service.</p>
       </article>
       <article class="value-card">
         <span class="mono">05 · WHAT IS THE CATCH</span>
@@ -117,25 +117,25 @@
       </article>
       <article class="value-card">
         <span class="mono">06 · HOW DO YOU TRY IT</span>
-        <h3>One path, one week, shadow mode</h3>
-        <p>Run a live tool path in shadow mode, read the verdicts, then decide. No rip-and-replace, no sales call required. Unapproved consequential calls still block, even in shadow.</p>
+                <h3>One path, one week, shadow mode</h3>
+                <p>Wire a live tool path. Read verdicts for a week. Then enforce. Consequential calls still block in shadow.</p>
       </article>
     </div>
   </div>
 </section>
 
 <section class="stats-band" aria-label="Project facts">
-  <div class="stat"><span class="stat-val">9</span><span class="stat-desc">harnesses, 8 adapters, one CLI core</span></div>
-  <div class="stat"><span class="stat-val">0</span><span class="stat-desc">hosted services in verification</span></div>
-  <div class="stat"><span class="stat-val">1→N</span><span class="stat-desc">paths: land one tool path, expand across every consequential call</span></div>
-  <div class="stat"><span class="stat-val">1</span><span class="stat-desc">portable bundle, verified offline</span></div>
+  <div class="stat"><span class="stat-val">1</span><span class="stat-desc">tool path to start — wire one live path first</span></div>
+  <div class="stat"><span class="stat-val">2</span><span class="stat-desc">demo receipts: one denied, one allowed</span></div>
+  <div class="stat"><span class="stat-val">0</span><span class="stat-desc">vendor calls to verify a receipt</span></div>
+  <div class="stat"><span class="stat-val">1</span><span class="stat-desc">bundle an auditor re-derives offline</span></div>
 </section>
 
 <!-- VALUE PROPOSITION -->
 <section id="value" class="value-section">
   <div class="wrap">
     <div class="sec-head"><h2>The 3am question.</h2></div>
-    <p class="lead">An over-cap action fires. An auditor asks what authorized it. Most teams answer with logs. agentid answers with a signed, offline-verifiable decision — and the next unauthorized attempt is stopped before it executes.</p>
+    <p class="lead">An over-cap call fires at 3am. Auditors ask what authorized it. You show a signed denial — and the bad call never ran.</p>
     <div class="value-grid">
       <article class="value-card">
         <span class="mono">01 · THE INCIDENT</span>
@@ -144,13 +144,13 @@
       </article>
       <article class="value-card">
         <span class="mono">02 · THE BUDGET LINE</span>
-        <h3>Audit evidence, not another identity platform</h3>
-        <p>What teams otherwise build: a policy gate, a ledger, a verification pipeline. What ships here: one CLI core with signed releases and an evidence bundle a third party can re-derive.</p>
+        <h3>Evidence your auditor can check alone</h3>
+        <p>One CLI core writes signed receipts into one bundle. A third party verifies the math without calling us.</p>
       </article>
       <article class="value-card">
         <span class="mono">03 · THE UNIT</span>
         <h3>One consequential path, then expansion</h3>
-        <p>Land a single tool path that moves money or changes production. Expand across paths, not across seats. No per-agent surcharge — growth is the behavior we want.</p>
+        <p>Land the money-moving path first. Expand path by path. Pricing is set only after a paid pilot proves value.</p>
       </article>
     </div>
     <p class="value-note mono">No invented customers. No certificate claimed. No hosted service in verification.</p>
@@ -160,24 +160,25 @@
 <!-- THESIS -->
 <section id="thesis" class="thesis-section">
   <div class="wrap">
-    <div class="sec-head"><h2>The category is being defined in public.</h2></div>
-    <p class="lead">In February 2026, a draft NIST NCCoE concept paper asked how an agent proves authority for a specific action, binds that authority to a human, and logs actions so they can be verified. The paper is a draft. It carries no NIST endorsement and shows no engagement with agentid. agentid implements the verification slice today: a deterministic decision boundary, hash-chained receipts, and an offline verifier. Every claim is mapped to the normative text, with our gaps recorded. Our read (inference, not NIST): enterprise agent policy is being set in the next 12–24 months; after that, this is a checkbox.</p>
+    <div class="sec-head"><h2>The standards trail.</h2></div>
+    <p class="lead">NIST NCCoE's February 2026 draft asks how agents prove authority per action — no NIST endorsement. We map every claim to its text, gaps included, here:</p>
     <div class="thesis-links">
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md">Claim → source → code →</a>
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture and scope →</a>
     </div>
+    <p class="value-note mono">Inference, not NIST: enterprise agent policy is being set in the next 12–24 months; after that, this is a checkbox.</p>
   </div>
 </section>
 
 <!-- WHY -->
 <section id="system">
   <div class="wrap">
-    <div class="sec-head"><h2>Every agent has an identity, but no ambient authority.</h2></div>
+    <div class="sec-head"><h2>Every agent has an identity. None has authority by default.</h2></div>
     <p class="lead">agentid separates the agent that reasons from the boundary that decides. The decision is deterministic, the credentials stay at the boundary, and the evidence survives the agent.</p>
     <div class="map-grid">
       <article class="map-card"><div class="cap-top"><span class="cap-pill blue">Identity</span></div><h3>Distinct agent identity</h3><p>A signed delegation chain names the actor, audience, exact permissions, expiry and attestation. Each hop can only narrow the parent grant.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/key-chain.md">key chain →</a></article>
       <article class="map-card"><div class="cap-top"><span class="cap-pill amber">No credentials</span></div><h3>Credential-holding PEP</h3><p>The MCP wrapper holds downstream secrets. The agent sees tools and arguments, never the credential that executes them.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/mcp-wrapper.md">wrapper →</a></article>
-      <article class="map-card"><div class="cap-top"><span class="cap-pill pink">No widening</span></div><h3>Deterministic decision</h3><p>Deny-overrides across profiles, implicit deny, typed predicates, budgets, stage ceilings and provenance taint. No model judgment in the verdict.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/policy-combining.md">decision →</a></article>
+      <article class="map-card"><div class="cap-top"><span class="cap-pill pink">No widening</span></div><h3>Deterministic decision</h3><p>Deny-overrides across profiles, implicit deny, typed predicates, budgets, stage ceilings and provenance taint. Computed from policy — never predicted.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/policy-combining.md">decision →</a></article>
       <article class="map-card"><div class="cap-top"><span class="cap-pill green">No re-trust</span></div><h3>Offline-verifiable evidence</h3><p>Receipts, status lists, anchors, OTel spans and signer keys travel in one bundle. The auditor checks the math, not our service.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">bundle →</a></article>
     </div>
   </div>
@@ -220,11 +221,11 @@ PII: subject refs pseudonymous by default
 <!-- DEFENSIBILITY -->
 <section id="moat" class="moat-section">
   <div class="wrap">
-    <div class="sec-head"><h2>Why this is hard to copy.</h2></div>
+    <div class="sec-head"><h2>What would make this hard to copy.</h2></div>
     <p class="lead">The advantage is a verification path that does not depend on us, backed by a public record of every standards claim we make.</p>
     <div class="moat-grid">
-      <article class="moat-item"><span class="mono">NO TTP</span><h3>Nothing to call</h3><p>Verification needs the bundle and a verifier, not our service. Third parties can mount <code>/receipts/verify</code> themselves.</p></article>
-      <article class="moat-item"><span class="mono">TWO FAMILIES</span><h3>Classical and post-quantum</h3><p>ES256 and ML-DSA-65 signatures on the same receipt, checked together in one Go verifier.</p></article>
+      <article class="moat-item"><span class="mono">NO VENDOR CALLS</span><h3>Nothing to call</h3><p>Verification needs the bundle and a verifier, not our service. Third parties can mount <code>/receipts/verify</code> themselves.</p></article>
+      <article class="moat-item"><span class="mono">TWO SIGNATURE TYPES</span><h3>Classical and post-quantum</h3><p>ES256 and ML-DSA-65 signatures on the same receipt, checked together in one Go verifier.</p></article>
       <article class="moat-item"><span class="mono">DENIAL FIRST</span><h3>Blocked is receipted too</h3><p>An over-cap call produces a denial, a receipt and an approval request. No downstream traffic happens.</p></article>
       <article class="moat-item"><span class="mono">PUBLIC TRAIL</span><h3>Corrections are recorded</h3><p>The standards matrix maps claim to source to code; the verification log keeps our own corrections visible.</p></article>
     </div>
@@ -239,7 +240,7 @@ PII: subject refs pseudonymous by default
 <section id="flow" class="flow-section">
   <div class="wrap">
     <div class="sec-head"><h2>Follow one action, end to end</h2></div>
-    <p class="lead">Press begin. The journey moves slowly on purpose: a principal issues a credential, an agent carries it, a wrapper holds the downstream secret, and an auditor re-derives the result. Every step comes from a real Go run on deploy.</p>
+    <p class="lead">Press begin. A principal issues a credential, an agent carries it, a wrapper holds the downstream secret, and an auditor re-derives the result. Every step comes from a real Go run on deploy.</p>
     <div class="journey-controls" role="group" aria-label="Journey controls">
       <button type="button" id="journey-begin" class="flow-btn active">Begin the journey</button>
       <button type="button" id="journey-back" class="flow-btn" disabled>← Back</button>
@@ -332,7 +333,7 @@ docker pull ghcr.io/rajat397/agentid-core:v0.2.0
   <div class="wrap">
     <div id="adapters" class="adapters-block">
       <div class="sec-head"><h2>Bring your harness. It is just a tool call.</h2></div>
-      <p class="lead">One Go decision core. Click a harness to get the exact setup you can paste into your project.</p>
+      <p class="lead">9 harnesses, 8 adapters. Click one for the exact setup to paste into your project.</p>
       <div class="adapter-pills" role="tablist" aria-label="Adapter setup">
         <button type="button" id="adapter-tab-mcp" class="active" data-adapter="mcp" role="tab" aria-selected="true" aria-controls="adapter-panel" tabindex="0">MCP</button>
         <button type="button" id="adapter-tab-claude" data-adapter="claude" role="tab" aria-selected="false" aria-controls="adapter-panel" tabindex="-1">Claude Code</button>
