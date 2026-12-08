@@ -173,3 +173,4 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 
 ## Public value surfaces (README + Pages hero, 2026-12-08)
 - Headline "every consequential call approved, bound to what ran, and provable offline" is scoped by adjacent copy: only calls routed through the gate are covered; unwrapped paths are out of scope. "Bound to what ran" = envelope + schema digest binding where implemented (S2-01/S2-16 partials), not full schema-v2 + durable approval + key registry. "Provable offline" = portable bundles + offline verifier, not auditor acceptance (unproven with real auditors). Starter answers state binding/revocation/anchoring as partial; the pilot, not the page, proves what is real.
+- README "Prove it in 60 seconds" runs the demo bundle path only: a blocked over-cap call, an approved call, offline verify. It proves the mechanism on synthetic fixtures, not production enforcement, downstream execution, or auditor acceptance.

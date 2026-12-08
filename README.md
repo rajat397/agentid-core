@@ -1,6 +1,6 @@
 # agentid
 
-**An agent acted. Prove who authorized it.**
+*An agent acted. Prove who authorized it.*
 
 **The gate that lets enterprises run agents: every consequential call approved, bound to what ran, and provable offline.**
 
@@ -12,6 +12,16 @@
 - **What do I get?** Fewer midnight pages: denials with reasons, plus who-authorized-what in minutes when something happens.
 - **What's the catch?** Only gated paths are covered. Binding, revocation, and anchoring are partial — the pilot proves what's real.
 - **How do I try it?** Run one tool path in shadow mode for a week; read the verdicts; then decide.
+
+### Prove it in 60 seconds
+
+```bash
+go run ./cmd/agentid demo
+go run ./cmd/agentid evidence export --demo --out bundle.json
+go run ./cmd/agentid evidence verify --file bundle.json
+```
+
+Sixty seconds, zero agents harmed: a blocked over-cap call, an approved call, and an offline-verified bundle.
 
 > Status: open-core early access. Apache-2.0 interface; commercial operator layer by contact.
 
