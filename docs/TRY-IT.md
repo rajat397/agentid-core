@@ -76,9 +76,21 @@ Dev keys only; never production. Save as `/tmp/tryit/mint.py`:
 
 ```python
 import dataclasses, datetime, json, os, sys
-sys.path.insert(0, "<your-checkout>/tools/py-reference")  # e.g. $HOME/agentid-core/tools/py-reference
-from agentid.crypto import generate_keypair
-from agentid.delegation import create_delegation
+
+# Run from your agentid-core checkout so tools/py-reference resolves, e.g.:
+#   cd ~/agentid-core
+# or point elsewhere explicitly:
+#   AGENTID_REPO=~/agentid-core python3 /tmp/tryit/mint.py
+REPO = os.environ.get("AGENTID_REPO", os.getcwd())
+sys.path.insert(0, os.path.join(REPO, "tools", "py-reference"))
+try:
+    from agentid.crypto import generate_keypair
+    from agentid.delegation import create_delegation
+except ModuleNotFoundError as e:
+    if getattr(e, "name", "") == "cryptography":
+        sys.exit("Python package 'cryptography' is missing: run pip install cryptography, then retry")
+    sys.exit("cannot find tools/py-reference/agentid: run from the repo root "
+             "or set AGENTID_REPO=/path/to/agentid-core")
 
 OUT = "/tmp/tryit"
 os.makedirs(OUT, exist_ok=True)
