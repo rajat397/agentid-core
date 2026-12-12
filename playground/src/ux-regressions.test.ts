@@ -63,11 +63,11 @@ describe("live-page critique regressions", () => {
   });
 
   it("keeps incident-led value proposition honest", () => {
-    expect(sourceHtml).toContain("Stop the agent action you never approved");
-    expect(sourceHtml).toContain("Prove everything you did");
-    expect(sourceHtml).toContain("You wire one tool path through the gate");
+    expect(sourceHtml).toContain("Give agents scoped authority, not your credentials");
+    expect(sourceHtml).toContain("Deny what exceeds it; prove the rest");
+    expect(sourceHtml).toContain("Target: one mandate for every routed tool");
+    expect(sourceHtml).toContain("Today: signed delegation, profile and mappings");
     expect(sourceHtml).toContain("Unwired paths stay uncovered");
-    expect(sourceHtml).toContain("Pilot proves it on your tools");
     expect(sourceHtml).toContain("Human approval, bound to the exact action");
     expect(sourceHtml).toContain("No invented customers");
     expect(sourceHtml).not.toContain("SOC 2 certified");
@@ -76,9 +76,10 @@ describe("live-page critique regressions", () => {
   it("keeps the start-here answers present and honest", () => {
     expect(sourceHtml).toContain('id="start"');
     expect(sourceHtml).toContain("Start here. Six answers, each under thirty words.");
-    expect(sourceHtml).toContain("A gate that denies bad tool calls first");
+    expect(sourceHtml).toContain("Scoped authority on routed MCP paths");
+    expect(sourceHtml).toContain("On routed MCP paths, the agent gets a scoped, expiring delegation");
     expect(sourceHtml).toContain("Platform teams shipping agents that spend or change prod");
-    expect(sourceHtml).toContain("Map tools to envelopes");
+    expect(sourceHtml).toContain("Today: delegation + profile + mappings check calls before downstream");
     expect(sourceHtml).toContain("One receipt per decision");
     expect(sourceHtml).toContain("A signed receipt naming agent, principal, key, approval");
     expect(sourceHtml).toContain("Only gated paths are covered");
@@ -86,6 +87,10 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("Consequential calls still block in shadow");
     expect(sourceHtml).toContain("enterprise agent policy is being set");
     expect(sourceHtml).toContain("bundle an auditor re-derives offline");
+    expect(sourceHtml).toContain("Why not hooks alone?");
+    expect(sourceHtml).toContain("On routed MCP/PEP paths, Agentid adds brokered credentials");
+    expect(sourceHtml).toContain("one mandate pack across harnesses is the target");
+    expect(sourceHtml).toContain("If hooks plus PR review plus SIEM already suffice, hooks may be enough");
   });
 
   it("keeps the signed-release download section present", () => {

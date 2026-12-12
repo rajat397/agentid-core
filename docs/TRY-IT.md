@@ -55,6 +55,8 @@ go run ./cmd/agentid flow-demo --mode allow   # JSON journey: principal → cred
 go run ./cmd/agentid flow-demo --mode deny    # same journey, blocked branch with an approval request for a reviewer
 ```
 
+Note: both modes print `"outcome": "BLOCKED"` at the top level -- the journey narrates the blocked branch either way. Judge each mode by its per-step receipts and decisions, not the headline.
+
 `config check` validates a wrapper config before you serve it. It tells you
 exactly what's wrong:
 

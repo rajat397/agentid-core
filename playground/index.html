@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>agentid — prove who authorized an agent action</title>
-<meta name="description" content="Stop the agent action you never approved. Prove everything you did." />
+<meta name="description" content="Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest." />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill='%232DD4BF' d='M50 4 88 18v28c0 24-16 40-38 50C28 86 12 70 12 46V18z'/><path fill='%230A0E14' d='M44 62 28 46l7-7 9 9 21-21 7 7z'/></svg>" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -44,12 +44,12 @@
 <!-- HERO -->
 <section class="hero-split" id="top">
   <div class="hero-copy">
-    <h1 aria-label="Stop the agent action you never approved. Prove everything you did.">
-      <span class="hline">Stop the agent action you never approved.</span>
-      <span class="hline"><span class="grad">Prove everything you did.</span></span>
+    <h1 aria-label="Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest.">
+      <span class="hline">Give agents scoped authority, not your credentials.</span>
+      <span class="hline"><span class="grad">Deny what exceeds it; prove the rest.</span></span>
     </h1>
-    <p class="sr-only">Stop the agent action you never approved. Prove everything you did.</p>
-    <p class="sub">You wire one tool path through the gate. Unwired paths stay uncovered. Pilot proves it on your tools. Verification does not call a vendor service.</p>
+    <p class="sr-only">Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest.</p>
+    <p class="sub">Target: one mandate for every routed tool. Today: signed delegation, profile and mappings gate consequential calls before downstream. Unwired paths stay uncovered. Verification does not call a vendor service.</p>
     <div class="hero-ctas">
       <a class="btn primary" href="#run">Wire one path <span aria-hidden="true">→</span></a>
       <a class="btn ghost" id="denial-cta" href="#flow">See the denial</a>
@@ -62,7 +62,7 @@
     <a class="verify-link" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md">Verify a receipt without our service →</a>
     <div class="hero-cmd mono"><span class="prompt">$</span><code id="hero-cmd">go run ./cmd/agentid demo</code><button type="button" class="copy-btn" data-copy="go run ./cmd/agentid demo" aria-label="Copy command">copy</button></div>
     <div class="hero-meta mono">
-      <span><b>9</b> harnesses</span><span><b>0</b> hosted services</span><span><b>offline</b> verification</span><span><b>Open-core early access</b> · Go 1.27 · Apache-2.0</span>
+      <span><b>9</b> harnesses</span><span><b>0</b> hosted services</span><span><b>offline</b> verification</span>      <span><b>Open-core early access</b> · Go 1.27 · Apache-2.0</span><span><b>Your keys</b> · your receipts</span>
     </div>
   </div>
 
@@ -92,8 +92,8 @@
     <div class="value-grid">
               <article class="value-card">
                 <span class="mono">01 · WHAT IS IT</span>
-                <h3>A gate that denies bad tool calls first</h3>
-                <p>Routes one tool call through checks before downstream. Denied calls get a signed receipt with reason.</p>
+                <h3>Scoped authority on routed MCP paths</h3>
+                <p>On routed MCP paths, the agent gets a scoped, expiring delegation. Real credentials stay at the gate; denials get a signed receipt.</p>
               </article>
               <article class="value-card">
                 <span class="mono">02 · WHO IS IT FOR</span>
@@ -103,7 +103,7 @@
       <article class="value-card">
         <span class="mono">03 · HOW DOES IT WORK</span>
                 <h3>Route a path through the gate</h3>
-                <p>Map tools to envelopes. Side effects need approval. Drift denies. Every verdict writes a receipt.</p>
+                <p>Today: delegation + profile + mappings check calls before downstream. Target: one mandate pack compiles to all three.</p>
       </article>
       <article class="value-card">
         <span class="mono">04 · WHAT DO YOU GET</span>
@@ -113,7 +113,7 @@
       <article class="value-card">
         <span class="mono">05 · WHAT IS THE CATCH</span>
         <h3>Only gated paths are covered</h3>
-        <p>Unwrapped paths are out of scope. Binding, revocation, and anchoring are partial — the pilot proves what is real.</p>
+        <p>Unwrapped paths are out of scope. Expiry is structural; binding, revocation, and anchoring are partial — the pilot proves what is real.</p>
       </article>
       <article class="value-card">
         <span class="mono">06 · HOW DO YOU TRY IT</span>
@@ -121,6 +121,7 @@
                 <p>Wire a live tool path. Read verdicts for a week. Then enforce. Consequential calls still block in shadow.</p>
       </article>
     </div>
+    <p class="value-note mono">Why not hooks alone? Managed hooks can block local commands; hooks are decision-only for mapped tools. On routed MCP/PEP paths, Agentid adds brokered credentials and portable offline evidence; one mandate pack across harnesses is the target. If hooks plus PR review plus SIEM already suffice, hooks may be enough.</p>
   </div>
 </section>
 

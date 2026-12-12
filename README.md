@@ -2,16 +2,20 @@
 
 *An agent acted. Prove who authorized it.*
 
-**Stop the agent action you never approved. Prove everything you did.**
+**Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest.**
 
 *Only calls routed through the gate are covered; unwrapped paths are out of scope. Every claim above is proven live in your pilot, not promised here.*
 
-- **What is it?** A gate that routes one tool call through checks before downstream; denials get a signed receipt with reason.
+- **What is it?** On routed MCP paths, an authority broker: the agent gets a scoped, expiring delegation; real credentials stay at the gate.
 - **Who is it for?** You own the agent rollout. Security must sign off before money moves or production changes.
-- **How does it work?** Map tools to envelopes. Side effects need approval. Drift denies. Every verdict writes a receipt.
+- **How does it work?** Today: signed delegation + profile + mappings check calls before downstream. Target: one mandate pack compiles to all three.
 - **What do I get?** A signed receipt naming agent, principal, key, approval. Verify offline without our service.
-- **What's the catch?** Only gated paths are covered. Binding, revocation, and anchoring are partial — the pilot proves what's real.
-- **How do I try it?** Wire one live path. Read verdicts for a week. Then enforce. Consequential calls still block in shadow.
+- **What's the catch?** Only gated paths are covered. Expiry is structural; binding, revocation, and anchoring are partial — the pilot proves what's real.
+- **How do I try it?** Run the 60-second proof below. Then wire one live path in shadow mode for a week. Consequential calls still block in shadow.
+
+**Why not just a hook?** Managed hooks can block local commands; hooks are decision-only for mapped tools. On routed MCP/PEP paths, Agentid adds brokered credentials outside the agent and signed evidence a third party can verify offline; one mandate pack across harnesses is the target. If managed hooks plus PR review plus SIEM already meet your needs, hooks may be enough.
+
+**Apache-2.0 core · No vendor call · Your keys, your receipts.**
 
 ### Prove it in 60 seconds
 
@@ -27,7 +31,7 @@ Demo bundle path only: synthetic fixtures, not production enforcement.
 
 > Status: open-core early access. Apache-2.0 interface; commercial operator layer by contact.
 
-`agentid` makes a consequential agent action re-derivable instead of merely logged. It binds a signed, narrow envelope to a tool call, gates execution at a credential-holding enforcement point, and emits receipts an auditor can verify offline without trusting a hosted service.
+`agentid` replaces ambient authority with scoped delegated authority on routed paths. It brokers credentials outside the agent on MCP/PEP paths, binds a signed, narrow envelope to each consequential tool call, gates execution before downstream, and emits receipts an auditor can verify offline without trusting a hosted service.
 
 Go 1.27 standard-library core. The root module has no external Go modules; optional adapters such as `optional/spire` are separate modules. Dual-signed by default with ES256 plus ML-DSA-65.
 
