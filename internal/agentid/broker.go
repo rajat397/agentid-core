@@ -1,0 +1,156 @@
+package agentid
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+	"time"
+)
+
+// LeaseBroker issues short-lived, scoped credential leases (design §4.4).
+// Secrets are resolved through a provider (env in the shipped wiring,
+// vault/KMS in target deployments) and are never returned to agent-visible
+// surfaces: the wrapper resolves a lease internally at call time and only
+// the downstream sees the credential. Revoked systems fail closed.
+type LeaseBroker struct {
+	mu        sync.Mutex
+	provider  func(credentialEnv string) (string, error)
+	now       func() time.Time
+	leases    map[string]*leaseRecord
+	revoked   map[string]bool
+	revokedAt map[string]bool
+}
+
+type leaseRecord struct {
+	lease  Lease
+	secret string
+}
+
+// Lease is a scoped, expiring credential grant for one (system, action).
+type Lease struct {
+	ID        string
+	System    string
+	Action    string
+	ExpiresAt time.Time
+	Revoked   bool
+}
+
+// SecretProvider resolves a credential value for a named env slot.
+type SecretProvider func(credentialEnv string) (string, error)
+
+// envSecretProvider resolves secrets from environment variables.
+func envSecretProvider(credentialEnv string) (string, error) {
+	if credentialEnv == "" {
+		return "", errors.New("no credential env configured")
+	}
+	v := os.Getenv(credentialEnv)
+	if v == "" {
+		return "", fmt.Errorf("credential env %s is not set", credentialEnv)
+	}
+	return v, nil
+}
+
+func NewLeaseBroker(provider SecretProvider) *LeaseBroker {
+	if provider == nil {
+		provider = envSecretProvider
+	}
+	return &LeaseBroker{
+		provider:  provider,
+		now:       dateTimeNow,
+		leases:    map[string]*leaseRecord{},
+		revoked:   map[string]bool{},
+		revokedAt: map[string]bool{},
+	}
+}
+
+// Issue resolves the secret for credentialEnv and records a lease scoped
+// to (system, action) with the given TTL. The secret itself is retained
+// only inside the broker record.
+func (b *LeaseBroker) Issue(system, action, credentialEnv string, ttl time.Duration) (Lease, error) {
+	if system == "" || action == "" {
+		return Lease{}, errors.New("lease needs system and action")
+	}
+	if ttl <= 0 {
+		return Lease{}, errors.New("lease TTL must be positive")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.revoked[system] {
+		return Lease{}, fmt.Errorf("system %s is revoked by broker", system)
+	}
+	secret, err := b.provider(credentialEnv)
+	if err != nil {
+		return Lease{}, err
+	}
+	if secret == "" {
+		return Lease{}, fmt.Errorf("no credential resolved for system %s", system)
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return Lease{}, err
+	}
+	id := "lease_" + hex.EncodeToString(raw)[:16]
+	lease := Lease{
+		ID: id, System: system, Action: action,
+		ExpiresAt: b.now().Add(ttl),
+	}
+	b.leases[id] = &leaseRecord{lease: lease, secret: secret}
+	return lease, nil
+}
+
+// Secret returns the credential bound to a live lease. Expired, revoked,
+// system-revoked, or unknown leases fail closed.
+func (b *LeaseBroker) Secret(leaseID string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rec, ok := b.leases[leaseID]
+	if !ok {
+		return "", errors.New("unknown lease")
+	}
+	if rec.lease.Revoked || b.revoked[rec.lease.System] {
+		return "", errors.New("lease revoked")
+	}
+	if !b.now().Before(rec.lease.ExpiresAt) {
+		return "", errors.New("lease expired")
+	}
+	return rec.secret, nil
+}
+
+// Revoke kills one lease. Reports whether a live lease was revoked.
+func (b *LeaseBroker) Revoke(leaseID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rec, ok := b.leases[leaseID]
+	if !ok || rec.lease.Revoked {
+		return false
+	}
+	rec.lease.Revoked = true
+	return true
+}
+
+// RevokeSystem blocks new issues and invalidates outstanding leases for
+// a system (kill switch; §4.9 failure semantics).
+func (b *LeaseBroker) RevokeSystem(system string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.revoked[system] = true
+	b.revokedAt[system] = true
+}
+
+// Leases returns snapshots of all leases ever issued (test/ops surface).
+func (b *LeaseBroker) Leases() []Lease {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]Lease, 0, len(b.leases))
+	for _, rec := range b.leases {
+		l := rec.lease
+		if b.revoked[l.System] {
+			l.Revoked = true
+		}
+		out = append(out, l)
+	}
+	return out
+}

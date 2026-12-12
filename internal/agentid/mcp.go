@@ -63,7 +63,10 @@ type MCPWrapperConfig struct {
 	ApprovalWorkflow *ApprovalWorkflow
 	// StrictUnmapped makes the hook adapter deny unmapped/empty tool
 	// names instead of allowing through (default false = legacy allow).
-	StrictUnmapped         bool
+	StrictUnmapped bool
+	// Broker, when set, resolves downstream credentials through scoped
+	// leases (§4.4) instead of the static env credential.
+	Broker                 *LeaseBroker
 	RequireTrustedApprover bool
 	TrustedApproverKeys    map[string]string
 }
@@ -356,7 +359,16 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		}
 		return success
 	}
-	credential := os.Getenv(mapping.CredentialEnv)
+	var credential string
+	if w.config.Broker != nil {
+		if lease, berr := w.config.Broker.Issue(mapping.System, mapping.Action, mapping.CredentialEnv, time.Minute); berr == nil {
+			if secret, serr := w.config.Broker.Secret(lease.ID); serr == nil {
+				credential = secret
+			}
+		}
+	} else {
+		credential = os.Getenv(mapping.CredentialEnv)
+	}
 	if credential == "" {
 		if aerr := w.appendDownstreamResult(receipt, "failed", "missing_credential", false, false); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
@@ -587,6 +599,8 @@ type MCPConfigFile struct {
 	Fleet       string        `json:"fleet"`
 	// StrictUnmapped: hook adapter denies unmapped tools (default false).
 	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
+	// Broker installs the lease broker (env-resolved secrets).
+	Broker bool `json:"broker,omitempty"`
 }
 
 func readOptional(path string) ([]byte, error) {
@@ -614,6 +628,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		return nil, errors.New("mode must be enforce or shadow")
 	}
 	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped}
+	if file.Broker {
+		config.Broker = NewLeaseBroker(envSecretProvider)
+	}
 
 	delegationData, err := os.ReadFile(file.Delegations)
 	if err != nil {
