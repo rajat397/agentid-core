@@ -1,6 +1,7 @@
 # Agentid — ideal-state system design
 
-**Status:** Draft v1, 2026-12-12 (supersedes interview-format draft).
+**Status:** Draft v1, 2026-12-12; audit pass 2026-12-13 (today/target labels
+re-verified against code — see §9; supersedes interview-format draft).
 Target design (ideal final state). What ships today is split out in §9;
 every component below is labeled present / partial / target there.
 **Method:** Hello Interview delivery framework (Stefan Mai, "System Design
@@ -63,15 +64,22 @@ proof is a product invariant, not a feature flag.
    out-of-mandate calls stop with a receipted denial. (Today: MCP paths
    reject unknown tools; hook-serve gates *mapped* tools and currently
    allows unmapped ones through under the caller's own permissions —
-   see §9. Closing that gap is a stated target, not current behavior.)
+   see §9. Closing that gap is a stated target, not current behavior.
+   Today the MCP policy-unavailable, unknown-tool, and receipt-mint
+   failure paths return errors *without* receipts; receipted denials on
+   those paths are target behavior.)
 3. **Bind approvals to the exact action.** Crossing a threshold pauses with
    full context; approval arrives in the existing channel (Slack, ticket,
    IdP) and binds to the envelope digest — prompts alone never authorize.
 4. **Prove offline.** Every verdict on gated paths emits a signed, hash-chained receipt a
-   third party verifies from artifacts, with no vendor call.
+   third party verifies from artifacts, with no vendor call. (Target scope
+   includes policy-unavailable/unknown-tool denials; today those MCP errors
+   and unmapped hook allows carry no receipt — §9. Sole designed no-receipt
+   exception: spool-full read continuation, bounded to read effects, §4.9.)
 5. **Revoke and expire structurally.** Delegations expire by construction;
    revocation propagates within the combined bound in §1.2 (bundle TTL +
-   status max-age + clock skew).
+   status max-age + clock skew) — that bound is a *target* (today mandate/
+   profile reload requires restart; status wiring is partial — §9).
 
 Full catalog (the five above are the wedge core; everything below is
 first-class scope, phased in §8):
@@ -119,11 +127,10 @@ laptop session — harness gates may suffice there.
 
 | Quality | Requirement (quantified where it drives design) |
 |---|---|
-| Latency | Gate decision p95 < 25ms local (deny path measured p95 8.4ms, §4.1); allow path adds downstream time, reported separately, never hidden inside gate latency |
-| Availability semantics | Fail closed on policy-unavailable (block + receipt); break-glass is an explicit, expiring, audited exception — never silent fail-open. Design target: decision path 99.9%/month per replica set (target, not measured); mandate plane replicated via Git |
-| Consistency (CAP) | Mandate/config plane: CP (signed, versioned, Git-backed; stale config rejected by digest). Decision path: available under partition with bounded staleness — gates pin the highest-version signed bundle at/above the configured digest floor; older bundles reject once the floor advances (no silent divergence). Defaults: bundle TTL 15m, status max-age 60s today (target ≤5m), clock skew ≤30s → combined revocation-visibility bound ≤ ~16.5m today, ≤ ~21m at target defaults (tunable per mandate; target defaults deliberately trade freshness for
-availability — stated choice; design targets, not measurements) |
-| Durability | Receipts are the system of record: append-only, spool-then-sink; ack point = fsynced spool append, after which zero loss is tolerated (sink lag bounded by flush interval, target ≤60s of receipts — spool disk/host loss inside that window is the stated residual risk, §4.9); at the spool bound consequential actions fail closed instead of accepting unspooled work |
+| Latency | Gate decision p95 < 25ms local (deny path measured p95 8.4ms, §4.1); allow path adds downstream time, reported separately, never hidden inside gate latency (target reporting; no allow-path harness shipped — §9 benchmarks row) |
+| Availability semantics | Fail closed on policy-unavailable (block + receipt); break-glass is an explicit, expiring, audited exception — never silent fail-open. Design target: decision path 99.9%/month per replica set (target, not measured; error budget = the 0.1% monthly allowance — burn pauses shadow→enforce promotions per §8 gate, owner: operator); mandate plane replicated via Git |
+| Consistency (CAP) | Mandate/config plane: CP (signed, versioned, Git-backed; stale config rejected by digest). Decision path: available under partition with bounded staleness — gates pin the highest-version signed bundle at/above the configured digest floor; older bundles reject once the floor advances (no silent divergence). *Today:* no mandate-bundle TTL exists in the wrapper path (config/profile loaded at startup — restart/reload required, §9); `ExampleProfile` sets status max-age 60s and clock skew 30s where a status lookup is wired; the library `PolicyCache` slice is tests-only and defaults max-age 5m when unset. *Target defaults:* bundle TTL 15m, status max-age ≤5m, clock skew ≤30s → combined revocation-visibility bound ≤ ~20.5m (15m + 5m + 30s; tunable per mandate; the target deliberately trades freshness for availability — stated choice; design target, not a measurement, and no combined bound is claimed for today) |
+| Durability | Target: receipts are the system of record — append-only, spool-then-sink; ack point = fsynced spool append, after which loss must be *detectable* (sequence gaps) and bounded to the flush window (sink lag target ≤60s of receipts; spool disk/host loss inside that window is the stated residual risk, §4.9); silent loss tolerated: none. At the spool bound consequential actions fail closed instead of accepting unspooled work. Today: in-process ledger plus an unwired `SQLiteLedger` library slice (partial); spool-then-sink is target (§9) |
 | Security | Enforcement outside the agent process; credentials brokered, never handed over; approvals bound to envelope digests; packs signed with provenance |
 | Privacy | Receipts carry refs/digests, never secrets or raw payloads; subject refs pseudonymous by default |
 | Scale targets | 1 org → thousands of agents; 10k–100k consequential actions/day/org (§1.3); decision path stateless and horizontally replicable |
@@ -151,6 +158,13 @@ availability — stated choice; design targets, not measurements) |
 - **Approval queues are human-bound, not compute-bound.** Threshold paging
   volume is capped by mandate budgets; consequence: approval service is
   low-QPS, optimise for correctness (binding, expiry) over throughput.
+- **Evidence anchors (memo §4.8, secondary-sourced — not measured here).**
+  Battery survey: n=100 enterprise CXOs, 33% agentic AI in production, +48%
+  planning within 12 months (enterprise sample — not all startups, not
+  spend authority). Jellyfish: ~20M merged PRs across ~1,000 companies,
+  autonomous agents <0.2% of merged PRs (fully autonomous production action
+  still rare). Monte Carlo 2026 / CSA Jan 2026 vendor surveys: directional
+  only. Denominators travel with the numbers or the numbers do not ship.
 
 ## 2. Core entities and API surface
 
@@ -174,10 +188,15 @@ Entities (fields that matter to the design; ids/digests everywhere):
   (threshold hit), approver_role, context, expires_at; approval adds
   approver identity + signature`. Expired or mismatched approval = deny.
 - **Receipt** — `id (= body digest), prev_hash, delegation_id, envelope
-  digest, decision, outcome (allowed/denied/not_executed/succeeded/
-  failed/unknown/pending_pq), profile digest, signatures[]`. Hash-chained
-  per fleet. Signatures are excluded from the body digest, so a late PQ
-  signature appends without changing the receipt id (§4.1).
+  digest (carried in decision; presence/length checked today, full
+  recompute from the retained original envelope is partial — see
+  `docs/LIMITATIONS.md` hard blockers), decision, outcome, profile digest,
+  signatures[]`. Shipped outcome statuses: `allowed_pending` (pre-downstream),
+  `blocked` (validation-fail), and result receipts
+  `succeeded`/`failed`/`not_executed`. Target adds `unknown` (§4.6) and
+  `pending_pq` (§4.1; verdict `valid_primary_pq_pending` not shipped — §9).
+  Hash-chained per fleet. Signatures are excluded from the body digest, so
+  a late PQ signature would append without changing the receipt id (§4.1).
 - **AnchorStamp** — `head_hash, head_seq, tsa_url|bucket signer, gen_time,
   response/signature`. Binds a chain head at a point in time.
 - **StatusList** — signed revocation bitmap + `valid_until`; consumers
@@ -244,21 +263,24 @@ Walk-through (endpoint-by-endpoint, per the framework):
 1. **Define/compile** — operator commits a mandate; compiler emits
    delegations + profile bundle + tool classifications as one signed,
    digest-pinned bundle; shadow simulation reports would-deny diffs.
-2. **Discover** — harness/gateway registers tools; classifier assigns
-   effect classes from schemas + API scopes; unknowns default to
-   approval-required (never silently read-class).
+2. **Discover** *(target; shipped: manual mapping, §4.14)* — harness/gateway
+   registers tools; classifier assigns effect classes from schemas + API
+   scopes; unknowns default to approval-required (never silently read-class).
 3. **Decide** — gate builds the envelope from operator mapping, verifies
    chain signatures + attenuation + expiry + status, evaluates typed
    predicates (caps, windows, budgets), checks drift (schema/manifest
-   digest), consumes replay key, then either denies (receipt, no
-   downstream), pauses for approval, or brokers a scoped lease and calls
-   downstream, appending a result receipt.
-4. **Approve** — threshold hits create an ApprovalRequest bound to the
-   envelope digest; approval via existing channel returns a signed,
-   expiring approval; gate re-verifies digest match before proceeding.
-5. **Prove** — receipts spool locally, flush to sinks, index for query;
-   anchor stamps batch chain heads periodically; auditors export bundles
-   and verify offline (`evidence verify`, `/receipts/verify`).
+   digest), consumes replay key (§4.6 today/target split), then either
+   denies (receipt, no downstream), pauses for approval, or brokers a
+   scoped lease *(target; shipped: wrapper-held credentials, §4.4/§9)* and
+   calls downstream, appending a result receipt.
+4. **Approve** *(target channel integrations; mechanics shipped in library,
+   §4.5)* — threshold hits create an ApprovalRequest bound to the envelope
+   digest; approval via existing channel returns a signed, expiring
+   approval; gate re-verifies digest match before proceeding.
+5. **Prove** *(target spool/sinks; shipped: local chain + offline verify,
+   §9)* — receipts spool locally, flush to sinks, index for query; anchor
+   stamps batch chain heads periodically; auditors export bundles and
+   verify offline (`evidence verify`, `/receipts/verify`).
 
 ## 4. Deep dives
 
@@ -281,6 +303,12 @@ digest never changes when the PQ leg lands: signatures are excluded from
 the body (see `Receipt.Body`), so the PQ signature appends as a separate
 signature record bound to the same receipt id.
 *p95 is the budget metric; max is reported, never hidden.*
+Measurement integrity: the baseline above is a single sequential loopback
+client, one deny payload, n=200 (10 warm-ups excluded) on one laptop — it
+supports the local deny-path budget only. It is not an allow-path,
+concurrent-load, or production-signer measurement, and no production-wide
+denominator is claimed from it. The downstream-included allow-path latency
+budget is TBD-with-owner (evidence-plane; needed before §8 step 5).
 
 ### 4.2 Mandate compiler and GitOps rollout
 
@@ -289,7 +317,8 @@ chain roots, validation profile, tool classifications, approval routes,
 lease policies. Bundle is signed and content-addressed; gate pins bundle
 digest. Rollout: PR → shadow simulation (replay recent receipts against
 proposed bundle, report would-deny/would-allow diffs) → merge → distribute.
-Rollback = previous bundle digest (one config change). This is the piece
+Rollback = previous bundle digest, permitted only while at/above the
+configured digest floor (§4.13 governance). This is the piece
 that replaces today's three hand-authored files.
 
 ### 4.3 Tool discovery and effect classification
@@ -314,6 +343,9 @@ where the downstream API allows it. Revocation = lease kill + status-list
 entry; blast radius bounded by TTL even if revocation propagation lags.
 Where downstreams only accept static keys, the gate injects at call time
 and the agent still never sees the secret (today's PEP shape).
+*Status:* leases are target; shipped today is wrapper-held static secrets
+referenced by environment-variable name on routed paths (§9) — the agent
+never sees the value on those paths, but no scoped-lease minting exists yet.
 
 ### 4.5 Approval workflow
 
@@ -328,54 +360,80 @@ control + mandatory post-hoc review receipt. Approver keys live in the
 same status scope as delegations: signatures from a revoked approver key
 reject at verification, and the trusted-approver registry rotates with
 the mandate bundle (roadmap C4).
+*Shipped today:* in-memory `ApprovalWorkflow` (default expiry 15m) with
+optional single-use consumption in a separate durable store namespace;
+requests themselves are not persisted and trusted-approver checking is
+opt-in/production-wired only (`docs/LIMITATIONS.md` F2/S2-06). Slack/ticket/
+IdP delivery is target (§9).
 
 ### 4.6 Replay and downstream idempotency (honest boundary)
 
-Gate consumes a durable used-key per consequential action (nonce +
-envelope digest, TTL ≥ approval window) so the same approval cannot
-execute twice. Downstream execution itself is at-least-once from the
-gate's viewpoint: the gate forwards an idempotency key derived from the
-receipt id and records outcome (succeeded/failed/not_executed). No
-atomic cross-system claim is made anywhere; unknown-outcome is a first
-class receipt state for reconciliation, not a silent retry.
+Gate consumes a used-key per consequential action (nonce + envelope
+digest, TTL ≥ approval window) so the same approval cannot execute twice.
+*Today:* consumption is mutex-serialized in memory by default, with optional
+durable markers/stores in separate namespaces; a nil ledger disables replay
+protection (`docs/LIMITATIONS.md` F2). Durable-always consumption is target.
+Downstream execution itself is at-least-once from the gate's viewpoint.
+*Today* the gate forwards **no** downstream idempotency key (none exists in
+the shipped code path) and records outcome receipts
+(succeeded/failed/not_executed) after the call; therefore retry-after-unknown
+is downstream-dependent and callers must not auto-retry consequential calls.
+*Target:* forward a receipt-derived idempotency key where the downstream
+supports it. No atomic cross-system claim is made anywhere; an `unknown`
+outcome state for reconciliation (not a silent retry) is target — it is not
+a shipped receipt status (§2).
 
 ### 4.7 Receipt pipeline and evidence sinks
 
-Write path: append to local chain → spool → flush to (a) object storage
-(WORM-capable bucket), (b) metadata index (Postgres/SQLite-class),
-(c) optional SIEM/stream sink. Backpressure: spool bound with alerting;
-gate continues deciding (receipts spool durably on local disk — decision
-availability never waits on sink latency beyond spool-append). Retention and legal hold are per-mandate policy executed by the sink
+*Target pipeline* (shipped today: local in-process chain; `SQLiteLedger` is
+an unwired partial library slice — §9). Write path: append to local chain →
+spool → flush to (a) object storage (WORM-capable bucket), (b) metadata
+index (Postgres/SQLite-class), (c) optional SIEM/stream sink. Backpressure:
+spool bound with alerting; gate continues deciding while spool space remains
+(receipts spool durably on local disk — decision availability never waits on
+sink latency beyond spool-append), and fails consequential actions closed at
+the bound (§4.9). Retention and legal hold are per-mandate policy executed by the sink
 lifecycle (owner: customer platform team — object-lock plus a signed hold
 manifest; erasure = tombstone receipt + re-anchor of the successor head,
 never deleting a chain link; the shipped erasure-planner slice plans
 exactly this). Shareable incident-replay packs (memo §4.2/R24) export from
 this plane: sanitized receipt chain + mandate bundle + reproduction
-script, secret-free and safety-reviewed before sharing.
+script, secret-free and safety-reviewed before sharing. Each pack also
+carries a short decision narrative (hypothesis, what was tried, what failed)
+so the debugging trail compounds as a design asset instead of evaporating
+into chat (target).
 
 ### 4.8 Anchoring
 
 Batch cadence (e.g. hourly/daily per fleet policy): anchor chain head.
-Today: RFC 3161 request/response plumbing with a local/mock TSA and the
-customer bucket-signer flavor ship; CMS verification against a real
-external TSA is an external `openssl ts -verify` operation and is **not**
-claimed in-process. Target: pinned-CA external TSA verification.
+Today: RFC 3161 request/response plumbing ships with a local/mock TSA, the
+customer bucket-signer flavor ships, and CMS verification (`openssl ts
+-verify`) ships — proven only against a locally generated TSA/CMS. No real
+external TSA, pinned public CA, or external trust root is claimed. Target:
+pinned-CA external TSA verification (provisioning/rotation/revocation per
+`docs/LIMITATIONS.md` hard blockers).
 Anchor outage delays stamps, never decisions; staleness is a reported
 metric. Anchoring proves existence/integrity over time; it is not a
 per-action timestamp service.
 
 ### 4.9 Failure matrix (chosen semantics, stated plainly)
 
+Spool/sink rows are target semantics (§4.7); shipped-path exceptions are
+stated per row — a row never reads as shipped behavior unless it says so.
+
 | Failure | Behavior |
 |---|---|
-| Policy bundle unavailable / unparseable | Fail closed: deny + receipt (shadow still blocks strict consequential) |
+| Policy bundle unavailable / unparseable | Fail closed: deny. Target: receipted denial; today MCP policy-unavailable returns an error with no receipt. Shadow still blocks only strict consequential (S2-01); other shadow verdicts forward (§9) |
+| Unmapped tool on hook surface | Today: allow under the caller's own permissions, no receipt (stated gap, §9). Target: mapped-or-denied / approval-required |
+| Mandate expired | Consequential effects fail closed until scheduled mandate review completes (§4.13); expiry is structural in shipped delegations |
+| Approver key revoked / unknown kid | Approvals signed by that key reject at verification; threshold actions deny (§4.5) |
 | Stale signed bundle within TTL | Decide on last-good bundle; staleness metric + alert; past TTL → fail closed |
 | Status list stale beyond max-age | Fail closed for write/spend effects; reads may proceed per mandate policy |
 | Approval service down | Threshold actions deny (no approval, no execution); routine in-mandate work unaffected |
-| Sink down | Spool locally, alert at bound; decisions continue |
+| Sink down | Target spool: spool locally, alert at bound; decisions continue until the bound. Today no sink pipeline exists (§9) |
 | Spool full (bound reached) | Fail closed for consequential actions: deny (no spool slot, no execution — never drop a receipt silently). Reads may continue per mandate policy, without receipts: stated exception bounded to read effects only |
 | Spool disk/host loss | Acked-but-unsunk receipts within the flush window (target ≤60s, §1.2) are at risk; sequence gaps in the chain make loss detectable, anchors bound the tamper-evidence claim after loss. Sizing/flush interval is an ops parameter per deployment |
-| KMS/HSM down | No downstream execution until the primary signature is persisted (pending-PQ may lag, pending-primary may not); denials receipted locally |
+| KMS/HSM down | No downstream execution until the primary signature is persisted (pending-PQ may lag, pending-primary may not). While the signer is down no *signed* receipt can be minted: today this surfaces as a receipt-failed error with no receipt. Target: queue an unsigned decision record locally and sign on recovery, chain gap evident until then (owner: evidence-plane, TBD — Appendix) |
 | TSA down | Anchoring queues; staleness reported. No decision-path impact |
 | Clock skew | Budgets/skew windows in profile; expired-by-clock approvals deny; anchors make skew evident after the fact |
 | Gate process down | Agents lose brokered access by construction (no ambient fallback credential exists to fall back to) |
@@ -397,6 +455,9 @@ history inside current bounds, false-positive/deny-quality review in
 shadow, and human sign-off recorded as a mandate version. Demotion is
 automatic on violation signals (drift, replay attempts, budget abuse).
 Promotion never happens from prompt text or self-reported confidence.
+Quantified promotion bars (minimum receipt counts, max false-deny rate per
+rung) are TBD-with-owner (control-plane owner; needed before §8 step 6) —
+no numeric bar is claimed in this doc.
 
 ### 4.12 Observability
 
@@ -406,9 +467,12 @@ classification drift events. Traces: OTel spans per action bound to
 receipt ids (span projection shipped, DEVELOPMENT status; page example
 is a static demo, live emission is target).
 Dashboards answer: "what did agents almost do this week, and what did
-humans approve?" Product metrics (separate from ops metrics, memo §4.7):
-time-to-first-denied-receipt, time-to-first-guarded-prod-path, auditor
-verify time.
+humans approve?" Trial/shadow metrics count *exposed* (actually gated)
+actions only; unmapped surface is reported as a separate coverage
+denominator, never merged into shadow verdict rates. Product metrics
+(separate from ops metrics, memo §4.7): time-to-first-denied-receipt,
+time-to-first-guarded-prod-path, auditor verify time (baselines
+TBD-with-owner: product owner at pilot kickoff — no baseline claimed here).
 
 ### 4.13 Intent → enforceable policy pipeline
 
@@ -459,7 +523,8 @@ mandate version naming the designated safe bundle.
 `principal, agent_id, environment, purpose, allow{systems, effects,
 caps/budgets+windows}, deny[], require_approval[] (effect/amount →
 approver role), data_classifications, session_scope, expires_at,
-retention, break_glass, approver_registry`. Versions chain by hash, so
+retention, break_glass, approver_registry, version, signature,
+prev_version_hash` (§2). Versions chain by hash, so
 mandate history itself is tamper-evident. (Change governance — widening
 classifier, dual signatures, compile errors — is defined above.)
 
@@ -470,8 +535,12 @@ approval routes, status references → sign bundle → emit a human-readable
 diff report. Invariant: same mandate + same registry versions ⇒ identical
 bundle digest (golden-vector tests pin this). *Bundle digest* is defined
 as SHA-256 over the canonical unsigned bundle body — signatures and
-`issued_at` excluded, mirroring `Receipt.Body` (§2) — which is what makes
-the invariant hold despite randomized ECDSA/ML-DSA signatures. Registry
+`issued_at` excluded — which is what makes the invariant hold despite
+randomized ECDSA/ML-DSA signatures. This deliberately *diverges* from
+`Receipt.Body`, which includes `issued_at` because receipt time is
+evidentiary, and from the shipped library `PolicyBundle`, whose signed
+body includes `issued_at`: mandate-bundle digest ≠ PolicyBundle digest,
+and the two must not be conflated. Registry
 resolution is sorted-by-id canonical, and the approver-registry version
 is pinned in the bundle header (part of the signed body). Compiler errors are
 lint-style with exact locations; warnings flag over-broad intent
@@ -481,8 +550,13 @@ errors per governance above, not warnings.
 
 **Simulation before enforcement.** Candidate bundles replay a recent
 receipt window: would-allow / would-deny diffs, budget impact, and
-false-positive preview are reported before rollout. Promotion gates
-(defaults, tunable per mandate): simulation clean of critical-effect
+false-positive preview are reported before rollout. The replay window is
+production-weighted by construction (actual receipt frequencies, not suite
+case counts), consumes only receipt-time fields (no post-incident labels —
+spoiler-controlled backtest), and the versioned replay packs (§4.7) form
+the golden set a candidate bundle must keep critical-effect false-denials
+at zero against (§8). Promotion gates (design-target defaults, tunable per
+mandate; no production measurement yet): simulation clean of critical-effect
 false-denials and would-deny diff ≤5% of consequential actions in the
 window → canary on one harness/workspace for ≥24h → fleet. Rollback
 trigger: deny-rate >2× pre-change baseline sustained 1h, or any
@@ -591,10 +665,12 @@ re-opens classification under the §4.3 override floor. Removed tools
 tombstone their registrations.
 
 **Placement tradeoffs (vs the §1.2 <25ms p95 budget).** In-process:
-~0ms transport, highest trust in agent code (weakest boundary). Sidecar:
-loopback transport (~0.5ms), strong boundary, one deploy unit per host.
-Gateway: central enforcement for fleets, one wiring per workspace
-(default recommendation); network RTT dominates its latency share. The
+~0ms transport, but enforcement shares the agent's trust domain (weakest
+boundary). Sidecar: loopback transport (~0.5ms per §4.1 baseline), strong
+boundary, one deploy unit per host. Gateway: central enforcement for
+fleets, one wiring per workspace (default recommendation); network RTT is
+expected to dominate its latency share — unmeasured here, measure per
+deployment. The
 mandate layer is identical across placements — that portability is the
 product property.
 
@@ -666,15 +742,20 @@ at 10k/day dual-signed, ≈610–640 MB/day at 100k/day before
 compression/lifecycle tiering — storage is a solved, cheap shape; the
 index (metadata only) is smaller. Compute: decision-path CPU is dominated
 by signature operations (ES256 verify/sign cheap; ML-DSA-65 the expensive
-leg, §4.1) — at ~12 decisions/s burst (§5) one modest node is ample;
-cost pressure arrives only with fleet-scale QPS, where async PQ (§4.1)
+leg, §4.1) — at ~12 decisions/s burst (§5) the §4.1 measured local deny path
+leaves compute headroom on one modest node; that is an inference from a
+sequential single-client baseline, not a load proof (fleet-QPS proof is
+§8 step-5 exit evidence, owner: evidence-plane). Cost pressure arrives
+only with fleet-scale QPS, where async PQ (§4.1)
 caps the hot path. Human cost dominates: approval paging is the scarce
 resource, budgeted in §4.5. No per-decision vendor metering exists in
 this design (memo §4.6).
 
 ## 5. Scaling path
 
-1. **Single-node (today):** gate + SQLite-class ledger + local spool.
+1. **Single-node (today):** gate + in-process ledger + local files
+   (delegations/profile/config loaded at startup). `SQLiteLedger` is an
+   unwired partial library slice and spool/sink is target (§4.7/§9).
    Correct for one team/one harness.
 2. **HA gate fleet:** stateless gate replicas behind the harness/gateway;
    shared durable stores (ledger index, used-key store, spool/object
@@ -714,6 +795,9 @@ volumes; sharding by fleet id keeps it boring.
 - **Gate compromise** → blast radius = live leases (minutes); keys in
   KMS/HSM (target), rotation via kid pinning; receipts remain verifiable
   offline against published keys.
+- **Unwrapped / unmapped path** → today unmapped hook tools allow with no
+  receipt (stated gap, §9); target is mapped-or-denied. No claim in this
+  design covers a path that never reaches the gate.
 
 ### 6.1 Privacy
 
@@ -733,6 +817,11 @@ constitute compliance, and no auditor acceptance is claimed. Any future
 compliance claim requires its own audited implementation record.
 
 ## 7. Alternatives considered
+
+Simplicity constraint priced into every entry below: new components must
+reuse the one decision core; spool/sink and the lease broker are the only
+new stateful pieces this design approves — anything else needs a
+superseding ADR (§11).
 
 - **Harness hooks only** — rejected: same trust domain as the agent,
   string matching, no portable evidence (R7). Kept as one entry point.
@@ -772,15 +861,26 @@ compliance claim requires its own audited implementation record.
    memo §4.6: local core free forever; never surprise-meter a safety
    decision; publish limits before enterprise rollout.
 
-Phase exit criteria (design targets; owners named at kickoff, dates set
-per phase plan — baselines measured in shadow):
+Ship ≠ release: merging code (ship) does not promote shadow→enforce
+(release); the step-2 gate below is the release decision, and API-surface
+changes (§2 catalog) pass surface review before exposure. Phase exit
+criteria (design targets). Owners/dates: TBD-with-owner — the program
+owner assigns named owners and dates at kickoff *before step 2 starts*
+(Appendix open questions); baselines are measured in the shadow window and
+recorded before any enforce gate can pass. No date is claimed in this doc:
 
 | Phase gate | Criterion (baseline → target) |
 |---|---|
 | Step 2 shadow → enforce | Critical-effect false-denials = 0 in canary window; would-deny diff reviewed (§4.13) |
 | Step 4 approvals live | Median approval latency <1h in pilot; paging rate within mandate fatigue budget (§4.5) |
 | Step 5 sinks live | Spool lag p95 < flush interval target (≤60s); anchor staleness < batch cadence ×2 |
-| Availability (step 2+) | Decision path ≥99.9%/month per replica set — numerator: successful decisions + healthchecks over total gate-minutes; owner: operator |
+| Availability (step 2+) | Decision path ≥99.9%/month per replica set — numerator: successful decisions + healthchecks over total gate-minutes; owner: operator. Exhausting the 0.1% monthly error budget pauses shadow→enforce promotions until a recovery window passes (target policy) |
+
+Steady-state failure drills (target, before step 4): game-days inject the
+§4.9 failures (policy-unavailable, sink-down, spool-full, approval-down,
+signer-down) against the hypothesis that the matrix outcome occurs;
+evidence owner TBD (operator). A matrix row with no drill evidence remains
+a stated semantic, not a verified one.
 
 Kill/pivot criteria: pre-committed in `docs/ADOPTION-PLAN.md` §7A
 (activation, value, friction, latency, revocation, retention, commercial
@@ -792,12 +892,12 @@ This design does not override them.
 
 | Component | Today (in Go core) | Target (this design) |
 |---|---|---|
-| Decision gate | Routed MCP paths fail closed incl. unknown-tool rejection; typed predicates, drift checks. Hook-serve: mapped tools fail-closed, **unmapped hook tools currently allow** (no receipt) | Mapped-or-denied on every surface incl. hooks; same core, all discovered tools centrally |
+| Decision gate | Routed MCP paths fail closed incl. unknown-tool rejection; typed predicates, drift checks. Hook-serve: mapped tools fail-closed, **unmapped hook tools currently allow** (no receipt). MCP policy-unavailable / unknown-tool / receipt-mint failures return errors *without* receipts today | Mapped-or-denied on every surface incl. hooks, receipted denials incl. policy-unavailable (target); same core, all discovered tools centrally |
 | Mandate authoring | Delegation + profile + mappings (3 files) | One signed mandate pack compiled to bundle |
 | Credentials | Wrapper-held static secrets on routed paths | JIT scoped leases from vault references |
 | Approvals | Bound workflow slices (partial) | Channel approvals bound to envelope, expiring |
-| Revocation | Expiry structural; status-list partial | Bounded-staleness propagation + instant lease kill |
-| Receipts/anchors | Signed chains, offline bundles; RFC 3161 plumbing (local/mock TSA — external verification not claimed) + bucket stamps | + spool/sink pipeline, scheduled anchoring with pinned-CA external TSA verification |
+| Revocation | Expiry structural; status-list partial (tokens/lookup shipped as library slices, wiring partial). Mandate/profile changes need restart/reload — no combined today bound is claimed (§1.2) | Bounded-staleness propagation within the §1.2 target bound + instant lease kill |
+| Receipts/anchors | Signed chains in in-process ledger, offline bundles; `SQLiteLedger` partial unwired slice, no spool/sink pipeline shipped. RFC 3161 plumbing (local/mock TSA; CMS verifier proven vs local TSA only — external verification not claimed) + bucket stamps | + spool/sink pipeline, scheduled anchoring with pinned-CA external TSA verification |
 | Discovery | Manual tool mapping | Automatic registration + effect classification |
 | Benchmarks | One local deny-path line (`tools/benchgate`) | Harness-wide latency/false-positive suites |
 | PQ signing | Synchronous dual-sign (library/demo paths); `pending_pq` verdict **not shipped** | Async PQ with `valid_primary_pq_pending` verdict (§4.1/D3, target) |
@@ -833,7 +933,8 @@ Each benefit names the mechanism that delivers it. Status follows §9.
 - Anchored chain heads make later tampering evident to third-party verifiers once external anchoring is configured (§4.8; shipped bucket flavor is operator-signed — operator trust is reduced only under the external-TSA target).
 - Mandate version history is itself signed and hash-chained (§4.13; target).
 - Request→approval→decision→result trace per consequential action supports change-evidence sampling as a design target (SOC 2 CC7.2/CC8.1 mapping; readiness evidence only).
-- Denials *on gated paths* are receipted too — "what did the agent almost do" is auditable there (§4.7; shipped). Unknown/unmapped tools currently error or allow without receipts (§9).
+- Denials *on gated paths* are receipted too — "what did the agent almost do" is auditable there (§4.7;   shipped). Unknown/unmapped tools currently error or allow without receipts (§9);
+  policy-unavailable errors likewise carry no receipt today (§9).
 
 ### Agent builder / framework author
 
@@ -892,52 +993,72 @@ from these entries on approval, per `doc/adr` convention.)
   proxies. Rejected: wiring explosion (R15) and tools churn faster than
   policies. Consequence: plug surfaces (§4.14) share one decision core.
   Reevaluate if a harness proves incapable of hosting/pointing at a gate.
+  Confidence: medium (no production fleet data yet). Reversibility: two-way
+  door (surfaces are additive over one core).
 - **D2 Fail-closed semantics.** Alternative: fail-open with alerting on
   policy-unavailable. Rejected: silent ungated execution defeats the
   product. Consequence: availability work goes into bundles/TTL/cache,
-  never into permissive fallbacks (§4.9).
+  never into permissive fallbacks (§4.9). Confidence: high (product
+  invariant, memo §1).   Reversibility: one-way door — reversing it after
+  customers rely on the promise costs trust, not just code; change only
+  by superseding ADR with pilot availability data.
 - **D3 Primary-sync / PQ-async signing.** Alternative: fully synchronous
   dual-sign. Rejected: PQ cost in the hot path at scale (§4.1).
-  Consequence: `pending_pq` verdict state exists and bundle verify must
-  never present it as plain valid. Reevaluate when fleet QPS data lands.
+  Consequence: `pending_pq` verdict state exists (target; not shipped, §9)
+  and bundle verify must never present it as plain valid. Reevaluate when
+  fleet QPS data lands. Confidence: medium. Reversibility: two-way door
+  (signing pipeline is internal; verdict migration is the costly part).
 - **D4 No multi-region chain merge (yet).** Alternative: merge-by-sequence.
   Rejected: forked `prev_hash` with no fork choice breaks offline proof.
   Consequence: per-region chains + cross-anchors is an open question.
-  Reevaluate when a second region is commissioned.
+  Reevaluate when a second region is commissioned. Confidence: medium-high
+  (fork argument is structural). Reversibility: one-way door once a second
+  region ships — chain format choices cannot be retro-merged.
 - **D5 Spool-full fails closed.** Alternative: drop oldest receipts under
   pressure. Rejected: silent evidence loss contradicts durability (§1.2).
   Consequence: consequential actions deny at the bound; capacity alerts
-  are paging-grade.
+  are paging-grade. Confidence: medium-high. Reversibility: two-way door
+  (bound/TTL policy tunable per deployment).
 - **D6 Bundle digest excludes signatures/timestamps.** Alternative: sign
   everything including `issued_at`. Rejected: breaks deterministic
-  compile (§4.13). Consequence: digest definition mirrors `Receipt.Body`.
-  Reevaluation: (D2/D5/D6) on first production incident or fleet-scale
-  measurement contradicting the stated rationale.
+  compile (§4.13). Consequence: mandate-bundle digest definition
+  deliberately diverges from `Receipt.Body` (which includes `issued_at`)
+  and from shipped `PolicyBundle` (§4.13). Confidence: high.
+  Reversibility: one-way door (digest definition is persisted in signed
+  bundles; changing it forks verification). Reevaluate on first production
+  incident contradicting the rationale.
 - **D7 Widening classifier + override floor.** Alternative: review-time
   judgment per change. Rejected: unreviewable at fleet scale and a silent
   widening hole (§4.3/§4.13). Consequence: semantic-diff classifier,
   compile errors for self-approval/missing expiry, dual control below
   the consequential floor. Confidence: medium. Reevaluate after first
-  year of mandate-change operations data.
+  year of mandate-change operations data. Reversibility: two-way door
+  (classifier rules tunable; signed history stays valid).
 - **D8 Deterministic compile.** Alternative: operator-assembled artifacts.
   Rejected: today's 3-file drift (R17). Consequence: golden-vector tests,
-  digest invariant (§4.13). Confidence: high.
+  digest invariant (§4.13). Confidence: high. Reversibility: two-way
+  door (compiler internals; digest invariant is the contract).
 - **D9 At-least-once + downstream idempotency.** Alternative: exactly-once
   framing. Rejected: not achievable cross-system (DDIA); claiming it
-  would be false. Consequence: `unknown` outcome state, receipt-derived
-  idempotency keys (§4.6). Confidence: high.
+  would be false. Consequence: `unknown` outcome state (target, §4.6);
+  receipt-derived idempotency-key forwarding is target — none is sent
+  today (§4.6). Confidence: high. Reversibility: one-way door (the
+  honesty boundary is a customer-facing semantic; relaxing claims later
+  is easy, tightening after overclaiming is not).
 - **D10 Spool-then-sink receipt pipeline.** Alternative: synchronous sink
   writes in the decision path. Rejected: sink latency enters gate p95.
-  Consequence: ack point = fsynced spool append (§1.2); spool-full fails
-  closed (D5). Confidence: medium-high.
+  Consequence: ack point = fsynced spool append (§1.2 target); spool-full
+  fails closed (D5). Confidence: medium-high. Reversibility: two-way door.
 - **D11 Periodic (batched) anchoring.** Alternative: per-action TSA calls.
   Rejected: cost/latency/availability coupling (§4.8). Consequence:
   staleness is a reported metric, not a decision dependency. Confidence: high.
+  Reversibility: two-way door (cadence is policy).
 - **D12 Gateway-default placement.** Alternative: in-process-only SDKs.
   Rejected: weakest boundary (agent-hosted enforcement). Consequence:
   §4.14 surfaces share one decision core; in-process is a target surface,
   not the default. Confidence: medium. Reevaluate if gateway latency
-  measurably breaks the §1.2 budget at fleet scale.
+  measurably breaks the §1.2 budget at fleet scale. Reversibility: two-way
+  door (placement default, not wire format).
 
 Status/confidence note: D1–D6 as written at draft time; D7–D12 added in
 the same pass. All entries proposed until cut to numbered ADR files on
@@ -948,6 +1069,9 @@ approval (see §11 header note).
 | Memo element | Where it lands here |
 |---|---|
 | §4.1 non-user persona | §1.1 non-goals paragraph |
+| §4.2 loop (define→compile→broker→act→stop→prove) | §3 walkthrough steps 1–5 + §4.13–§4.15 |
+| §4.3 three planes | §3 diagram (control / gate / evidence) + §4.14 surfaces |
+| §4.5 non-goals | §1.1 explicit non-goals paragraph |
 | §4.4 trust ladder | §4.11 (promotions) + §10 (benefits per rung) |
 | §4.6 economics boundary | §1.2 cost row + §8 step 8 |
 | §4.7 product metrics | §4.12 (product metrics paragraph) |
@@ -997,3 +1121,22 @@ wedge fails — ADOPTION-PLAN §7A kill criteria decide.
 - Multi-region evidence chains: per-region chains + cross-anchor-of-anchors
   with fork-aware bundle verification (§5 step 3 deferred until specified).
   Owner: architecture; needed before any second-region commissioning.
+- §8 phase owners and dates: named owners + dated phase plan for every
+  exit gate. Owner: program owner; needed at kickoff, before step 2 starts.
+- Allow-path (downstream-included) latency budget: quantified budget +
+  harness. Owner: evidence-plane; needed before §8 step 5.
+- Autonomy-promotion numeric bars per rung (§4.11). Owner: control-plane;
+  needed before §8 step 6.
+- Unsigned-decision queue for signer-down periods (§4.9 KMS/HSM row):
+  spool format + recovery signing semantics. Owner: evidence-plane;
+  needed before any production-fleet rollout.
+
+**Deliberately not applied, with rationale.** Experimentation-platform
+mechanics (assignment/exposure assignment machinery) do not apply: this
+product has no user-facing experiment surface; shadow trials are
+measurement, handled by the exposed-actions denominator rule (§4.12).
+Training-scale practices (fleet goodput, checkpoint-vs-replica recovery)
+do not apply to a single-binary gate; deterministic compilation and
+receipt-anchored replay are the adopted analogues (§4.13). No public
+governance/commitment claims are made anywhere in this doc; every
+compliance reference is a design target — readiness evidence only (§6.2).
