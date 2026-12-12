@@ -1,0 +1,88 @@
+# Transferable invariants — how top-1% orgs approach product development & design
+
+*Status: v1 seeded from DESIGN-PRACTICES.md (prior round: Google/HI/
+Amazon/RFC/ADR/Netflix/Stripe/DDIA synthesis) + company #1 Google deep
+dive. Provisional until cross-company confirmation (companies 2–10 in
+COMPANIES.md). Each invariant: statement, sources, and what it demands of
+a design doc / agent output. This doc is the direct input to the design
+agent (`agent` conversion is the final pipeline step).*
+
+## The invariants
+
+1. **Trade-offs are the document.** Every load-bearing choice names ≥1
+   serious alternative and the requirement/trade-off that killed it. A
+   design without alternatives is an implementation manual. [Google, RFC]
+2. **Goals and non-goals explicit.** Non-goals are plausible goals
+   consciously rejected (not negations). [Google]
+3. **Exhaustive requirements, prioritized — never top-N truncation.**
+   Full functional catalog grouped by actor; NFRs quantified or
+   TBD-with-owner. Interview time-boxes do not apply to real design. [HI
+   checklist de-interviewed]
+4. **Estimation only where it changes design — with shown math.**
+   Assumptions (unit sizes, peak factors) and method (machine, date,
+   harness) travel with every published number, or it is labeled target.
+   [HI, R10 discipline]
+5. **Start from the user experience; work backwards.** Exact customer
+   segment, benefit in customer language, getting-started in commands —
+   before components. [Amazon PR/FAQ]
+6. **Simple high-level first, endpoint-by-endpoint.** One walkthrough per
+   core flow; complexity enters only in deep dives tied to named NFRs or
+   failures. [HI]
+7. **Failure semantics are design.** Per-failure chosen behavior,
+   stated plainly; no silent fail-open; durability promises and failure
+   rows must not contradict each other. [Netflix, DDIA]
+8. **Decisions are immutable records.** Load-bearing choices become
+   ADRs: context, alternatives, consequences, confidence, reevaluation
+   triggers; supersede by link, never edit. [Fowler, AWS ADR]
+9. **Revert paths + success criteria with baselines/targets/dates.**
+   Rollback stated or its absence flagged; open questions are real gaps
+   with owners and next evidence. [RFC process]
+10. **Cross-cutting concerns are named sections.** Security, privacy,
+    observability, cost, compliance — addressed or deferred with
+    rationale, never assumed. [Google]
+11. **Degree of constraint stated.** Greenfield choices separated from
+    inherited constraints (legacy, standards, platform contracts). [Google]
+12. **Single-purpose, stateless-where-cheap components.** Prefer
+    stateless decision paths, demand-controlled surfaces, function-sharded
+    scaling over shared-state cleverness. [Netflix]
+13. **The doc lives in the repo and versions like code.** Markdown,
+    status + history header; chat is not record. [Stripe, Fowler]
+14. **Ambiguity gates the doc (G1).** Writing effort is earned by
+    solution ambiguity; obvious work goes straight to code. [Google]
+15. **Error budgets govern velocity (G5).** Reliability is quantified as
+    a spendable budget that binds release/promotion decisions — the
+    mechanism, not the aspiration. [Google SRE]
+16. **Small reviewable units are the throughput mechanism (G4).**
+    Design review makes big decisions async; implementation proceeds as
+    small, fast-reviewed changes. [Google eng practices]
+17. **Simplicity is priced (G6).** Complexity must argue for itself
+    against an explicit simplicity principle. [Google SRE]
+
+## Pipeline (how the orgs go from idea to shipped, end-to-end)
+
+Synthesized across sources; per-company evidence in `companies/NN-*.md`:
+
+1. **Frame** — customer/problem definition (PR/FAQ or design-doc context);
+   ambiguity check decides doc depth. [Amazon, Google]
+2. **Specify** — exhaustive requirements + quantified NFRs; non-goals
+   named; estimation only where it picks architectures. [HI, Google]
+3. **Design** —context diagram, endpoint walkthroughs, data/API sketches;
+   alternatives enumerated with rejection trade-offs. [Google, HI]
+4. **Decide** — consensus review (silent-read + debate per Amazon;
+   async doc review per Google); decisions recorded as ADRs. [Amazon,
+   Google, Fowler]
+5. **Harden** — deep dives vs NFRs/failures; failure matrix; cost model;
+   rollout + revert + success criteria. [HI, Netflix, RFC]
+6. **Build small** — small reviewable changes; verify continuously
+   (tests, shadow/canary, SLOs). [Google]
+7. **Operate** — error budgets govern velocity; toil automated/capped;
+   simplicity defended; receipts/incident learnings feed back to step 1.
+   [Google SRE, Anthropic loops — to confirm in company #6 dive]
+
+## Status
+
+- Companies mined: 1/10 (Google). Invariants 14–17 are single-source
+  (Google) until confirmed by ≥1 more org — marked provisional in spirit
+  until the pipeline completes; invariants 1–13 carry multi-source
+  synthesis from the prior DESIGN-PRACTICES round.
+- Next: Amazon (#2) per COMPANIES.md order.
