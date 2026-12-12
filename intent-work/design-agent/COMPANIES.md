@@ -39,6 +39,6 @@ Selection notes:
   labeled as such in each deep dive. Unfetchable claims are marked
   unverified, never filled from memory.
 
-Pipeline status: #1 Google done; #2 Amazon done; #3 Meta done; #4 Netflix done; #5 Stripe done (`companies/05-stripe.md`); #6–#10 queued
+Pipeline status: #1 Google done; #2 Amazon done; #3 Meta done; #4 Netflix done; #5 Stripe done; #6 Anthropic done (`companies/06-anthropic.md`); #7–#10 queued
 one at a time. INVARIANTS.md seeds from DESIGN-PRACTICES.md (prior round)
 + Google, and is revised after each company.

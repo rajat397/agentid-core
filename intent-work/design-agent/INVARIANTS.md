@@ -117,6 +117,23 @@ agent (`agent` conversion is the final pipeline step).*
     [Stripe Trailhead]
 38. **Findability is engineered (S4).** One indexed home for records;
     scattering is a measured failure mode. [Stripe]
+39. **Production-traffic weighting (AN1).** Parity/quality claims use
+    production-frequency denominators, not suite case counts. [Anthropic]
+40. **Shape-over-content comparison (AN2).** Where payloads are private,
+    compare stage checkpoints + diff fingerprints, never content.
+    [Anthropic]
+41. **Inner/outer verification loops (AN3).** Fast sandbox iteration,
+    human-reviewed seam, production confirmation by fingerprint
+    frequency; mistakes recorded as memory. [Anthropic]
+42. **Generator–verifier asymmetry (AN4).** Architect for cheap
+    verification; generation may be sloppy, verification must not be.
+    [Anthropic]
+43. **Proportional public governance (AN5).** Risk controls scale with
+    capability thresholds; commitments are published goals graded
+    openly, including misses. [Anthropic RSP]
+44. **The old system is the verifier (AN6).** In migrations, shadowed
+    production is ground truth; suites are necessary, radically
+    insufficient. [Anthropic]
 
 ## Pipeline (how the orgs go from idea to shipped, end-to-end)
 
@@ -146,12 +163,14 @@ a reversibility label (A5).
 
 ## Status
 
-- Companies mined: 5/10 (Google, Amazon, Meta, Netflix, Stripe).
+- Companies mined: 6/10 (Google, Amazon, Meta, Netflix, Stripe,
+  Anthropic).
   Invariants 14–17 (Google), 18–22 (Amazon), 23–28 (Meta), 29–34
-  (Netflix), 35–38 (Stripe) — single-source groups, provisional until
+  (Netflix), 35–38 (Stripe), 39–44 (Anthropic) — single-source groups,
+  provisional until
   confirmed by ≥1 more org; invariants 1–13 carry multi-source synthesis
   from the prior DESIGN-PRACTICES round. Note: N4's multi-region element
   is deliberately *not* adopted for evidence chains (design D4) —
   invariant stands for stateless serving components, deviation recorded
   in DESIGN-PRACTICES.
-- Next: Anthropic (#6) per COMPANIES.md order.
+- Next: OpenAI (#7) per COMPANIES.md order.
