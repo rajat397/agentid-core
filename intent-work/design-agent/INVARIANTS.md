@@ -134,6 +134,25 @@ agent (`agent` conversion is the final pipeline step).*
 44. **The old system is the verifier (AN6).** In migrations, shadowed
     production is ground truth; suites are necessary, radically
     insufficient. [Anthropic]
+45. **Humans steer, agents execute (O1).** Optimize the scarce resource
+    (human attention): specify intent + feedback loops, not code.
+    [OpenAI harness engineering]
+46. **Invariants over implementations (O2).** Enforce boundaries
+    mechanically (linters/structural tests); leave mechanism choice
+    open inside them. Rigid structure is an early prerequisite with
+    agents, not a late refactor. [OpenAI]
+47. **Evals are the spec (O3).** Golden sets encode expert judgment;
+    measure on production distributions; continue post-launch with a
+    data flywheel. [OpenAI]
+48. **Backtest with spoiler control (O4).** Historical incidents as
+    rerunnable suites; fresh actor, original signal only, multi-axis
+    scoring. [OpenAI Performance Factory]
+49. **Throughput-adjusted gates (O5).** Review/merge strictness is a
+    function of producer-vs-reviewer throughput — a bounded tradeoff,
+    stated with its bound. [OpenAI]
+50. **Knowledge gardening (O6).** Docs/context maintained mechanically
+    (validators + gardening agents); entropy collection is scheduled
+    work. [OpenAI]
 
 ## Pipeline (how the orgs go from idea to shipped, end-to-end)
 
@@ -163,14 +182,15 @@ a reversibility label (A5).
 
 ## Status
 
-- Companies mined: 6/10 (Google, Amazon, Meta, Netflix, Stripe,
-  Anthropic).
+- Companies mined: 7/10 (Google, Amazon, Meta, Netflix, Stripe,
+  Anthropic, OpenAI).
   Invariants 14–17 (Google), 18–22 (Amazon), 23–28 (Meta), 29–34
-  (Netflix), 35–38 (Stripe), 39–44 (Anthropic) — single-source groups,
+  (Netflix), 35–38 (Stripe), 39–44 (Anthropic), 45–50 (OpenAI) —
+  single-source groups,
   provisional until
   confirmed by ≥1 more org; invariants 1–13 carry multi-source synthesis
   from the prior DESIGN-PRACTICES round. Note: N4's multi-region element
   is deliberately *not* adopted for evidence chains (design D4) —
   invariant stands for stateless serving components, deviation recorded
   in DESIGN-PRACTICES.
-- Next: OpenAI (#7) per COMPANIES.md order.
+- Next: DeepMind (#8) per COMPANIES.md order.
