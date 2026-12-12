@@ -1,7 +1,8 @@
 # Cloudflare — how they approach product development and design
 
-*Deep dive #9 of 10 (see COMPANIES.md). Sources fetched 2026-12-12 via
-Scrapling/search excerpts from blog.cloudflare.com (primary):
+*Deep dive #9 of 10 (see COMPANIES.md). Sources fetched 2026-12-12 from
+blog.cloudflare.com (primary; quiche post full-text fetched second pass —
+sans-io/minimal-API/interop passages verified verbatim):
 "Enjoy a slice of QUIC, and Rust!" (quiche, 2019), "Async QUIC and
 HTTP/3 made easy" (tokio-quiche, 2025), "Getting Cloudflare Tunnels to
 connect… with QUIC" (2021, packet-level debugging narrative). Internal

@@ -225,6 +225,32 @@ announcement + FAQ (WhatsApp-style customer framing), step 4's review is
 a silent-read narrative meeting, and every decision in steps 3–5 carries
 a reversibility label (A5).
 
+## Cross-source confirmations (second pass, 2026-12-12)
+
+Invariants now confirmed by ≥2 companies (single-source groups remain
+provisional):
+
+- **Trade-offs documented with rejected alternatives (I1):** Google +
+  Amazon (FAQ alternatives) + Stripe (gavel-block tradeoff docs). Confirmed.
+- **Reviews as the decision mechanism (8/20/36):** Google CL review +
+  Amazon silent-read + Stripe API gavel blocks converge on structured
+  async review before exposure. Confirmed pattern.
+- **Failure semantics designed, not assumed (7):** Netflix (assume
+  failure) + DeepMind (constant failure at scale) + Cloudflare
+  (deployment feedback). Confirmed.
+- **Measured denominators (4/39):** Hello Interview method + Anthropic
+  production-weighted parity + DeepMind goodput arithmetic. Confirmed.
+- **Docs as durable record (13/35/38):** Google (organizational memory)
+  + Stripe (writing leverage, findability). Confirmed.
+- **Simplicity/static structure enables speed (17/57):** Google SRE
+  simplicity + Cloudflare sans-IO + OpenAI rigid layers converge:
+  constrained structure is what lets agents/teams move fast. Confirmed.
+
+Still single-source (treat as hypotheses until a second org confirms):
+22 (reversibility labels — Amazon only), 27 (priced testing cost — Meta
+only), 41 (inner/outer loops — Anthropic only), 53 (single-controller —
+DeepMind/Google-infra specific), 62–66 (Airbnb EPD/DLS specifics).
+
 ## Status
 
 - Companies mined: 10/10 — pipeline complete (Google, Amazon, Meta,

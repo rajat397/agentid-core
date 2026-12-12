@@ -36,6 +36,31 @@ its public developer docs) is the output of that review culture. For
 our purposes the transferable mechanism is: **the API surface is the
 product; it gets a named review gate before exposure**, not after.
 
+## 2b. API review mechanics (public detail, second pass)
+
+From Stripe's public engineering writing (Brandur Leach, API
+Experience) and the Postman "How Stripe Builds APIs" account:
+
+- **Governance team + gavel blocks:** a cross-org review board sets API
+  guidelines and reviews public-facing proposals; design documents list
+  impacted stakeholders beside checkboxes ("gavel blocks") marking
+  review/concerns, with debates threaded in-doc or hashed out live.
+  20-page design documents for API changes are unremarkable.
+- **Changelogs and tradeoffs are deliverables:** downstream impact and
+  the rejected options (with reasons) are documented in the design doc —
+  the same trade-off discipline as Google, applied to API surfaces.
+- **Versioning principles (rolling, date-named):** *lightweight* (small
+  backwards-incompatible sets, incremental upgrades), *first-class*
+  (versioning visible in docs/tooling/changelogs), *fixed-cost* (old
+  versions encapsulated in version-change modules that walk responses
+  backwards; core code never thinks about old versions). Accounts pin to
+  a version on first request; changes ship in small rolls, never big-bang.
+- **Idempotency keys as API primitive:** mutating endpoints accept an
+  `Idempotency-Key`; server dedups and replays the stored result, so
+  retries converge safely — Stripe's scoped form of exactly-once
+  *execution* (server-side dedup with persisted state), distinct from
+  transport-level exactly-once claims.
+
 ## 3. Docs-first developer experience (Trailhead origins)
 
 Nunez's account of Stripe building its internal docs platform
@@ -79,5 +104,6 @@ thinking:
 - **S4 Findability is engineered.** One indexed home for records;
   scattering is a measured failure mode (onboarding/velocity cost).
 
-*Unverified this pass: Stripe's internal design-doc template, API-review
-membership/criteria detail (paywalled), dark-launch practices.*
+*Second pass (2026-12-12): API-review mechanics above are from public
+Stripe engineering posts + Postman account. Internal design-doc template
+and dark-launch practices remain unverified.*

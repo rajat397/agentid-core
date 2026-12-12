@@ -2,11 +2,13 @@
 
 *Deep dive #8 of 10 (see COMPANIES.md). Sources fetched 2026-12-12:
 Gemini technical report, Training Infrastructure section (arXiv HTML,
-search-fetched verbatim excerpts); Podracer architectures paper
-(ar5iv HTML); reproducibility literature (EMNLP 2022 experimental
-standards + PMC reproducibility standards, search-excerpted — labeled).
-DeepMind operates inside Google's infra (§1 of the Google dive applies);
-this dive covers what is distinctive: research systems at frontier scale.*
+**full-text fetched second pass** — goodput definition, SDC weekly
+cadence, SuperPod/hot-standby and deterministic-replay passages verified
+verbatim); Podracer architectures paper (ar5iv HTML, excerpted);
+reproducibility literature (EMNLP 2022 experimental standards + PMC
+reproducibility standards, search-excerpted — labeled). DeepMind
+operates inside Google's infra (see Google dive); this dive covers what
+is distinctive: research systems at frontier scale.*
 
 ## 1. Goodput is the metric of record
 

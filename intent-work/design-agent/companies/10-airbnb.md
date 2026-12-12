@@ -84,5 +84,7 @@ The Design Language System (DLS) is the mechanism:
 - **AB5 Code as design medium (AB5).** When assets carry logic+data,
   handoff specs shrink; vision-to-reality steps compress.
 
-*Unverified this pass: current (post-2020) DLS/EPD state; Airbnb
-engineering-process specifics beyond design-series posts.*
+*Second pass (2026-12-12): Saarinen DLS post full-text fetched —
+living-organism and one-off-debt passages verified verbatim.
+Unverified: current (post-2020) DLS/EPD state; engineering-process
+specifics beyond design-series posts.*
