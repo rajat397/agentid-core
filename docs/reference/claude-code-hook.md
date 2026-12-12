@@ -23,6 +23,10 @@ Add to `.claude/settings.json`:
 }
 ```
 
+With `"strict_unmapped": true` in the wrapper config, tools outside the
+mappings are denied instead of falling through to Claude Code's normal
+permissions (also in shadow mode; see `docs/reference/http-gate.md`).
+
 `matcher` must be the real tool name Claude Code uses. For MCP tools that is
 `mcp__<server>__<tool>`. The config's tool entries must use the same names;
 authority fields come from config, never from `tool_input`.

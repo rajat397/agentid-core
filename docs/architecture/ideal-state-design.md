@@ -633,8 +633,8 @@ Tools come and go; the mandate stays.
 |---|---|---|---|
 | MCP stdio proxy (`wrap`) | Gate sits between agent and child MCP server | **Mapped tools only today** — unmapped child tools are denied (`-32601`); classification is the operator's static config (auto-classification at registration is target) | Shipped (mapped-only) |
 | MCP HTTP gateway (`mcp-serve`) | Same decision core over HTTP | Every mapped tool on the gateway | Shipped |
-| HTTP hook (`hook-serve /v1/pre-tool`) | Any framework callback POSTs the intended call | Mapped tools today; mapped-or-denied under strict mandates (target) | Shipped (mapped-only) |
-| Claude Code hook (`PreToolUse`) | Native hook event → same adapter | Mapped tools; decision-only (unmapped fall through — labeled) | Shipped (mapped-only) |
+| HTTP hook (`hook-serve /v1/pre-tool`) | Any framework callback POSTs the intended call | Mapped tools gated; unmapped allow by default, deny under opt-in `strict_unmapped` (also in shadow) | Shipped (opt-in strict) |
+| Claude Code hook (`PreToolUse`) | Native hook event → same adapter | Mapped tools; decision-only (unmapped fall through by default — labeled; `strict_unmapped` opt-in denies, incl. shadow) | Shipped (opt-in strict) |
 | In-process library embedding | Agent imports a thin client that calls the local gate | Custom agents without MCP/hooks | Target |
 | Egress/credential sidecar | Forward proxy + credential injection for API-first agents | HTTP APIs the agent can reach | Target (scoped; no TLS-break claims) |
 
@@ -706,7 +706,7 @@ subset noted per bullet):**
 - Coding agents that cannot run destructive commands, force-push, or read
   secrets outside the mandate — the gate brokers local credentials, so
   `.env` files never reach routed tools. *Shipped on routed MCP paths;
-  target for shell/hook surfaces (unmapped hook tools currently allow).*
+  target for shell/hook surfaces (unmapped hook tools allow by default; strict opt-in denies).*
 - Deploy/merge actions above a threshold pause for the developer's own
   bound approval instead of executing from a vague prompt. *Target:
   approval mechanics ship in library/demos; file-configured CLI surfaces
@@ -892,7 +892,7 @@ This design does not override them.
 
 | Component | Today (in Go core) | Target (this design) |
 |---|---|---|
-| Decision gate | Routed MCP paths fail closed incl. unknown-tool rejection; typed predicates, drift checks. Hook-serve: mapped tools fail-closed, **unmapped hook tools currently allow** (no receipt). MCP policy-unavailable / unknown-tool / receipt-mint failures return errors *without* receipts today | Mapped-or-denied on every surface incl. hooks, receipted denials incl. policy-unavailable (target); same core, all discovered tools centrally |
+| Decision gate | Routed MCP paths fail closed incl. unknown-tool rejection; typed predicates, drift checks. Hook-serve: mapped tools fail-closed; unmapped hook tools allow by default, **deny under opt-in `strict_unmapped`** (shipped, integration-tested). MCP policy-unavailable / unknown-tool / receipt-mint failures return errors *without* receipts today | Mapped-or-denied on every surface incl. hooks, receipted denials incl. policy-unavailable (target); same core, all discovered tools centrally |
 | Mandate authoring | Delegation + profile + mappings (3 files) | One signed mandate pack compiled to bundle |
 | Credentials | Wrapper-held static secrets on routed paths | JIT scoped leases from vault references |
 | Approvals | Bound workflow slices (partial) | Channel approvals bound to envelope, expiring |

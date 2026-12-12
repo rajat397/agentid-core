@@ -1,10 +1,23 @@
 package agentid
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func hookTestWrapperStrict(t *testing.T) *MCPWrapper {
+	t.Helper()
+	wrapper := hookTestWrapper(t, false)
+	wrapper.config.StrictUnmapped = true
+	return wrapper
+}
 
 func hookTestWrapper(t *testing.T, withWorkflow bool) *MCPWrapper {
 	t.Helper()
@@ -148,5 +161,170 @@ func TestClaudeHookApprovalRequest(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "approval request ") {
 		t.Fatalf("approval request missing: %s", out)
+	}
+}
+
+func TestHookStrictUnmappedDenies(t *testing.T) {
+	adapter := NewClaudeHookAdapter(hookTestWrapperStrict(t))
+	decision := adapter.Decide(context.Background(), hookInput(t, "Read", "10.00"))
+	if decision.Allow {
+		t.Fatalf("strict mode allowed unmapped tool: %+v", decision)
+	}
+	if !strings.Contains(decision.Reason, "unmapped") {
+		t.Fatalf("strict deny reason = %q, want unmapped", decision.Reason)
+	}
+	if decision.ReceiptID != "" {
+		t.Fatalf("unmapped deny must not carry a receipt id (no envelope), got %q", decision.ReceiptID)
+	}
+	out, err := adapter.ProcessHook(context.Background(), hookInput(t, "Read", "10.00"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "deny") {
+		t.Fatalf("strict unmapped ProcessHook missing deny: %s", out)
+	}
+	// Empty tool_name also denies under strict mode.
+	decision = adapter.Decide(context.Background(), []byte(`{"tool_input":{}}`))
+	if decision.Allow {
+		t.Fatalf("strict mode allowed empty tool_name: %+v", decision)
+	}
+}
+
+func TestHookStrictMappedPathsUnchanged(t *testing.T) {
+	adapter := NewClaudeHookAdapter(hookTestWrapperStrict(t))
+	allowed := adapter.Decide(context.Background(), hookInput(t, "purchase", "100.00"))
+	if !allowed.Allow || allowed.ReceiptID == "" {
+		t.Fatalf("strict mapped allow broken: %+v", allowed)
+	}
+	denied := adapter.Decide(context.Background(), hookInput(t, "purchase", "5000.00"))
+	if denied.Allow || denied.ReceiptID == "" {
+		t.Fatalf("strict mapped deny broken: %+v", denied)
+	}
+}
+
+func TestHookServeStrictUnmappedHTTPIntegration(t *testing.T) {
+	// Full path: mint-dev config -> add strict_unmapped -> LoadMCPWrapper
+	// -> HTTPHookHandler POSTs (the documented curl example shape).
+	dir := t.TempDir()
+	if _, _, code := runCLI(t, "mint-dev", "--out", dir); code != 0 {
+		t.Fatalf("mint-dev exit %d", code)
+	}
+	configPath := filepath.Join(dir, "mcp.json")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["strict_unmapped"] = true
+	patched, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, patched, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wrapper, err := LoadMCPWrapper(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !wrapper.config.StrictUnmapped {
+		t.Fatal("strict_unmapped from mcp.json did not reach wrapper config")
+	}
+	handler := HTTPHookHandler(NewClaudeHookAdapter(wrapper))
+	post := func(body string) HookDecision {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/pre-tool", bytes.NewReader([]byte(body)))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+		}
+		var d HookDecision
+		if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	// purchase_ads is mapped in the minted config: side_effect denial with receipt.
+	denied := post(`{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}`)
+	if denied.Allow || denied.ReceiptID == "" {
+		t.Fatalf("mapped purchase_ads must deny with receipt, got %+v", denied)
+	}
+	// Unmapped tool: strict denies without receipt.
+	unmapped := post(`{"tool_name":"not_a_tool","tool_input":{}}`)
+	if unmapped.Allow || !strings.Contains(unmapped.Reason, "unmapped") {
+		t.Fatalf("strict unmapped must deny with unmapped reason, got %+v", unmapped)
+	}
+	// Malformed input still fails closed.
+	malformed := post(`{broken`)
+	if malformed.Allow {
+		t.Fatalf("malformed input allowed: %+v", malformed)
+	}
+}
+
+func TestHookDefaultUnmappedAllowsLegacy(t *testing.T) {
+	adapter := NewClaudeHookAdapter(hookTestWrapper(t, false))
+	decision := adapter.Decide(context.Background(), hookInput(t, "Read", "10.00"))
+	if !decision.Allow {
+		t.Fatalf("default mode must preserve legacy allow for unmapped tools: %+v", decision)
+	}
+}
+
+func TestHookStrictDeniesEvenInShadow(t *testing.T) {
+	// Chosen semantics (2026-12-12): strict_unmapped hard-denies even in
+	// shadow mode — consistent with unknown-tool and strict-consequential
+	// shadow blocks. No shadow_verdict carve-out for unmapped tools.
+	wrapper := hookTestWrapperStrict(t)
+	wrapper.config.Mode = OperatorModeShadow
+	adapter := NewClaudeHookAdapter(wrapper)
+	decision := adapter.Decide(context.Background(), hookInput(t, "Read", "10.00"))
+	if decision.Allow {
+		t.Fatalf("strict+shadow allowed unmapped tool: %+v", decision)
+	}
+	if !strings.Contains(decision.Reason, "unmapped") {
+		t.Fatalf("strict+shadow reason = %q, want unmapped", decision.Reason)
+	}
+	if decision.ShadowVerdict != "" {
+		t.Fatalf("strict+shadow must not carry shadow_verdict, got %q", decision.ShadowVerdict)
+	}
+}
+
+func TestHookStrictEdgePins(t *testing.T) {
+	adapter := NewClaudeHookAdapter(hookTestWrapperStrict(t))
+	// Empty tool_name: pins reason + no receipt.
+	decision := adapter.Decide(context.Background(), []byte(`{"tool_input":{}}`))
+	if decision.Allow || decision.ReceiptID != "" || !strings.Contains(decision.Reason, "missing tool_name") {
+		t.Fatalf("empty-name strict deny = %+v", decision)
+	}
+	// Whitespace and case variants are unmapped (exact-match HasTool) → deny.
+	for _, name := range []string{" purchase", "Purchase", "PURCHASE"} {
+		d := adapter.Decide(context.Background(), hookInput(t, name, "10.00"))
+		if d.Allow {
+			t.Fatalf("strict allowed variant %q: %+v", name, d)
+		}
+	}
+}
+
+func TestHookStrictAbsentFieldLoadsDefaultFalse(t *testing.T) {
+	// mint-dev output has no strict_unmapped key → wrapper loads with it off.
+	dir := t.TempDir()
+	if _, _, code := runCLI(t, "mint-dev", "--out", dir); code != 0 {
+		t.Fatalf("mint-dev exit %d", code)
+	}
+	wrapper, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrapper.config.StrictUnmapped {
+		t.Fatal("absent strict_unmapped must default false")
+	}
+	adapter := NewClaudeHookAdapter(wrapper)
+	decision := adapter.Decide(context.Background(), []byte(`{"tool_name":"nope","tool_input":{}}`))
+	if !decision.Allow {
+		t.Fatalf("default mode must allow unmapped (legacy): %+v", decision)
 	}
 }

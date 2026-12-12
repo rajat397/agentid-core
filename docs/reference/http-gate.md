@@ -51,10 +51,15 @@ In shadow mode the response also carries `shadow_verdict`
 
 ## Semantics (read before wiring)
 
-- Only tools mapped in the wrapper config are gated. An unmapped or
-  missing `tool_name` returns allow (the call proceeds under your
-  framework's own permissions) — the gate cannot see what it was never
-  told about.
+- Only tools mapped in the wrapper config are gated. By default an
+  unmapped or missing `tool_name` returns allow (the call proceeds under
+  your framework's own permissions) — the gate cannot see what it was
+  never told about. Set `"strict_unmapped": true` in the wrapper config
+  to deny unmapped/missing tool names instead
+  (`{"allow":false,"reason":"unmapped tool denied (strict mode): …"}`,
+  no receipt — there is no envelope to receipt). Strict deny applies
+  even in shadow mode (consistent with unknown-tool/strict-consequential
+  shadow blocks); there is no shadow_verdict carve-out for unmapped tools.
 - A mapped denial is produced *before* downstream execution, with a
   signed receipt id you can log or surface to the user.
 - Treat transport errors and non-allow verdicts as hard stops in your

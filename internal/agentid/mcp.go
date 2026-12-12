@@ -45,22 +45,25 @@ type ToolMapping struct {
 
 // MCPWrapperConfig supplies the evidence and policy inputs to the wrapper.
 type MCPWrapperConfig struct {
-	Mode                   string
-	Metrics                *Metrics
-	Tools                  []ToolMapping
-	Chain                  []Delegation
-	Profile                Profile
-	RootKeyPEM             []byte
-	Signer                 Signer
-	PQSigner               Signer
-	Fleet                  string
-	StatusToken            string
-	StatusKeys             map[string]string
-	Approval               map[string]any
-	Ledger                 *Ledger
-	Trace                  *TraceContext
-	PolicyProvider         func() (Profile, error)
-	ApprovalWorkflow       *ApprovalWorkflow
+	Mode             string
+	Metrics          *Metrics
+	Tools            []ToolMapping
+	Chain            []Delegation
+	Profile          Profile
+	RootKeyPEM       []byte
+	Signer           Signer
+	PQSigner         Signer
+	Fleet            string
+	StatusToken      string
+	StatusKeys       map[string]string
+	Approval         map[string]any
+	Ledger           *Ledger
+	Trace            *TraceContext
+	PolicyProvider   func() (Profile, error)
+	ApprovalWorkflow *ApprovalWorkflow
+	// StrictUnmapped makes the hook adapter deny unmapped/empty tool
+	// names instead of allowing through (default false = legacy allow).
+	StrictUnmapped         bool
 	RequireTrustedApprover bool
 	TrustedApproverKeys    map[string]string
 }
@@ -582,6 +585,8 @@ type MCPConfigFile struct {
 	StatusKeys  string        `json:"status_keys"`
 	Approval    string        `json:"approval"`
 	Fleet       string        `json:"fleet"`
+	// StrictUnmapped: hook adapter denies unmapped tools (default false).
+	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
 }
 
 func readOptional(path string) ([]byte, error) {
@@ -608,7 +613,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if mode != OperatorModeEnforce && mode != OperatorModeShadow {
 		return nil, errors.New("mode must be enforce or shadow")
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped}
 
 	delegationData, err := os.ReadFile(file.Delegations)
 	if err != nil {
