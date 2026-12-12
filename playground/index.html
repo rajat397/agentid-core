@@ -254,12 +254,12 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
 <section id="system">
   <div class="wrap">
     <div class="sec-head"><h2>Every agent has an identity. None has authority by default.</h2></div>
-    <p class="lead">agentid separates the agent that reasons from the boundary that decides. The decision is deterministic, the credentials stay at the boundary, and the evidence survives the agent.</p>
+    <p class="lead">agentid separates the agent that reasons from the boundary that decides. The decision is deterministic, the credentials stay at the boundary, and the evidence survives the agent. On paths routed through the gate — unwired paths stay uncovered.</p>
     <div class="map-grid">
-      <article class="map-card"><div class="cap-top"><span class="cap-pill blue">Identity</span></div><h3>Distinct agent identity</h3><p>A signed delegation chain names the actor, audience, exact permissions, expiry and attestation. Each hop can only narrow the parent grant.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/key-chain.md">key chain →</a></article>
-      <article class="map-card"><div class="cap-top"><span class="cap-pill amber">No credentials</span></div><h3>Credential-holding PEP</h3><p>The MCP wrapper holds downstream secrets. The agent sees tools and arguments, never the credential that executes them.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/mcp-wrapper.md">wrapper →</a></article>
+      <article class="map-card"><div class="cap-top"><span class="cap-pill blue">Identity</span></div><h3>Distinct agent identity</h3><p>A signed delegation chain names the actor, audience, exact permissions, expiry and attestation. Each hop can only narrow the parent grant. Today authored per delegation; target: compiled from one mandate pack.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/key-chain.md">key chain →</a></article>
+      <article class="map-card"><div class="cap-top"><span class="cap-pill amber">No credentials</span></div><h3>Credential-holding PEP</h3><p>On routed paths the MCP wrapper holds downstream secrets. The agent sees tools and arguments, never the credential that executes them.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/mcp-wrapper.md">wrapper →</a></article>
       <article class="map-card"><div class="cap-top"><span class="cap-pill pink">No widening</span></div><h3>Deterministic decision</h3><p>Deny-overrides across profiles, implicit deny, typed predicates, budgets, stage ceilings and provenance taint. Computed from policy — never predicted.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/policy-combining.md">decision →</a></article>
-      <article class="map-card"><div class="cap-top"><span class="cap-pill green">No re-trust</span></div><h3>Offline-verifiable evidence</h3><p>Receipts, status lists, anchors, OTel spans and signer keys travel in one bundle. The auditor checks the math, not our service.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">bundle →</a></article>
+      <article class="map-card"><div class="cap-top"><span class="cap-pill green">No re-trust</span></div><h3>Offline-verifiable evidence</h3><p>Receipts, status lists, anchors and signer keys travel in one bundle. (OTel spans are a separate static demo — see Proof.) The auditor checks the math, not our service.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">bundle →</a></article>
     </div>
   </div>
 </section>
@@ -280,7 +280,7 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
 <section id="proof">
   <div class="wrap">
     <div class="sec-head"><h2>Proof, not adjectives</h2></div>
-    <p class="lead">The evidence and signature outputs below are regenerated from the Go CLI on every deploy. The OTEL block is a static example from a demo run; the sync script shows exactly what is regenerated.</p>
+    <p class="lead">The evidence and signature outputs below are regenerated from the Go CLI on every deploy. The OTEL block is a static example from a demo run; the sync script shows exactly what is regenerated. Gate-latency benchmarks are roadmap — measured numbers publish with the harness adapters, not before.</p>
     <div class="artifact-grid">
       <article class="artifact"><div class="art-k mono">EVIDENCE BUNDLE</div><pre class="mini-term"><!-- EVIDENCE_CAPTURE_START -->
 evidence bundle VERIFIED (2 receipts, 1 delegations, 0 anchors, 1 status tokens)
@@ -293,7 +293,7 @@ five spans: delegation.issue, validation, obligation, downstream.call, receipt.p
 reconciliation: agentid.mismatch = 0
 propagation: W3C traceparent + agentid authority tracestate
 PII: subject refs pseudonymous by default
-<!-- OTEL_CAPTURE_END --></pre><p>Five spans per action, mutually bound to receipts; divergences raise <code>agentid.mismatch</code>.</p><p class="static-note mono">Static example — not regenerated on deploy</p></article>
+<!-- OTEL_CAPTURE_END --></pre><p>In this static demo example, five spans per action are bound to receipts and reconciliation reports <code>agentid.mismatch = 0</code>; live divergence detection is roadmap.</p><p class="static-note mono">Static example — not regenerated on deploy</p></article>
     </div>
   </div>
 </section>
@@ -315,13 +315,14 @@ PII: subject refs pseudonymous by default
 <section id="moat" class="moat-section">
   <div class="wrap">
     <div class="sec-head"><h2>What would make this hard to copy.</h2></div>
-    <p class="lead">The advantage is a verification path that does not depend on us, backed by a public record of every standards claim we make.</p>
+    <p class="lead">If the final state lands, the advantage compounds from assets a follower cannot shortcut: mandate packs, harness integrations, and evidence customers keep.</p>
     <div class="moat-grid">
       <article class="moat-item"><span class="mono">NO VENDOR CALLS</span><h3>Nothing to call</h3><p>Verification needs the bundle and a verifier, not our service. Third parties can mount <code>/receipts/verify</code> themselves.</p></article>
-      <article class="moat-item"><span class="mono">TWO SIGNATURE TYPES</span><h3>Classical and post-quantum</h3><p>ES256 and ML-DSA-65 signatures on the same receipt, checked together in one Go verifier.</p></article>
-      <article class="moat-item"><span class="mono">DENIAL FIRST</span><h3>Blocked is receipted too</h3><p>An over-cap call produces a denial, a receipt and an approval request. No downstream traffic happens.</p></article>
-      <article class="moat-item"><span class="mono">PUBLIC TRAIL</span><h3>Corrections are recorded</h3><p>The standards matrix maps claim to source to code; the verification log keeps our own corrections visible.</p></article>
+      <article class="moat-item"><span class="mono">MANDATE PACKS</span><h3>Defined once, enforced everywhere</h3><p>Target: one signed mandate per agent in Git, compiled to delegations and policy. Today: delegation + profile + mappings on routed paths.</p></article>
+      <article class="moat-item"><span class="mono">HARNESS SURFACE</span><h3>Already in your stack</h3><p>Paste-in gates for the harnesses teams already run. A follower must rebuild that surface harness by harness.</p></article>
+      <article class="moat-item"><span class="mono">PORTABLE EVIDENCE</span><h3>Your receipts outlive us</h3><p>Signed bundles verify offline with your keys, and corrections stay public. Evidence portability compounds as fleets grow.</p></article>
     </div>
+    <p class="value-note mono">TARGET · FINAL STATE — mandate packs count as moat only once the one-pack compile ships (Stage-1 roadmap). Dual signatures and offline verification are table stakes, not the moat.</p>
     <div class="thesis-links">
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-log.md">Verification log →</a>
       <a href="#flow">Follow one action →</a>
@@ -333,7 +334,8 @@ PII: subject refs pseudonymous by default
 <section id="flow" class="flow-section">
   <div class="wrap">
     <div class="sec-head"><h2>Follow one action, end to end</h2></div>
-    <p class="lead">Press begin. A principal issues a credential, an agent carries it, a wrapper holds the downstream secret, and an auditor re-derives the result. Every step comes from a real Go run on deploy.</p>
+    <p class="lead">Press begin. A principal signs a narrow mandate, the agent receives scoped authority — never the downstream secret, which the wrapper holds — and an auditor re-derives the result. Every step comes from a real Go run on deploy.</p>
+    <p class="value-note mono">TARGET · FINAL STATE — the finished journey opens with a mandate defined once, before any request. The generated steps below show today's per-action mechanics from a real run.</p>
     <div class="journey-controls" role="group" aria-label="Journey controls">
       <button type="button" id="journey-begin" class="flow-btn active">Begin the journey</button>
       <button type="button" id="journey-back" class="flow-btn" disabled>← Back</button>
