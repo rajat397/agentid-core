@@ -39,6 +39,6 @@ Selection notes:
   labeled as such in each deep dive. Unfetchable claims are marked
   unverified, never filled from memory.
 
-Pipeline status: #1–#6 done; #7 OpenAI done (`companies/07-openai.md`); #8–#10 queued
+Pipeline status: #1–#7 done; #8 DeepMind done (`companies/08-deepmind.md`); #9–#10 queued
 one at a time. INVARIANTS.md seeds from DESIGN-PRACTICES.md (prior round)
 + Google, and is revised after each company.

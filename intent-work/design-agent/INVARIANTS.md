@@ -153,6 +153,24 @@ agent (`agent` conversion is the final pipeline step).*
 50. **Knowledge gardening (O6).** Docs/context maintained mechanically
     (validators + gardening agents); entropy collection is scheduled
     work. [OpenAI]
+51. **Goodput over utilization (DM1).** Measure useful work / elapsed;
+    at scale, recovery-from-replica beats checkpoint-to-storage.
+    [DeepMind Gemini]
+52. **Deterministic replay substrate (DM2).** Determinism converts
+    rare silent faults into isolable, debuggable events. [DeepMind SDC]
+53. **Single-controller mental model (DM3).** One logical program over
+    the fleet; partitioning/scheduling pushed to compilers/frameworks.
+    [DeepMind JAX/Pathways]
+54. **Reproducibility tiers (DM4).** Replicable (same artifacts) vs
+    reproducible (same findings) — publish both bars explicitly with
+    code, seeds, hyperparams, eval scripts, versioned environments.
+    [ML reproducibility standards]
+55. **Scale changes failure math (DM5).** MTBF shrinks with fleet size;
+    design for constant failure (standbys, rolling maintenance).
+    [DeepMind]
+56. **Same program, every scale (DM6).** Research code that debug-runs
+    small runs unchanged at massive scale — configuration change only.
+    [DeepMind Podracer]
 
 ## Pipeline (how the orgs go from idea to shipped, end-to-end)
 
@@ -182,15 +200,15 @@ a reversibility label (A5).
 
 ## Status
 
-- Companies mined: 7/10 (Google, Amazon, Meta, Netflix, Stripe,
-  Anthropic, OpenAI).
+- Companies mined: 8/10 (Google, Amazon, Meta, Netflix, Stripe,
+  Anthropic, OpenAI, DeepMind).
   Invariants 14–17 (Google), 18–22 (Amazon), 23–28 (Meta), 29–34
-  (Netflix), 35–38 (Stripe), 39–44 (Anthropic), 45–50 (OpenAI) —
-  single-source groups,
+  (Netflix), 35–38 (Stripe), 39–44 (Anthropic), 45–50 (OpenAI), 51–56
+  (DeepMind) — single-source groups,
   provisional until
   confirmed by ≥1 more org; invariants 1–13 carry multi-source synthesis
   from the prior DESIGN-PRACTICES round. Note: N4's multi-region element
   is deliberately *not* adopted for evidence chains (design D4) —
   invariant stands for stateless serving components, deviation recorded
   in DESIGN-PRACTICES.
-- Next: DeepMind (#8) per COMPANIES.md order.
+- Next: Cloudflare (#9) per COMPANIES.md order.
