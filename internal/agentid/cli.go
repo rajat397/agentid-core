@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +47,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdCompile(args[1:], stdout, stderr)
 	case "doctor":
 		return cmdDoctor(args[1:], stdout, stderr)
+	case "receipts":
+		return cmdReceipts(args[1:], stdout, stderr)
 	case "w5-demo":
 		return cmdW5Demo(args[1:], stdout, stderr)
 	case "verify-anchor":
@@ -80,6 +83,63 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
 	}
+}
+
+// cmdReceipts implements `agentid receipts summary --sink DIR`:
+// per-action outcome tallies over a sink ledger — the promotion
+// evidence base (§4.11). Read-only; never prints payloads or secrets.
+func cmdReceipts(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "summary" {
+		fmt.Fprintln(stderr, "usage: agentid receipts summary --sink DIR")
+		return 2
+	}
+	sinkDir := ""
+	for i := 1; i < len(args); i++ {
+		if args[i] == "--sink" && i+1 < len(args) {
+			sinkDir = args[i+1]
+			i++
+			continue
+		}
+		fmt.Fprintln(stderr, "usage: agentid receipts summary --sink DIR")
+		return 2
+	}
+	if sinkDir == "" {
+		fmt.Fprintln(stderr, "usage: agentid receipts summary --sink DIR")
+		return 2
+	}
+	ledger, err := LoadLedgerFromSinkDir(sinkDir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if problems := ledger.VerifyHashes(); len(problems) > 0 {
+		fmt.Fprintf(stderr, "receipt chain invalid: %v\n", problems)
+		return 1
+	}
+	counts := map[string]int{}
+	for _, r := range ledger.Receipts {
+		result := stringField(r.Decision, "result")
+		if result == "" {
+			result = stringField(r.Outcome, "status")
+		}
+		key := r.Action + "|" + r.ActionSystem() + "|" + result
+		counts[key]++
+	}
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	fmt.Fprintf(stdout, "receipts: %d", len(ledger.Receipts))
+	if len(ledger.Receipts) > 0 {
+		fmt.Fprintf(stdout, " (%s .. %s)", ledger.Receipts[0].IssuedAt, ledger.Receipts[len(ledger.Receipts)-1].IssuedAt)
+	}
+	fmt.Fprintln(stdout)
+	for _, k := range keys {
+		parts := strings.SplitN(k, "|", 3)
+		fmt.Fprintf(stdout, "  %s@%s  %s: %d\n", parts[0], parts[1], parts[2], counts[k])
+	}
+	return 0
 }
 
 // cmdDoctor validates a wrapper config and reports the wiring: tools
