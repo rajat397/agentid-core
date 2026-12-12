@@ -304,3 +304,31 @@ supporting line when touched. Links sensible.
    around generated steps only (do NOT rewrite generated step content;
    pinned at ux-regressions.test.ts:17).
 7. §2 card 04 (pin :84 moves) + §5 card 01 label touch-ups (opportunistic).
+
+---
+
+## Completion appendix (2026-12-12)
+
+All fix-order items are now applied or explicitly deferred:
+
+| Item | Status | Commit |
+|---|---|---|
+| 1 adapters heading + setup copy | Done (agent-boundary, TARGET-labeled; setups later rewritten to curl/HTTP examples in Go-only batch) | afd8996, b07ae3d |
+| 2 #value lead ambient-authority | Done | afd8996 |
+| 3 #thesis demote + nav Loop-first | Done | afd8996 |
+| 4 #moat packs/integrations/portability | Done (TARGET-labeled) | 3538bac |
+| 5 #proof verbs + benchmark | Done: verbs scoped (3538bac); latency measured locally 2026-12-12 via committed Go harness tools/benchgate (hook-serve purchase_ads deny path incl. dev/default receipt signing, 10 warm-ups excluded, n=200, nearest-rank, loopback, AMD Ryzen 3 3250U: p50 4.0ms / p95 8.4ms; raw result + rerun in benchmark-2026-12-12/) and published with full method; harness-wide benchmarks remain roadmap | 3538bac + this batch |
+| 6 #flow lead + TARGET note | Done (generated steps untouched) | 3538bac |
+| 7 card touch-ups | Done (#start cards via 746da2e; #system qualifiers/OTEL via 3538bac) | 746da2e, 3538bac |
+| Footer R1→R30 line | Done ("Stop the agent action you never approved. Prove everything you did.") | this batch |
+| Stats-band wording | Done ("guarded path to start" → ALIGNED under F13) | this batch |
+
+Deferred with justification:
+
+- **#flow 3D stage simplification** — audit marked low priority; journey
+  DOM tests pin the stage structure. Revisit only as part of a journey
+  redesign, not as copy alignment.
+- **Community band** — kept as closing links; the standards-first gravity
+  concern lapsed once #thesis demoted below #proof.
+- **Python anchor fixture regeneration** — moot: Python removed
+  (b07ae3d); Go anchor fixtures/tests pass on the root copies.

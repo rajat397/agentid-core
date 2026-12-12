@@ -218,7 +218,7 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
 </section>
 
 <section class="stats-band" aria-label="Project facts">
-  <div class="stat"><span class="stat-val">1</span><span class="stat-desc">tool path to start — wire one live path first</span></div>
+  <div class="stat"><span class="stat-val">1</span><span class="stat-desc">guarded path to start — wire one live path first</span></div>
   <div class="stat"><span class="stat-val">2</span><span class="stat-desc">demo receipts: one denied, one allowed</span></div>
   <div class="stat"><span class="stat-val">0</span><span class="stat-desc">vendor calls to verify a receipt</span></div>
   <div class="stat"><span class="stat-val">1</span><span class="stat-desc">bundle an auditor re-derives offline</span></div>
@@ -280,7 +280,7 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
 <section id="proof">
   <div class="wrap">
     <div class="sec-head"><h2>Proof, not adjectives</h2></div>
-    <p class="lead">The evidence and signature outputs below are regenerated from the Go CLI on every deploy. The OTEL block is a static example from a demo run; the sync script shows exactly what is regenerated. Gate-latency benchmarks are roadmap — measured numbers publish with the harness adapters, not before.</p>
+    <p class="lead">The evidence and signature outputs below are regenerated from the Go CLI on every deploy. The OTEL block is a static example from a demo run; the sync script shows exactly what is regenerated. Gate latency, measured locally 2026-12-12 (Go client, sequential loopback POSTs to hook-serve with a mint-dev config; purchase_ads deny path including receipt signing with local dev/default signers; 10 warm-ups excluded, n=200, nearest-rank): p50 4.0ms, p95 8.4ms. Allow-path downstream time excluded; harness-wide benchmarks remain roadmap. Harness + raw result under intent-work/agentid-page-revamp/benchmark-2026-12-12/.</p>
     <div class="artifact-grid">
       <article class="artifact"><div class="art-k mono">EVIDENCE BUNDLE</div><pre class="mini-term"><!-- EVIDENCE_CAPTURE_START -->
 evidence bundle VERIFIED (2 receipts, 1 delegations, 0 anchors, 1 status tokens)
@@ -510,7 +510,7 @@ docker pull ghcr.io/rajat397/agentid-core:v0.2.0
 
 <footer class="site-footer">
   <div class="wrap footer-grid">
-    <div><a class="logo" href="#top">agent<em>id</em></a><p>Prove who authorized an agent action.</p><span>Apache-2.0 core · commercial operator layer by contact.</span></div>
+    <div><a class="logo" href="#top">agent<em>id</em></a><p>Stop the agent action you never approved. Prove everything you did.</p><span>Apache-2.0 core · commercial operator layer by contact.</span></div>
     <div><b>Docs</b><a href="https://github.com/rajat397/agentid-core#readme">README</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">Evidence bundle</a></div>
     <div><b>Project</b><a href="https://github.com/rajat397/agentid-core">Source</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md">Verification API</a><a href="https://github.com/rajat397/agentid-core/blob/main/LICENSE">License</a></div>
   </div>

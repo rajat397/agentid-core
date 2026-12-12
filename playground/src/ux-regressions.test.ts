@@ -99,6 +99,10 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("Where agents already act unattended.");
     expect(sourceHtml).toContain("The questions every technical reviewer asks.");
     expect(sourceHtml).toContain("fully autonomous merged PRs are still under 0.2%");
+    expect(sourceHtml).toContain("p50 4.0ms, p95 8.4ms");
+    expect(sourceHtml).toContain("n=200");
+    expect(sourceHtml).toContain("Stop the agent action you never approved. Prove everything you did.");
+    expect(sourceHtml).toContain("guarded path to start");
     expect(sourceHtml).toContain("100 enterprise CXOs");
     expect(sourceHtml).toContain("~20M merged PRs");
     expect(sourceHtml).toContain("TARGET · FINAL STATE");

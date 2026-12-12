@@ -1,0 +1,14 @@
+{
+  "measured_at": "2026-12-12T16:35:30Z",
+  "base": "http://127.0.0.1:18099",
+  "path": "POST /v1/pre-tool (purchase_ads side_effect, no approval supplied)",
+  "payload": "{\"tool_name\":\"purchase_ads\",\"tool_input\":{\"account\":\"acme\",\"amount\":\"1500.00\",\"currency\":\"USD\"}}",
+  "n": 200,
+  "warmup": 10,
+  "all_deny_with_receipt": true,
+  "p50_ms": 4.035461,
+  "p95_ms": 8.427572,
+  "mean_ms": 4.4334211600000035,
+  "max_ms": 13.228562,
+  "percentile": "nearest-rank ceil(p*N)"
+}

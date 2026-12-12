@@ -380,9 +380,10 @@ const adapterSetups: Record<string, AdapterSetup> = {
     lang: "bash",
     code: `# From the repo root
 go build -o agentid ./cmd/agentid
+./agentid mint-dev --out /tmp/agentid-gate
 
 # Wrap an existing stdio MCP server
-./agentid wrap --config agentid.json -- <your-mcp-server-command>`,
+./agentid wrap --config /tmp/agentid-gate/mcp.json -- <your-mcp-server-command>`,
     doc: `${docsRoot}mcp-transport-adapter.md`,
   },
   claude: {
@@ -402,7 +403,7 @@ go build -o agentid ./cmd/agentid
           {
             "type": "command",
             "command": "/absolute/path/to/agentid",
-            "args": ["claude-hook", "--config", "/absolute/path/agentid.json"]
+            "args": ["claude-hook", "--config", "/tmp/agentid-gate/mcp.json"]
           }
         ]
       }
@@ -413,7 +414,7 @@ go build -o agentid ./cmd/agentid
   },
   langchain: {
     kicker: "SETUP · HTTP GATE",
-    title: "Gate every tool call from one middleware seam",
+    title: "Around your agent: gate calls from one middleware seam",
     note: "Call the gate from LangChain middleware before the tool runs. The decision service is plain HTTP — no Python package to vendor; fail closed on any error or timeout without an allow.",
     lang: "bash",
     code: `# start the gate once (from your agentid-core checkout)
@@ -431,7 +432,7 @@ curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
   },
   adk: {
     kicker: "SETUP · HTTP GATE",
-    title: "Gate every tool call from one callback seam",
+    title: "Around your agent: gate calls from one callback seam",
     note: "Call the gate from your ADK before-tool callback. Plain HTTP in, allow/deny out; treat any non-allow verdict as a hard stop for that call.",
     lang: "bash",
     code: `# start the gate once (from your agentid-core checkout)
@@ -449,7 +450,7 @@ curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
   },
   crewai: {
     kicker: "SETUP · HTTP GATE",
-    title: "Gate every tool call from one hook seam",
+    title: "Around your agent: gate calls from one hook seam",
     note: "Call the gate from your PRE_TOOL_CALL hook. Plain HTTP in, allow/deny out; abort the tool call on deny so execution cannot continue.",
     lang: "bash",
     code: `# start the gate once (from your agentid-core checkout)
@@ -467,7 +468,7 @@ curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
   },
   sk: {
     kicker: "SETUP · HTTP GATE",
-    title: "Gate every function call from one filter seam",
+    title: "Around your agent: gate calls from one filter seam",
     note: "Call the gate from your Semantic Kernel invocation filter before invoking the function. Plain HTTP; invoke next only on allow.",
     lang: "bash",
     code: `# start the gate once (from your agentid-core checkout)
@@ -485,7 +486,7 @@ curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
   },
   autogen: {
     kicker: "SETUP · HTTP GATE",
-    title: "Gate every tool call from one runtime seam",
+    title: "Around your agent: gate calls from one runtime seam",
     note: "Call the gate from your AutoGen runtime intervention handler (Core-level seam; no AgentChat equivalent is claimed). Plain HTTP in, allow/deny out.",
     lang: "bash",
     code: `# start the gate once (from your agentid-core checkout)
@@ -503,7 +504,7 @@ curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
   },
   openai: {
     kicker: "SETUP · HTTP GATE",
-    title: "Gate every tool call from one guardrail seam",
+    title: "Around your agent: gate calls from one guardrail seam",
     note: "Call the gate from the OpenAI Agents SDK tool_input_guardrail seam — the blocking seam; RunHooks are observational and cannot block. Plain HTTP in, allow/deny out.",
     lang: "bash",
     code: `# start the gate once (from your agentid-core checkout)
@@ -521,7 +522,7 @@ curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
   },
   n8n: {
     kicker: "SETUP · HTTP GATE",
-    title: "Gate every tool call from one HTTP node",
+    title: "Around your agent: gate calls from one HTTP node",
     note: "Call the gate from an HTTP Request node before the tool node: IF allow, continue; otherwise Stop And Error. The workflow carries no credentials — the gate brokers them.",
     lang: "bash",
     code: `# start the gate once (from your agentid-core checkout)
