@@ -3,6 +3,7 @@ package agentid
 import (
 	"fmt"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/rajat397/agentid-core/attest"
@@ -12,15 +13,15 @@ const timeLayout = "2006-01-02T15:04:05Z"
 
 // ValidationOptions carries optional evidence into validation.
 type ValidationOptions struct {
-	SkipReplayConsume bool
+	SkipReplayConsume      bool
 	RequireTrustedApprover bool
-	TrustedApproverKeys map[string]string
-	Ledger       *Ledger
-	Approval     map[string]any
-	At           string
-	Revoked      map[string]bool
-	PublicKeys   map[string]string
-	StatusLookup func(uri string, idx int) (int, error)
+	TrustedApproverKeys    map[string]string
+	Ledger                 *Ledger
+	Approval               map[string]any
+	At                     string
+	Revoked                map[string]bool
+	PublicKeys             map[string]string
+	StatusLookup           func(uri string, idx int) (int, error)
 }
 
 // Validate is the deterministic validator split from RP policy evaluation.
@@ -326,6 +327,13 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			ConstraintsEvaluated: evaluated}
 	}
 	for _, atom := range atoms {
+		if len(atom.Actions) > 0 && !slices.Contains(atom.Actions, envelope.Action) {
+			evaluated = append(evaluated, map[string]any{
+				"constraint": atom.Type, "path": atom.Path,
+				"satisfied": true, "scoped_out": envelope.Action,
+			})
+			continue
+		}
 		observedValue, resolveErr := Resolve(view, atom.Path)
 		if resolveErr == nil {
 			if typeErr := typeProfile.Validate(atom.Path, observedValue, atom.Type); typeErr != nil {
@@ -484,16 +492,20 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 		})
 		if !ok {
 			return ValidationResult{Outcome: "invalid",
-				Reason:         fmt.Sprintf("stage=side_effect requires approval (%s)", why),
-				Obligations:    CanonicalObligations(append(obligations, versionDrift...)),
+				Reason:               fmt.Sprintf("stage=side_effect requires approval (%s)", why),
+				Obligations:          CanonicalObligations(append(obligations, versionDrift...)),
 				ConstraintsEvaluated: evaluated}
 		}
 		// consume single-use replay key on successful consequential approval; atomic + optional durable; not exactly-once downstream
 		if opts.Ledger != nil && !opts.SkipReplayConsume {
 			rk := approvalReplayKey(opts.Approval)
 			nk := approvalNonceKey(opts.Approval)
-			if rk != "" && !opts.Ledger.ConsumeApproval(rk) { return fail("approval replay: already used") }
-			if nk != "" && !opts.Ledger.ConsumeApproval(nk) { return fail("approval replay: nonce already used") }
+			if rk != "" && !opts.Ledger.ConsumeApproval(rk) {
+				return fail("approval replay: already used")
+			}
+			if nk != "" && !opts.Ledger.ConsumeApproval(nk) {
+				return fail("approval replay: nonce already used")
+			}
 		}
 	}
 
@@ -651,34 +663,52 @@ func checkConsequentialApproval(approval map[string]any, leaf Delegation, action
 
 // approvalReplayKey: stable single-use key from id + nonce.
 func approvalReplayKey(approval map[string]any) string {
-	if approval == nil { return "" }
+	if approval == nil {
+		return ""
+	}
 	id := stringField(approval, "id")
 	nonce := stringField(approval, "nonce")
-	if id == "" && nonce == "" { return "" }
+	if id == "" && nonce == "" {
+		return ""
+	}
 	return id + "|" + nonce
 }
 
 func approvalNonceKey(approval map[string]any) string {
-	if approval == nil { return "" }
+	if approval == nil {
+		return ""
+	}
 	nonce := stringField(approval, "nonce")
-	if nonce == "" { return "" }
+	if nonce == "" {
+		return ""
+	}
 	return "nonce:" + nonce
 }
 
 // checkTrustedApprover (S2-06): external pinned trusted key registry +
 // approver != actor; approval-embedded keys are not trust.
 func checkTrustedApprover(approval map[string]any, leaf Delegation, trustedApproverKeys map[string]string) (bool, string) {
-	if approval == nil { return false, "no approval supplied" }
+	if approval == nil {
+		return false, "no approval supplied"
+	}
 	approver := stringField(approval, "approver")
-	if approver == "" { return false, "approval has no approver identity" }
+	if approver == "" {
+		return false, "approval has no approver identity"
+	}
 	actorID := stringField(leaf.Actor, "id")
-	if actorID != "" && approver == actorID { return false, "approval approver must not equal actor" }
+	if actorID != "" && approver == actorID {
+		return false, "approval approver must not equal actor"
+	}
 	trustedKey, ok := trustedApproverKeys[approver]
-	if !ok || trustedKey == "" { return false, "approver key is not trusted" }
+	if !ok || trustedKey == "" {
+		return false, "approver key is not trusted"
+	}
 	sig := AsMap(approval["signature"])
 	kid := stringField(sig, "kid")
 	keys := AsMap(approval["approver_keys"])
-	if kid == "" || keys[kid] != trustedKey { return false, "approver key does not match trusted key" }
+	if kid == "" || keys[kid] != trustedKey {
+		return false, "approver key does not match trusted key"
+	}
 	return true, "trusted approver"
 }
 
@@ -689,14 +719,24 @@ func checkChainStructureS2_20(chain []Delegation) []string {
 	problems := []string{}
 	for i, d := range chain {
 		if i == 0 {
-			if d.ChainDepth != 1 { problems = append(problems, "root chain_depth not 1") }
-			if d.ParentDelegationID != "" { problems = append(problems, "root has parent_delegation_id") }
+			if d.ChainDepth != 1 {
+				problems = append(problems, "root chain_depth not 1")
+			}
+			if d.ParentDelegationID != "" {
+				problems = append(problems, "root has parent_delegation_id")
+			}
 			continue
 		}
 		prev := chain[i-1]
-		if d.ParentDelegationID != prev.ID { problems = append(problems, fmt.Sprintf("hop %d parent_delegation_id mismatch", i)) }
-		if d.ChainDepth != i+1 { problems = append(problems, fmt.Sprintf("hop %d chain_depth mismatch", i)) }
-		if v := AttenuationViolation(d.Constraints, prev.Constraints); v != "" { problems = append(problems, v) }
+		if d.ParentDelegationID != prev.ID {
+			problems = append(problems, fmt.Sprintf("hop %d parent_delegation_id mismatch", i))
+		}
+		if d.ChainDepth != i+1 {
+			problems = append(problems, fmt.Sprintf("hop %d chain_depth mismatch", i))
+		}
+		if v := AttenuationViolation(d.Constraints, prev.Constraints); v != "" {
+			problems = append(problems, v)
+		}
 	}
 	return problems
 }

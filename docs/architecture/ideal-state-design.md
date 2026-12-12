@@ -893,7 +893,7 @@ This design does not override them.
 | Component | Today (in Go core) | Target (this design) |
 |---|---|---|
 | Decision gate | Routed MCP paths fail closed incl. unknown-tool rejection; typed predicates, drift checks. Hook-serve: mapped tools fail-closed; unmapped hook tools allow by default, **deny under opt-in `strict_unmapped`** (shipped, integration-tested). MCP policy-unavailable / unknown-tool / receipt-mint failures return errors *without* receipts today | Mapped-or-denied on every surface incl. hooks, receipted denials incl. policy-unavailable (target); same core, all discovered tools centrally |
-| Mandate authoring | Delegation + profile + mappings (3 files) | One signed mandate pack compiled to bundle |
+| Mandate authoring | `agentid compile` (JSON mandate + tools registry → loadable bundle, deterministic digest, scoped predicates) shipped MVP; YAML authored form + signed mandate versions target | One signed mandate pack compiled to bundle |
 | Credentials | Wrapper-held static secrets on routed paths | JIT scoped leases from vault references |
 | Approvals | Bound workflow slices (partial) | Channel approvals bound to envelope, expiring |
 | Revocation | Expiry structural; status-list partial (tokens/lookup shipped as library slices, wiring partial). Mandate/profile changes need restart/reload — no combined today bound is claimed (§1.2) | Bounded-staleness propagation within the §1.2 target bound + instant lease kill |

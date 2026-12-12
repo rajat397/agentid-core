@@ -24,7 +24,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -42,6 +42,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdQuickstart(args[1:], stdout, stderr)
 	case "mint-dev":
 		return cmdMintDev(args[1:], stdout, stderr)
+	case "compile":
+		return cmdCompile(args[1:], stdout, stderr)
 	case "w5-demo":
 		return cmdW5Demo(args[1:], stdout, stderr)
 	case "verify-anchor":
@@ -122,6 +124,62 @@ func cmdConfig(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	fmt.Fprintln(stdout, summary)
+	return 0
+}
+
+// cmdCompile compiles a mandate JSON + tools JSON into a loadable
+// wrapper bundle in --out (see CompileMandate).
+func cmdCompile(args []string, stdout, stderr io.Writer) int {
+	mandatePath, toolsPath, outDir := "", "", ""
+	for i := 0; i < len(args); i++ {
+		next := func() (string, bool) {
+			if i+1 >= len(args) {
+				return "", false
+			}
+			i++
+			return args[i], true
+		}
+		switch args[i] {
+		case "--mandate":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR")
+				return 2
+			}
+			mandatePath = v
+		case "--tools":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR")
+				return 2
+			}
+			toolsPath = v
+		case "--out":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR")
+				return 2
+			}
+			outDir = v
+		default:
+			fmt.Fprintf(stderr, "compile: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if mandatePath == "" || outDir == "" {
+		fmt.Fprintln(stderr, "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR")
+		return 2
+	}
+	digest, warnings, err := CompileMandate(mandatePath, toolsPath, outDir)
+	if err != nil {
+		fmt.Fprintln(stderr, "compile:", err)
+		return 1
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(stderr, "warning: %s\n", w)
+	}
+	absOut, _ := filepath.Abs(outDir)
+	fmt.Fprintf(stdout, "compiled %s bundle_digest=%s\n", absOut, digest)
 	return 0
 }
 

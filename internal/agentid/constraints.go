@@ -32,6 +32,10 @@ type Atom struct {
 	Start         string
 	End           string
 	Legacy        string
+	// Actions optionally scopes the atom to named envelope actions.
+	// Empty means unconditional (legacy behavior). A scoped-out atom is
+	// skipped by the validator and recorded as satisfied/scoped_out.
+	Actions []string
 }
 
 // Normalize translates constraints into permissions and predicate atoms.
@@ -94,6 +98,19 @@ func parseAtom(raw map[string]any) (Atom, error) {
 		return Atom{}, fmt.Errorf("unknown predicate type: %q", kind)
 	}
 	atom := Atom{Type: kind, Path: stringField(raw, "path")}
+	if rawActions, ok := raw["actions"]; ok {
+		list, ok := rawActions.([]any)
+		if !ok || len(list) == 0 {
+			return Atom{}, errors.New("predicate actions must be a non-empty list")
+		}
+		for _, item := range list {
+			name, ok := item.(string)
+			if !ok || strings.TrimSpace(name) == "" {
+				return Atom{}, errors.New("predicate actions must be non-empty strings")
+			}
+			atom.Actions = append(atom.Actions, name)
+		}
+	}
 	pathDefaults := map[string]bool{"eq": true, "max": true, "min": true,
 		"sum_max": true, "cosign_above": true}
 	if pathDefaults[kind] && atom.Path == "" {
