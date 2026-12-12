@@ -4,20 +4,11 @@
 
 **Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest.**
 
-*Only calls routed through the gate are covered; unwrapped paths are out of scope. Every claim above is proven live in your pilot, not promised here.*
+## The problem
 
-- **What is it?** On routed MCP paths, an authority broker: the agent gets a scoped, expiring delegation; real credentials stay at the gate.
-- **Who is it for?** You own the agent rollout. Security must sign off before money moves or production changes.
-- **How does it work?** Today: signed delegation + profile + mappings check calls before downstream. Target: one mandate pack compiles to all three.
-- **What do I get?** A signed receipt naming agent, principal, key, approval. Verify offline without our service.
-- **What's the catch?** Only gated paths are covered. Expiry is structural; binding, revocation, and anchoring are partial — the pilot proves what's real.
-- **How do I try it?** Run the 60-second proof below. Then wire one live path in shadow mode for a week. Consequential calls still block in shadow.
+Agents inherit broad standing credentials. Possessing the token becomes permission to act, so an irreversible production action can execute outside the intended mandate — and afterward nobody can independently prove who authorized it.
 
-**Why not just a hook?** Managed hooks can block local commands; hooks are decision-only for mapped tools. On routed MCP/PEP paths, Agentid adds brokered credentials outside the agent and signed evidence a third party can verify offline; one mandate pack across harnesses is the target. If managed hooks plus PR review plus SIEM already meet your needs, hooks may be enough.
-
-**Apache-2.0 core · No vendor call · Your keys, your receipts.**
-
-### Prove it in 60 seconds
+## Prove it in 60 seconds
 
 ```bash
 go run ./cmd/agentid demo
@@ -25,9 +16,35 @@ go run ./cmd/agentid evidence export --demo --out bundle.json
 go run ./cmd/agentid evidence verify --file bundle.json
 ```
 
-Sixty seconds, zero agents harmed: a blocked over-cap call, an approved call, and an offline-verified bundle.
+A blocked over-cap call, an approved call, and an offline-verified bundle. Demo fixtures only — not production enforcement.
 
-Demo bundle path only: synthetic fixtures, not production enforcement.
+## Start in 3 commands
+
+```bash
+git clone https://github.com/rajat397/agentid-core.git
+cd agentid-core
+go run ./cmd/agentid quickstart --out ./quickstart
+```
+
+Expected shape: `blocked calls: 1`, `downstream executed: 1 call(s)`, `verify: offline VERIFIED`.
+
+## Why not just a hook?
+
+Managed hooks can block local commands; hooks are decision-only for mapped tools.
+
+|  | Managed hook | Agentid on routed MCP/PEP paths |
+|---|---|---|
+| Credentials | Agent/user environment | Broker holds real credentials at the gate |
+| Scope | One harness | Target: one mandate pack across routed harnesses |
+| Evidence | Local logs/prompts | Signed, portable receipts |
+| Audit | Vendor/harness-dependent | Verify offline without our service |
+
+If managed hooks plus PR review plus SIEM already meet your needs, hooks may be enough.
+
+**Apache-2.0 core · No vendor call · Your keys, your receipts.**
+
+*Only calls routed through the gate are covered; unwrapped paths are out of scope.*
+*Expiry is structural today; binding, revocation, and anchoring remain partial — the pilot proves what is real.*
 
 > Status: open-core early access. Apache-2.0 interface; commercial operator layer by contact.
 
@@ -35,12 +52,7 @@ Demo bundle path only: synthetic fixtures, not production enforcement.
 
 Go 1.27 standard-library core. The root module has no external Go modules; optional adapters such as `optional/spire` are separate modules. Dual-signed by default with ES256 plus ML-DSA-65.
 
-```bash
-go test ./...
-go run ./cmd/agentid demo
-go run ./cmd/agentid evidence export --demo --out bundle.json
-go run ./cmd/agentid evidence verify --file bundle.json
-```
+Verify the checkout with `go test ./...` after the quickstart.
 
 ## Why?
 

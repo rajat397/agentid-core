@@ -87,7 +87,11 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("Consequential calls still block in shadow");
     expect(sourceHtml).toContain("enterprise agent policy is being set");
     expect(sourceHtml).toContain("bundle an auditor re-derives offline");
+    expect(sourceHtml).toContain('id="start-code"');
+    expect(sourceHtml).toContain("go run ./cmd/agentid quickstart --out ./quickstart");
+    expect(sourceHtml).toContain("hooks are decision-only for mapped tools");
     expect(sourceHtml).toContain("Why not hooks alone?");
+    expect(sourceHtml).toContain("Possessing the token becomes permission");
     expect(sourceHtml).toContain("On routed MCP/PEP paths, Agentid adds brokered credentials");
     expect(sourceHtml).toContain("one mandate pack across harnesses is the target");
     expect(sourceHtml).toContain("If hooks plus PR review plus SIEM already suffice, hooks may be enough");

@@ -85,10 +85,38 @@
   </div>
 </section>
 
+<!-- WHY AGENTID -->
+<section id="why-agentid" class="value-section">
+  <div class="wrap">
+    <div class="sec-head"><h2>Why hooks alone aren't enough.</h2></div>
+    <div class="value-grid">
+      <article class="value-card">
+        <span class="mono">01 · THE ROOT CAUSE</span>
+        <h3>Possessing the token becomes permission</h3>
+        <p>Broad standing credentials pre-authorize every reachable action. Prompts ask nicely; credentials decide.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">02 · THE FIX</span>
+        <h3>Brokered scoped access</h3>
+        <p>On routed MCP paths, real credentials stay at the gate. The agent gets short-lived, scoped authority.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">03 · THE PROOF</span>
+        <h3>Evidence that survives the agent</h3>
+        <p>Every verdict is signed and chained. An auditor verifies it offline, without calling us.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
 <!-- START HERE -->
 <section id="start" class="value-section">
   <div class="wrap">
     <div class="sec-head"><h2>Start here. Six answers, each under thirty words.</h2></div>
+    <div class="quickstart-bar mono"><span>bash</span><button type="button" class="copy-btn" data-copy-source="start-code" aria-label="Copy start commands">copy</button></div>
+    <pre class="quickstart mono" id="start-code">git clone https://github.com/rajat397/agentid-core.git
+cd agentid-core
+go run ./cmd/agentid quickstart --out ./quickstart</pre>
     <div class="value-grid">
               <article class="value-card">
                 <span class="mono">01 · WHAT IS IT</span>
