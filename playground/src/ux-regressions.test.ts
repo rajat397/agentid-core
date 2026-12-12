@@ -70,7 +70,7 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("Today: signed delegation, profile and mappings");
     expect(sourceHtml).toContain("Unwired paths stay uncovered");
     expect(sourceHtml).toContain("Human approval, bound to the exact action");
-    expect(sourceHtml).toContain("No invented customers");
+    expect(sourceHtml).toContain("We invent no customers, claim no certification");
     expect(sourceHtml).not.toContain("SOC 2 certified");
   });
 
