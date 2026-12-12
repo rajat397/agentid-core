@@ -171,6 +171,19 @@ agent (`agent` conversion is the final pipeline step).*
 56. **Same program, every scale (DM6).** Research code that debug-runs
     small runs unchanged at massive scale — configuration change only.
     [DeepMind Podracer]
+57. **Sans-IO separation (CF1).** Pure state-machine cores; IO/host
+    concerns at integration edges. [Cloudflare quiche]
+58. **Minimal assumptive APIs (CF2).** Expose complexity through a
+    minimal API without supposing the application. [Cloudflare]
+59. **Battle-test, then open-source (CF3).** Internal production proof
+    precedes external release; openness recruits implementers as
+    correctness oracles. [Cloudflare tokio-quiche]
+60. **Design from deployment feedback (CF4).** Documents, code, and live
+    deployment iterate together; early APIs break by design as
+    experience accrues. [Cloudflare QUIC]
+61. **Publish the debugging trail (CF5).** Packet-level failure
+    narratives, wrong turns included, are durable design assets.
+    [Cloudflare]
 
 ## Pipeline (how the orgs go from idea to shipped, end-to-end)
 
@@ -200,15 +213,15 @@ a reversibility label (A5).
 
 ## Status
 
-- Companies mined: 8/10 (Google, Amazon, Meta, Netflix, Stripe,
-  Anthropic, OpenAI, DeepMind).
+- Companies mined: 9/10 (Google, Amazon, Meta, Netflix, Stripe,
+  Anthropic, OpenAI, DeepMind, Cloudflare).
   Invariants 14–17 (Google), 18–22 (Amazon), 23–28 (Meta), 29–34
   (Netflix), 35–38 (Stripe), 39–44 (Anthropic), 45–50 (OpenAI), 51–56
-  (DeepMind) — single-source groups,
+  (DeepMind), 57–61 (Cloudflare) — single-source groups,
   provisional until
   confirmed by ≥1 more org; invariants 1–13 carry multi-source synthesis
   from the prior DESIGN-PRACTICES round. Note: N4's multi-region element
   is deliberately *not* adopted for evidence chains (design D4) —
   invariant stands for stateless serving components, deviation recorded
   in DESIGN-PRACTICES.
-- Next: Cloudflare (#9) per COMPANIES.md order.
+- Next: Airbnb (#10, final) per COMPANIES.md order.
