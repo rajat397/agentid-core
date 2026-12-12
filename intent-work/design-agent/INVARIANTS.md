@@ -89,6 +89,22 @@ agent (`agent` conversion is the final pipeline step).*
 28. **Collapse decision tooling (M6).** When the experimentation
     workflow itself bottlenecks, unify its surfaces and automate the
     sequential checks; measure the workflow like a product. [Meta 2025]
+29. **Steady-state hypothesis (N1).** Resilience claims are experiments:
+    measurable steady state, hypothesis, real-world variables,
+    production run, automated continuously. [Netflix chaos principles]
+30. **Assume failure; degrade by criticality (N2).** Fallbacks designed
+    per dependency criticality and verified by injection. [Netflix]
+31. **Blast-radius discipline (N3).** Experiments and rollouts minimize
+    contained harm by construction (subsets, hours, simulation over
+    destruction where literal risk is unjustified). [Netflix]
+32. **Single-purpose stateless components (N4).** Narrow scope,
+    statelessness, demand control/backpressure as design properties.
+    [Netflix gateway principles]
+33. **Context over control (N5).** Guidance + guardrails for owning
+    teams beat tight central control of shared surfaces. [Netflix]
+34. **Domain-shaped shared surfaces (N6).** Schemas/APIs model the
+    domain; deprecate by usage data; review rigor ∝ blast radius.
+    [Netflix federation governance]
 
 ## Pipeline (how the orgs go from idea to shipped, end-to-end)
 
@@ -118,9 +134,11 @@ a reversibility label (A5).
 
 ## Status
 
-- Companies mined: 3/10 (Google, Amazon, Meta). Invariants 14–17
-  single-source (Google); 18–22 single-source (Amazon); 23–28
-  single-source (Meta; M6 additionally practitioner-accounted) — all
-  provisional until confirmed by ≥1 more org; invariants 1–13 carry
-  multi-source synthesis from the prior DESIGN-PRACTICES round.
-- Next: Netflix (#4) per COMPANIES.md order.
+- Companies mined: 4/10 (Google, Amazon, Meta, Netflix). Invariants
+  14–17 single-source (Google); 18–22 (Amazon); 23–28 (Meta); 29–34
+  (Netflix) — all provisional until confirmed by ≥1 more org; invariants
+  1–13 carry multi-source synthesis from the prior DESIGN-PRACTICES round.
+  Note: N4's multi-region element is deliberately *not* adopted for
+  evidence chains (design D4) — invariant stands for stateless serving
+  components, deviation recorded in DESIGN-PRACTICES.
+- Next: Stripe (#5) per COMPANIES.md order.
