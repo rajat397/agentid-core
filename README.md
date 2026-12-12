@@ -4,6 +4,37 @@
 
 **Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest.**
 
+## The loop (final state)
+
+1. **Define once** — one signed mandate per agent in Git: systems, effects, caps, approvers, expiry.
+2. **Broker** — real credentials stay at the gate on routed paths; the agent gets scoped, expiring authority.
+3. **Prove** — every verdict is signed and hash-chained; auditors verify offline, no vendor call.
+
+Target mandate shape (today it is delegation + profile + mappings, three operator files):
+
+```yaml
+agent: support-refund-agent
+principal: acme-support
+environment: production
+allow: { systems: [stripe, zendesk], effects: [read, write], refund_usd: 500, monthly_spend_usd: 10000 }
+require_approval:
+  - { action: refund, above_usd: 500, approver: finance-lead }
+  - { effect: production_write, approver: on-call-platform }
+deny: [delete_production_data, export_customer_database, grant_admin_access]
+expires: 2026-12-31
+session_scope: ticket-batch
+evidence_retention: 7 years
+```
+
+|  | Today (proven) | Target (labeled) |
+|---|---|---|
+| Mandate | Delegation + profile + mappings | One pack compiles to all three |
+| Credentials | Wrapper-held on routed paths | JIT scoped virtual credentials |
+| Approvals | Bound workflow slices, partial | Slack/ticket/IdP, envelope-bound |
+| Revocation | Expiry structural; status-list partial | Instant revoke + recertification on schedule (periodic mandate review; not certification of the product) |
+
+*Expiry is structural today; binding, revocation, and anchoring remain partial — the pilot proves what is real.*
+
 ## The problem
 
 Agents inherit broad standing credentials. Possessing the token becomes permission to act, so an irreversible production action can execute outside the intended mandate — and afterward nobody can independently prove who authorized it.
@@ -44,7 +75,6 @@ If managed hooks plus PR review plus SIEM already meet your needs, hooks may be 
 **Apache-2.0 core · No vendor call · Your keys, your receipts.**
 
 *Only calls routed through the gate are covered; unwrapped paths are out of scope.*
-*Expiry is structural today; binding, revocation, and anchoring remain partial — the pilot proves what is real.*
 
 > Status: open-core early access. Apache-2.0 interface; commercial operator layer by contact.
 

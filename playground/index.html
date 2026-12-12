@@ -19,22 +19,26 @@
     <nav aria-label="Primary">
       <a href="#thesis">Thesis</a>
       <a href="#system">Why</a>
+      <a href="#loop">Loop</a>
       <a href="#proof">Proof</a>
       <a href="#flow">Flow</a>
       <a href="#run">Run</a>
       <a href="#download">Download</a>
       <a href="#adapters">Adapters</a>
+      <a href="#faq">FAQ</a>
     </nav>
     <details class="mobile-nav">
       <summary>Menu</summary>
       <nav aria-label="Primary mobile">
         <a href="#thesis">Thesis</a>
         <a href="#system">Why</a>
+        <a href="#loop">Loop</a>
         <a href="#proof">Proof</a>
         <a href="#flow">Flow</a>
         <a href="#run">Run</a>
       <a href="#download">Download</a>
         <a href="#adapters">Adapters</a>
+        <a href="#faq">FAQ</a>
       </nav>
     </details>
     <a class="gh-btn" href="https://github.com/rajat397/agentid-core">GitHub ↗</a>
@@ -49,7 +53,7 @@
       <span class="hline"><span class="grad">Deny what exceeds it; prove the rest.</span></span>
     </h1>
     <p class="sr-only">Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest.</p>
-    <p class="sub">Target: one mandate for every routed tool. Today: signed delegation, profile and mappings gate consequential calls before downstream. Unwired paths stay uncovered. Verification does not call a vendor service.</p>
+    <p class="sub">Target: one mandate per agent — define it once at the agent's authority boundary, broker scoped authority centrally, deny what exceeds it, prove the rest offline. Today: signed delegation, profile and mappings gate consequential calls before downstream. Unwired paths stay uncovered. Verification does not call a vendor service.</p>
     <div class="hero-ctas">
       <a class="btn primary" href="#run">Wire one path <span aria-hidden="true">→</span></a>
       <a class="btn ghost" id="denial-cta" href="#flow">See the denial</a>
@@ -85,6 +89,44 @@
   </div>
 </section>
 
+<!-- THE LOOP -->
+<section id="loop" class="value-section">
+  <div class="wrap">
+    <div class="sec-head"><h2>Define once. Broker authority. Prove offline.</h2></div>
+    <div class="value-grid">
+      <article class="value-card">
+        <span class="mono">01 · DEFINE ONCE</span>
+        <h3>One mandate per agent</h3>
+        <p>Systems, effects, caps, approvers, expiry — one signed file in Git. Target: it compiles to delegations and policy automatically.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">02 · BROKER</span>
+        <h3>Credentials stay outside the agent</h3>
+        <p>On routed paths the gate holds the real credential. The agent gets scoped authority; possession stops meaning permission.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">03 · PROVE</span>
+        <h3>Evidence your auditor keeps</h3>
+        <p>Every verdict is signed and hash-chained. Verification runs offline from artifacts — no vendor call, ever.</p>
+      </article>
+    </div>
+    <div class="quickstart-bar mono"><span>yaml · target mandate shape</span><button type="button" class="copy-btn" data-copy-source="mandate-code" aria-label="Copy mandate example">copy</button></div>
+    <pre class="quickstart mono" id="mandate-code">agent: support-refund-agent
+principal: acme-support
+environment: production
+allow: { systems: [stripe, zendesk], effects: [read, write], refund_usd: 500, monthly_spend_usd: 10000 }
+require_approval:
+  - { action: refund, above_usd: 500, approver: finance-lead }
+  - { effect: production_write, approver: on-call-platform }
+deny: [delete_production_data, export_customer_database, grant_admin_access]
+expires: 2026-12-31
+session_scope: ticket-batch
+evidence_retention: 7 years</pre>
+    <p class="value-note mono">Today the mandate is three operator files — signed delegation, profile, tool mappings. One pack compiling to all three is the target; the loop above is the final state, labeled as such.</p>
+    <p class="value-note mono">Trust ladder: sandbox → read-only → local writes → external reads → approved consequential writes → narrowly autonomous production operations.</p>
+  </div>
+</section>
+
 <!-- WHY AGENTID -->
 <section id="why-agentid" class="value-section">
   <div class="wrap">
@@ -106,6 +148,28 @@
         <p>Every verdict is signed and chained. An auditor verifies it offline, without calling us.</p>
       </article>
     </div>
+    <p class="value-note mono">Definitions. Consequential: effects outside the agent's own reasoning, not trivially undoable — money, production, non-public data, speaking as the principal. Agent: software that perceives through tools, decides, and acts for a principal over multiple steps. July 2025: a coding agent wiped a production database (Replit). 2024: an airline was bound by its chatbot's unauthorized fares (Air Canada).</p>
+  </div>
+</section>
+
+<!-- SCENARIOS -->
+<section id="scenarios" class="value-section">
+  <div class="wrap">
+    <div class="sec-head"><h2>Where agents already act unattended.</h2></div>
+    <p class="value-note mono">TARGET · FINAL STATE — the jobs the mandate loop governs. Today, enforcement covers routed paths only; unwired paths stay uncovered.</p>
+    <div class="value-grid">
+      <article class="value-card"><span class="mono">OVERNIGHT SRE</span><h3>Bounded at 3am</h3><p>Containment inside a preapproved playbook; expansion paged. Morning receipts, no awake human guessing.</p></article>
+      <article class="value-card"><span class="mono">CI/CD RELEASE</span><h3>Every deploy attributable</h3><p>Release signed to delegation plus commit — auditor-ready without screenshots in chat.</p></article>
+      <article class="value-card"><span class="mono">REFUNDS &amp; INVOICES</span><h3>Money moves inside caps</h3><p>Routine refunds auto-proceed; above threshold, a bound approval or a denial. Disputes end in one lookup.</p></article>
+      <article class="value-card"><span class="mono">PROCUREMENT</span><h3>Hard caps, dual approval</h3><p>Buy within budget autonomously. The mandate stops the purchase, not a manager reading logs later.</p></article>
+      <article class="value-card"><span class="mono">DATA OVER PII</span><h3>Minimum-necessary, provable</h3><p>Approved queries proceed; exports escalate. Receipts carry references and digests, never raw payloads.</p></article>
+      <article class="value-card"><span class="mono">50-AGENT FLEET</span><h3>Humans paged at thresholds</h3><p>Budgets auto-approve routine work; writes, exfil, and spend interrupt. Every action still signed.</p></article>
+      <article class="value-card"><span class="mono">IT HELPDESK</span><h3>Resets proceed, privileges pause</h3><p>Routine resets inside the mandate; permission grants and access changes require approval.</p></article>
+      <article class="value-card"><span class="mono">SALES &amp; CRM</span><h3>Outreach inside consent</h3><p>CRM writes and outreach inside domain and spend limits; spending beyond them escalates.</p></article>
+      <article class="value-card"><span class="mono">BROWSER PURCHASING</span><h3>Transactions inside mandate</h3><p>Routine purchases proceed; payments, contracts, and irreversible submissions escalate first.</p></article>
+      <article class="value-card"><span class="mono">SUBAGENT CHAINS</span><h3>Authority only narrows</h3><p>Planner to subagent: each hop provably equal-or-narrower. Blame becomes mechanical, not forensic.</p></article>
+    </div>
+    <p class="value-note mono">The pattern: no awake human, someone else's money or data, or proof owed to a third party. Already unattended in production: support agents (Intercom Fin, Salesforce Agentforce), voice agents (Vapi, Retell), coding builders (Devin, Replit Agent), enterprise IT (ServiceNow, Copilot Studio).</p>
   </div>
 </section>
 
@@ -397,6 +461,46 @@ docker pull ghcr.io/rajat397/agentid-core:v0.2.0
       <a href="https://github.com/rajat397/agentid-core"><b>GitHub</b><span>rajat397/agentid-core</span></a>
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md"><b>Standards matrix</b><span>claims checked against source</span></a>
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/security/threat-model.md"><b>Threat model</b><span>ten threats, control mappings</span></a>
+    </div>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section id="faq" class="value-section">
+  <div class="wrap">
+    <div class="sec-head"><h2>The questions every technical reviewer asks.</h2></div>
+    <p class="value-note mono">TARGET · FINAL STATE — answers describe the finished loop; where a capability is partial today, the card says so. Only routed paths are covered.</p>
+    <div class="value-grid">
+      <article class="value-card">
+        <span class="mono">HOOKS ALREADY GATE</span>
+        <h3>Why not just hooks?</h3>
+        <p>Hooks run as you, inside the same trust domain, matching command strings. On routed paths Agentid brokers credentials outside the agent and binds typed envelopes — hooks are decision-only for mapped tools, and may be enough for a single dev. CI records who merged; it goes silent where agents decide mid-pipeline under shared bot credentials.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">APPROVER FATIGUE</span>
+        <h3>Won't humans rubber-stamp?</h3>
+        <p>Routine work auto-proceeds inside the mandate. Humans are paged only at thresholds, with full context, and approve the exact envelope digest — provability is what lets you raise auto limits safely.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">SOC 2 · DESIGN TARGET</span>
+        <h3>Is this an audit requirement?</h3>
+        <p>No auditor asks for "agentid receipts" by name. CC8.1/CC7.2 expect traceable authorized-change evidence; our receipts map to it. A receipt alone satisfies nothing — it must come from the enforcement point, before execution.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">SCALE</span>
+        <h3>Thousands of actions a day?</h3>
+        <p>Only consequential actions need full receipts. At 10k/day that's tens of MB/day in customer-owned append-only storage; anchor periodically, index metadata, keep secrets and raw payloads out.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">EVIDENCE</span>
+        <h3>Do half of companies run spend agents?</h3>
+        <p>Not proven. Battery's survey of 100 enterprise CXOs: about one-third already run agentic AI in production, 48% more plan it within a year. Jellyfish telemetry (~20M merged PRs, ~1,000 companies): fully autonomous merged PRs are still under 0.2%. We publish denominators, not slogans.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">HONEST LIMIT</span>
+        <h3>Single dev, laptop, interactive?</h3>
+        <p>Harness gates plus review may be enough for you today. Agentid earns its place where agents run unattended, delegated, or spending other people's money — the pilot proves what is real on your path.</p>
+      </article>
     </div>
   </div>
 </section>

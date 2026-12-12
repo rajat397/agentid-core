@@ -65,7 +65,8 @@ describe("live-page critique regressions", () => {
   it("keeps incident-led value proposition honest", () => {
     expect(sourceHtml).toContain("Give agents scoped authority, not your credentials");
     expect(sourceHtml).toContain("Deny what exceeds it; prove the rest");
-    expect(sourceHtml).toContain("Target: one mandate for every routed tool");
+    expect(sourceHtml).toContain("Target: one mandate per agent");
+    expect(sourceHtml).not.toContain("one mandate for every routed tool");
     expect(sourceHtml).toContain("Today: signed delegation, profile and mappings");
     expect(sourceHtml).toContain("Unwired paths stay uncovered");
     expect(sourceHtml).toContain("Human approval, bound to the exact action");
@@ -92,6 +93,19 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("hooks are decision-only for mapped tools");
     expect(sourceHtml).toContain("Why not hooks alone?");
     expect(sourceHtml).toContain("Possessing the token becomes permission");
+    expect(sourceHtml).toContain("Define once. Broker authority. Prove offline.");
+    expect(sourceHtml).toContain('id="mandate-code"');
+    expect(sourceHtml).toContain("Where agents already act unattended.");
+    expect(sourceHtml).toContain("The questions every technical reviewer asks.");
+    expect(sourceHtml).toContain("fully autonomous merged PRs are still under 0.2%");
+    expect(sourceHtml).toContain("100 enterprise CXOs");
+    expect(sourceHtml).toContain("~20M merged PRs");
+    expect(sourceHtml).toContain("TARGET · FINAL STATE");
+    expect(sourceHtml).toContain('href="#loop"');
+    expect(sourceHtml).toContain('href="#faq"');
+    expect(sourceHtml).toContain("Replit");
+    expect(sourceHtml).toContain("sandbox → read-only → local writes");
+    expect(sourceHtml).toContain("Intercom Fin");
     expect(sourceHtml).toContain("On routed MCP/PEP paths, Agentid adds brokered credentials");
     expect(sourceHtml).toContain("one mandate pack across harnesses is the target");
     expect(sourceHtml).toContain("If hooks plus PR review plus SIEM already suffice, hooks may be enough");
