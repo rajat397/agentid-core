@@ -61,7 +61,9 @@ func (a *ClaudeHookAdapter) Decide(ctx context.Context, input []byte) HookDecisi
 	}
 	toolName := stringField(event, "tool_name")
 	if toolName == "" || !a.wrapper.HasTool(toolName) {
-		if a.wrapper.config.StrictUnmapped {
+		// Default deny (mapped-or-deny): unmapped tools deny unless the
+		// legacy allow_unmapped opt-in is set without strict_unmapped.
+		if a.wrapper.config.StrictUnmapped || !a.wrapper.config.AllowUnmapped {
 			if toolName == "" {
 				return HookDecision{Reason: "missing tool_name denied (strict mode)"}
 			}

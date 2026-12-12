@@ -179,16 +179,18 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	cfg := wrapper.config
-	strict := "off"
+	unmappedPolicy := "deny (default)"
 	if cfg.StrictUnmapped {
-		strict = "on"
+		unmappedPolicy = "deny (strict_unmapped)"
+	} else if cfg.AllowUnmapped {
+		unmappedPolicy = "allow (allow_unmapped legacy opt-in)"
 	}
 	mode := cfg.Mode
 	if mode == "" {
 		mode = OperatorModeEnforce
 	}
 	fmt.Fprintf(stdout, "doctor: %s\n", path)
-	fmt.Fprintf(stdout, "mode: %s (strict_unmapped: %s)\n", mode, strict)
+	fmt.Fprintf(stdout, "mode: %s (unmapped: %s)\n", mode, unmappedPolicy)
 	fmt.Fprintf(stdout, "tools: %d\n", len(cfg.Tools))
 	var warnings []string
 	for _, tool := range cfg.Tools {
@@ -209,8 +211,8 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			tool.Name, tool.Action, tool.System, tool.Stage, downstream, tool.CredentialEnv, credState)
 	}
 	fmt.Fprintf(stdout, "profile predicates: %s\n", strings.Join(cfg.Profile.Predicates, ", "))
-	if !cfg.StrictUnmapped {
-		warnings = append(warnings, "strict_unmapped is off: unmapped hook tools allow by default (set \"strict_unmapped\": true to deny)")
+	if cfg.AllowUnmapped && !cfg.StrictUnmapped {
+		warnings = append(warnings, "allow_unmapped is on: unmapped hook tools allow by default (remove allow_unmapped or set \"strict_unmapped\": true to deny)")
 	}
 	for _, w := range warnings {
 		fmt.Fprintf(stdout, "warning: %s\n", w)

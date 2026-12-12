@@ -291,9 +291,13 @@ branches against your Level-1 config:
 CFG=/tmp/tryit/mcp.json; B=/tmp/tryit/bin/agentid
 export TRYIT_DOWNSTREAM_TOKEN=tryit-secret
 echo '{"tool_name":"Read","tool_input":{"path":"x"}}' | $B claude-hook --config $CFG
-# (empty: unknown tool, normal Claude permissions apply)
+# {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",
+#   "permissionDecisionReason":"agentid blocked the call: unmapped tool denied (strict mode): Read"}}
 echo '{"tool_name":"mcp__demo__lookup_ticket","tool_input":{"ticket_id":"t-1"}}' | $B claude-hook --config $CFG
-# (empty: mapping names must match Claude's real tool name EXACTLY — see below)
+# (deny too: mapping names must match Claude's real tool name EXACTLY — a
+# mismatch is an unmapped tool, and unmapped tools deny by default since
+# the mapped-or-deny flip; set "allow_unmapped": true only to restore the
+# legacy fall-through)
 echo '{"tool_name":"lookup_ticket","tool_input":{"ticket_id":"t-1"}}' | $B claude-hook --config $CFG
 # (empty: known + allowed)
 echo '{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}' | $B claude-hook --config $CFG
@@ -313,7 +317,7 @@ Wiring into Claude Code (from `docs/reference/claude-code-hook.md`, not
 re-verified here): add a `PreToolUse` hook whose `matcher` is the real tool
 name Claude uses (`mcp__<server>__<tool>`), and name the mapping identically
 in `mcp.json`. A matcher that does not match exactly behaves like the
-`mcp__demo__` case above: allowed through, hook silent.
+`mcp__demo__` case above: denied as unmapped (mapped-or-deny default).
 
 ## Level 4 — the auditor's view (offline verification over HTTP)
 

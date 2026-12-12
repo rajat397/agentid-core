@@ -128,8 +128,8 @@ func TestClaudeHookAuthorityFieldsCannotBeOverridden(t *testing.T) {
 func TestClaudeHookUnmappedToolAndMalformedInput(t *testing.T) {
 	adapter := NewClaudeHookAdapter(hookTestWrapper(t, false))
 	out, _ := adapter.ProcessHook(context.Background(), hookInput(t, "Read", "10.00"))
-	if len(out) != 0 {
-		t.Fatalf("unmapped tool produced a decision: %s", out)
+	if !strings.Contains(string(out), "deny") {
+		t.Fatalf("unmapped tool must deny by default (mapped-or-deny flip): %s", out)
 	}
 	out, err := adapter.ProcessHook(context.Background(), []byte("{broken"))
 	if err != nil {
@@ -267,10 +267,18 @@ func TestHookServeStrictUnmappedHTTPIntegration(t *testing.T) {
 }
 
 func TestHookDefaultUnmappedAllowsLegacy(t *testing.T) {
-	adapter := NewClaudeHookAdapter(hookTestWrapper(t, false))
+	wrapper := hookTestWrapper(t, false)
+	wrapper.config.AllowUnmapped = true
+	adapter := NewClaudeHookAdapter(wrapper)
 	decision := adapter.Decide(context.Background(), hookInput(t, "Read", "10.00"))
 	if !decision.Allow {
-		t.Fatalf("default mode must preserve legacy allow for unmapped tools: %+v", decision)
+		t.Fatalf("allow_unmapped opt-in must preserve legacy allow: %+v", decision)
+	}
+	// Without the opt-in the same call denies (default flip, slice 10).
+	denyAdapter := NewClaudeHookAdapter(hookTestWrapper(t, false))
+	decision = denyAdapter.Decide(context.Background(), hookInput(t, "Read", "10.00"))
+	if decision.Allow {
+		t.Fatalf("default (no opt-in) must deny unmapped tools: %+v", decision)
 	}
 }
 
@@ -310,7 +318,8 @@ func TestHookStrictEdgePins(t *testing.T) {
 }
 
 func TestHookStrictAbsentFieldLoadsDefaultFalse(t *testing.T) {
-	// mint-dev output has no strict_unmapped key → wrapper loads with it off.
+	// mint-dev output carries neither strict_unmapped nor allow_unmapped
+	// → loader defaults to mapped-or-deny (both flags false, deny wins).
 	dir := t.TempDir()
 	if _, _, code := runCLI(t, "mint-dev", "--out", dir); code != 0 {
 		t.Fatalf("mint-dev exit %d", code)
@@ -322,9 +331,12 @@ func TestHookStrictAbsentFieldLoadsDefaultFalse(t *testing.T) {
 	if wrapper.config.StrictUnmapped {
 		t.Fatal("absent strict_unmapped must default false")
 	}
+	if wrapper.config.AllowUnmapped {
+		t.Fatal("absent allow_unmapped must default false")
+	}
 	adapter := NewClaudeHookAdapter(wrapper)
 	decision := adapter.Decide(context.Background(), []byte(`{"tool_name":"nope","tool_input":{}}`))
-	if !decision.Allow {
-		t.Fatalf("default mode must allow unmapped (legacy): %+v", decision)
+	if decision.Allow {
+		t.Fatalf("absent fields must deny unmapped by default: %+v", decision)
 	}
 }

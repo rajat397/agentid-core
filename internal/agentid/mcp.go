@@ -61,9 +61,12 @@ type MCPWrapperConfig struct {
 	Trace            *TraceContext
 	PolicyProvider   func() (Profile, error)
 	ApprovalWorkflow *ApprovalWorkflow
-	// StrictUnmapped makes the hook adapter deny unmapped/empty tool
-	// names instead of allowing through (default false = legacy allow).
+	// StrictUnmapped forces unmapped-tool denial on the hook adapter.
+	// Default deny also applies when AllowUnmapped is false (the
+	// shipped default since the mapped-or-deny flip); AllowUnmapped is
+	// the explicit legacy opt-out back to allow-through.
 	StrictUnmapped bool
+	AllowUnmapped  bool
 	// Broker, when set, resolves downstream credentials through scoped
 	// leases (§4.4) instead of the static env credential.
 	Broker *LeaseBroker
@@ -610,8 +613,11 @@ type MCPConfigFile struct {
 	StatusKeys  string        `json:"status_keys"`
 	Approval    string        `json:"approval"`
 	Fleet       string        `json:"fleet"`
-	// StrictUnmapped: hook adapter denies unmapped tools (default false).
+	// StrictUnmapped: force unmapped-tool denial (default deny applies
+	// unless allow_unmapped is set).
 	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
+	// AllowUnmapped: legacy opt-out — unmapped hook tools allow through.
+	AllowUnmapped bool `json:"allow_unmapped,omitempty"`
 	// Broker installs the lease broker (env-resolved secrets).
 	Broker bool `json:"broker,omitempty"`
 	// ApprovalDir, when set, installs a durable approval workflow
@@ -648,7 +654,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if mode != OperatorModeEnforce && mode != OperatorModeShadow {
 		return nil, errors.New("mode must be enforce or shadow")
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped}
 	if file.Broker {
 		config.Broker = NewLeaseBroker(envSecretProvider)
 	}

@@ -896,7 +896,7 @@ This design does not override them.
 
 | Component | Today (in Go core) | Target (this design) |
 |---|---|---|
-| Decision gate | Routed MCP paths fail closed incl. unknown-tool rejection; typed predicates, drift checks. Hook-serve: mapped tools fail-closed; unmapped hook tools allow by default, **deny under opt-in `strict_unmapped`** (shipped, integration-tested). MCP policy-unavailable / unknown-tool / receipt-mint failures return errors *without* receipts today | Mapped-or-denied on every surface incl. hooks, receipted denials incl. policy-unavailable (target); same core, all discovered tools centrally |
+| Decision gate | Routed MCP paths fail closed incl. unknown-tool rejection; typed predicates, drift checks. Hook surfaces: **mapped-or-deny by default** (shipped: `allow_unmapped` legacy opt-in only; strict deny incl. shadow, integration-tested). MCP policy-unavailable / unknown-tool / receipt-mint failures return errors *without* receipts today | Receipted denials incl. policy-unavailable (target); same core, all discovered tools centrally |
 | Mandate authoring | `agentid compile` (JSON or YAML-subset mandate + tools registry → loadable bundle, format-independent deterministic digest, scoped predicates) shipped; signed mandate versions target | One signed mandate pack compiled to bundle |
 | Credentials | Wrapper-held static secrets on routed paths; opt-in lease broker (`"broker": true`) issues per-call scoped leases resolved from env (vault/KMS providers target) | JIT scoped leases from vault references |
 | Approvals | Bound workflow slices + durable file-backed workflow (`approval_dir`: requests persist, used-keys survive restart; channel integrations target) | Channel approvals bound to envelope, expiring |

@@ -26,8 +26,7 @@ func TestDoctorReportsMintedWiring(t *testing.T) {
 	for _, want := range []string{
 		"lookup_ticket", "support.ticket.lookup@zendesk",
 		"purchase_ads", "stage=side_effect",
-		"strict_unmapped: off",
-		"unmapped hook tools allow",
+		"unmapped: deny (default)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("doctor output missing %q:\n%s", want, out)
@@ -54,10 +53,10 @@ func TestDoctorStrictConfigNoWarning(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("doctor exit %d", code)
 	}
-	if !strings.Contains(out, "strict_unmapped: on") {
+	if !strings.Contains(out, "unmapped: deny (strict_unmapped)") {
 		t.Fatalf("doctor did not report strict on:\n%s", out)
 	}
-	if strings.Contains(out, "unmapped hook tools allow") {
+	if strings.Contains(out, "allow_unmapped is on") {
 		t.Fatalf("strict config still warns about allow default:\n%s", out)
 	}
 }
