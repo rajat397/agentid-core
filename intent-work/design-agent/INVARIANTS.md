@@ -240,5 +240,9 @@ a reversibility label (A5).
   in DESIGN-PRACTICES.
 - Pipeline complete: all 10 companies mined. Invariants 1–13 were
   multi-source synthesis from the prior round; 14–66 are per-company
-  groups. Final step: convert this doc + DESIGN-PRACTICES.md into the
-  design agent (supersedes/generalizes the earlier `hld` specialist).
+  groups. Converted 2026-12-12 into the `design-agent` subagent
+  (`~/.config/opencode/agent/design-agent.md`, verified via
+  `opencode agent list`): 7-step pipeline (frame→specify→design→decide→
+  harden→build small→operate), compact 66-invariant index, three modes
+  (design/review/deep-dive), honesty rules, extended self-audit. The
+  earlier `hld` specialist remains for design-doc-only work.
