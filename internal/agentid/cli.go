@@ -25,7 +25,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|doctor|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -49,6 +49,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdDoctor(args[1:], stdout, stderr)
 	case "receipts":
 		return cmdReceipts(args[1:], stdout, stderr)
+	case "anchor":
+		return cmdAnchor(args[1:], stdout, stderr)
 	case "w5-demo":
 		return cmdW5Demo(args[1:], stdout, stderr)
 	case "verify-anchor":
@@ -139,6 +141,113 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 		parts := strings.SplitN(k, "|", 3)
 		fmt.Fprintf(stdout, "  %s@%s  %s: %d\n", parts[0], parts[1], parts[2], counts[k])
 	}
+	return 0
+}
+
+// cmdAnchor stamps the current sink chain head with a customer bucket
+// signature (design §4.8): appends one JSONL record (flavor=bucket) to
+// --out. The anchor signer key never leaves this process; the stamp's
+// public key is published alongside for offline verification.
+func cmdAnchor(args []string, stdout, stderr io.Writer) int {
+	sinkDir, signerPath, outPath := "", "", ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--sink", "--signer", "--out":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid anchor --sink DIR --signer signer.pem --out anchors.jsonl")
+				return 2
+			}
+			switch args[i] {
+			case "--sink":
+				sinkDir = args[i+1]
+			case "--signer":
+				signerPath = args[i+1]
+			case "--out":
+				outPath = args[i+1]
+			}
+			i++
+		default:
+			fmt.Fprintf(stderr, "anchor: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if sinkDir == "" || signerPath == "" || outPath == "" {
+		fmt.Fprintln(stderr, "usage: agentid anchor --sink DIR --signer signer.pem --out anchors.jsonl")
+		return 2
+	}
+	ledger, err := LoadLedgerFromSinkDir(sinkDir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if len(ledger.Receipts) == 0 {
+		fmt.Fprintln(stderr, "anchor: sink ledger is empty")
+		return 1
+	}
+	head, err := ledger.Receipts[len(ledger.Receipts)-1].Hash()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	privData, err := os.ReadFile(signerPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	priv, err := ParsePrivatePEM(privData)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	pubPEM, err := PublicPEMFromPrivate(priv)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	signer, err := NewDevSigner(privData, pubPEM, "anchor_signer")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	stamp := BucketStamp{
+		HeadSeq:   len(ledger.Receipts) - 1,
+		HeadHash:  head,
+		GenTime:   dateTimeNow().Format(timeLayout),
+		SignerKid: signer.Kid(),
+		Alg:       "ES256",
+	}
+	sig, err := signer.Sign(stamp.Body())
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	stamp.Signature = sig.Value
+	record := map[string]any{
+		"flavor":        "bucket",
+		"head_seq":      stamp.HeadSeq,
+		"head_hash":     stamp.HeadHash,
+		"gen_time":      stamp.GenTime,
+		"signer_kid":    stamp.SignerKid,
+		"alg":           stamp.Alg,
+		"signature":     stamp.Signature,
+		"signer_public": string(pubPEM),
+	}
+	line, err := CanonicalJSON(record)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	f, err := os.OpenFile(outPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer f.Close()
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "anchored head %s seq %d -> %s\n", head, stamp.HeadSeq, outPath)
 	return 0
 }
 

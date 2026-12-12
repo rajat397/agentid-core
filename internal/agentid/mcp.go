@@ -626,6 +626,8 @@ type MCPConfigFile struct {
 	// EvidenceDir, when set, spools every receipt to
 	// <dir>/receipts.jsonl before in-memory append (§4.7).
 	EvidenceDir string `json:"evidence_dir,omitempty"`
+	// EvidenceWebhook POSTs each receipt to this endpoint after spooling.
+	EvidenceWebhook string `json:"evidence_webhook,omitempty"`
 	// StatusFile is a status-token file re-read on change at call time.
 	StatusFile string `json:"status_file,omitempty"`
 }
@@ -661,8 +663,8 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if file.ApprovalDir != "" {
 		config.ApprovalWorkflow = NewDurableApprovalWorkflow(file.ApprovalDir)
 	}
-	if file.EvidenceDir != "" {
-		config.Ledger = &Ledger{SinkDir: file.EvidenceDir}
+	if file.EvidenceDir != "" || file.EvidenceWebhook != "" {
+		config.Ledger = &Ledger{SinkDir: file.EvidenceDir, WebhookURL: file.EvidenceWebhook}
 	}
 	if file.StatusFile != "" {
 		config.StatusFile = file.StatusFile

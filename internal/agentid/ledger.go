@@ -1,8 +1,10 @@
 package agentid
 
 import (
+	"bytes"
 	"fmt"
 	"math/big"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +25,10 @@ type Ledger struct {
 	// failure fails the mint and leaves the chain untouched (§4.7 ack =
 	// fsynced spool append). Empty = in-memory only.
 	SinkDir string
+	// WebhookURL, when set, POSTs each receipt JSON to this endpoint
+	// after spooling. With a spool the webhook is best-effort (spool is
+	// the durable record); webhook-only failure fails the mint.
+	WebhookURL string
 }
 
 // RegisterKeys records public key material used to sign receipts in this ledger.
@@ -62,6 +68,14 @@ func (l *Ledger) Append(receipt *Receipt) error {
 	if l.SinkDir != "" {
 		if err := l.appendToSink(receipt); err != nil {
 			return err
+		}
+	}
+	if l.WebhookURL != "" {
+		if err := l.postToWebhook(receipt); err != nil {
+			if l.SinkDir == "" {
+				return err
+			}
+			// Spool already durable: webhook is best-effort (§4.7).
 		}
 	}
 	l.Receipts = append(l.Receipts, receipt)
@@ -256,9 +270,15 @@ func (l *Ledger) TotalFor(path, key, periodStart string, currency *string,
 		if periodStart != "" {
 			if ps, err := time.Parse(timeLayout, periodStart); err == nil {
 				if issued, err2 := time.Parse(timeLayout, receipt.IssuedAt); err2 == nil {
-					if issued.Before(ps) { continue }
-				} else { continue }
-			} else if receipt.IssuedAt < periodStart { continue } // legacy honesty; invalid timestamps not counted
+					if issued.Before(ps) {
+						continue
+					}
+				} else {
+					continue
+				}
+			} else if receipt.IssuedAt < periodStart {
+				continue
+			} // legacy honesty; invalid timestamps not counted
 		}
 		observed, err := Resolve(map[string]any{"attributes": attributes}, path)
 		if err != nil {
@@ -372,4 +392,24 @@ func (l *Ledger) VerifyChainSkew(publicKeys map[string]string, maxClockSkew int)
 		last = ts
 	}
 	return problems
+}
+
+// postToWebhook POSTs one receipt (canonical JSON) to the configured
+// webhook endpoint. Non-2xx is an error; callers decide fatality by
+// whether a durable spool exists (§4.7).
+func (l *Ledger) postToWebhook(receipt *Receipt) error {
+	line, err := CanonicalJSON(receipt.ToMap())
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Post(l.WebhookURL, "application/json", bytes.NewReader(line))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("evidence webhook HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
