@@ -184,8 +184,8 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
     <div class="value-grid">
               <article class="value-card">
                 <span class="mono">01 · WHAT IS IT</span>
-                <h3>Scoped authority on routed MCP paths</h3>
-                <p>On routed MCP paths, the agent gets a scoped, expiring delegation. Real credentials stay at the gate; denials get a signed receipt.</p>
+                <h3>An authority broker for your agents</h3>
+                <p>Your agent gets a signed mandate with scoped, expiring authority. Real credentials never reach it — possession stops meaning permission. (On paths you route through the gate.)</p>
               </article>
               <article class="value-card">
                 <span class="mono">02 · WHO IS IT FOR</span>
@@ -194,13 +194,13 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
               </article>
       <article class="value-card">
         <span class="mono">03 · HOW DOES IT WORK</span>
-                <h3>Route a path through the gate</h3>
-                <p>Today: delegation + profile + mappings check calls before downstream. Target: one mandate pack compiles to all three.</p>
+                <h3>Define the mandate once</h3>
+                <p>One signed mandate per agent defines systems, effects, caps, and approvers; enforcement is central. Today it compiles from delegation + profile + mappings; the one-pack compile is the labeled target.</p>
       </article>
       <article class="value-card">
         <span class="mono">04 · WHAT DO YOU GET</span>
-                <h3>One receipt per decision</h3>
-                <p>A signed receipt naming agent, principal, key, approval. Verify offline without our service.</p>
+                <h3>Autonomy you can hand over</h3>
+                <p>Inside the mandate, agents act without asking. Outside it, they stop before downstream. Every verdict leaves a signed receipt your auditor verifies offline, without our service.</p>
       </article>
       <article class="value-card">
         <span class="mono">05 · WHAT IS THE CATCH</span>
@@ -209,8 +209,8 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
       </article>
       <article class="value-card">
         <span class="mono">06 · HOW DO YOU TRY IT</span>
-                <h3>One path, one week, shadow mode</h3>
-                <p>Wire a live tool path. Read verdicts for a week. Then enforce. Consequential calls still block in shadow.</p>
+                <h3>First denial in minutes</h3>
+                <p>Run the local demo — no account, no card. Then gate one harness or gateway in shadow for a week, and enforce when verdicts match intent. Consequential calls still block in shadow.</p>
       </article>
     </div>
     <p class="value-note mono">Why not hooks alone? Managed hooks can block local commands; hooks are decision-only for mapped tools. On routed MCP/PEP paths, Agentid adds brokered credentials and portable offline evidence; one mandate pack across harnesses is the target. If hooks plus PR review plus SIEM already suffice, hooks may be enough.</p>

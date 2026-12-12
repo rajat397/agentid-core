@@ -77,14 +77,15 @@ describe("live-page critique regressions", () => {
   it("keeps the start-here answers present and honest", () => {
     expect(sourceHtml).toContain('id="start"');
     expect(sourceHtml).toContain("Start here. Six answers, each under thirty words.");
-    expect(sourceHtml).toContain("Scoped authority on routed MCP paths");
-    expect(sourceHtml).toContain("On routed MCP paths, the agent gets a scoped, expiring delegation");
+    expect(sourceHtml).toContain("An authority broker for your agents");
+    expect(sourceHtml).toContain("Your agent gets a signed mandate with scoped, expiring authority");
     expect(sourceHtml).toContain("Platform teams shipping agents that spend or change prod");
-    expect(sourceHtml).toContain("Today: delegation + profile + mappings check calls before downstream");
-    expect(sourceHtml).toContain("One receipt per decision");
-    expect(sourceHtml).toContain("A signed receipt naming agent, principal, key, approval");
+    expect(sourceHtml).toContain("Today it compiles from delegation + profile + mappings");
+    expect(sourceHtml).toContain("Autonomy you can hand over");
+    expect(sourceHtml).toContain("Every verdict leaves a signed receipt your auditor verifies offline");
     expect(sourceHtml).toContain("Only gated paths are covered");
-    expect(sourceHtml).toContain("Wire a live tool path. Read verdicts for a week. Then enforce");
+    expect(sourceHtml).toContain("Run the local demo — no account, no card");
+    expect(sourceHtml).toContain("gate one harness or gateway in shadow for a week");
     expect(sourceHtml).toContain("Consequential calls still block in shadow");
     expect(sourceHtml).toContain("enterprise agent policy is being set");
     expect(sourceHtml).toContain("bundle an auditor re-derives offline");
