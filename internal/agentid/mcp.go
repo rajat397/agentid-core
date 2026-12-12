@@ -66,7 +66,11 @@ type MCPWrapperConfig struct {
 	StrictUnmapped bool
 	// Broker, when set, resolves downstream credentials through scoped
 	// leases (§4.4) instead of the static env credential.
-	Broker                 *LeaseBroker
+	Broker *LeaseBroker
+	// StatusFile, when set, is re-read on change (mtime/size) at each
+	// HandleRPC call; a refreshed token replaces the lookup atomically.
+	// Malformed refreshes keep the last-good token.
+	StatusFile             string
 	RequireTrustedApprover bool
 	TrustedApproverKeys    map[string]string
 }
@@ -77,6 +81,8 @@ type MCPWrapper struct {
 	metrics      *Metrics
 	ledger       *Ledger
 	statusLookup func(uri string, idx int) (int, error)
+	statusMod    time.Time
+	statusSize   int64
 	httpClient   *http.Client
 	mu           sync.RWMutex
 	authToken    string
@@ -110,6 +116,12 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	}
 	wrapper := &MCPWrapper{config: config, metrics: config.Metrics, ledger: ledger,
 		httpClient: &http.Client{CheckRedirect: SafeRedirect}}
+	if config.StatusFile != "" {
+		if info, err := os.Stat(config.StatusFile); err == nil {
+			wrapper.statusMod = info.ModTime()
+			wrapper.statusSize = info.Size()
+		}
+	}
 	if config.StatusToken != "" {
 		if len(config.StatusKeys) == 0 {
 			return nil, errors.New("status token supplied without signing keys")
@@ -232,6 +244,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		schemaDrift = request.ToolSchemaDigest != "" && request.ToolSchemaDigest != stringField(action, "tool_schema_digest")
 		manifestDrift = request.ToolManifestDigest != "" && request.ToolManifestDigest != stringField(action, "tool_manifest_digest")
 	}
+	w.refreshStatusFileIfChanged()
 	statusLookup := w.currentStatusLookup()
 	// Serialize receipt minting: Act reads the current chain head and
 	// appends; concurrent calls would interleave prev_hash and break the
@@ -607,6 +620,8 @@ type MCPConfigFile struct {
 	// EvidenceDir, when set, spools every receipt to
 	// <dir>/receipts.jsonl before in-memory append (§4.7).
 	EvidenceDir string `json:"evidence_dir,omitempty"`
+	// StatusFile is a status-token file re-read on change at call time.
+	StatusFile string `json:"status_file,omitempty"`
 }
 
 func readOptional(path string) ([]byte, error) {
@@ -642,6 +657,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	if file.EvidenceDir != "" {
 		config.Ledger = &Ledger{SinkDir: file.EvidenceDir}
+	}
+	if file.StatusFile != "" {
+		config.StatusFile = file.StatusFile
 	}
 
 	delegationData, err := os.ReadFile(file.Delegations)
@@ -727,6 +745,37 @@ func (w *MCPWrapper) currentStatusLookup() func(string, int) (int, error) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	return w.statusLookup
+}
+
+// refreshStatusFileIfChanged re-reads the configured status file when
+// its mtime/size changed and swaps the lookup via RefreshStatus (which
+// rejects malformed/stale tokens without disturbing the running lookup).
+func (w *MCPWrapper) refreshStatusFileIfChanged() {
+	path := w.config.StatusFile
+	if path == "" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	w.mu.Lock()
+	changed := !info.ModTime().Equal(w.statusMod) || info.Size() != w.statusSize
+	w.mu.Unlock()
+	if !changed {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if err := w.RefreshStatus(strings.TrimSpace(string(data)), w.config.StatusKeys, w.config.Profile.MaxStatusAge); err != nil {
+		return
+	}
+	w.mu.Lock()
+	w.statusMod = info.ModTime()
+	w.statusSize = info.Size()
+	w.mu.Unlock()
 }
 
 // RefreshStatus atomically swaps the PEP's status token. A stale or malformed
