@@ -695,8 +695,8 @@ agentid config check --file .agentid/mcp.json
 agentid wrap --config .agentid/mcp.json -- <my-mcp-server>
 ```
 
-`mint-dev` and `config check` ship today; `doctor` (import existing
-harness/MCP configs into shadow drafts, dry-run first) is the next DX
+`mint-dev`, `config check`, and `doctor` (wiring report MVP) ship today;
+`doctor` import/dry-run (existing configs → shadow drafts) is the next DX
 build item and is not in the snippet above. TRY-IT Levels 0–4 are the
 executed reference path (build binary, downstream servers, env tokens).
 
@@ -901,7 +901,7 @@ This design does not override them.
 | Discovery | Manual tool mapping | Automatic registration + effect classification |
 | Benchmarks | One local deny-path line (`tools/benchgate`) | Harness-wide latency/false-positive suites |
 | PQ signing | Synchronous dual-sign (library/demo paths); `pending_pq` verdict **not shipped** | Async PQ with `valid_primary_pq_pending` verdict (§4.1/D3, target) |
-| Developer setup | `mint-dev` starter set + TRY-IT Go-only levels (`wrap` canonical first-run path, `hook-serve` curl contract) | `doctor` import/dry-run per harness, signed template library, claim-later accounts |
+| Developer setup | `mint-dev` starter set + TRY-IT Go-only levels (`wrap` canonical first-run path, `hook-serve` curl contract); `doctor` wiring report shipped MVP | `doctor` import/dry-run per harness, signed template library, claim-later accounts |
 | Observability | OTel span projection shipped (DEVELOPMENT status); page demo spans are a static example | Live span emission bound to receipt ids + ops dashboards (§4.12) |
 | Keys/rotation | `rotate` CLI + `/v1/keys` shipped; dev signers for local use | KMS/HSM custody (target), rotation ceremony, pinned-CA external anchoring |
 

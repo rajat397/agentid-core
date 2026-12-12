@@ -24,7 +24,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|doctor|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -44,6 +44,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdMintDev(args[1:], stdout, stderr)
 	case "compile":
 		return cmdCompile(args[1:], stdout, stderr)
+	case "doctor":
+		return cmdDoctor(args[1:], stdout, stderr)
 	case "w5-demo":
 		return cmdW5Demo(args[1:], stdout, stderr)
 	case "verify-anchor":
@@ -78,6 +80,82 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
 	}
+}
+
+// cmdDoctor validates a wrapper config and reports the wiring: tools
+// with their action/system/stage, credential-env presence (names only,
+// never values), strict mode, and profile predicates. It never probes
+// the network and never modifies files.
+func cmdDoctor(args []string, stdout, stderr io.Writer) int {
+	path := ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--config", "--file":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor [--config] <mcp.json>")
+				return 2
+			}
+			path = args[i+1]
+			i++
+		default:
+			if strings.HasPrefix(args[i], "-") || path != "" {
+				fmt.Fprintln(stderr, "usage: agentid doctor [--config] <mcp.json>")
+				return 2
+			}
+			path = args[i]
+		}
+	}
+	if path == "" {
+		fmt.Fprintln(stderr, "usage: agentid doctor [--config] <mcp.json>")
+		return 2
+	}
+	if _, err := CheckMCPConfigFile(path); err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	wrapper, err := LoadMCPWrapper(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	cfg := wrapper.config
+	strict := "off"
+	if cfg.StrictUnmapped {
+		strict = "on"
+	}
+	mode := cfg.Mode
+	if mode == "" {
+		mode = OperatorModeEnforce
+	}
+	fmt.Fprintf(stdout, "doctor: %s\n", path)
+	fmt.Fprintf(stdout, "mode: %s (strict_unmapped: %s)\n", mode, strict)
+	fmt.Fprintf(stdout, "tools: %d\n", len(cfg.Tools))
+	var warnings []string
+	for _, tool := range cfg.Tools {
+		downstream := tool.DownstreamURL
+		if downstream == "" {
+			downstream = "child-forward (no downstream_url)"
+		}
+		credState := ""
+		if tool.CredentialEnv != "" {
+			if os.Getenv(tool.CredentialEnv) != "" {
+				credState = " (set)"
+			} else {
+				credState = " (missing)"
+				warnings = append(warnings, fmt.Sprintf("credential env %s (missing) for tool %s — downstream calls will fail missing_credential until set", tool.CredentialEnv, tool.Name))
+			}
+		}
+		fmt.Fprintf(stdout, "  %s  %s@%s  stage=%s  downstream=%s  credential_env=%s%s\n",
+			tool.Name, tool.Action, tool.System, tool.Stage, downstream, tool.CredentialEnv, credState)
+	}
+	fmt.Fprintf(stdout, "profile predicates: %s\n", strings.Join(cfg.Profile.Predicates, ", "))
+	if !cfg.StrictUnmapped {
+		warnings = append(warnings, "strict_unmapped is off: unmapped hook tools allow by default (set \"strict_unmapped\": true to deny)")
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(stdout, "warning: %s\n", w)
+	}
+	return 0
 }
 
 func cmdConfig(args []string, stdout, stderr io.Writer) int {
