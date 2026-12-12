@@ -604,6 +604,9 @@ type MCPConfigFile struct {
 	// ApprovalDir, when set, installs a durable approval workflow
 	// persisted under this directory (requests + used-keys survive restart).
 	ApprovalDir string `json:"approval_dir,omitempty"`
+	// EvidenceDir, when set, spools every receipt to
+	// <dir>/receipts.jsonl before in-memory append (§4.7).
+	EvidenceDir string `json:"evidence_dir,omitempty"`
 }
 
 func readOptional(path string) ([]byte, error) {
@@ -636,6 +639,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	if file.ApprovalDir != "" {
 		config.ApprovalWorkflow = NewDurableApprovalWorkflow(file.ApprovalDir)
+	}
+	if file.EvidenceDir != "" {
+		config.Ledger = &Ledger{SinkDir: file.EvidenceDir}
 	}
 
 	delegationData, err := os.ReadFile(file.Delegations)

@@ -1,12 +1,13 @@
 package agentid
 
 import (
-	"time"
 	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 )
 
 // Ledger is an append-only, hash-chained receipt trail.
@@ -17,6 +18,11 @@ type Ledger struct {
 	// UsedApprovals tracks consumed approval replay keys; ApprovalStoreDir persists durable O_EXCL markers.
 	UsedApprovals    map[string]bool
 	ApprovalStoreDir string
+	// SinkDir, when set, appends each receipt (canonical JSON line) to
+	// <SinkDir>/receipts.jsonl BEFORE the in-memory append: a sink write
+	// failure fails the mint and leaves the chain untouched (§4.7 ack =
+	// fsynced spool append). Empty = in-memory only.
+	SinkDir string
 }
 
 // RegisterKeys records public key material used to sign receipts in this ledger.
@@ -53,8 +59,64 @@ func (l *Ledger) Append(receipt *Receipt) error {
 		// S2-04 full-digest id; reject wrong/truncated id.
 		return fmt.Errorf("receipt id must be full body digest %q", wantID)
 	}
+	if l.SinkDir != "" {
+		if err := l.appendToSink(receipt); err != nil {
+			return err
+		}
+	}
 	l.Receipts = append(l.Receipts, receipt)
 	return nil
+}
+
+func (l *Ledger) appendToSink(receipt *Receipt) error {
+	line, err := CanonicalJSON(receipt.ToMap())
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(l.SinkDir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(l.SinkDir, "receipts.jsonl"),
+		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+// LoadLedgerFromSinkDir reloads receipts written by a sink into a fresh
+// ledger with chain validation (Append enforces prev_hash + full ids).
+// The returned ledger keeps the same SinkDir so appends continue the chain.
+func LoadLedgerFromSinkDir(dir string) (*Ledger, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "receipts.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	ledger := &Ledger{SinkDir: dir}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		value, err := DecodeJSON([]byte(line))
+		if err != nil {
+			return nil, err
+		}
+		receipt := ReceiptFromMap(AsMap(value))
+		// Append would re-write to the sink; append in-memory only here.
+		saved := ledger.SinkDir
+		ledger.SinkDir = ""
+		appendErr := ledger.Append(&receipt)
+		ledger.SinkDir = saved
+		if appendErr != nil {
+			return nil, appendErr
+		}
+	}
+	return ledger, nil
 }
 
 // checkReceiptID enforces S2-04 id integrity: id == "rcp_" + Hash(Body-without-id), full digest.
