@@ -58,7 +58,8 @@ laptop session — harness gates may suffice there.
 |---|---|
 | Latency | Gate decision p95 < 25ms local (deny path measured p95 8.4ms, §4.1); allow path adds downstream time, reported separately, never hidden inside gate latency |
 | Availability semantics | Fail closed on policy-unavailable (block + receipt); break-glass is an explicit, expiring, audited exception — never silent fail-open. Design target: decision path 99.9%/month per replica set (target, not measured); mandate plane replicated via Git |
-| Consistency (CAP) | Mandate/config plane: CP (signed, versioned, Git-backed; stale config rejected by digest). Decision path: available under partition with bounded staleness — gates pin the highest-version signed bundle at/above the configured digest floor; older bundles reject once the floor advances (no silent divergence). Defaults: bundle TTL 15m, status max-age 60s today (target ≤5m), clock skew ≤30s → combined revocation-visibility bound ≤ ~16.5m today, ≤ ~21m at target defaults (tunable per mandate; design targets, not measurements) |
+| Consistency (CAP) | Mandate/config plane: CP (signed, versioned, Git-backed; stale config rejected by digest). Decision path: available under partition with bounded staleness — gates pin the highest-version signed bundle at/above the configured digest floor; older bundles reject once the floor advances (no silent divergence). Defaults: bundle TTL 15m, status max-age 60s today (target ≤5m), clock skew ≤30s → combined revocation-visibility bound ≤ ~16.5m today, ≤ ~21m at target defaults (tunable per mandate; target defaults deliberately trade freshness for
+availability — stated choice; design targets, not measurements) |
 | Durability | Receipts are the system of record: append-only, spool-then-sink, zero loss tolerated after ack; anchors make later tampering evident |
 | Security | Enforcement outside the agent process; credentials brokered, never handed over; approvals bound to envelope digests; packs signed with provenance |
 | Privacy | Receipts carry refs/digests, never secrets or raw payloads; subject refs pseudonymous by default |
@@ -84,9 +85,11 @@ laptop session — harness gates may suffice there.
 
 Entities (fields that matter to the design; ids/digests everywhere):
 
-- **Mandate** — `id, principal, agent_id, environment, allow{systems,
-  effects, caps}, require_approval[], deny[], expires_at, retention,
-  version, signature, prev_version_hash` (Git-versioned, signed).
+- **Mandate** — `id, principal, agent_id, environment, purpose,
+  allow{systems, effects, caps}, require_approval[], deny[],
+  data_classifications[], session_scope, break_glass, approver_registry,
+  expires_at, retention, version, signature, prev_version_hash`
+  (Git-versioned, signed).
 - **Delegation** — `id, subject, actor, parent_id, constraints (permissions
   + typed predicates), issued_at, expires_at, issuer kid, signatures[]`.
   Children only attenuate; never outlive parents.
@@ -316,6 +319,247 @@ humans approve?" Product metrics (separate from ops metrics, memo §4.7):
 time-to-first-denied-receipt, time-to-first-guarded-prod-path, auditor
 verify time.
 
+### 4.13 Intent → enforceable policy pipeline
+
+The mandate is where human intent becomes machine-enforced authority.
+This pipeline is the product's front door: if defining intent is hard,
+nothing downstream matters (R17/R18).
+
+**Intent sources (all converge on one mandate document):**
+
+1. **Authored mandates** — YAML in Git, signed per version (the canonical
+   path; R18 shape).
+2. **Generated drafts** — natural-language description → LLM-assisted
+   draft mandate. Safeguards: provenance label (`generated`) survives into
+   the signed mandate metadata; generated approvers, credentials, and
+   downstream URLs are rejected at compile (a draft may propose policy,
+   never identities, secrets, or endpoints); a human reviews the
+   compiled diff and signs before anything enforces.
+3. **Imported configs** — existing hook/MCP/harness configs are parsed
+   into draft classifications + a draft mandate (doctor/import, §4.15).
+   Imports are secret-scanned and URL-screened against the mandate's
+   declared systems before classifications are proposed (an imported
+   downstream URL feeding a lease policy is an exfiltration path if
+   unscreened, §4.4); the operator confirms effect classes before
+   anything enforces.
+4. **Incident-derived proposals** — clusters of denials (or near-miss
+   approvals) generate mandate-change PRs with simulation diffs attached
+   (§4.2), so policy learns from receipts instead of folklore. Guardrails:
+   human review is mandatory (never auto-merge), at most one open
+   proposal per agent (anti-fatigue, §4.5), and proposals carry the
+   `incident-derived` provenance label into the signed version.
+
+**Change governance.** *Widening* is defined semantically over the
+compiled authority diff — any change that adds a (system, effect)
+permission, raises a cap/budget/window, extends expiry, swaps an
+approver to a less restrictive role, removes a deny entry, loosens a
+data classification, or widens session scope. Widening requires dual
+signatures (mandate owner + security approver role); narrowing (the
+exact inverse diff) takes one. Approver == requester and a missing
+mandate expiry are **compile errors**, not warnings. The §4.2 rollout
+path inherits this classifier (signature count follows diff class);
+§4.3's classification-downgrade floor is the same rule at tool level.
+Rollback to a previous bundle digest is permitted only while that
+digest is at/above the configured floor; revoking a compromised bundle
+advances the floor past it, and the floor exception itself is a signed
+mandate version naming the designated safe bundle.
+
+**Intent representation.** One versioned document per agent:
+`principal, agent_id, environment, purpose, allow{systems, effects,
+caps/budgets+windows}, deny[], require_approval[] (effect/amount →
+approver role), data_classifications, session_scope, expires_at,
+retention, break_glass, approver_registry`. Versions chain by hash, so
+mandate history itself is tamper-evident. (Change governance — widening
+classifier, dual signatures, compile errors — is defined above.)
+
+**Compilation (deterministic).** Parse → schema-validate → resolve
+references (approver registry, tool registrations) → emit delegation
+chain roots, validation profile, effect classifications, lease policies,
+approval routes, status references → sign bundle → emit a human-readable
+diff report. Invariant: same mandate + same registry versions ⇒ identical
+bundle digest (golden-vector tests pin this). *Bundle digest* is defined
+as SHA-256 over the canonical unsigned bundle body — signatures and
+`issued_at` excluded, mirroring `Receipt.Body` (§2) — which is what makes
+the invariant hold despite randomized ECDSA/ML-DSA signatures. Registry
+resolution is sorted-by-id canonical, and the approver-registry version
+is pinned in the bundle header (part of the signed body). Compiler errors are
+lint-style with exact locations; warnings flag over-broad intent
+(allow-all effects, no expiry, approver == requester, missing deny list).
+
+**Simulation before enforcement.** Candidate bundles replay a recent
+receipt window: would-allow / would-deny diffs, budget impact, and
+false-positive preview are reported before rollout. Promotion gates
+(defaults, tunable per mandate): simulation clean of critical-effect
+false-denials and would-deny diff ≤5% of consequential actions in the
+window → canary on one harness/workspace for ≥24h → fleet. Rollback
+trigger: deny-rate >2× pre-change baseline sustained 1h, or any
+critical-effect false-deny. Replay semantics: stateful predicates
+(windows/budgets) replay anchored to each receipt's `issued_at` in
+receipt-time order — never to wall-clock now; approvals are not consumed
+during simulation (shadow evaluation only). Blind spots, stated plainly:
+(a) simulation sees only receipted (gated) actions — unmapped/unknown
+surface produces no receipts today (§9), so diffs understate exposure
+there; (b) receipts carry refs/digests plus resource attributes (§1.2
+privacy stance), so replay cannot re-derive envelope fields receipts
+don't carry. Rollback is the previous bundle digest subject to the §1.2
+floor rule (governance paragraph above).
+
+**Runtime.** Gates pin bundle digests and swap bundles atomically;
+per-agent scoping means one agent's mandate change never perturbs
+another's. Tool-schema drift or mandate expiry re-opens classification
+(§4.3/§4.14); expired mandates fail closed for consequential effects
+until the owner completes scheduled mandate review (recertification; not certification of the product). Worked miniature — the memo's R18
+mandate, verbatim:
+
+```yaml
+agent: support-refund-agent
+principal: acme-support
+environment: production
+allow:
+  systems: [stripe, zendesk]
+  effects: [read, write]
+  refund_usd: 500
+  monthly_spend_usd: 10000
+require_approval:
+  - action: refund
+    above_usd: 500
+    approver: finance-lead
+  - effect: production_write
+    approver: on-call-platform
+deny:
+  - delete_production_data
+  - export_customer_database
+  - grant_admin_access
+expires: 2026-12-31
+session_scope: ticket-batch
+evidence_retention: 7 years
+```
+
+Compiled artifacts (illustrative output of the §4.13 pipeline): (1) root
+delegation — permissions `support.ticket.lookup@zendesk`,
+`support.refund@stripe` (inferred from tool registrations), predicates
+`max` 500 USD per refund, `sum_max` 10000 USD/month, `cosign_above` 500;
+(2) profile bundle (ExampleProfile shape, predicates pinned above);
+(3) classifications — lookup=read, refund=spend, production_write=
+approval-required; (4) approval routes — finance-lead (refund >500),
+on-call-platform (production_write); (5) lease policies — Stripe/Zendesk
+scoped tokens via broker references, TTL per session_scope; plus expiry
+2026-12-31 and 7-year retention carried into sink lifecycle (§4.7).
+One intent file → five artifacts, instead of today's three hand-authored
+files whose consistency is the operator's problem.
+
+### 4.14 Single plug-in architecture (one wiring per agent, not per tool)
+
+R15/R16: users will not wire hundreds of tools individually. The adoption
+unit is one harness, gateway, broker, or workspace: plug Agentid in
+there once, and every tool that runtime can reach inherits the mandate.
+Tools come and go; the mandate stays.
+
+**Plug surfaces:**
+
+| Surface | How it plugs in | Tools covered | Status |
+|---|---|---|---|
+| MCP stdio proxy (`wrap`) | Gate sits between agent and child MCP server | **Mapped tools only today** — unmapped child tools are denied (`-32601`); classification is the operator's static config (auto-classification at registration is target) | Shipped (mapped-only) |
+| MCP HTTP gateway (`mcp-serve`) | Same decision core over HTTP | Every mapped tool on the gateway | Shipped |
+| HTTP hook (`hook-serve /v1/pre-tool`) | Any framework callback POSTs the intended call | Mapped tools today; mapped-or-denied under strict mandates (target) | Shipped (mapped-only) |
+| Claude Code hook (`PreToolUse`) | Native hook event → same adapter | Mapped tools; decision-only (unmapped fall through — labeled) | Shipped (mapped-only) |
+| In-process library embedding | Agent imports a thin client that calls the local gate | Custom agents without MCP/hooks | Target |
+| Egress/credential sidecar | Forward proxy + credential injection for API-first agents | HTTP APIs the agent can reach | Target (scoped; no TLS-break claims) |
+
+**Session binding (target mechanism).** A harness spawn hook calls
+`POST /v1/sessions {mandate_id, agent_id}` and receives the lease set;
+subagent spawns inherit via the delegation chain presented at first call.
+Harnesses without spawn hooks bind at their first mapped call. Harnesses
+that never touch the gate cannot be bound until a spawn surface exists
+(open question). Shipped today: binding is implicit in the wrapper
+config's delegation chain (§4.10); there is no spawn integration.
+Subagents inherit an attenuated subset through the delegation chain —
+the plug point follows the chain, never multiplies per tool. Switching
+harnesses reuses the same mandate: doctor re-emits wiring for the new
+surface; intent is authored once (§4.13). Caveat: the `wrap` child
+process inherits the parent environment by default today — scrubbing
+ambient credentials from child env is part of the target binding.
+**Per-surface failure behavior (target):** hook binary absent → harness
+proceeds under its own permissions (gap, §9); wrap child dies mid-call →
+`unknown` outcome path (§4.6); gateway partition → §4.9 TTL rules apply.
+
+**Dynamic churn.** A tool appearing mid-session registers asynchronously:
+**all unclassified effects are approval-required until classified**
+(conservative default — "unknown effect" is exactly what classification
+has not yet determined, so it cannot be treated as read). Shipped
+behavior differs per surface (§9: MCP denies unknown tools outright,
+hooks allow unmapped) — that gap is the target fix. Schema-digest drift
+re-opens classification under the §4.3 override floor. Removed tools
+tombstone their registrations.
+
+**Placement tradeoffs (vs the §1.2 <25ms p95 budget).** In-process:
+~0ms transport, highest trust in agent code (weakest boundary). Sidecar:
+loopback transport (~0.5ms), strong boundary, one deploy unit per host.
+Gateway: central enforcement for fleets, one wiring per workspace
+(default recommendation); network RTT dominates its latency share. The
+mandate layer is identical across placements — that portability is the
+product property.
+
+### 4.15 Developer experience and the individual-developer path
+
+Enterprise sign-off is the expansion motion; developer activation is the
+wedge (R11/R19–R28). An individual developer must get value in their
+regular operations within minutes, with no account, card, or server.
+
+**Indie quick-setup (target: first denied receipt in minutes on the
+TRY-IT Level 1 path — no per-machine timed artifact is published; measure
+yours):**
+
+```bash
+# signed release (docs/reference/install.md) or:
+go install github.com/rajat397/agentid-core/cmd/agentid@latest
+cd my-project
+agentid mint-dev --out .agentid          # dev keys + delegation + profile + config
+agentid config check --file .agentid/mcp.json
+# add read-only mappings for your server's tools (shape: docs/TRY-IT.md
+# Level 2), re-run config check, then:
+agentid wrap --config .agentid/mcp.json -- <my-mcp-server>
+```
+
+`mint-dev` and `config check` ship today; `doctor` (import existing
+harness/MCP configs into shadow drafts, dry-run first) is the next DX
+build item and is not in the snippet above. TRY-IT Levels 0–4 are the
+executed reference path (build binary, downstream servers, env tokens).
+
+**Everyday value for an individual developer (target state; shipped
+subset noted per bullet):**
+
+- Coding agents that cannot run destructive commands, force-push, or read
+  secrets outside the mandate — the gate brokers local credentials, so
+  `.env` files never reach routed tools. *Shipped on routed MCP paths;
+  target for shell/hook surfaces (unmapped hook tools currently allow).*
+- Deploy/merge actions above a threshold pause for the developer's own
+  bound approval instead of executing from a vague prompt. *Target:
+  approval mechanics ship in library/demos; file-configured CLI surfaces
+  do not install an approval workflow today, and the mint-dev delegation
+  carries no budget predicates.*
+- Spend caps for subscription/research agents (hard stops, not
+  reminders). *Target — minted delegation has no caps today.*
+- A receipt history of everything the *gated* agent did overnight —
+  diff-like, inspectable, replayable against a changed mandate (§4.13
+  simulation). *Shipped in-process (demo/quickstart ledger); durable
+  spool/sink persistence is target (§4.7).*
+- Incident-replay packs to debug *their own* agent: re-run last night's
+  denial against today's mandate in one command. *Target (§4.7).*
+
+**Auth0/Supabase lessons, applied concretely:**
+
+| Lesson (source) | Agentid mechanism |
+|---|---|
+| Accountless activation, claim later (Clerk R26) | Local-first binary; accounts only for team sync/control plane |
+| Framework-native quickstarts (Clerk/LiteLLM R25–26) | By-harness copy-paste setups (page adapters, TRY-IT levels) |
+| Doctor + dry-run before enforce (Clerk R26) | `config check` today; `doctor` import/dry-run next |
+| One-command local distribution (Ollama R22) | Single Go binary; signed releases; `mint-dev` starter set |
+| Mandate/policy packs as versioned blocks (Continue R20) | Signed template library in Git first (marketplace only after review exists) |
+| Coding-agent self-install (Clerk 2026, R26) | Published Claude Code skill/MCP proposing wiring under user approval; never auto-enforces |
+| Free core, paid organizational scale (PostHog/Supabase R28) | Local enforcement/verification free forever; paid = distribution, approvals, retention, SSO/SCIM, support |
+| Own your data (Better Auth R27) | Your keys, your receipts, your policy repo — evidence stays customer-owned |
+
 ## 5. Scaling path
 
 1. **Single-node (today):** gate + SQLite-class ledger + local spool.
@@ -329,7 +573,7 @@ verify time.
    sequence number — two regions appending the same seq fork `prev_hash`
    with no defined fork choice, which would break the single offline-proof
    story (§3 step 5). Candidate shape (per-region chains + cross-anchors
-   over region heads, fork-aware bundle verify) is an open question (§10)
+   over region heads, fork-aware bundle verify) is an open question (Appendix)
    until specified; mandate *bundles* already replicate trivially via
    Git/object storage, so only the evidence chain is the hard part.
 
@@ -405,8 +649,86 @@ This design does not override them.
 | Receipts/anchors | Signed chains, offline bundles; RFC 3161 plumbing (local/mock TSA — external verification not claimed) + bucket stamps | + spool/sink pipeline, scheduled anchoring with pinned-CA external TSA verification |
 | Discovery | Manual tool mapping | Automatic registration + effect classification |
 | Benchmarks | One local deny-path line (`tools/benchgate`) | Harness-wide latency/false-positive suites |
+| Developer setup | `mint-dev` starter set + TRY-IT Go-only levels (`wrap` canonical first-run path, `hook-serve` curl contract) | `doctor` import/dry-run per harness, signed template library, claim-later accounts |
 | Observability | OTel span projection shipped (DEVELOPMENT status); page demo spans are a static example | Live span emission bound to receipt ids + ops dashboards (§4.12) |
 | Keys/rotation | `rotate` CLI + `/v1/keys` shipped; dev signers for local use | KMS/HSM custody (target), rotation ceremony, pinned-CA external anchoring |
+
+## 10. User benefits — exhaustive list by persona
+
+Each benefit names the mechanism that delivers it. Status follows §9.
+
+### Individual developer / indie hacker
+
+- Destructive agent actions stop before they run (§4.5 thresholds; shipped on routed paths).
+- Secrets never reach the agent *for routed tools*: credentials brokered at the gate (§4.4; shipped as wrapper-held injection, leases target). Unmapped hook tools today run with the agent's own environment (§9 gap).
+- One wiring covers every *mapped* tool the harness exposes (§4.14; shipped mapped-only for MCP with unknown-tool rejection, unmapped hook tools allow today; automatic classification is target).
+- Overnight agent activity becomes inspectable receipts instead of terminal scrollback (§4.7; shipped).
+- Mandate changes are simulated against recent receipts before enforcing (§4.13; target).
+- Local-first: no account, no card, no server required for first value (§4.15; shipped via mint-dev/TRY-IT).
+
+### Platform / security owner
+
+- One signed mandate per agent, centrally enforced across harnesses (§4.13/§4.14; target compile, shipped decision core).
+- Blast radius bounded by expiry + attenuation + lease TTLs (§4.4/§4.10; shipped expiry/attenuation, leases target).
+- Approvals bound to envelope digests with expiry — stale or replayed approvals reject (§4.5/§4.6; shipped mechanics, channel integrations target).
+- Shadow-first rollout with would-deny diffs before enforcement (§4.2; target).
+- Revocation with a stated combined staleness bound (§1.2; shipped expiry, producer wiring target).
+- Break-glass exists but is dual-controlled and post-hoc reviewed (§4.5; target).
+
+### Auditor / compliance
+
+- Offline-verifiable signed receipts (body digest, dual signatures) with zero vendor calls (§4.7; shipped).
+- Anchored chain heads make later tampering evident to third-party verifiers once external anchoring is configured (§4.8; shipped bucket flavor is operator-signed — operator trust is reduced only under the external-TSA target).
+- Mandate version history is itself signed and hash-chained (§4.13; target).
+- Request→approval→decision→result trace per consequential action supports change-evidence sampling as a design target (SOC 2 CC7.2/CC8.1 mapping; readiness evidence only).
+- Denials *on gated paths* are receipted too — "what did the agent almost do" is auditable there (§4.7; shipped). Unknown/unmapped tools currently error or allow without receipts (§9).
+
+### Agent builder / framework author
+
+- One HTTP contract (`POST /v1/pre-tool`) usable from any stack (§4.14; shipped).
+- Fail-closed defaults: malformed/unavailable policy denies consequential work (§4.9; shipped on routed paths).
+- Tool registration + effect classification as signed data, not code (§4.3; target registration protocol, shipped manual mapping).
+- Subagent delegation with mechanical attenuation and blame (§4.10; shipped chain verification).
+
+### Delegating principal (manager / end user)
+
+- Agents act freely inside explicit bounds; humans are paged only at thresholds (§4.5 fatigue budget; shipped mechanics).
+- Every action attributable to a named mandate version and approver (§2 entities; shipped receipts).
+- Authority narrows by mandate change within the §1.2 combined bound (bundle TTL + status age + skew; today the wrapper also loads config at startup — restart/reload required); widening needs dual signatures (§4.13; target).
+- Bigger agent jobs become sign-off-able: agents leave isolation under scoped authority instead of broad tokens (§4.4/§4.11; target leases/promotion).
+
+### Data subject / affected end user (the customer the agent acts on)
+
+- Disputes settle by one receipt lookup: what was authorized, by whom,
+  under which mandate version — no agent transcript archaeology (§4.7;
+  shipped receipts on gated paths).
+- Minimum-necessary access to their data per call: data classifications
+  + purpose scope in the mandate (§4.13 fields; target binding —
+  shipped: receipts carry refs/digests, never raw payloads, §1.2).
+
+### Approver / on-call responder
+
+- Requests arrive with full context in the existing channel; paging only
+  at thresholds (§4.5; mechanics shipped, channel integrations target).
+- Overnight containment inside pre-approved playbook classes executes
+  without waking anyone; expansions page with receipts attached
+  (§4.5/§4.9; target).
+
+### Service owner
+
+- Defines actions and policy for their service inside mandate sections
+  they own (§4.13; target authorship split, shipped delegation chains).
+
+### Incident responder
+
+- Machine-speed containment inside pre-approved classes stays
+  attributable per hop (§4.10; shipped chain verification, target
+  playbook classes); post-incident, the receipt chain answers
+  "who authorized what" without interviewing the agent.
+
+Note: the receipt benefit legitimately recurs across personas above (it
+is one mechanism serving four audiences); each bullet names its own
+use, not a distinct mechanism.
 
 ## Appendix — sources and method
 
