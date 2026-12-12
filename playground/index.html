@@ -17,28 +17,28 @@
   <div class="hbar">
     <a class="logo" href="#top">agent<em>id</em></a>
     <nav aria-label="Primary">
-      <a href="#thesis">Thesis</a>
-      <a href="#system">Why</a>
       <a href="#loop">Loop</a>
+      <a href="#system">Why</a>
       <a href="#proof">Proof</a>
       <a href="#flow">Flow</a>
       <a href="#run">Run</a>
       <a href="#download">Download</a>
       <a href="#adapters">Adapters</a>
       <a href="#faq">FAQ</a>
+      <a href="#thesis">Thesis</a>
     </nav>
     <details class="mobile-nav">
       <summary>Menu</summary>
       <nav aria-label="Primary mobile">
-        <a href="#thesis">Thesis</a>
-        <a href="#system">Why</a>
         <a href="#loop">Loop</a>
+        <a href="#system">Why</a>
         <a href="#proof">Proof</a>
         <a href="#flow">Flow</a>
         <a href="#run">Run</a>
       <a href="#download">Download</a>
         <a href="#adapters">Adapters</a>
         <a href="#faq">FAQ</a>
+        <a href="#thesis">Thesis</a>
       </nav>
     </details>
     <a class="gh-btn" href="https://github.com/rajat397/agentid-core">GitHub ↗</a>
@@ -228,7 +228,7 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
 <section id="value" class="value-section">
   <div class="wrap">
     <div class="sec-head"><h2>The 3am question.</h2></div>
-    <p class="lead">An over-cap call fires at 3am. Auditors ask what authorized it. You show a signed denial — and the bad call never ran.</p>
+    <p class="lead">Your agent already carries production credentials, so every reachable action is pre-authorized before anyone asks. Agentid replaces that ambient authority with a signed mandate: inside it, the agent acts freely; outside it, the call stops before downstream — and the receipt proves who authorized what.</p>
     <div class="value-grid">
       <article class="value-card">
         <span class="mono">01 · THE INCIDENT</span>
@@ -247,19 +247,6 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
       </article>
     </div>
     <p class="value-note mono">We invent no customers, claim no certification, and verification needs no hosted service.</p>
-  </div>
-</section>
-
-<!-- THESIS -->
-<section id="thesis" class="thesis-section">
-  <div class="wrap">
-    <div class="sec-head"><h2>The standards trail.</h2></div>
-    <p class="lead">NIST NCCoE's February 2026 draft asks how agents prove authority per action — no NIST endorsement. We map every claim to its text, gaps included, here:</p>
-    <div class="thesis-links">
-      <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md">Claim → source → code →</a>
-      <a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture and scope →</a>
-    </div>
-    <p class="value-note mono">Inference, not NIST: enterprise agent policy is being set in the next 12–24 months; after that, this is a checkbox.</p>
   </div>
 </section>
 
@@ -308,6 +295,19 @@ propagation: W3C traceparent + agentid authority tracestate
 PII: subject refs pseudonymous by default
 <!-- OTEL_CAPTURE_END --></pre><p>Five spans per action, mutually bound to receipts; divergences raise <code>agentid.mismatch</code>.</p><p class="static-note mono">Static example — not regenerated on deploy</p></article>
     </div>
+  </div>
+</section>
+
+<!-- THESIS -->
+<section id="thesis" class="thesis-section">
+  <div class="wrap">
+    <div class="sec-head"><h2>The standards trail.</h2></div>
+    <p class="lead">NIST NCCoE's February 2026 draft asks how agents prove authority per action — no NIST endorsement. We map every claim to its text, gaps included, here:</p>
+    <div class="thesis-links">
+      <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md">Claim → source → code →</a>
+      <a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture and scope →</a>
+    </div>
+    <p class="value-note mono">Inference, not NIST: enterprise agent policy is being set in the next 12–24 months; after that, this is a checkbox.</p>
   </div>
 </section>
 
@@ -425,7 +425,8 @@ docker pull ghcr.io/rajat397/agentid-core:v0.2.0
 <section id="evidence">
   <div class="wrap">
     <div id="adapters" class="adapters-block">
-      <div class="sec-head"><h2>Bring your harness. It is just a tool call.</h2></div>
+      <div class="sec-head"><h2>One mandate around your agent, in the harness you already use.</h2></div>
+      <p class="value-note mono">TARGET · FINAL STATE — one signed mandate per agent, enforced centrally. Today: one paste-in gate per harness on routed paths; real credentials stay at the gate, never with the agent.</p>
       <p class="lead">9 harnesses, 8 adapters. Click one for the exact setup to paste into your project.</p>
       <div class="adapter-pills" role="tablist" aria-label="Adapter setup">
         <button type="button" id="adapter-tab-mcp" class="active" data-adapter="mcp" role="tab" aria-selected="true" aria-controls="adapter-panel" tabindex="0">MCP</button>

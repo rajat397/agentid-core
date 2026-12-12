@@ -375,7 +375,7 @@ const docsRoot = "https://github.com/rajat397/agentid-core/blob/main/docs/refere
 const adapterSetups: Record<string, AdapterSetup> = {
   mcp: {
     kicker: "SETUP · MCP",
-    title: "Wrap an MCP stdio server",
+    title: "Broker this agent's MCP tools through one gate",
     note: "The wrapper holds downstream credentials. Authority fields come from operator config, never from tool arguments. Denied calls return JSON-RPC -32000 with a receipt id.",
     lang: "bash",
     code: `# From the repo root
@@ -387,8 +387,8 @@ go build -o agentid ./cmd/agentid
   },
   claude: {
     kicker: "SETUP · CLAUDE CODE",
-    title: "Add a PreToolUse command hook",
-    note: "The matcher must be the real tool name Claude Code uses. For MCP tools that is mcp__<server>__<tool>. Allowed calls return no decision so normal permissions continue.",
+    title: "Gate this agent's tool calls before they run",
+    note: "One seam around the agent, enforced by policy — today the delegation + profile + mappings, target one mandate pack. The matcher must be the real tool name Claude Code uses (mcp__<server>__<tool> for MCP tools); allowed calls return no decision so normal permissions continue.",
     lang: "json",
     code: `# Build once, then add this to .claude/settings.json
 go build -o agentid ./cmd/agentid
@@ -413,7 +413,7 @@ go build -o agentid ./cmd/agentid
   },
   langchain: {
     kicker: "SETUP · LANGCHAIN / LANGGRAPH",
-    title: "Add one middleware entry",
+    title: "Add one middleware entry around your agent",
     note: "The thin Python adapter posts tool_name and tool_input to the local Go service and fails closed on any error, timeout or unexpected response.",
     lang: "python",
     code: `# Start the decision service once
@@ -433,7 +433,7 @@ agent = create_agent(
   },
   adk: {
     kicker: "SETUP · GOOGLE ADK",
-    title: "Attach one before-tool callback",
+    title: "Attach one before-tool callback around your agent",
     note: "The callback has the exact ADK signature (tool, args, tool_context). It returns None on allow and a truthy denial dict that short-circuits execution.",
     lang: "python",
     code: `# Start the decision service once
@@ -453,7 +453,7 @@ agent = LlmAgent(
   },
   crewai: {
     kicker: "SETUP · CREWAI",
-    title: "Register a global PRE_TOOL_CALL hook",
+    title: "Register one PRE_TOOL_CALL hook around your crew",
     note: "An allow returns None. A denial raises HookAborted with the receipt id, so execution cannot continue even when other exceptions are swallowed.",
     lang: "python",
     code: `# Start the decision service once
@@ -471,7 +471,7 @@ def agentid_gate(ctx):
   },
   sk: {
     kicker: "SETUP · SEMANTIC KERNEL",
-    title: "Install a function-invocation filter",
+    title: "Install one invocation filter around your kernel agent",
     note: "The filter calls next(context) only on allow. On deny it sets context.result to a reason carrying the receipt and approval ids and never invokes the function.",
     lang: "python",
     code: `# Start the decision service once
@@ -489,7 +489,7 @@ async def agentid_gate(context, next):
   },
   autogen: {
     kicker: "SETUP · AUTOGEN CORE",
-    title: "Add a runtime intervention handler",
+    title: "Add one runtime handler around your agent runtime",
     note: "The handler raises ToolException on denial and returns the message unchanged on allow. This is the Core-level seam; no AgentChat equivalent is claimed.",
     lang: "python",
     code: `# Start the decision service once
@@ -509,7 +509,7 @@ runtime = SingleThreadedAgentRuntime(
   },
   openai: {
     kicker: "SETUP · OPENAI AGENTS SDK",
-    title: "Attach a tool-input guardrail",
+    title: "Attach one pre-execution gate around your tools",
     note: "RunHooks are observational and cannot block. The blocking seam is tool_input_guardrail; the tool body does not change.",
     lang: "python",
     code: `# Start the decision service once
@@ -526,7 +526,7 @@ attach_guardrail(purchase_tool, "http://127.0.0.1:8092")
   },
   n8n: {
     kicker: "SETUP · N8N",
-    title: "Generate and import a gate sub-workflow",
+    title: "Generate one gate sub-workflow for this agent's tools",
     note: "The IF true output goes to the real tool. The IF false output ends at Stop And Error, so a denied call never reaches the tool. The workflow carries no credentials.",
     lang: "python",
     code: `# Start the decision service once
