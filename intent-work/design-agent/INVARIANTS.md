@@ -72,6 +72,23 @@ agent (`agent` conversion is the final pipeline step).*
 22. **Reversibility classification (A5).** Label decisions one-way vs
     two-way doors; deliberation spend is proportional to
     irreversibility. [Amazon]
+23. **Experimentation is the spec (M1).** Hypotheses ship as gated,
+    measurable interventions with predeclared decision metrics.
+    [Meta]
+24. **Decouple ship from release (M2).** Deployment and user exposure are
+    separate, independently reversible decisions; rollback is granular
+    and minutes-fast. [Meta]
+25. **Measurement integrity (M3).** Log assignment *and* exposure;
+    govern experiment collisions; distrust metrics that can't prove
+    their cohorts. [Meta Airlock]
+26. **Decide on real-usage objectives (M4).** Decision time cites
+    objective metrics from actual users, accessible to the decider.
+    [Meta]
+27. **Price the testing cost (M5).** Real-user imperfection during tests
+    is a conscious, quantified trade for learning speed. [Meta]
+28. **Collapse decision tooling (M6).** When the experimentation
+    workflow itself bottlenecks, unify its surfaces and automate the
+    sequential checks; measure the workflow like a product. [Meta 2025]
 
 ## Pipeline (how the orgs go from idea to shipped, end-to-end)
 
@@ -101,8 +118,9 @@ a reversibility label (A5).
 
 ## Status
 
-- Companies mined: 2/10 (Google, Amazon). Invariants 14–17 are
-  single-source (Google); 18–22 single-source (Amazon) — all provisional
-  until confirmed by ≥1 more org; invariants 1–13 carry multi-source
-  synthesis from the prior DESIGN-PRACTICES round.
-- Next: Meta (#3) per COMPANIES.md order.
+- Companies mined: 3/10 (Google, Amazon, Meta). Invariants 14–17
+  single-source (Google); 18–22 single-source (Amazon); 23–28
+  single-source (Meta; M6 additionally practitioner-accounted) — all
+  provisional until confirmed by ≥1 more org; invariants 1–13 carry
+  multi-source synthesis from the prior DESIGN-PRACTICES round.
+- Next: Netflix (#4) per COMPANIES.md order.
