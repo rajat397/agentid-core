@@ -1,0 +1,173 @@
+package agentid
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+const memoMiniatureYAML = `agent: support-refund-agent
+principal: acme-support
+environment: production
+allow:
+  systems: [stripe, zendesk]
+  effects: [read, write]
+  refund_usd: 500
+  monthly_spend_usd: 10000
+require_approval:
+  - action: refund
+    above_usd: 500
+    approver: finance-lead
+  - effect: production_write
+    approver: on-call-platform
+deny:
+  - delete_production_data
+  - export_customer_database
+  - grant_admin_access
+expires: 2026-12-31
+session_scope: ticket-batch
+evidence_retention: 7 years
+`
+
+func TestParseMandateYAMLSubset(t *testing.T) {
+	m, err := parseMandateYAML([]byte(memoMiniatureYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.AgentID != "support-refund-agent" {
+		t.Fatalf("agent_id = %q", m.AgentID)
+	}
+	if stringField(m.Principal, "id") != "acme-support" {
+		t.Fatalf("principal = %v", m.Principal)
+	}
+	if len(m.Allow.Systems) != 2 || m.Allow.Systems[0] != "stripe" {
+		t.Fatalf("systems = %v", m.Allow.Systems)
+	}
+	if m.Allow.Caps.MaxAmount == nil || m.Allow.Caps.MaxAmount.Value != "500" {
+		t.Fatalf("caps.max_amount = %+v", m.Allow.Caps.MaxAmount)
+	}
+	if m.Allow.Caps.MonthlySpendUSD != "10000" {
+		t.Fatalf("monthly = %q", m.Allow.Caps.MonthlySpendUSD)
+	}
+	if len(m.RequireApproval) != 2 || m.RequireApproval[0].Approver != "finance-lead" || m.RequireApproval[0].AboveUSD != "500" {
+		t.Fatalf("require_approval = %+v", m.RequireApproval)
+	}
+	if len(m.Deny) != 3 || m.Deny[0] != "delete_production_data" {
+		t.Fatalf("deny = %v", m.Deny)
+	}
+	if m.ExpiresAt != "2026-12-31T00:00:00Z" {
+		t.Fatalf("expires_at = %q", m.ExpiresAt)
+	}
+	if m.RetentionYears != 7 {
+		t.Fatalf("retention_years = %d", m.RetentionYears)
+	}
+	if m.SessionScope != "ticket-batch" {
+		t.Fatalf("session_scope = %q", m.SessionScope)
+	}
+}
+
+func TestParseMandateYAMLErrors(t *testing.T) {
+	if _, err := parseMandateYAML([]byte("agent:\n\tfoo: bar\n")); err == nil {
+		t.Fatal("tab indentation accepted")
+	}
+	if _, err := parseMandateYAML([]byte("agent: [unclosed\n")); err == nil {
+		t.Fatal("unclosed flow sequence accepted")
+	}
+	if _, err := parseMandateYAML([]byte("")); err == nil {
+		t.Fatal("empty document accepted")
+	}
+}
+
+func yamlCompileTools(t *testing.T, downstreamURL string) string {
+	t.Helper()
+	tools := []any{
+		map[string]any{"name": "lookup_ticket", "action": "support.ticket.lookup", "system": "zendesk",
+			"resource_type": "ticket", "resource_id_field": "ticket_id",
+			"allowed_args": []string{"ticket_id"}, "stage": "read", "provenance": "trusted",
+			"credential_env": "TEST_TOKEN", "downstream_url": downstreamURL, "downstream_method": "POST"},
+		map[string]any{"name": "refund", "action": "support.refund", "system": "stripe",
+			"resource_type": "charge", "resource_id_field": "charge_id",
+			"allowed_args": []string{"charge_id", "amount", "currency"}, "stage": "side_effect", "provenance": "trusted",
+			"credential_env": "TEST_TOKEN", "downstream_url": "http://127.0.0.1:19999/", "downstream_method": "POST"},
+	}
+	data, _ := jsonMarshalForTest(t, tools)
+	p := filepath.Join(t.TempDir(), "tools.json")
+	if err := os.WriteFile(p, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func jsonMarshalForTest(t *testing.T, v any) ([]byte, error) {
+	t.Helper()
+	return json.Marshal(v)
+}
+
+func TestCompileYAMLLoadsAndGates(t *testing.T) {
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	t.Setenv("TEST_TOKEN", "test-secret")
+	dir := t.TempDir()
+	mandatePath := filepath.Join(dir, "mandate.yaml")
+	if err := os.WriteFile(mandatePath, []byte(memoMiniatureYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Far-future expiry in the miniature is 2026-12-31; ensure it's live.
+	wrapper := compileAndLoad(t, mandatePath, yamlCompileTools(t, downstream.URL), filepath.Join(dir, "out"))
+	ctx := context.Background()
+	call := func(name string, args map[string]any) map[string]any {
+		return wrapper.HandleRPC(ctx, map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": name, "arguments": args},
+		})
+	}
+	if resp := call("lookup_ticket", map[string]any{"ticket_id": "t-1"}); AsMap(resp["error"]) != nil {
+		t.Fatalf("lookup denied: %v", resp["error"])
+	}
+	if resp := call("refund", map[string]any{"charge_id": "ch_1", "amount": "1500.00", "currency": "USD"}); AsMap(resp["error"]) == nil {
+		t.Fatalf("refund over cap/approval not denied: %v", resp)
+	}
+}
+
+func TestCompileYAMLJSONSameDigest(t *testing.T) {
+	mandatePathYAML := filepath.Join(t.TempDir(), "mandate.yaml")
+	if err := os.WriteFile(mandatePathYAML, []byte(memoMiniatureYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	jsonMandate := `{"agent_id":"support-refund-agent","principal":{"type":"human","id":"acme-support"},` +
+		`"environment":"production","allow":{"systems":["stripe","zendesk"],"effects":["read","write"],` +
+		`"caps":{"max_amount":{"value":"500","currency":"USD"},"monthly_spend_usd":"10000"}},` +
+		`"require_approval":[{"action":"refund","above_usd":"500","approver":"finance-lead"},` +
+		`{"effect":"production_write","approver":"on-call-platform"}],` +
+		`"deny":["delete_production_data","export_customer_database","grant_admin_access"],` +
+		`"expires_at":"2026-12-31T00:00:00Z","session_scope":"ticket-batch","retention_years":7}`
+	mandatePathJSON := filepath.Join(t.TempDir(), "mandate.json")
+	if err := os.WriteFile(mandatePathJSON, []byte(jsonMandate), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	toolsPath := yamlCompileTools(t, "http://127.0.0.1:19998/")
+	outY, outJ := t.TempDir(), t.TempDir()
+	compileAndLoad(t, mandatePathYAML, toolsPath, outY)
+	compileAndLoad(t, mandatePathJSON, toolsPath, outJ)
+	readDigest := func(dir string) string {
+		data, err := os.ReadFile(filepath.Join(dir, "bundle.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := doc["bundle_digest"].(string)
+		return d
+	}
+	if dy, dj := readDigest(outY), readDigest(outJ); dy == "" || dy != dj {
+		t.Fatalf("YAML/JSON digest mismatch: %q vs %q", dy, dj)
+	}
+}

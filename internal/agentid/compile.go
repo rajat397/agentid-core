@@ -27,6 +27,7 @@ type Mandate struct {
 	RequireApproval []MandateApproval `json:"require_approval,omitempty"`
 	Deny            []string          `json:"deny,omitempty"`
 	ExpiresAt       string            `json:"expires_at"`
+	SessionScope    string            `json:"session_scope,omitempty"`
 	RetentionYears  int               `json:"retention_years,omitempty"`
 }
 
@@ -70,7 +71,13 @@ func CompileMandate(mandatePath, toolsPath, outDir string) (string, []string, er
 		return "", nil, err
 	}
 	var mandate Mandate
-	if err := json.Unmarshal(mandateData, &mandate); err != nil {
+	if isYAMLMandate(mandatePath, mandateData) {
+		parsed, err := parseMandateYAML(mandateData)
+		if err != nil {
+			return "", nil, err
+		}
+		mandate = *parsed
+	} else if err := json.Unmarshal(mandateData, &mandate); err != nil {
 		return "", nil, fmt.Errorf("mandate: %w", err)
 	}
 	if err := validateMandate(&mandate); err != nil {
@@ -133,15 +140,23 @@ func CompileMandate(mandatePath, toolsPath, outDir string) (string, []string, er
 	if err != nil {
 		return "", nil, err
 	}
-	mandateHash := sha256.Sum256(mandateData)
+	mandateCanonical, err := canonicalMandateMap(&mandate)
+	if err != nil {
+		return "", nil, err
+	}
+	mandateCanonJSON, err := CanonicalJSON(mandateCanonical)
+	if err != nil {
+		return "", nil, err
+	}
+	mandateHash := sha256.Sum256(mandateCanonJSON)
 	digestInput := map[string]any{
-		"mandate_sha256": hex.EncodeToString(mandateHash[:]),
-		"subject":        mandate.Principal,
-		"actor_id":       mandate.AgentID,
-		"expires_at":     mandate.ExpiresAt,
-		"constraints":    constraints,
-		"profile":        profileDoc,
-		"tools":          tools,
+		"mandate":     mandateCanonical,
+		"subject":     mandate.Principal,
+		"actor_id":    mandate.AgentID,
+		"expires_at":  mandate.ExpiresAt,
+		"constraints": constraints,
+		"profile":     profileDoc,
+		"tools":       tools,
 	}
 	digestData, err := CanonicalJSON(digestInput)
 	if err != nil {
@@ -353,4 +368,33 @@ func signerPublicPEM(s Signer) []byte {
 		return nil
 	}
 	return []byte(pem)
+}
+
+// isYAMLMandate selects the YAML subset parser by extension, falling
+// back to content sniffing (JSON objects start with '{').
+func isYAMLMandate(path string, data []byte) bool {
+	lower := strings.ToLower(path)
+	if strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") {
+		return true
+	}
+	if strings.HasSuffix(lower, ".json") {
+		return false
+	}
+	trimmed := strings.TrimSpace(string(data))
+	return !strings.HasPrefix(trimmed, "{")
+}
+
+// canonicalMandateMap renders the parsed mandate as a canonical map for
+// digesting — format-independent (YAML and JSON spellings of the same
+// mandate digest identically).
+func canonicalMandateMap(m *Mandate) (map[string]any, error) {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	value, err := DecodeJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	return AsMap(value), nil
 }
