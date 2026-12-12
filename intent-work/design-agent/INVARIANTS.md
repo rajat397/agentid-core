@@ -184,6 +184,20 @@ agent (`agent` conversion is the final pipeline step).*
 61. **Publish the debugging trail (CF5).** Packet-level failure
     narratives, wrong turns included, are durable design assets.
     [Cloudflare]
+62. **Fuse disciplines at inception (AB1).** Product, design, and
+    engineering leads co-own from problem definition; design is never
+    a downstream service. [Airbnb EPD]
+63. **Shared language before scale (AB2).** Build the common vocabulary/
+    component system before team count makes divergence unaffordable;
+    one-offs accrue tracked debt. [Airbnb DLS]
+64. **Components as living system (AB3).** Define once (design + code,
+    same name/behavior everywhere), evolve independently under
+    required/optional contracts. [Airbnb]
+65. **Tool the gaps (AB4).** Invest in internal tooling that closes
+    cross-discipline friction; neglect, not opposition, kills systems.
+    [Airbnb]
+66. **Code as design medium (AB5).** Assets carrying logic+data shrink
+    handoff specs; vision-to-reality steps compress. [Airbnb]
 
 ## Pipeline (how the orgs go from idea to shipped, end-to-end)
 
@@ -213,15 +227,18 @@ a reversibility label (A5).
 
 ## Status
 
-- Companies mined: 9/10 (Google, Amazon, Meta, Netflix, Stripe,
-  Anthropic, OpenAI, DeepMind, Cloudflare).
+- Companies mined: 10/10 — pipeline complete (Google, Amazon, Meta,
+  Netflix, Stripe, Anthropic, OpenAI, DeepMind, Cloudflare, Airbnb).
   Invariants 14–17 (Google), 18–22 (Amazon), 23–28 (Meta), 29–34
   (Netflix), 35–38 (Stripe), 39–44 (Anthropic), 45–50 (OpenAI), 51–56
-  (DeepMind), 57–61 (Cloudflare) — single-source groups,
+  (DeepMind), 57–61 (Cloudflare), 62–66 (Airbnb) — single-source groups,
   provisional until
   confirmed by ≥1 more org; invariants 1–13 carry multi-source synthesis
   from the prior DESIGN-PRACTICES round. Note: N4's multi-region element
   is deliberately *not* adopted for evidence chains (design D4) —
   invariant stands for stateless serving components, deviation recorded
   in DESIGN-PRACTICES.
-- Next: Airbnb (#10, final) per COMPANIES.md order.
+- Pipeline complete: all 10 companies mined. Invariants 1–13 were
+  multi-source synthesis from the prior round; 14–66 are per-company
+  groups. Final step: convert this doc + DESIGN-PRACTICES.md into the
+  design agent (supersedes/generalizes the earlier `hld` specialist).

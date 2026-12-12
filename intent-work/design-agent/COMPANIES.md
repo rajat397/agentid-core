@@ -39,6 +39,6 @@ Selection notes:
   labeled as such in each deep dive. Unfetchable claims are marked
   unverified, never filled from memory.
 
-Pipeline status: #1–#8 done; #9 Cloudflare done (`companies/09-cloudflare.md`); #10 queued
+Pipeline status: #1–#9 done; #10 Airbnb done (`companies/10-airbnb.md`) — all 10 mined
 one at a time. INVARIANTS.md seeds from DESIGN-PRACTICES.md (prior round)
 + Google, and is revised after each company.
