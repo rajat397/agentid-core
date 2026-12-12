@@ -3,6 +3,8 @@ package agentid
 import (
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -45,7 +47,39 @@ type ApprovalWorkflow struct {
 }
 
 func NewDurableApprovalWorkflow(dir string) *ApprovalWorkflow {
-	return &ApprovalWorkflow{requests: map[string]*ApprovalRequest{}, durable: NewDurableApprovalStore(dir)}
+	w := &ApprovalWorkflow{requests: map[string]*ApprovalRequest{}, durable: NewDurableApprovalStore(dir)}
+	// Preload persisted requests so a restarted process can still Get /
+	// Review / Consume approvals issued before the restart; restore the
+	// id counter past every persisted id to avoid collisions.
+	for _, req := range w.durable.LoadAllRequests() {
+		r := req
+		w.requests[r.ID] = &r
+		if n := requestIDNumber(r.ID); n > w.counter {
+			w.counter = n
+		}
+	}
+	return w
+}
+
+func requestIDNumber(id string) int {
+	idx := strings.LastIndex(id, "_")
+	if idx < 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(id[idx+1:])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// persistLocked snapshots a request to the durable store when configured.
+// Callers hold w.mu; persistence failure is non-fatal to the in-memory
+// workflow (the durable used-key still guards replay on Consume).
+func (w *ApprovalWorkflow) persistLocked(req *ApprovalRequest) {
+	if w.durable != nil && req != nil {
+		_ = w.durable.SaveRequest(req)
+	}
 }
 
 func NewApprovalWorkflow() *ApprovalWorkflow {
@@ -76,14 +110,30 @@ func (w *ApprovalWorkflow) RequestWithSchema(action, system, delegationID, envel
 		ExpiresAt: now.Add(15 * time.Minute).Format(timeLayout),
 	}
 	w.requests[id] = request
+	w.persistLocked(request)
 	return request, nil
+}
+
+// lookupLocked returns the in-memory request, falling back to the
+// durable store on a miss (cross-restart visibility). Caller holds w.mu.
+func (w *ApprovalWorkflow) lookupLocked(id string) (*ApprovalRequest, bool) {
+	if req, ok := w.requests[id]; ok {
+		return req, true
+	}
+	if w.durable != nil {
+		if loaded, found := w.durable.LoadRequest(id); found {
+			w.requests[id] = loaded
+			return loaded, true
+		}
+	}
+	return nil, false
 }
 
 // Get returns one request by id.
 func (w *ApprovalWorkflow) Get(id string) (*ApprovalRequest, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	request, ok := w.requests[id]
+	request, ok := w.lookupLocked(id)
 	if !ok {
 		return nil, errors.New("unknown approval request: " + id)
 	}
@@ -122,6 +172,7 @@ func (w *ApprovalWorkflow) Review(id string, approve bool,
 	}
 	if !approve {
 		request.Status = "rejected"
+		w.persistLocked(request)
 		return request, nil
 	}
 	approval := map[string]any{
@@ -141,6 +192,7 @@ func (w *ApprovalWorkflow) Review(id string, approve bool,
 	request.Approval = signed
 	request.Status = "approved"
 	request.Notes = notes
+	w.persistLocked(request)
 	return request, nil
 }
 
@@ -148,7 +200,7 @@ func (w *ApprovalWorkflow) Review(id string, approve bool,
 func (w *ApprovalWorkflow) Consume(id string) (*ApprovalRequest, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	request, ok := w.requests[id]
+	request, ok := w.lookupLocked(id)
 	if !ok {
 		return nil, errors.New("approval request not found")
 	}
@@ -160,9 +212,16 @@ func (w *ApprovalWorkflow) Consume(id string) (*ApprovalRequest, error) {
 		return nil, errors.New("approval replay: already used")
 	}
 	request.Status = "used"
+	w.persistLocked(request)
 	// S2-22 immutable return.
 	copy := *request
-	if request.Approval != nil { approvalCopy := map[string]any{}; for k, v := range request.Approval { approvalCopy[k]=v }; copy.Approval=approvalCopy }
+	if request.Approval != nil {
+		approvalCopy := map[string]any{}
+		for k, v := range request.Approval {
+			approvalCopy[k] = v
+		}
+		copy.Approval = approvalCopy
+	}
 	return &copy, nil
 }
 
@@ -170,10 +229,15 @@ func (w *ApprovalWorkflow) Consume(id string) (*ApprovalRequest, error) {
 func (w *ApprovalWorkflow) Reject(id string, notes string) (*ApprovalRequest, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	request, ok := w.requests[id]
-	if !ok { return nil, errors.New("approval request not found") }
-	if request.Status != "pending" { return nil, errors.New("approval request is not pending") }
+	request, ok := w.lookupLocked(id)
+	if !ok {
+		return nil, errors.New("approval request not found")
+	}
+	if request.Status != "pending" {
+		return nil, errors.New("approval request is not pending")
+	}
 	request.Status = "rejected"
+	w.persistLocked(request)
 	request.Notes = notes
 	return request, nil
 }

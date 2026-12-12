@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"database/sql"
+	"encoding/json"
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
@@ -21,6 +22,80 @@ func NewDurableApprovalStore(dir string) *DurableApprovalStore {
 	return &DurableApprovalStore{Dir: dir}
 }
 
+// SaveRequest persists one approval request (upsert by id).
+func (s *DurableApprovalStore) SaveRequest(req *ApprovalRequest) error {
+	if s == nil || req == nil || req.ID == "" {
+		return os.ErrInvalid
+	}
+	data, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	db, err := s.open()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	_, err = db.Exec(`INSERT OR REPLACE INTO approval_request (id, blob) VALUES (?, ?)`, req.ID, string(data))
+	return err
+}
+
+// LoadRequest reads one persisted request by id.
+func (s *DurableApprovalStore) LoadRequest(id string) (*ApprovalRequest, bool) {
+	if s == nil || id == "" {
+		return nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	db, err := s.open()
+	if err != nil {
+		return nil, false
+	}
+	defer db.Close()
+	var blob string
+	if err := db.QueryRow(`SELECT blob FROM approval_request WHERE id=?`, id).Scan(&blob); err != nil {
+		return nil, false
+	}
+	var req ApprovalRequest
+	if err := json.Unmarshal([]byte(blob), &req); err != nil {
+		return nil, false
+	}
+	return &req, true
+}
+
+// LoadAllRequests reads every persisted request.
+func (s *DurableApprovalStore) LoadAllRequests() []ApprovalRequest {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	db, err := s.open()
+	if err != nil {
+		return nil
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT blob FROM approval_request`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []ApprovalRequest
+	for rows.Next() {
+		var blob string
+		if err := rows.Scan(&blob); err != nil {
+			continue
+		}
+		var req ApprovalRequest
+		if err := json.Unmarshal([]byte(blob), &req); err == nil {
+			out = append(out, req)
+		}
+	}
+	return out
+}
+
 // ConsumeKey atomically marks key used once across restart/process on local FS.
 func (s *DurableApprovalStore) dbPath() string { return filepath.Join(s.Dir, "approvals.db") }
 
@@ -35,7 +110,7 @@ func (s *DurableApprovalStore) open() (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS used_approval (key TEXT PRIMARY KEY, created_at TEXT DEFAULT CURRENT_TIMESTAMP)`); err != nil {
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS used_approval (key TEXT PRIMARY KEY, created_at TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS approval_request (id TEXT PRIMARY KEY, blob TEXT NOT NULL)`); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

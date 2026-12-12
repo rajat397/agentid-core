@@ -26,20 +26,35 @@ func TestDurableApprovalWorkflowRestart(t *testing.T) {
 	if _, err := w.Consume(req.ID); err != nil {
 		t.Fatalf("first consume: %v", err)
 	}
-	// "restart" same dir; reconstruct + approve same id, then replay must fail on durable marker.
+	// "restart" same dir: the consumed request itself persists, and the
+	// durable used-key still rejects any replay of its id.
 	w2 := NewDurableApprovalWorkflow(dir)
+	got, err := w2.Get(req.ID)
+	if err != nil {
+		t.Fatalf("request lost across restart: %v", err)
+	}
+	if got.Status != "used" {
+		t.Fatalf("persisted status = %q, want used", got.Status)
+	}
+	if _, err := w2.Consume(req.ID); err == nil {
+		t.Fatalf("restart replay must fail, got nil")
+	}
+	if w2.durable.ConsumeKey("approval_request_id:" + req.ID) {
+		t.Fatal("durable marker lost across restart")
+	}
+	// New requests after restart get fresh, non-colliding ids.
 	req2, err := w2.Request("x.do", "sys", "dlg", "sha256:x", "cosign_above", "r")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if req2.ID != req.ID {
-		t.Fatalf("id changed on restart: %q vs %q", req2.ID, req.ID)
+	if req2.ID == req.ID {
+		t.Fatalf("id collided across restart: %q", req2.ID)
 	}
 	if _, err := w2.Review(req2.ID, true, dev, "ok"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w2.Consume(req2.ID); err == nil || err.Error() != "approval replay: already used" {
-		t.Fatalf("restart replay must fail on durable marker, got %v", err)
+	if _, err := w2.Consume(req2.ID); err != nil {
+		t.Fatalf("consume fresh request after restart: %v", err)
 	}
 }
 

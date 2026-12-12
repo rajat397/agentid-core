@@ -601,6 +601,9 @@ type MCPConfigFile struct {
 	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
 	// Broker installs the lease broker (env-resolved secrets).
 	Broker bool `json:"broker,omitempty"`
+	// ApprovalDir, when set, installs a durable approval workflow
+	// persisted under this directory (requests + used-keys survive restart).
+	ApprovalDir string `json:"approval_dir,omitempty"`
 }
 
 func readOptional(path string) ([]byte, error) {
@@ -630,6 +633,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped}
 	if file.Broker {
 		config.Broker = NewLeaseBroker(envSecretProvider)
+	}
+	if file.ApprovalDir != "" {
+		config.ApprovalWorkflow = NewDurableApprovalWorkflow(file.ApprovalDir)
 	}
 
 	delegationData, err := os.ReadFile(file.Delegations)
