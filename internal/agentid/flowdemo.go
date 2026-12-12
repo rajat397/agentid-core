@@ -111,7 +111,7 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 		approval, err = SignApproval(map[string]any{
 			"id": "apr_flow", "delegation_id": delegation.ID,
 			"action": "ad.credit.purchase", "amount": amount,
-			"approver": "human@rp", "nonce": "flow-nonce",
+			"approver": "human@rp", "nonce": "flow-nonce", "expires_at": "2030-01-01T00:00:00Z",
 		}, reviewer)
 		if err != nil {
 			return flowTrace{}, err
@@ -155,9 +155,9 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 	}
 	anchorStamp := map[string]any{
 		"flavor": "bucket", "head_hash": head, "head_seq": 0,
-		"gen_time": stringField(stampBody, "gen_time"),
+		"gen_time":   stringField(stampBody, "gen_time"),
 		"signer_kid": stringField(stampBody, "signer_kid"),
-		"alg": stringField(stampBody, "alg"), "signature": stampSignature.Value,
+		"alg":        stringField(stampBody, "alg"), "signature": stampSignature.Value,
 		"signer_public": signer.PublicKeys()[signer.Kid()],
 	}
 	bundle, err := BuildEvidenceBundle("rp_acme", ledger, []Delegation{delegation},

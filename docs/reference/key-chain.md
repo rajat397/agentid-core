@@ -33,8 +33,9 @@ deliberate: no network dependency in exchange for explicit reissuance.
 
 `ValidationProfile.max_chain_length` (example: 3) bounds verification and
 revocation cost. Exceeding the bound denies with a receipt. The reference
-suite exercises a 3-hop chain with three distinct keys
-(`tests/test_issuer_chains.py`).
+suite exercises multi-hop chains (`TestGoCreatesSignedChainAndReceipts`);
+the former Python issuer-chain suite was removed with the oracle
+(2026-12-12).
 
 ## Legacy fallback
 

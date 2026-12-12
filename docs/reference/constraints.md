@@ -82,5 +82,7 @@ verification, not recommended for issuance.
 
 An integrator cannot express a non-monetary action ("resolve ticket #123")
 or a non-monetary constraint ("EU records only") without touching core
-code — then "universal" is a claim, not a property. The suite
-`tests/test_universal_actions.py` exists to keep that falsifier visible.
+code — then "universal" is a claim, not a property. The Go suite
+(`internal/agentid/*_test.go`) exercises non-monetary actions end-to-end
+to keep that falsifier visible; the former Python universal-actions suite
+was removed with the oracle (2026-12-12).

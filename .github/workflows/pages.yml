@@ -39,9 +39,6 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: playground/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: sync real CLI captures into a build-only file
         run: PLAYGROUND_INDEX_OUT=playground/index.build.html bash scripts/sync-playground-captures.sh
       - name: build playground from regenerated captures

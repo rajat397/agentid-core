@@ -38,7 +38,7 @@ Two PQ paths ship, no longer deferred:
   stable public material (`raw-b64url`, not PEM). Durable reconstruction:
   `PQSignerSeed` + `PQSignerFromSeed`, or `LoadOrCreatePQSigner(path,
   kid)` which writes raw seed `0o600`. Signature verification of
-  `ML-DSA-65` is shipped in both Go and the Python oracle. This is the
+  `ML-DSA-65` verification ships in Go. This is the
   Tier-2 honest fallback — `PQ verification no longer dev-only`.
 - **KMS/HSM.** inject a stable external `PQSigner` or use
   `ExternalSigner`; no private key in-process.

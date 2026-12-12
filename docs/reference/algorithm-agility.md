@@ -40,11 +40,13 @@ public key material with their evidence bundle.
 ## Interop limit
 ES256 primary verification is unchanged, so existing verifiers are unaffected.
 Verifiers wanting PQ authenticity need an ML-DSA implementation (Go 1.27
-stdlib, or equivalent in another language); the frozen Python oracle verifies
-only the primary ES256 signature.
+stdlib, or equivalent in another language); no second-language verifier is
+shipped.
 
 ## Falsifier
 An artifact signed with an algorithm outside the profile is accepted, or
 adding a second signature requires changing the receipt format — then the
-migration path is a claim, not a property. `tests/test_algorithm_agility.py`
-pins both.
+migration path is a claim, not a property. Go tests pin both:
+`TestVerifyChainRejectsSignatureAlgMismatch` (outside-profile algorithm
+rejected) and `TestDualSignCarriesTwoAlgorithms` (second signature without
+format change).

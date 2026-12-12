@@ -62,7 +62,7 @@ ff1bfd21ea584d91ca8df5b09eca2088380dda04ac0c92f93ea1cd01942ef7c6  internal/agent
 - `--binary` path is offline and CI-safe; without it the script fetches the
   signed release via `install.sh` (cosign-verified).
 - Runbook key-ceremony step points at the enterprise boundary per
-  `licensing.md` — the bundle ships no keys and mints none.
+  `licensing.md` — the bundle ships no keys; `mint-dev` writes local dev keys only.
 
 ## Review fixes
 

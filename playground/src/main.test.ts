@@ -152,7 +152,7 @@ describe("adapter tabs", () => {
     const n8n = document.querySelector<HTMLButtonElement>('[data-adapter="n8n"]');
     expect(n8n).not.toBeNull();
     n8n?.click();
-    expect(document.getElementById("adapter-title")?.textContent).toContain("gate sub-workflow");
+    expect(document.getElementById("adapter-title")?.textContent).toContain("Gate every tool call from one HTTP node");
     expect(n8n?.getAttribute("aria-selected")).toBe("true");
     expect(n8n?.getAttribute("aria-controls")).toBe("adapter-panel");
     const panel = document.getElementById("adapter-panel");

@@ -59,6 +59,9 @@ fb09a2e4e7fd1ce1e4eca6fcdd1742e9a9d7081d7be81ce3648ff07e79d0a94f  testdata/vecto
 
 ## Validator hardening (fail-closed expiry, both languages)
 
+Historical note (2026-12-12): the Python oracle referenced in this section
+was removed; the hashes above record the pre-removal state.
+
 The review found `expires_at` missing-or-unparseable approvals were accepted
 (Go) and the same leniency in the Python oracle. Fixed as a cross-language
 contract change, test-first on both sides:

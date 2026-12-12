@@ -167,12 +167,7 @@ The commercial operator layer lives in the private `agentid-enterprise` module a
 |---|---|---|
 | MCP stdio | `agentid wrap` | [mcp-transport-adapter.md](docs/reference/mcp-transport-adapter.md) |
 | Claude Code | `PreToolUse` hook | [claude-code-hook.md](docs/reference/claude-code-hook.md) |
-| LangChain / LangGraph | one middleware line | [langchain-adapter.md](docs/reference/langchain-adapter.md) |
-| Google ADK | `before_tool_callback` | [adk-adapter.md](docs/reference/adk-adapter.md) |
-| CrewAI | `PRE_TOOL_CALL` hook | [crewai-adapter.md](docs/reference/crewai-adapter.md) |
-| Semantic Kernel / AutoGen | filter + intervention handler | [sk-autogen-adapter.md](docs/reference/sk-autogen-adapter.md) |
-| OpenAI Agents SDK | tool-input guardrail | [openai-adapter.md](docs/reference/openai-adapter.md) |
-| n8n | importable gate sub-workflow | [n8n-adapter.md](docs/reference/n8n-adapter.md) |
+| Any other framework | HTTP gate (`hook-serve`, `POST /v1/pre-tool`) | [http-gate.md](docs/reference/http-gate.md) |
 
 ## Docs
 
@@ -198,13 +193,13 @@ Operator guides (config, key lifecycle, control plane, registry, erasure, retent
 
 ## Evidence, not adjectives
 
-Delegations and receipts carry ES256 and ML-DSA-65 signatures; the Go verifier checks both offline. A frozen conformance oracle remains in the repository as a development check, not as a second supported implementation.
+Delegations and receipts carry ES256 and ML-DSA-65 signatures; the Go verifier checks both offline. The Go test suite is the conformance check; no second-language implementation is shipped.
 
 Every claim about a standard is checked against the normative text in [reference/standards-matrix.md](docs/reference/standards-matrix.md), with the audit trail and our own corrections in [reference/verification-log.md](docs/reference/verification-log.md).
 
 ## Limits
 
-Not tamper-proof storage: receipts are tamper-evident. Not a certified product. Not a substitute for your own threat model: see [security/threat-model.md](docs/security/threat-model.md). CMS chain verification and second-language PQ verification remain unresolved; see [reference/hardening.md](docs/reference/hardening.md).
+Not tamper-proof storage: receipts are tamper-evident. Not a certified product. Not a substitute for your own threat model: see [security/threat-model.md](docs/security/threat-model.md). CMS chain verification remains unresolved, and no second-language PQ verifier is shipped; see [reference/hardening.md](docs/reference/hardening.md).
 
 ## Contact
 

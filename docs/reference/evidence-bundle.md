@@ -43,8 +43,8 @@ enforce it. No hosted archive: we remain tooling, not custodian.
 
 ## Limits
 
-- The frozen Python oracle verifies only the primary ES256 signature of
-  Go-produced artifacts; PQ verification needs Go 1.27 stdlib or equivalent.
+- PQ verification needs Go 1.27 stdlib or an equivalent ML-DSA-65
+  implementation; no Python oracle is shipped.
 - Bundles are snapshots; incremental archival is the customer's cadence
   decision (see Q2 retention and `ARCHIVE` receipts).
 

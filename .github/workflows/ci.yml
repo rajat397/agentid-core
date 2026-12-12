@@ -21,32 +21,9 @@ jobs:
         run: go test ./...
       - name: vet
         run: go vet ./...
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: frozen oracle suite
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install cryptography pytest
-          cd tools/py-reference && python -m pytest -q
-      - name: LangChain adapter tests
-        run: PYTHONPATH=adapters/langchain python3 -m pytest adapters/langchain/tests -q
-      - name: ADK adapter tests
-        run: PYTHONPATH=adapters/adk python3 -m pytest adapters/adk/tests -q
-      - name: CrewAI adapter tests
-        run: PYTHONPATH=adapters/crewai python3 -m pytest adapters/crewai/tests -q
-      - name: SK and AutoGen adapter tests
-        run: |
-          PYTHONPATH=adapters/sk python3 -m pytest adapters/sk/tests -q
-          PYTHONPATH=adapters/autogen python3 -m pytest adapters/autogen/tests -q
-      - name: OpenAI Agents SDK adapter tests
-        run: PYTHONPATH=adapters/openai python3 -m pytest adapters/openai/tests -q
-      - name: n8n adapter tests
-        run: PYTHONPATH=adapters/n8n python3 -m pytest adapters/n8n/tests -q
-      - name: cross-language signature verification
+      - name: cross-artifact signature verification (Go)
         run: |
           go run ./tools/crosstest > /tmp/cross-artifact.json
-          python3 tools/py-reference/verify_cross.py /tmp/cross-artifact.json
           go run ./cmd/agentid verify-signed --artifact /tmp/cross-artifact.json
       - name: claims register enforcement
         run: bash scripts/check-claims.sh
@@ -76,9 +53,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: typecheck, test and build playground
         working-directory: playground
         run: npm ci && npm run typecheck && npm test && npm run build

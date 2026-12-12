@@ -306,7 +306,8 @@
 - `check-claims`. `check-limitations`. `require-limitations-update`.
 - `check-commercial`. `check-ux`.
 - `go test`. `go test -race`. `go vet`. `go build`. `git diff`.
-- Python `tools/py-reference`.
+- Python `tools/py-reference` — removed 2026-12-12 (Go-only); S2-23 Python
+  anchor checks closed by removal, Go anchor tests remain.
 - playground `tests`. `npm`.
 - `agentid config-check`.
 - no page. **strict approval.**

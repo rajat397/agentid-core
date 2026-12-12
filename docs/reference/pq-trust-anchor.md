@@ -12,8 +12,8 @@ dev-only.
   `LoadOrCreatePQSigner(path, kid)` (raw seed `0o600`, create-or-load,
   atomic-ish write; hardened-local Tier-2 fallback). Caller-owned
   persistence; production may prefer KMS/HSM.
-- `VerifySignature(AlgMLDSA65, ...)` already shipped Go + Python oracle
-  (`py-reference`), no second-language deferral for this algorithm.
+- `VerifySignature(AlgMLDSA65, ...)` ships in Go; no second-language
+  verifier is shipped.
 
 ## DefaultPQSigner remains dev-only
 

@@ -38,4 +38,6 @@ configured lookup is denied (fail closed). `0x01` and `0x02` stop the action;
 ## Falsifier
 
 A revoked status does not stop an action, or a stale/tampered token is
-accepted — `tests/test_status_list.py` attacks both paths.
+accepted — Go tests attack both paths (`TestMCPWrapperHonorsStatusRevocation`,
+`TestStatusLookupGuard`); the former Python status-list suite was removed
+with the oracle (2026-12-12).

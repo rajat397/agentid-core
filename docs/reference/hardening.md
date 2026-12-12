@@ -29,9 +29,10 @@ gaps and measured the rest.
 
 ## Honest residual gaps
 
-- **Cross-language PQ**: the frozen Python oracle verifies ES256 primary only.
-  It now prints `PARTIAL` when PQ signatures are present. `agentid verify-signed
-  --artifact <file>` verifies all signatures (ES256 + ML-DSA-65) in Go 1.27+.
+- **Post-quantum verification**: `agentid verify-signed --artifact <file>`
+  verifies all signatures (ES256 + ML-DSA-65) in Go 1.27+. No second-language
+  verifier is shipped; cross-language PQ claims were withdrawn with the
+  Python oracle (removed 2026-12-12).
   A true second-language PQ verifier needs an ML-DSA implementation there.
 - **No fuzzing of external vendor adapters**; connector auth/pagination are
   deployment adapters, not tested here.

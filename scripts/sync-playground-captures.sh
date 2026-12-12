@@ -31,22 +31,5 @@ download_html="$(printf '%s\n' \
   "brew install https://github.com/rajat397/agentid-core/releases/download/${tag}/agentid.rb" \
   "docker pull ghcr.io/rajat397/agentid-core:${tag}" | escape)"
 
-python3 - "$OUT" "$demo_html" "$evidence_html" "$pq_html" "$flow_allow" "$download_html" <<'PYEOF'
-import sys, re
-path, demo, evidence, pq, flow_allow, download = sys.argv[1:7]
-s = open(path, encoding="utf-8").read()
-markers = {
-    "DEMO_CAPTURE": demo,
-    "EVIDENCE_CAPTURE": evidence,
-    "PQ_CAPTURE": pq,
-    "FLOW_ALLOW_DATA": flow_allow,
-    "DOWNLOAD_CAPTURE": download,
-}
-for name, body in markers.items():
-    pattern = rf"(<!-- {name}_START -->).*?(<!-- {name}_END -->)"
-    s = re.sub(pattern, lambda m: m.group(1) + "\n" + body + "\n" + m.group(2),
-               s, flags=re.S)
-open(path, "w", encoding="utf-8").write(s)
-print("captures synced into", path)
-PYEOF
+"$GO_BIN" run ./tools/capturesync "$OUT" "$demo_html" "$evidence_html" "$pq_html" "$flow_allow" "$download_html"
 

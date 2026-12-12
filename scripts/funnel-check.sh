@@ -18,7 +18,7 @@ pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
 free_port() {
-  python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'
+  "${WORK}/staticserve" --find-port
 }
 
 # Start a loopback file server on a fresh port and wait until it answers.
@@ -27,7 +27,7 @@ free_port() {
 serve_dir() {
   local dir="$1"
   PORT="$(free_port)"
-  python3 -m http.server "${PORT}" -d "${dir}" >/dev/null 2>&1 &
+  "${WORK}/staticserve" --addr "127.0.0.1:${PORT}" --dir "${dir}" >/dev/null 2>&1 &
   SERVER_PID=$!
   local i
   for i in $(seq 1 50); do
@@ -47,9 +47,10 @@ stop_server() {
 
 # Gate 1: release artifacts build for all targets.
 "${GO_BIN}" version >/dev/null || fail "go toolchain"
-command -v python3 >/dev/null || fail "python3 required (loopback file server)"
+command -v "$GO_BIN" >/dev/null || fail "go required (loopback file server)"
 command -v curl >/dev/null || fail "curl required"
 command -v sha256sum >/dev/null || fail "sha256sum required"
+"${GO_BIN}" build -o "${WORK}/staticserve" ./tools/staticserve || fail "build staticserve"
 bash scripts/build-release.sh v0.0.0-funnel "${WORK}/rel" >/dev/null || fail "build-release"
 for artifact in \
   "agentid_v0.0.0-funnel_linux_amd64" \

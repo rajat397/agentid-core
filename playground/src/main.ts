@@ -412,135 +412,130 @@ go build -o agentid ./cmd/agentid
     doc: `${docsRoot}claude-code-hook.md`,
   },
   langchain: {
-    kicker: "SETUP · LANGCHAIN / LANGGRAPH",
-    title: "Add one middleware entry around your agent",
-    note: "The thin Python adapter posts tool_name and tool_input to the local Go service and fails closed on any error, timeout or unexpected response.",
-    lang: "python",
-    code: `# Start the decision service once
-go run ./cmd/agentid hook-serve --config agentid.json --addr 127.0.0.1:8092
+    kicker: "SETUP · HTTP GATE",
+    title: "Gate every tool call from one middleware seam",
+    note: "Call the gate from LangChain middleware before the tool runs. The decision service is plain HTTP — no Python package to vendor; fail closed on any error or timeout without an allow.",
+    lang: "bash",
+    code: `# start the gate once (from your agentid-core checkout)
+go build -o agentid ./cmd/agentid
+./agentid mint-dev --out /tmp/agentid-gate
+./agentid hook-serve --config /tmp/agentid-gate/mcp.json --addr 127.0.0.1:8092 &
 
-from agentid_langchain import AgentIDMiddleware
-
-agent = create_agent(
-    model=...,
-    tools=...,
-    middleware=[AgentIDMiddleware("http://127.0.0.1:8092")],
-)
-
-# Run from the repo root with the adapter importable
-# PYTHONPATH=adapters/langchain python your_agent.py`,
-    doc: `${docsRoot}langchain-adapter.md`,
+# before the tool runs, ask the gate — any language, one HTTP POST
+curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
+  -H 'Content-Type: application/json' \
+  -d '{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}'
+# side_effect without approval -> {"allow":false,"reason":"blocked: ...","receipt_id":"rcp_..."}
+# reads inside the mandate (lookup_ticket) instead allow with a receipt id`,
+    doc: `${docsRoot}http-gate.md`,
   },
   adk: {
-    kicker: "SETUP · GOOGLE ADK",
-    title: "Attach one before-tool callback around your agent",
-    note: "The callback has the exact ADK signature (tool, args, tool_context). It returns None on allow and a truthy denial dict that short-circuits execution.",
-    lang: "python",
-    code: `# Start the decision service once
-go run ./cmd/agentid hook-serve --config agentid.json --addr 127.0.0.1:8092
+    kicker: "SETUP · HTTP GATE",
+    title: "Gate every tool call from one callback seam",
+    note: "Call the gate from your ADK before-tool callback. Plain HTTP in, allow/deny out; treat any non-allow verdict as a hard stop for that call.",
+    lang: "bash",
+    code: `# start the gate once (from your agentid-core checkout)
+go build -o agentid ./cmd/agentid
+./agentid mint-dev --out /tmp/agentid-gate
+./agentid hook-serve --config /tmp/agentid-gate/mcp.json --addr 127.0.0.1:8092 &
 
-from agentid_adk import AgentIDBeforeToolCallback
-
-agent = LlmAgent(
-    name="agent",
-    model=...,
-    tools=...,
-    before_tool_callback=AgentIDBeforeToolCallback("http://127.0.0.1:8092"),
-)
-
-# PYTHONPATH=adapters/adk python your_agent.py`,
-    doc: `${docsRoot}adk-adapter.md`,
+# before the tool runs, ask the gate — any language, one HTTP POST
+curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
+  -H 'Content-Type: application/json' \
+  -d '{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}'
+# side_effect without approval -> {"allow":false,"reason":"blocked: ...","receipt_id":"rcp_..."}
+# reads inside the mandate (lookup_ticket) instead allow with a receipt id`,
+    doc: `${docsRoot}http-gate.md`,
   },
   crewai: {
-    kicker: "SETUP · CREWAI",
-    title: "Register one PRE_TOOL_CALL hook around your crew",
-    note: "An allow returns None. A denial raises HookAborted with the receipt id, so execution cannot continue even when other exceptions are swallowed.",
-    lang: "python",
-    code: `# Start the decision service once
-go run ./cmd/agentid hook-serve --config agentid.json --addr 127.0.0.1:8092
+    kicker: "SETUP · HTTP GATE",
+    title: "Gate every tool call from one hook seam",
+    note: "Call the gate from your PRE_TOOL_CALL hook. Plain HTTP in, allow/deny out; abort the tool call on deny so execution cannot continue.",
+    lang: "bash",
+    code: `# start the gate once (from your agentid-core checkout)
+go build -o agentid ./cmd/agentid
+./agentid mint-dev --out /tmp/agentid-gate
+./agentid hook-serve --config /tmp/agentid-gate/mcp.json --addr 127.0.0.1:8092 &
 
-from crewai.hooks import on, InterceptionPoint
-from agentid_crewai import AgentIDPreToolHook
-
-@on(InterceptionPoint.PRE_TOOL_CALL)
-def agentid_gate(ctx):
-    return AgentIDPreToolHook("http://127.0.0.1:8092")(ctx)
-
-# PYTHONPATH=adapters/crewai python your_agent.py`,
-    doc: `${docsRoot}crewai-adapter.md`,
+# before the tool runs, ask the gate — any language, one HTTP POST
+curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
+  -H 'Content-Type: application/json' \
+  -d '{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}'
+# side_effect without approval -> {"allow":false,"reason":"blocked: ...","receipt_id":"rcp_..."}
+# reads inside the mandate (lookup_ticket) instead allow with a receipt id`,
+    doc: `${docsRoot}http-gate.md`,
   },
   sk: {
-    kicker: "SETUP · SEMANTIC KERNEL",
-    title: "Install one invocation filter around your kernel agent",
-    note: "The filter calls next(context) only on allow. On deny it sets context.result to a reason carrying the receipt and approval ids and never invokes the function.",
-    lang: "python",
-    code: `# Start the decision service once
-go run ./cmd/agentid hook-serve --config agentid.json --addr 127.0.0.1:8092
+    kicker: "SETUP · HTTP GATE",
+    title: "Gate every function call from one filter seam",
+    note: "Call the gate from your Semantic Kernel invocation filter before invoking the function. Plain HTTP; invoke next only on allow.",
+    lang: "bash",
+    code: `# start the gate once (from your agentid-core checkout)
+go build -o agentid ./cmd/agentid
+./agentid mint-dev --out /tmp/agentid-gate
+./agentid hook-serve --config /tmp/agentid-gate/mcp.json --addr 127.0.0.1:8092 &
 
-from semantic_kernel.filters import FilterTypes
-from agentid_sk import agentid_filter
-
-@kernel.filter(FilterTypes.FUNCTION_INVOCATION)
-async def agentid_gate(context, next):
-    await agentid_filter("http://127.0.0.1:8092")(context, next)
-
-# PYTHONPATH=adapters/sk python your_agent.py`,
-    doc: `${docsRoot}sk-autogen-adapter.md`,
+# before the tool runs, ask the gate — any language, one HTTP POST
+curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
+  -H 'Content-Type: application/json' \
+  -d '{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}'
+# side_effect without approval -> {"allow":false,"reason":"blocked: ...","receipt_id":"rcp_..."}
+# reads inside the mandate (lookup_ticket) instead allow with a receipt id`,
+    doc: `${docsRoot}http-gate.md`,
   },
   autogen: {
-    kicker: "SETUP · AUTOGEN CORE",
-    title: "Add one runtime handler around your agent runtime",
-    note: "The handler raises ToolException on denial and returns the message unchanged on allow. This is the Core-level seam; no AgentChat equivalent is claimed.",
-    lang: "python",
-    code: `# Start the decision service once
-go run ./cmd/agentid hook-serve --config agentid.json --addr 127.0.0.1:8092
+    kicker: "SETUP · HTTP GATE",
+    title: "Gate every tool call from one runtime seam",
+    note: "Call the gate from your AutoGen runtime intervention handler (Core-level seam; no AgentChat equivalent is claimed). Plain HTTP in, allow/deny out.",
+    lang: "bash",
+    code: `# start the gate once (from your agentid-core checkout)
+go build -o agentid ./cmd/agentid
+./agentid mint-dev --out /tmp/agentid-gate
+./agentid hook-serve --config /tmp/agentid-gate/mcp.json --addr 127.0.0.1:8092 &
 
-from autogen_core import SingleThreadedAgentRuntime
-from agentid_autogen import AgentIDInterventionHandler
-
-runtime = SingleThreadedAgentRuntime(
-    intervention_handlers=[
-        AgentIDInterventionHandler("http://127.0.0.1:8092")
-    ]
-)
-
-# PYTHONPATH=adapters/autogen python your_agent.py`,
-    doc: `${docsRoot}sk-autogen-adapter.md`,
+# before the tool runs, ask the gate — any language, one HTTP POST
+curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
+  -H 'Content-Type: application/json' \
+  -d '{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}'
+# side_effect without approval -> {"allow":false,"reason":"blocked: ...","receipt_id":"rcp_..."}
+# reads inside the mandate (lookup_ticket) instead allow with a receipt id`,
+    doc: `${docsRoot}http-gate.md`,
   },
   openai: {
-    kicker: "SETUP · OPENAI AGENTS SDK",
-    title: "Attach one pre-execution gate around your tools",
-    note: "RunHooks are observational and cannot block. The blocking seam is tool_input_guardrail; the tool body does not change.",
-    lang: "python",
-    code: `# Start the decision service once
-go run ./cmd/agentid hook-serve --config agentid.json --addr 127.0.0.1:8092
+    kicker: "SETUP · HTTP GATE",
+    title: "Gate every tool call from one guardrail seam",
+    note: "Call the gate from the OpenAI Agents SDK tool_input_guardrail seam — the blocking seam; RunHooks are observational and cannot block. Plain HTTP in, allow/deny out.",
+    lang: "bash",
+    code: `# start the gate once (from your agentid-core checkout)
+go build -o agentid ./cmd/agentid
+./agentid mint-dev --out /tmp/agentid-gate
+./agentid hook-serve --config /tmp/agentid-gate/mcp.json --addr 127.0.0.1:8092 &
 
-from agentid_openai import attach_guardrail
-
-attach_guardrail(purchase_tool, "http://127.0.0.1:8092")
-
-# Or at definition time:
-# @tool(tool_input_guardrails=[agentid_tool_guardrail("http://127.0.0.1:8092")])
-# PYTHONPATH=adapters/openai python your_agent.py`,
-    doc: `${docsRoot}openai-adapter.md`,
+# before the tool runs, ask the gate — any language, one HTTP POST
+curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
+  -H 'Content-Type: application/json' \
+  -d '{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}'
+# side_effect without approval -> {"allow":false,"reason":"blocked: ...","receipt_id":"rcp_..."}
+# reads inside the mandate (lookup_ticket) instead allow with a receipt id`,
+    doc: `${docsRoot}http-gate.md`,
   },
   n8n: {
-    kicker: "SETUP · N8N",
-    title: "Generate one gate sub-workflow for this agent's tools",
-    note: "The IF true output goes to the real tool. The IF false output ends at Stop And Error, so a denied call never reaches the tool. The workflow carries no credentials.",
-    lang: "python",
-    code: `# Start the decision service once
-go run ./cmd/agentid hook-serve --config agentid.json --addr 127.0.0.1:8092
+    kicker: "SETUP · HTTP GATE",
+    title: "Gate every tool call from one HTTP node",
+    note: "Call the gate from an HTTP Request node before the tool node: IF allow, continue; otherwise Stop And Error. The workflow carries no credentials — the gate brokers them.",
+    lang: "bash",
+    code: `# start the gate once (from your agentid-core checkout)
+go build -o agentid ./cmd/agentid
+./agentid mint-dev --out /tmp/agentid-gate
+./agentid hook-serve --config /tmp/agentid-gate/mcp.json --addr 127.0.0.1:8092 &
 
-import json
-from agentid_n8n import build_workflow
-
-print(json.dumps(build_workflow("http://127.0.0.1:8092", "purchase")))
-
-# Import the JSON into n8n, publish it, connect IF true to the real tool,
-# then attach with "Call n8n Workflow Tool".
-# PYTHONPATH=adapters/n8n python make_gate.py`,
-    doc: `${docsRoot}n8n-adapter.md`,
+# before the tool runs, ask the gate — any language, one HTTP POST
+curl -s -X POST http://127.0.0.1:8092/v1/pre-tool \
+  -H 'Content-Type: application/json' \
+  -d '{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}'
+# side_effect without approval -> {"allow":false,"reason":"blocked: ...","receipt_id":"rcp_..."}
+# reads inside the mandate (lookup_ticket) instead allow with a receipt id`,
+    doc: `${docsRoot}http-gate.md`,
   },
 };
 

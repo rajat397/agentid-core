@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +24,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -39,6 +40,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdDemo(stdout, stderr)
 	case "quickstart":
 		return cmdQuickstart(args[1:], stdout, stderr)
+	case "mint-dev":
+		return cmdMintDev(args[1:], stdout, stderr)
 	case "w5-demo":
 		return cmdW5Demo(args[1:], stdout, stderr)
 	case "verify-anchor":
@@ -122,6 +125,153 @@ func cmdConfig(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// cmdMintDev writes local dev keys, a delegation, the stock example
+// profile, and an MCP wrapper config into --out. It exists so the
+// hands-on guide (docs/TRY-IT.md) needs no second-language bootstrap:
+// everything after this command is the same Go gate. Dev keys only.
+func cmdMintDev(args []string, stdout, stderr io.Writer) int {
+	outDir := "agentid-dev"
+	minutes := 60
+	force := false
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--out":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid mint-dev [--out DIR] [--minutes N] [--force]")
+				return 2
+			}
+			outDir = args[i+1]
+			i++
+		case "--force":
+			force = true
+		case "--minutes":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid mint-dev [--out DIR] [--minutes N] [--force]")
+				return 2
+			}
+			n, err := strconv.Atoi(args[i+1])
+			if err != nil || n <= 0 || n > 1440 {
+				fmt.Fprintln(stderr, "mint-dev: --minutes must be an integer in 1..1440")
+				return 2
+			}
+			minutes = n
+			i++
+		default:
+			fmt.Fprintf(stderr, "mint-dev: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	absOut, err := filepath.Abs(outDir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if !force {
+		if _, err := os.Stat(filepath.Join(absOut, "signer.pem")); err == nil {
+			fmt.Fprintln(stderr, "mint-dev: signer.pem already exists in "+absOut+" — refusing to overwrite keys (use --force to rotate dev keys)")
+			return 2
+		}
+	}
+	if err := os.MkdirAll(absOut, 0o755); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	priv, pub, err := GenerateKeyPair()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	signer, err := NewDevSigner(priv, pub, "dev_signer")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	subject := map[string]any{"type": "human", "id": "try-it|operator"}
+	constraints := map[string]any{
+		"permissions": []any{
+			map[string]any{"action": "ad.credit.purchase", "system": "meta-ads"},
+			map[string]any{"action": "support.ticket.lookup", "system": "zendesk"},
+			map[string]any{"action": "support.ticket.echo", "system": "zendesk"},
+		},
+	}
+	delegation, err := CreateDelegation(nil, subject, "try-it-agent", constraints,
+		dateTimeNow().Add(time.Duration(minutes)*time.Minute).Format(timeLayout), DelegationOptions{
+			Signer: signer,
+			Attestor: attest.DevAttestor{
+				SPIFFEID:  "spiffe://example.trust/agent/try-it-agent",
+				PublicKey: pub,
+			},
+		})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	delegationLine, err := CanonicalJSON(delegation.ToMap())
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	profileData, err := CanonicalJSON(ExampleProfile().document())
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	tools := []ToolMapping{
+		{Name: "lookup_ticket", Action: "support.ticket.lookup", System: "zendesk",
+			ResourceType: "ticket", ResourceIDField: "ticket_id",
+			AllowedArgs: []string{"ticket_id"}, Stage: "read", Provenance: "trusted",
+			CredentialEnv: "TRYIT_DOWNSTREAM_TOKEN",
+			DownstreamURL: "http://127.0.0.1:18091/", DownstreamMethod: "POST"},
+		{Name: "echo_via_child", Action: "support.ticket.echo", System: "zendesk",
+			ResourceType: "ticket", ResourceIDField: "ticket_id",
+			AllowedArgs: []string{"ticket_id", "text"}, Stage: "read", Provenance: "trusted",
+			CredentialEnv: "TRYIT_DOWNSTREAM_TOKEN"},
+		{Name: "purchase_ads", Action: "ad.credit.purchase", System: "meta-ads",
+			ResourceType: "ad_credit_account", ResourceIDField: "account",
+			AllowedArgs: []string{"account", "amount", "currency"}, Stage: "side_effect", Provenance: "trusted",
+			CredentialEnv: "TRYIT_DOWNSTREAM_TOKEN",
+			DownstreamURL: "http://127.0.0.1:19999/", DownstreamMethod: "POST"},
+	}
+	config := MCPConfigFile{
+		Mode:        "enforce",
+		Tools:       tools,
+		Delegations: filepath.Join(absOut, "delegations.jsonl"),
+		Profile:     filepath.Join(absOut, "profile.json"),
+		RootKey:     filepath.Join(absOut, "root.pem"),
+		SignerKey:   filepath.Join(absOut, "signer.pem"),
+	}
+	configData, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	writes := []struct {
+		name string
+		data []byte
+		perm os.FileMode
+	}{
+		{"signer.pem", priv, 0o600},
+		{"root.pem", pub, 0o644},
+		{"delegations.jsonl", append(delegationLine, '\n'), 0o644},
+		{"profile.json", append(profileData, '\n'), 0o644},
+		{"mcp.json", append(configData, '\n'), 0o644},
+	}
+	for _, w := range writes {
+		if err := os.WriteFile(filepath.Join(absOut, w.name), w.data, w.perm); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	// WriteFile perm is ignored for pre-existing files; enforce explicitly.
+	if err := os.Chmod(filepath.Join(absOut, "signer.pem"), 0o600); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stderr, "mint-dev: local dev keys only — NOT FOR PRODUCTION; use ExternalSigner with a KMS/HSM adapter.")
+	fmt.Fprintf(stdout, "minted %s\n", absOut)
+	return 0
+}
+
 func cmdProfile(stdout io.Writer) int {
 	profile := ExampleProfile()
 	data, err := CanonicalJSON(profile.document())
@@ -193,7 +343,7 @@ func buildDemoLedger() (*demoBundle, error) {
 	approval, err := SignApproval(map[string]any{
 		"id": "apr_01DEMO", "delegation_id": delegation.ID,
 		"action": "ad.credit.purchase", "amount": "2000.00",
-		"approver": "oidc|acme-retail|usr_8842", "nonce": "nonce-demo",
+		"approver": "oidc|acme-retail|usr_8842", "nonce": "nonce-demo", "expires_at": "2030-01-01T00:00:00Z",
 	}, reviewer)
 	if err != nil {
 		return nil, err
@@ -519,9 +669,17 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 		requireAnchors := false
 		trustedKeysFile := ""
 		for i := 1; i < len(args); i++ {
-			if args[i] == "--file" && i+1 < len(args) { i++; path = args[i] }
-			if args[i] == "--require-anchors" { requireAnchors = true }
-			if args[i] == "--keys" && i+1 < len(args) { i++; trustedKeysFile = args[i] }
+			if args[i] == "--file" && i+1 < len(args) {
+				i++
+				path = args[i]
+			}
+			if args[i] == "--require-anchors" {
+				requireAnchors = true
+			}
+			if args[i] == "--keys" && i+1 < len(args) {
+				i++
+				trustedKeysFile = args[i]
+			}
 		}
 		if path == "" {
 			fmt.Fprintln(stderr, "evidence verify requires --file")
@@ -534,11 +692,23 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 		}
 		var problems []string
 		if trustedKeysFile != "" {
-			keysJSON, err := os.ReadFile(trustedKeysFile); if err != nil { fmt.Fprintln(stderr, err); return 1 }
-			trustedKeys := map[string]string{}; if err := json.Unmarshal(keysJSON, &trustedKeys); err != nil { fmt.Fprintln(stderr, err); return 1 }
+			keysJSON, err := os.ReadFile(trustedKeysFile)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			trustedKeys := map[string]string{}
+			if err := json.Unmarshal(keysJSON, &trustedKeys); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
 			problems = VerifyEvidenceBundleTrustedKeys(bundle, trustedKeys)
-		} else { problems = VerifyEvidenceBundle(bundle) }
-		if requireAnchors && len(bundle.Anchors) == 0 { problems = append(problems, "no anchors; --require-anchors") }
+		} else {
+			problems = VerifyEvidenceBundle(bundle)
+		}
+		if requireAnchors && len(bundle.Anchors) == 0 {
+			problems = append(problems, "no anchors; --require-anchors")
+		}
 		if len(problems) > 0 {
 			for _, problem := range problems {
 				fmt.Fprintf(stdout, "FAILED: %s\n", problem)

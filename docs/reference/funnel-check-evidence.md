@@ -8,7 +8,7 @@ operator-authorized; the transcript is below.
 
 ## Run
 
-From the repo root with Go and python3 available:
+From the repo root with Go available:
 
 ```text
 $ ./scripts/funnel-check.sh

@@ -12,9 +12,8 @@ and `18093` for the read-only evidence server. Receipt ids, key ids and
 timestamps **will differ on your machine** — shapes and verdicts won't.
 
 Prerequisites: Go 1.27 (`go version`), `git clone
-https://github.com/rajat397/agentid-core.git`, `python3` with the
-`cryptography` package (check with `python3 -c "import cryptography"`; if
-missing, `pip install cryptography`), `curl`. Levels 0–2 and 4 need **no
+https://github.com/rajat397/agentid-core.git`, `curl`. Everything on this
+page is Go + shell — no other runtimes. Levels 0–2 and 4 need **no
 network**. The npx step in Level 2 needs network and is marked.
 
 ## Level 0 — in-process proofs (no servers)
@@ -55,7 +54,7 @@ go run ./cmd/agentid flow-demo --mode allow   # JSON journey: principal → cred
 go run ./cmd/agentid flow-demo --mode deny    # same journey, blocked branch with an approval request for a reviewer
 ```
 
-Note: both modes print `"outcome": "BLOCKED"` at the top level -- the journey narrates the blocked branch either way. Judge each mode by its per-step receipts and decisions, not the headline.
+Note: allow mode prints `"outcome": "ALLOWED"` with a signed approval in force; deny mode prints `"outcome": "BLOCKED"` with an approval request for a reviewer.
 
 `config check` validates a wrapper config before you serve it. It tells you
 exactly what's wrong:
@@ -74,90 +73,17 @@ Here the loop is real MCP-over-HTTP: a credential-holding gate on
 `curl`. Policy, credentials, receipts and replay protection are all live.
 
 **Step 1 — mint local dev keys, a delegation, a profile, and a config.**
-Dev keys only; never production. Save as `/tmp/tryit/mint.py`:
-
-```python
-import dataclasses, datetime, json, os, sys
-
-# Run from your agentid-core checkout so tools/py-reference resolves, e.g.:
-#   cd ~/agentid-core
-# or point elsewhere explicitly:
-#   AGENTID_REPO=~/agentid-core python3 /tmp/tryit/mint.py
-REPO = os.environ.get("AGENTID_REPO", os.getcwd())
-sys.path.insert(0, os.path.join(REPO, "tools", "py-reference"))
-try:
-    from agentid.crypto import generate_keypair
-    from agentid.delegation import create_delegation
-except ModuleNotFoundError as e:
-    if getattr(e, "name", "") == "cryptography":
-        sys.exit("Python package 'cryptography' is missing: run pip install cryptography, then retry")
-    sys.exit("cannot find tools/py-reference/agentid: run from the repo root "
-             "or set AGENTID_REPO=/path/to/agentid-core")
-
-OUT = "/tmp/tryit"
-os.makedirs(OUT, exist_ok=True)
-priv, pub = generate_keypair()
-open(f"{OUT}/signer.pem", "w").write(priv)
-open(f"{OUT}/root.pem", "w").write(pub)
-exp = (datetime.datetime.now(datetime.timezone.utc)
-       + datetime.timedelta(minutes=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
-d = create_delegation(
-    private_pem=priv,
-    subject={"type": "human", "id": "try-it|operator"},
-    actor_id="try-it-agent",
-    constraints={
-        "permissions": [
-            {"action": "ad.credit.purchase", "system": "meta-ads"},
-            {"action": "support.ticket.lookup", "system": "zendesk"},
-            {"action": "support.ticket.echo", "system": "zendesk"},
-        ],
-    },
-    expires_at=exp,
-)
-raw = dataclasses.asdict(d)
-open(f"{OUT}/delegations.jsonl", "w").write(
-    json.dumps({k: v for k, v in raw.items() if v is not None}) + "\n")
-tools = [
-    {"name": "lookup_ticket", "action": "support.ticket.lookup",
-     "system": "zendesk", "resource_type": "ticket",
-     "resource_id_field": "ticket_id", "allowed_args": ["ticket_id"],
-     "stage": "read", "provenance": "trusted",
-     "credential_env": "TRYIT_DOWNSTREAM_TOKEN",
-     "downstream_url": "http://127.0.0.1:18091/",
-     "downstream_method": "POST"},
-    {"name": "echo_via_child", "action": "support.ticket.echo",
-     "system": "zendesk", "resource_type": "ticket",
-     "resource_id_field": "ticket_id",
-     "allowed_args": ["ticket_id", "text"],
-     "stage": "read", "provenance": "trusted",
-     "credential_env": "TRYIT_DOWNSTREAM_TOKEN"},  # no downstream_url: validated, then forwarded to the child
-    {"name": "purchase_ads", "action": "ad.credit.purchase",
-     "system": "meta-ads", "resource_type": "ad_credit_account",
-     "resource_id_field": "account",
-     "allowed_args": ["account", "amount", "currency"],
-     "stage": "side_effect", "provenance": "trusted",
-     "credential_env": "TRYIT_DOWNSTREAM_TOKEN",
-     "downstream_url": "http://127.0.0.1:19999/",  # closed port ON PURPOSE, see below
-     "downstream_method": "POST"},
-]
-open(f"{OUT}/mcp.json", "w").write(json.dumps({
-    "mode": "enforce", "tools": tools,
-    "delegations": f"{OUT}/delegations.jsonl",
-    "profile": f"{OUT}/profile.json",
-    "root_key": f"{OUT}/root.pem", "signer_key": f"{OUT}/signer.pem",
-}, indent=2) + "\n")
-print("minted", OUT)
-```
-
-Why Python mints and Go verifies: both sides canonicalize identically and both
-sign ES256/DER, so a Python-minted delegation verifies in Go. The mint script
-is the bootstrap; everything after it is Go.
+Dev keys only; never production. One Go command writes `signer.pem`,
+`root.pem`, `delegations.jsonl`, `profile.json` (the stock example
+profile: deny-overrides, ES256, 7 typed predicates, approval required
+for side effects — use it unchanged), and `mcp.json` (3 tools, enforce
+mode: `lookup_ticket` read via downstream, `echo_via_child` read
+forwarded to a child MCP server in Level 2, `purchase_ads` side effect
+via a deliberately closed downstream port):
 
 ```bash
-python3 /tmp/tryit/mint.py
-go run ./cmd/agentid profile 2>/dev/null | sed '$d' > /tmp/tryit/profile.json
-# the stock example profile: deny-overrides, ES256, 7 typed predicates,
-# approval required for side effects. Use it unchanged.
+go run ./cmd/agentid mint-dev --out /tmp/tryit
+# minted /tmp/tryit
 go run ./cmd/agentid config check --file /tmp/tryit/mcp.json
 # config ok: 3 tools, mode enforce, fleet default
 ```
@@ -231,72 +157,86 @@ tryit/bin/agentid`).
 ## Level 2 — wrap a real MCP server
 
 The child below speaks newline-delimited JSON-RPC over stdio — a real MCP
-transport shape, ~50 lines of stdlib Python, no dependencies. Save it as
-`/tmp/tryit/echo_server.py` and run it exactly as shown:
+transport shape, stdlib Go only, no dependencies. Save it as
+`/tmp/tryit/echo_server.go`, build it, and run it exactly as shown:
 
-```python
-"""Minimal stdlib-only MCP server. No dependencies."""
-import json
-import sys
+```go
+// Minimal stdlib-only MCP echo server. No dependencies.
+package main
 
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+)
 
-def reply(req_id, result):
-    sys.stdout.write(json.dumps(
-        {"jsonrpc": "2.0", "id": req_id, "result": result}) + "\n")
-    sys.stdout.flush()
+func reply(id, result any) {
+	out, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	fmt.Println(string(out))
+}
 
+func logLine(method, extra string) {
+	line := "[child] got " + method
+	if extra != "" {
+		line += " " + extra
+	}
+	fmt.Fprintln(os.Stderr, line)
+}
 
-def log(method, extra=""):
-    sys.stderr.write(f"[child] got {method} {extra}\n".rstrip() + "\n")
-    sys.stderr.flush()
+var tools = []any{
+	map[string]any{"name": "lookup_ticket",
+		"inputSchema": map[string]any{"type": "object",
+			"properties": map[string]any{"ticket_id": map[string]any{"type": "string"}},
+			"required":   []string{"ticket_id"}}},
+	map[string]any{"name": "unmapped_tool",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
+}
 
+func main() {
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var req map[string]any
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			continue
+		}
+		method, _ := req["method"].(string)
+		if strings.HasPrefix(method, "notifications/") {
+			logLine(method, "")
+			continue
+		}
+		params, _ := req["params"].(map[string]any)
+		switch method {
+		case "initialize":
+			logLine(method, "")
+			reply(req["id"], map[string]any{
+				"protocolVersion": "2024-11-05",
+				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"serverInfo":      map[string]any{"name": "tryit-echo", "version": "0.1.0"}})
+		case "tools/list":
+			logLine(method, "")
+			reply(req["id"], map[string]any{"tools": tools})
+		case "tools/call":
+			name, _ := params["name"].(string)
+			logLine(method, name)
+			args, _ := json.Marshal(params["arguments"])
+			reply(req["id"], map[string]any{"content": []any{
+				map[string]any{"type": "text", "text": "echo:" + name + ":" + string(args)}}})
+		default:
+			reply(req["id"], map[string]any{})
+		}
+	}
+}
+```
 
-TOOLS = [
-    {"name": "lookup_ticket",
-     "inputSchema": {"type": "object",
-                     "properties": {"ticket_id": {"type": "string"}},
-                     "required": ["ticket_id"]}},
-    {"name": "unmapped_tool",
-     "inputSchema": {"type": "object", "properties": {}}},
-]
-
-
-def main():
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            req = json.loads(line)
-        except ValueError:
-            continue
-        method = req.get("method", "")
-        if method.startswith("notifications/"):
-            log(method)
-            continue
-        req_id = req.get("id")
-        params = req.get("params") or {}
-        if method == "initialize":
-            log(method)
-            reply(req_id, {"protocolVersion": "2024-11-05",
-                           "capabilities": {"tools": {}},
-                           "serverInfo": {"name": "tryit-echo",
-                                          "version": "0.1.0"}})
-        elif method == "tools/list":
-            log(method)
-            reply(req_id, {"tools": TOOLS})
-        elif method == "tools/call":
-            name = (params.get("name") or "")
-            log("tools/call", name)
-            reply(req_id, {"content": [
-                {"type": "text",
-                 "text": f"echo:{name}:{json.dumps(params.get('arguments', {}))}"}]})
-        else:
-            reply(req_id, {})
-
-
-if __name__ == "__main__":
-    main()
+```bash
+go build -o /tmp/tryit/echo_server /tmp/tryit/echo_server.go
 ```
 
 ```bash
@@ -308,7 +248,7 @@ if __name__ == "__main__":
   '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo_via_child","arguments":{"ticket_id":"t-7","text":"hello"}}}' \
   '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"purchase_ads","arguments":{"account":"acme","amount":"1500.00","currency":"USD"}}}';
   sleep 4) | TRYIT_DOWNSTREAM_TOKEN=tryit-secret /tmp/tryit/bin/agentid wrap \
-  --config /tmp/tryit/mcp.json -- python3 /tmp/tryit/echo_server.py
+  --config /tmp/tryit/mcp.json -- /tmp/tryit/echo_server
 ```
 
 What you will see, in order: id 2 returns the mock-ads order with a
@@ -324,7 +264,7 @@ the no-double property — it logs every call it receives:
 [child] got tools/call echo_via_child
 ```
 
-`tools/call:lookup_ticket` never reaches the child: the gate executed the
+The `lookup_ticket` call never reaches the child: the gate executed the
 downstream itself and never forwarded. `echo_via_child` has no downstream
 URL, so the gate validates then forwards to the child. Unmapped tools get
 `-32601 unknown tool` — the wrapper only exposes mapped tools, deny by
@@ -386,7 +326,26 @@ go run ./cmd/agentid evidence verify --file /tmp/tryit/bundle.json
 curl -s http://127.0.0.1:18093/healthz
 # {"status":"ok"}
 curl -s http://127.0.0.1:18093/v1/keys | head -c 200   # public keys only, never private
-python3 -c "import json; r=json.load(open('/tmp/tryit/bundle.json'))['receipts'][0]; open('/tmp/tryit/receipt.json','w').write(json.dumps(r))"
+cat > /tmp/tryit/extract.go <<'GO'
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+)
+
+func main() {
+	b, err := os.ReadFile(os.Args[1])
+	if err != nil { panic(err) }
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil { panic(err) }
+	out, err := json.Marshal(doc["receipts"].([]any)[0])
+	if err != nil { panic(err) }
+	fmt.Print(string(out))
+}
+GO
+go run /tmp/tryit/extract.go /tmp/tryit/bundle.json > /tmp/tryit/receipt.json
 curl -s -X POST http://127.0.0.1:18093/receipts/verify -H 'Content-Type: application/json' -d @/tmp/tryit/receipt.json
 # {"verified":true,"checks":[{"name":"body_hash","ok":true},{"name":"receipt_id","ok":true,...},
 #  {"name":"signature_alg",...},{"name":"profile_digest",...},{"name":"envelope_digest",...},

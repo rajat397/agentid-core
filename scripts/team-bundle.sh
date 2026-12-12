@@ -114,7 +114,8 @@ process when changing modes). See `docs/reference/mcp-wrapper.md` and
 
 Rotation is reissuance: mint the parent grant with the new actor key and
 retire the old chain (see the staged `docs/reference/key-chain.md`). The
-public bundle ships no key-minting command — local key lifecycle and
+public bundle ships no keys; the binary's `mint-dev` writes local dev
+keys only (not a production key ceremony) — local key lifecycle and
 rotation automation are a separate licensed capability and are not
 included here. This step describes the mechanism, not an executable
 command.

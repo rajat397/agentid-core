@@ -21,15 +21,18 @@ if [ -z "$CHROME" ]; then
 fi
 
 mkdir -p "$OUT"
-python3 -m http.server "$PORT" --directory playground/dist >/tmp/agentid-playground-http.log 2>&1 &
+GO_BIN="${GO_BIN:-go}"
+"$GO_BIN" build -o "$OUT/staticserve" ./tools/staticserve
+"$OUT/staticserve" --addr "127.0.0.1:$PORT" --dir playground/dist >/tmp/agentid-playground-http.log 2>&1 &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-for attempt in $(seq 1 20); do
+for attempt in $(seq 1 60); do
   if curl -sf -o /dev/null "http://127.0.0.1:$PORT/"; then break; fi
   sleep 0.5
 done
 if ! curl -sf -o /dev/null "http://127.0.0.1:$PORT/"; then
   echo "playground server did not become ready on port $PORT" >&2
+  cat /tmp/agentid-playground-http.log >&2 || true
   exit 1
 fi
 
@@ -47,7 +50,7 @@ for spec in 1440x900 768x900 390x844; do
   dom="$("$CHROME" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
     --window-size="$width,$height" --virtual-time-budget=1500 --dump-dom \
     "http://127.0.0.1:$PORT/" 2>/dev/null)"
-  if ! python3 -c 'import sys; sys.exit(0 if "sequence-step" in sys.stdin.read() else 1)' <<< "$dom"; then
+  if ! grep -q "sequence-step" <<< "$dom"; then
     echo "journey did not render at $spec" >&2
     exit 1
   fi
