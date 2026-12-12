@@ -57,6 +57,21 @@ agent (`agent` conversion is the final pipeline step).*
     small, fast-reviewed changes. [Google eng practices]
 17. **Simplicity is priced (G6).** Complexity must argue for itself
     against an explicit simplicity principle. [Google SRE]
+18. **Customer-backwards spec (A1).** Write the launch announcement and
+    the hard questions before the system; naming the exact customer
+    segment is a gate, not decoration. [Amazon PR/FAQ]
+19. **Brevity forcing function (A2).** Hard page limits on the decision
+    document (appendices carry depth) force the important trade-offs to
+    surface instead of hiding in volume. [Amazon 6-pager]
+20. **Silent-read narrative review (A3).** Decisions happen in structured
+    prose debate (silent read → page-by-page), aimed at truth-seeking,
+    not selling. Slides gloss; prose exposes. [Amazon]
+21. **Mechanisms over intentions (A4).** Encode successful behavior as
+    repeatable mechanisms (templates, review rituals, gates) that
+    survive personnel rotation; good intentions do not scale. [Amazon]
+22. **Reversibility classification (A5).** Label decisions one-way vs
+    two-way doors; deliberation spend is proportional to
+    irreversibility. [Amazon]
 
 ## Pipeline (how the orgs go from idea to shipped, end-to-end)
 
@@ -77,12 +92,17 @@ Synthesized across sources; per-company evidence in `companies/NN-*.md`:
    (tests, shadow/canary, SLOs). [Google]
 7. **Operate** — error budgets govern velocity; toil automated/capped;
    simplicity defended; receipts/incident learnings feed back to step 1.
-   [Google SRE, Anthropic loops — to confirm in company #6 dive]
+   [Google SRE; Anthropic loops to confirm in company #6 dive]
+
+Amazon additions to the pipeline: step 1 is literally a written launch
+announcement + FAQ (WhatsApp-style customer framing), step 4's review is
+a silent-read narrative meeting, and every decision in steps 3–5 carries
+a reversibility label (A5).
 
 ## Status
 
-- Companies mined: 1/10 (Google). Invariants 14–17 are single-source
-  (Google) until confirmed by ≥1 more org — marked provisional in spirit
-  until the pipeline completes; invariants 1–13 carry multi-source
+- Companies mined: 2/10 (Google, Amazon). Invariants 14–17 are
+  single-source (Google); 18–22 single-source (Amazon) — all provisional
+  until confirmed by ≥1 more org; invariants 1–13 carry multi-source
   synthesis from the prior DESIGN-PRACTICES round.
-- Next: Amazon (#2) per COMPANIES.md order.
+- Next: Meta (#3) per COMPANIES.md order.

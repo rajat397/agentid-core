@@ -39,6 +39,6 @@ Selection notes:
   labeled as such in each deep dive. Unfetchable claims are marked
   unverified, never filled from memory.
 
-Pipeline status: #1 Google done (`companies/01-google.md`); #2–#10 queued
+Pipeline status: #1 Google done (`companies/01-google.md`); #2 Amazon done (`companies/02-amazon.md`); #3–#10 queued
 one at a time. INVARIANTS.md seeds from DESIGN-PRACTICES.md (prior round)
 + Google, and is revised after each company.
