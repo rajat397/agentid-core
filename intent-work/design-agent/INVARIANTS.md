@@ -105,6 +105,18 @@ agent (`agent` conversion is the final pipeline step).*
 34. **Domain-shaped shared surfaces (N6).** Schemas/APIs model the
     domain; deprecate by usage data; review rigor ∝ blast radius.
     [Netflix federation governance]
+35. **Writing is leverage (S1).** Produce durable artifacts because
+    consumption ≫ production; leaders model it; chat is never the
+    record. [Stripe]
+36. **Named surface-review gates (S2).** The primary product surface
+    (e.g. the public API) gets an explicit review gate before exposure.
+    [Stripe API review — existence verified, internal rules paywalled]
+37. **Docs are a product surface (S3).** Documentation quality is built
+    and measured like product; build custom tooling when off-the-shelf
+    fails stated criteria (secure, performant, easy to create/find).
+    [Stripe Trailhead]
+38. **Findability is engineered (S4).** One indexed home for records;
+    scattering is a measured failure mode. [Stripe]
 
 ## Pipeline (how the orgs go from idea to shipped, end-to-end)
 
@@ -134,11 +146,12 @@ a reversibility label (A5).
 
 ## Status
 
-- Companies mined: 4/10 (Google, Amazon, Meta, Netflix). Invariants
-  14–17 single-source (Google); 18–22 (Amazon); 23–28 (Meta); 29–34
-  (Netflix) — all provisional until confirmed by ≥1 more org; invariants
-  1–13 carry multi-source synthesis from the prior DESIGN-PRACTICES round.
-  Note: N4's multi-region element is deliberately *not* adopted for
-  evidence chains (design D4) — invariant stands for stateless serving
-  components, deviation recorded in DESIGN-PRACTICES.
-- Next: Stripe (#5) per COMPANIES.md order.
+- Companies mined: 5/10 (Google, Amazon, Meta, Netflix, Stripe).
+  Invariants 14–17 (Google), 18–22 (Amazon), 23–28 (Meta), 29–34
+  (Netflix), 35–38 (Stripe) — single-source groups, provisional until
+  confirmed by ≥1 more org; invariants 1–13 carry multi-source synthesis
+  from the prior DESIGN-PRACTICES round. Note: N4's multi-region element
+  is deliberately *not* adopted for evidence chains (design D4) —
+  invariant stands for stateless serving components, deviation recorded
+  in DESIGN-PRACTICES.
+- Next: Anthropic (#6) per COMPANIES.md order.
