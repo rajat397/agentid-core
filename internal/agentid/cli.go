@@ -146,10 +146,151 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 // with their action/system/stage, credential-env presence (names only,
 // never values), strict mode, and profile predicates. It never probes
 // the network and never modifies files.
+// cmdDoctorImport converts an existing Claude Code settings file with an
+// agentid PreToolUse hook into draft mandate + tools files (dry-run:
+// nothing enforces until the operator reviews and compiles the draft).
+func cmdDoctorImport(settingsPath, outDir string, stdout, stderr io.Writer) int {
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	configPath := findAgentidHookConfig(AsMap(value))
+	if configPath == "" {
+		fmt.Fprintln(stderr, "doctor --import: no agentid claude-hook found in settings hooks.PreToolUse")
+		return 1
+	}
+	wrapper, err := LoadMCPWrapper(configPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	cfg := wrapper.config
+	if len(cfg.Chain) == 0 {
+		fmt.Fprintln(stderr, "doctor --import: config has no delegation chain to draft from")
+		return 1
+	}
+	leaf := cfg.Chain[len(cfg.Chain)-1]
+	draft := Mandate{
+		AgentID:   stringField(leaf.Actor, "id"),
+		Principal: leaf.Subject,
+		ExpiresAt: leaf.ExpiresAt,
+	}
+	var warnings []string
+	seenSystems := map[string]bool{}
+	var systems []string
+	if rawPerms, ok := leaf.Constraints["permissions"].([]any); ok {
+		for _, item := range rawPerms {
+			sys := stringField(AsMap(item), "system")
+			if sys != "" && !seenSystems[sys] {
+				seenSystems[sys] = true
+				systems = append(systems, sys)
+			}
+		}
+	}
+	sort.Strings(systems)
+	draft.Allow.Systems = systems
+	if raw, ok := leaf.Constraints["max_amount"].(map[string]any); ok {
+		draft.Allow.Caps.MaxAmount = &MandateAmount{Value: stringValue(raw["value"]), Currency: stringValue(raw["currency"])}
+	}
+	if raw, ok := leaf.Constraints["budget"].(map[string]any); ok {
+		if intValue(raw["period_seconds"]) == 2592000 {
+			draft.Allow.Caps.MonthlySpendUSD = stringValue(raw["value"])
+		} else {
+			warnings = append(warnings, "source budget period is not 30d; monthly cap not imported")
+		}
+	}
+	if raw, ok := leaf.Constraints["requires_human_approval_above"].(map[string]any); ok {
+		draft.RequireApproval = []MandateApproval{{AboveUSD: stringValue(raw["value"])}}
+		warnings = append(warnings, "approver not recorded in source delegation — set approvers in the draft before compiling")
+	}
+	warnings = append(warnings, "deny list not recorded in source config — review before compiling")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	draftData, err := json.MarshalIndent(draft, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	toolsData, err := json.MarshalIndent(cfg.Tools, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "mandate.draft.json"), append(draftData, '\n'), 0o644); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "tools.json"), append(toolsData, '\n'), 0o644); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(stderr, "warning: %s\n", w)
+	}
+	fmt.Fprintf(stdout, "imported %d tools from %s\ndraft mandate: %s\n", len(cfg.Tools), configPath, filepath.Join(outDir, "mandate.draft.json"))
+	return 0
+}
+
+// findAgentidHookConfig scans Claude Code settings hooks.PreToolUse for an
+// agentid claude-hook command and returns its --config path.
+func findAgentidHookConfig(settings map[string]any) string {
+	hooks := AsMap(settings["hooks"])
+	preTool, _ := hooks["PreToolUse"].([]any)
+	for _, entry := range preTool {
+		for _, h := range AsSlice(AsMap(entry)["hooks"]) {
+			hook := AsMap(h)
+			args := AsSlice(hook["args"])
+			joined := stringField(hook, "command")
+			for _, a := range args {
+				joined += " " + fmt.Sprint(a)
+			}
+			if !strings.Contains(joined, "claude-hook") {
+				continue
+			}
+			for i, a := range args {
+				if fmt.Sprint(a) == "--config" && i+1 < len(args) {
+					return fmt.Sprint(args[i+1])
+				}
+			}
+			if idx := strings.Index(joined, "--config"); idx >= 0 {
+				rest := strings.TrimSpace(joined[idx+len("--config"):])
+				if fields := strings.Fields(rest); len(fields) > 0 {
+					return strings.Trim(fields[0], `"'`)
+				}
+			}
+		}
+	}
+	return ""
+}
+
 func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	path := ""
+	importPath := ""
+	importOut := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--import":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor [--config <mcp.json> | --import <settings.json> --out DIR]")
+				return 2
+			}
+			importPath = args[i+1]
+			i++
+		case "--out":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor [--config <mcp.json> | --import <settings.json> --out DIR]")
+				return 2
+			}
+			importOut = args[i+1]
+			i++
 		case "--config", "--file":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "usage: agentid doctor [--config] <mcp.json>")
@@ -164,6 +305,13 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			}
 			path = args[i]
 		}
+	}
+	if importPath != "" {
+		if importOut == "" || path != "" {
+			fmt.Fprintln(stderr, "usage: agentid doctor --import <settings.json> --out DIR")
+			return 2
+		}
+		return cmdDoctorImport(importPath, importOut, stdout, stderr)
 	}
 	if path == "" {
 		fmt.Fprintln(stderr, "usage: agentid doctor [--config] <mcp.json>")
