@@ -2596,30 +2596,75 @@ func cmdClaudeHook(args []string, stdout, stderr io.Writer) int {
 func cmdRotate(args []string, stdout, stderr io.Writer) int {
 	dir := "./keys"
 	overlap := 3600
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--dir":
-			if i+1 < len(args) {
+	operator, reason := "", ""
+	if len(args) > 0 && args[0] == "status" {
+		for i := 1; i < len(args); i++ {
+			if args[i] == "--dir" && i+1 < len(args) {
 				i++
 				dir = args[i]
+			} else {
+				fmt.Fprintf(stderr, "rotate status: unknown argument %q\n", args[i])
+				return 2
 			}
-		case "--overlap":
-			if i+1 < len(args) {
-				i++
-				if v, err := fmt.Sscanf(args[i], "%d", &overlap); err != nil || v != 1 {
+		}
+		report, err := RotationStatus(dir)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "current: %s\n", report.CurrentKid)
+		fmt.Fprintf(stdout, "retired: %d\n", len(report.Retired))
+		for _, retired := range report.Retired {
+			overlapState := "overlap expired"
+			if retired.OverlapActive {
+				overlapState = "overlap active"
+				if retired.OverlapUntil != "" {
+					overlapState += " (until " + retired.OverlapUntil + ")"
+				}
+			}
+			recordState := "record missing"
+			switch {
+			case retired.RecordVerified:
+				recordState = "record verified (successor " + retired.SuccessorKid + ")"
+			case retired.RecordError != "":
+				recordState = "record unverified: " + retired.RecordError
+			}
+			fmt.Fprintf(stdout, "  %s: %s · %s\n", retired.Kid, overlapState, recordState)
+		}
+		return 0
+	}
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--dir", "--overlap", "--operator", "--reason":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "rotate: flags require a value")
+				return 2
+			}
+			switch args[i] {
+			case "--dir":
+				dir = args[i+1]
+			case "--operator":
+				operator = args[i+1]
+			case "--reason":
+				reason = args[i+1]
+			case "--overlap":
+				var v int
+				if _, err := fmt.Sscanf(args[i+1], "%d", &v); err != nil {
 					fmt.Fprintln(stderr, "overlap must be seconds (integer)")
 					return 2
 				}
+				overlap = v
 			}
+			i++
 		case "--help", "-h":
-			fmt.Fprintln(stdout, "usage: agentid rotate [--dir <keys-dir>] [--overlap <seconds>]")
+			fmt.Fprintln(stdout, "usage: agentid rotate [--dir <keys-dir>] [--overlap <seconds>] [--operator ID] [--reason TEXT] | agentid rotate status [--dir <keys-dir>]")
 			return 0
 		default:
 			fmt.Fprintf(stderr, "unknown flag %q\n", args[i])
 			return 2
 		}
 	}
-	if err := RotateLocalKeys(dir, overlap); err != nil {
+	if err := RotateLocalKeysWithRecord(dir, overlap, operator, reason); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
