@@ -213,18 +213,18 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	name := stringField(params, "name")
 	mapping, ok := w.tool(name)
 	if !ok {
-		return rpcError(id, -32601, "unknown tool: "+name, "")
+		return rpcError(id, -32601, "unknown tool: "+name, w.appendDenialReceipt(name, "", "unknown tool: "+name))
 	}
 	action, err := w.actionFrom(mapping, AsMap(params["arguments"]))
 	if err != nil {
-		return rpcError(id, -32602, "invalid arguments: "+err.Error(), "")
+		return rpcError(id, -32602, "invalid arguments: "+err.Error(), w.appendDenialReceipt(mapping.Action, mapping.System, "invalid arguments: "+err.Error()))
 	}
 	policy := w.config.Profile
 	if provider := w.policyProvider(); provider != nil {
 		resolved, err := provider()
 		if err != nil {
 			w.recordVerificationFailure()
-			return rpcError(id, -32000, "policy unavailable: "+err.Error(), "")
+			return rpcError(id, -32000, "policy unavailable: "+err.Error(), w.appendDenialReceipt(stringField(action, "action"), mapping.System, "policy unavailable: "+err.Error()))
 		}
 		policy = resolved
 	}
@@ -938,6 +938,63 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 		r.Signatures = nil
 	}
 	return w.ledger.Append(&r)
+}
+
+// appendDenialReceipt mints a signed denial receipt for failures that
+// never reach Act (unknown tool, invalid arguments, policy unavailable).
+// Returns the receipt id, or "" when minting itself fails (chain remains
+// untouched in that case). Receipt-mint failures inside Act remain
+// unreceipted by necessity — there is no signed artifact to chain from.
+func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string) string {
+	if len(w.config.Chain) == 0 || w.config.Signer == nil {
+		return ""
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	previous := stringsRepeatedZero
+	if len(w.ledger.Receipts) > 0 {
+		h, err := w.ledger.Receipts[len(w.ledger.Receipts)-1].Hash()
+		if err != nil {
+			return ""
+		}
+		previous = h
+	}
+	leaf := w.config.Chain[len(w.config.Chain)-1]
+	fleet := w.config.Fleet
+	if fleet == "" {
+		fleet = "marketing"
+	}
+	receipt := &Receipt{
+		IssuedAt:     time.Now().UTC().Format(timeLayout),
+		Fleet:        fleet,
+		Actor:        map[string]any{"spiffe_id": stringField(leaf.Actor, "spiffe_id"), "agent_id": stringField(leaf.Actor, "id"), "credential_kid": leaf.Signature.Kid},
+		DelegationID: leaf.ID,
+		Action:       actionName,
+		Resource:     map[string]any{"system": system},
+		Decision:     map[string]any{"result": "denied", "outcome": "invalid", "reason": reason},
+		Outcome:      map[string]any{"status": "blocked", "blocked": true},
+		ActionType:   "observed",
+		PrevHash:     previous,
+		SignatureAlg: "ES256",
+	}
+	sig, err := w.config.Signer.Sign(receipt.Body())
+	if err != nil {
+		return ""
+	}
+	receipt.Signature = &sig
+	w.ledger.RegisterKeys(w.config.Signer.PublicKeys())
+	if w.config.PQSigner != nil {
+		sigs, err := DualSign(receipt.Body(), []Signer{w.config.PQSigner})
+		if err != nil {
+			return ""
+		}
+		receipt.Signatures = sigs
+		w.ledger.RegisterKeys(w.config.PQSigner.PublicKeys())
+	}
+	if err := w.ledger.Append(receipt); err != nil {
+		return ""
+	}
+	return receipt.ID
 }
 
 func randomToken16() string {
