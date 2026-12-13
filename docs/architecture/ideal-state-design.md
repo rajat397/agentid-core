@@ -462,7 +462,9 @@ history inside current bounds, false-positive/deny-quality review in
 shadow, and human sign-off recorded as a mandate version. Demotion is
 automatic on violation signals (drift, replay attempts, budget abuse).
 Promotion never happens from prompt text or self-reported
-confidence. Evidence base shipped: `agentid receipts summary --sink DIR` tallies
+confidence. Gates shipped on the CLI: `--min-receipts` floor and
+optional `--shadow-report` whose SHA-256 is stamped into the
+PromotionRecord. Evidence base shipped: `agentid receipts summary --sink DIR` tallies
 per-action outcomes over a chain-verified sink ledger, and
 `agentid receipts promote` stamps a PromotionRecord (approver, stage,
 receipt count, sink head) onto a version-incremented mandate copy —

@@ -1,7 +1,9 @@
 package agentid
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -98,5 +100,47 @@ func TestPromoteRequiresApproverAndValidChain(t *testing.T) {
 	if _, _, code := runCLI(t, "receipts", "promote", "--sink", sinkDir, "--mandate", mandatePath,
 		"--out", out, "--stage", "approved-writes", "--approver", "alice@acme"); code == 0 {
 		t.Fatal("promote accepted tampered sink chain")
+	}
+}
+
+func TestPromoteGatesMinReceiptsAndShadowReport(t *testing.T) {
+	sinkDir, mandatePath, _ := promoteFixture(t)
+	out := filepath.Join(t.TempDir(), "promoted.json")
+	// Min-receipts gate: sink has 2 receipts (act+result), demand 3.
+	if _, _, code := runCLI(t, "receipts", "promote", "--sink", sinkDir, "--mandate", mandatePath,
+		"--out", out, "--stage", "approved-writes", "--approver", "alice@acme", "--min-receipts", "3"); code == 0 {
+		t.Fatal("promote accepted below-minimum receipt count")
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("gated promote wrote output (stat err=%v)", err)
+	}
+	// Missing shadow report file → refusal.
+	if _, _, code := runCLI(t, "receipts", "promote", "--sink", sinkDir, "--mandate", mandatePath,
+		"--out", out, "--stage", "approved-writes", "--approver", "alice@acme",
+		"--shadow-report", filepath.Join(t.TempDir(), "missing.txt")); code == 0 {
+		t.Fatal("promote accepted missing shadow report")
+	}
+	// Present shadow report → hash recorded in promotion record.
+	reportPath := filepath.Join(t.TempDir(), "shadow.txt")
+	report := []byte("would-deny diff: 0 critical\n")
+	if err := os.WriteFile(reportPath, report, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, code := runCLI(t, "receipts", "promote", "--sink", sinkDir, "--mandate", mandatePath,
+		"--out", out, "--stage", "approved-writes", "--approver", "alice@acme",
+		"--min-receipts", "2", "--shadow-report", reportPath); code != 0 {
+		t.Fatalf("promote with gates satisfied exit %d", code)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var promoted Mandate
+	if err := json.Unmarshal(data, &promoted); err != nil {
+		t.Fatal(err)
+	}
+	wantSHA := fmt.Sprintf("%x", sha256.Sum256(report))
+	if promoted.Promoted == nil || promoted.Promoted.ShadowReportSHA != wantSHA {
+		t.Fatalf("shadow sha = %+v want %s", promoted.Promoted, wantSHA)
 	}
 }

@@ -37,11 +37,12 @@ type Mandate struct {
 // mandate version (design §4.11): who approved, to which stage, on the
 // basis of how many chain-verified receipts.
 type PromotionRecord struct {
-	Stage      string `json:"stage"`
-	Approver   string `json:"approver"`
-	PromotedAt string `json:"promoted_at"`
-	Receipts   int    `json:"receipts"`
-	SinkHead   string `json:"sink_head"`
+	Stage           string `json:"stage"`
+	Approver        string `json:"approver"`
+	PromotedAt      string `json:"promoted_at"`
+	Receipts        int    `json:"receipts"`
+	SinkHead        string `json:"sink_head"`
+	ShadowReportSHA string `json:"shadow_report_sha256,omitempty"`
 }
 
 type MandateAllow struct {

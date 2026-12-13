@@ -3,6 +3,8 @@ package agentid
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,10 +160,11 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 // stage + receipt count + sink head) onto a copy of the mandate with its
 // Version incremented. Promotion never happens from prompt text (§4.11).
 func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
-	sinkDir, mandatePath, outPath, stage, approver := "", "", "", "", ""
+	sinkDir, mandatePath, outPath, stage, approver, shadowReport := "", "", "", "", "", ""
+	minReceipts := 1
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case "--sink", "--mandate", "--out", "--stage", "--approver":
+		case "--sink", "--mandate", "--out", "--stage", "--approver", "--shadow-report", "--min-receipts":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "usage: agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A")
 				return 2
@@ -177,6 +180,15 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 				stage = args[i+1]
 			case "--approver":
 				approver = args[i+1]
+			case "--shadow-report":
+				shadowReport = args[i+1]
+			case "--min-receipts":
+				n, err := strconv.Atoi(args[i+1])
+				if err != nil || n < 1 {
+					fmt.Fprintln(stderr, "receipts promote: --min-receipts must be a positive integer")
+					return 2
+				}
+				minReceipts = n
 			}
 			i++
 		default:
@@ -200,6 +212,20 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 	if len(ledger.Receipts) == 0 {
 		fmt.Fprintln(stderr, "receipts promote: sink ledger is empty")
 		return 1
+	}
+	if len(ledger.Receipts) < minReceipts {
+		fmt.Fprintf(stderr, "receipts promote: %d receipts < --min-receipts %d\n", len(ledger.Receipts), minReceipts)
+		return 1
+	}
+	shadowSHA := ""
+	if shadowReport != "" {
+		reportData, err := os.ReadFile(shadowReport)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		sum := sha256.Sum256(reportData)
+		shadowSHA = hex.EncodeToString(sum[:])
 	}
 	mandateData, err := os.ReadFile(mandatePath)
 	if err != nil {
@@ -228,7 +254,7 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 	mandate.Promoted = &PromotionRecord{
 		Stage: stage, Approver: approver,
 		PromotedAt: dateTimeNow().Format(timeLayout),
-		Receipts:   len(ledger.Receipts), SinkHead: head,
+		Receipts:   len(ledger.Receipts), SinkHead: head, ShadowReportSHA: shadowSHA,
 	}
 	outData, err := json.MarshalIndent(mandate, "", "  ")
 	if err != nil {
