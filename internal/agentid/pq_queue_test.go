@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func asyncActReceipt(t *testing.T, ledger *Ledger, queueDir string) (Receipt, Signer, ValidationResult) {
+func asyncActReceipt(t *testing.T, ledger *Ledger, queueDir string) (Receipt, Signer, ValidationResult, map[string]string) {
 	t.Helper()
 	signer, pub := newSigner(t, "async_agent")
 	delegation, err := CreateDelegation(nil,
@@ -26,15 +26,22 @@ func asyncActReceipt(t *testing.T, ledger *Ledger, queueDir string) (Receipt, Si
 	if err != nil {
 		t.Fatal(err)
 	}
-	return *receipt, pq, result
+	return *receipt, pq, result, map[string]string{signer.Kid(): string(pub)}
 }
 
 func TestActPQAsyncMintsPendingAndEnqueues(t *testing.T) {
 	queueDir := t.TempDir()
 	ledger := &Ledger{}
-	receipt, pq, result := asyncActReceipt(t, ledger, queueDir)
+	receipt, pq, result, primaryKeys := asyncActReceipt(t, ledger, queueDir)
 	if result.Outcome != "valid" {
 		t.Skipf("test action is not valid under ExampleProfile (%s); async applies to allowed actions only", result.Outcome)
+	}
+	// P1 regression: the primary signature must cover the final body
+	// (pending_pq status included), so the receipt verifies as
+	// valid_primary_pq_pending end-to-end, never invalid and never plain valid.
+	verdict := VerifyReceiptExternal(receipt, primaryKeys)
+	if verdict.Verified || verdict.Verdict != "valid_primary_pq_pending" {
+		t.Fatalf("async receipt verdict = %+v", verdict)
 	}
 	if stringField(receipt.Outcome, "status") != "pending_pq" {
 		t.Fatalf("outcome status = %q, want pending_pq", stringField(receipt.Outcome, "status"))
@@ -196,7 +203,7 @@ func TestPQAysncConfigLoadsAndDrains(t *testing.T) {
 func TestPQDrainCLI(t *testing.T) {
 	queueDir := t.TempDir()
 	ledger := &Ledger{}
-	if _, _, result := asyncActReceipt(t, ledger, queueDir); result.Outcome != "valid" {
+	if _, _, result, _ := asyncActReceipt(t, ledger, queueDir); result.Outcome != "valid" {
 		t.Skipf("test action is not valid under ExampleProfile (%s)", result.Outcome)
 	}
 	pq, err := NewPQSigner("pq-cli")

@@ -168,6 +168,15 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		receipt.Outcome["status"] = "allowed_pending"
 	}
 	pqDeferred := false
+	// Decided before signing: the signed body must already contain the
+	// final outcome status (signature is over Body, and outcome is in it).
+	if opts.Signer != nil && profile.PQSign && opts.PQAsync && result.Outcome == "valid" {
+		if opts.PQQueueDir == "" {
+			return nil, ValidationResult{}, fmt.Errorf("PQ async signing requires a PQ queue directory")
+		}
+		receipt.Outcome["status"] = "pending_pq"
+		pqDeferred = true
+	}
 	if opts.Signer != nil {
 		signature, err := opts.Signer.Sign(receipt.Body())
 		if err != nil {
@@ -180,15 +189,10 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		if profile.PQSign {
 			pq := opts.PQSigner
 			switch {
-			case opts.PQAsync && result.Outcome == "valid":
-				if opts.PQQueueDir == "" {
-					return nil, ValidationResult{}, fmt.Errorf("PQ async signing requires a PQ queue directory")
-				}
+			case pqDeferred:
 				if pq != nil {
 					ledger.RegisterKeys(pq.PublicKeys())
 				}
-				receipt.Outcome["status"] = "pending_pq"
-				pqDeferred = true
 			default:
 				if pq == nil {
 					if opts.Fleet == "production" {
