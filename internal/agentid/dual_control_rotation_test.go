@@ -129,3 +129,79 @@ func TestDualControlStaleRequestRefused(t *testing.T) {
 		t.Fatalf("stale request approval exit=%d want 1", code)
 	}
 }
+
+func TestDualControlConcurrentApproveSingleUse(t *testing.T) {
+	dir := t.TempDir()
+	keysDir := filepath.Join(dir, "keys")
+	if err := RotateLocalKeys(keysDir, 3600); err != nil {
+		t.Fatal(err)
+	}
+	aliceKey := operatorKeys(t, dir, "alice")
+	bobKey := operatorKeys(t, dir, "bob")
+	carolKey := operatorKeys(t, dir, "carol")
+	requestPath := filepath.Join(dir, "rotation-request.json")
+	if err := CreateRotationRequest(keysDir, aliceKey, "alice@acme", "scheduled", 3600, requestPath); err != nil {
+		t.Fatal(err)
+	}
+	// Two approvers race; exactly one rotation may happen.
+	type outcome struct{ err error }
+	results := make(chan outcome, 2)
+	start := make(chan struct{})
+	go func() {
+		<-start
+		results <- outcome{ApproveRotationRequest(keysDir, requestPath, bobKey, "bob@acme")}
+	}()
+	go func() {
+		<-start
+		results <- outcome{ApproveRotationRequest(keysDir, requestPath, carolKey, "carol@acme")}
+	}()
+	close(start)
+	winners := 0
+	for i := 0; i < 2; i++ {
+		if (<-results).err == nil {
+			winners++
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("concurrent approvals succeeded %d times, want exactly 1", winners)
+	}
+	report, err := RotationStatus(keysDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Retired) != 1 || !report.Retired[0].RecordVerified {
+		t.Fatalf("retired = %+v, want one verified record", report.Retired)
+	}
+}
+
+func TestRotatedKeyMalformedExpiryFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	if err := RotateLocalKeys(dir, 3600); err != nil { // initial key
+		t.Fatal(err)
+	}
+	if err := RotateLocalKeys(dir, 3600); err != nil { // creates one retired key
+		t.Fatal(err)
+	}
+	report, err := RotationStatus(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kid := report.Retired[0].Kid
+	if err := os.WriteFile(filepath.Join(dir, "retired", kid+".expires_at"), []byte("not-a-time"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := LoadRotatingSigner(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(signer.PublicKeys()) != 1 {
+		t.Fatalf("malformed expiry kept the retired key loaded: %d keys", len(signer.PublicKeys()))
+	}
+	report, err = RotationStatus(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Retired[0].OverlapActive {
+		t.Fatal("status reports a malformed expiry as active overlap")
+	}
+}

@@ -12,10 +12,30 @@ import (
 
 func writeAtomicFile(path string, data []byte, perm os.FileMode) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, perm); err != nil {
+	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	dirHandle, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dirHandle.Close()
+	return dirHandle.Sync()
 }
 
 // RotateLocalKeys creates or rotates a local keypair in dir. First call
@@ -154,9 +174,14 @@ func LoadRotatingSigner(dir string) (*RotatingSigner, error) {
 		// Enforce overlap window if an expires_at file exists.
 		expiresPath := filepath.Join(retiredDir, entry.Name()[:len(entry.Name())-4]+".expires_at")
 		if data, err := os.ReadFile(expiresPath); err == nil {
-			if t, err := time.Parse(time.RFC3339, string(data)); err == nil && time.Now().After(t) {
+			// Fail closed: an unparsable expiry never keeps a retired key
+			// loaded for verification indefinitely.
+			expiry, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(string(data)))
+			if parseErr != nil || time.Now().After(expiry) {
 				continue
 			}
+		} else if !os.IsNotExist(err) {
+			continue
 		}
 		privData, err := os.ReadFile(filepath.Join(retiredDir, entry.Name()))
 		if err != nil {
@@ -498,6 +523,29 @@ func ApproveRotationRequest(keysDir, requestPath, approverKeyPath, approver stri
 	if err := request.verify(); err != nil {
 		return fmt.Errorf("rotate approve: %w", err)
 	}
+	// Atomic single-use claim: O_EXCL marker per retired kid. It is kept
+	// after a successful rotation (the request is burned) and removed on
+	// failure, so concurrent or replayed approvals cannot rotate twice.
+	claimPath := filepath.Join(keysDir, "retired", request.RetiredKid+".approving")
+	if err := os.MkdirAll(filepath.Dir(claimPath), 0o755); err != nil {
+		return err
+	}
+	claim, err := os.OpenFile(claimPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		if os.IsExist(err) {
+			return errors.New("rotate approve: request already approved or being approved")
+		}
+		return err
+	}
+	claim.Close()
+	burned := false
+	defer func() {
+		if !burned {
+			_ = os.Remove(claimPath)
+		}
+	}()
+	// Re-check AFTER claiming: a rotation that completed between the
+	// request check and the claim must make this one stale.
 	currentPub, err := os.ReadFile(filepath.Join(keysDir, "current.pub"))
 	if err != nil {
 		return err
@@ -542,5 +590,9 @@ func ApproveRotationRequest(keysDir, requestPath, approverKeyPath, approver stri
 		ApprovalSignature: approvalSignature,
 		ApprovalPayload:   payload,
 	}
-	return rotateLocalKeys(keysDir, request.OverlapSeconds, request.Operator+"+"+approver, request.Reason, dual)
+	if err := rotateLocalKeys(keysDir, request.OverlapSeconds, request.Operator+"+"+approver, request.Reason, dual); err != nil {
+		return err
+	}
+	burned = true
+	return nil
 }
