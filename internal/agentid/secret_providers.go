@@ -2,8 +2,10 @@ package agentid
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,5 +87,70 @@ func ChainSecretProvider(providers ...SecretProvider) SecretProvider {
 			return "", errors.New("no secret providers configured")
 		}
 		return "", fmt.Errorf("all secret providers failed for %s: %v", credentialEnv, errs[0])
+	}
+}
+
+// VaultOptions configures the Vault KVv2 provider.
+type VaultOptions struct {
+	Addr   string       // e.g. https://127.0.0.1:8200
+	Prefix string       // mount+path prefix, e.g. secret/agentid
+	Field  string       // KVv2 field name (default "value")
+	Client *http.Client // optional; 5s timeout default
+}
+
+// VaultSecretProvider resolves secrets from HashiCorp Vault KVv2:
+// GET <Addr>/v1/<Prefix>/<lowercase env name> with X-Vault-Token from
+// the VAULT_TOKEN env var, returning data.data[field]. This is the
+// native HTTP seam for Vault; other KMS CLIs use the command provider.
+func VaultSecretProvider(opts VaultOptions) SecretProvider {
+	addr := strings.TrimSuffix(opts.Addr, "/")
+	prefix := strings.Trim(opts.Prefix, "/")
+	field := opts.Field
+	if field == "" {
+		field = "value"
+	}
+	client := opts.Client
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+	return func(credentialEnv string) (string, error) {
+		if err := validateSecretEnvName(credentialEnv); err != nil {
+			return "", err
+		}
+		token := os.Getenv("VAULT_TOKEN")
+		if token == "" {
+			return "", fmt.Errorf("VAULT_TOKEN is not set")
+		}
+		url := addr + "/v1/" + prefix + "/" + strings.ToLower(credentialEnv)
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("X-Vault-Token", token)
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", fmt.Errorf("vault get %s: %w", credentialEnv, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", fmt.Errorf("vault get %s: HTTP %d", credentialEnv, resp.StatusCode)
+		}
+		var doc struct {
+			Data struct {
+				Data map[string]any `json:"data"`
+			} `json:"data"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+			return "", fmt.Errorf("vault get %s: invalid response: %w", credentialEnv, err)
+		}
+		raw, ok := doc.Data.Data[field]
+		if !ok {
+			return "", fmt.Errorf("vault secret %s has no field %q", credentialEnv, field)
+		}
+		secret, ok := raw.(string)
+		if !ok || secret == "" {
+			return "", fmt.Errorf("vault secret %s field %q is not a non-empty string", credentialEnv, field)
+		}
+		return secret, nil
 	}
 }

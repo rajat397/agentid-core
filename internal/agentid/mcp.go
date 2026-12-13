@@ -632,6 +632,11 @@ type MCPConfigFile struct {
 	BrokerSecretSource  string `json:"broker_secret_source,omitempty"`
 	BrokerSecretDir     string `json:"broker_secret_dir,omitempty"`
 	BrokerSecretCommand string `json:"broker_secret_command,omitempty"`
+	// Vault settings for broker_secret_source=vault (token from
+	// the VAULT_TOKEN env var at resolve time, never from this file).
+	BrokerSecretVaultAddr   string `json:"broker_secret_vault_addr,omitempty"`
+	BrokerSecretVaultPrefix string `json:"broker_secret_vault_prefix,omitempty"`
+	BrokerSecretVaultField  string `json:"broker_secret_vault_field,omitempty"`
 	// ApprovalDir, when set, installs a durable approval workflow
 	// persisted under this directory (requests + used-keys survive restart).
 	ApprovalDir string `json:"approval_dir,omitempty"`
@@ -665,7 +670,7 @@ func readOptional(path string) ([]byte, error) {
 
 // brokerSecretProvider builds the secret provider for the lease broker
 // from file-config source/dir/command settings.
-func brokerSecretProvider(source, dir, command string) (SecretProvider, error) {
+func brokerSecretProvider(source, dir, command, vaultAddr, vaultPrefix, vaultField string) (SecretProvider, error) {
 	switch source {
 	case "", "env":
 		return envSecretProvider, nil
@@ -674,6 +679,16 @@ func brokerSecretProvider(source, dir, command string) (SecretProvider, error) {
 			return nil, errors.New("broker_secret_source=file requires broker_secret_dir")
 		}
 		return FileSecretProvider(dir), nil
+	case "vault":
+		addr := vaultAddr
+		if addr == "" {
+			addr = "https://127.0.0.1:8200"
+		}
+		prefix := vaultPrefix
+		if prefix == "" {
+			prefix = "secret/agentid"
+		}
+		return VaultSecretProvider(VaultOptions{Addr: addr, Prefix: prefix, Field: vaultField}), nil
 	case "command":
 		if command == "" {
 			return nil, errors.New("broker_secret_source=command requires broker_secret_command")
@@ -714,7 +729,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped}
 	if file.Broker {
-		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand)
+		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand, file.BrokerSecretVaultAddr, file.BrokerSecretVaultPrefix, file.BrokerSecretVaultField)
 		if err != nil {
 			return nil, err
 		}
