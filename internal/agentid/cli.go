@@ -398,6 +398,73 @@ func cmdAnchor(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
+// cmdDoctorImportMCP drafts mandate + tools from an MCP-client config
+// ({mcpServers: {name: {command, args}}}): one placeholder tool per
+// server (name = server, action = "<server>.call", stage read, no
+// downstream URL so wrap forwards to the child). Placeholders are
+// explicit: operators must map real tool names from the server's
+// tools/list before compiling. Dry-run only — nothing enforces.
+func cmdDoctorImportMCP(clientPath, outDir string, stdout, stderr io.Writer) int {
+	data, err := os.ReadFile(clientPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	servers := AsMap(AsMap(value)["mcpServers"])
+	if len(servers) == 0 {
+		fmt.Fprintln(stderr, "doctor --import-mcp: no mcpServers found in config")
+		return 1
+	}
+	names := make([]string, 0, len(servers))
+	for name := range servers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var tools []ToolMapping
+	for _, name := range names {
+		tools = append(tools, ToolMapping{
+			Name: name, Action: name + ".call", System: name,
+			ResourceType: "mcp_server", Stage: "read",
+		})
+	}
+	draft := Mandate{
+		AgentID:   "imported-agent",
+		Principal: map[string]any{"type": "human", "id": "operator"},
+		Allow:     MandateAllow{Systems: names},
+		ExpiresAt: dateTimeNow().Add(90 * 24 * time.Hour).Format(timeLayout),
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	draftData, err := json.MarshalIndent(draft, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	toolsData, err := json.MarshalIndent(tools, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "mandate.draft.json"), append(draftData, '\n'), 0o644); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "tools.json"), append(toolsData, '\n'), 0o644); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stderr, "warning: tool names/actions are placeholders from server names — verify real tool names via tools/list and map them before compiling\n")
+	fmt.Fprintf(stdout, "imported %d servers from %s\ndraft mandate: %s\n", len(tools), clientPath, filepath.Join(outDir, "mandate.draft.json"))
+	return 0
+}
+
 func cmdDoctorImport(settingsPath, outDir string, stdout, stderr io.Writer) int {
 	data, err := os.ReadFile(settingsPath)
 	if err != nil {
@@ -523,6 +590,7 @@ func findAgentidHookConfig(settings map[string]any) string {
 func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	path := ""
 	importPath := ""
+	importMCPPath := ""
 	importOut := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -540,6 +608,13 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			}
 			importOut = args[i+1]
 			i++
+		case "--import-mcp":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor --import-mcp <.mcp.json> --out DIR")
+				return 2
+			}
+			importMCPPath = args[i+1]
+			i++
 		case "--config", "--file":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "usage: agentid doctor [--config] <mcp.json>")
@@ -554,6 +629,13 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			}
 			path = args[i]
 		}
+	}
+	if importMCPPath != "" {
+		if importOut == "" || path != "" || importPath != "" {
+			fmt.Fprintln(stderr, "usage: agentid doctor --import-mcp <.mcp.json> --out DIR")
+			return 2
+		}
+		return cmdDoctorImportMCP(importMCPPath, importOut, stdout, stderr)
 	}
 	if importPath != "" {
 		if importOut == "" || path != "" {
