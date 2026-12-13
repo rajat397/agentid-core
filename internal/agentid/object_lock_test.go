@@ -110,3 +110,48 @@ func TestObjectLockConfigLoadsAndValidates(t *testing.T) {
 		t.Fatal("invalid retain-until loaded")
 	}
 }
+
+func TestObjectLockLockOnlyConfigValidates(t *testing.T) {
+	dir := t.TempDir()
+	if _, _, code := runCLI(t, "mint-dev", "--out", dir); code != 0 {
+		t.Fatalf("mint-dev exit %d", code)
+	}
+	configPath := dir + "/mcp.json"
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(extra map[string]any) error {
+		var doc map[string]any
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range extra {
+			doc[k] = v
+		}
+		patched, _ := json.Marshal(doc)
+		if err := os.WriteFile(configPath, patched, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err = LoadMCPWrapper(configPath)
+		return err
+	}
+	// Lock-only (no evidence sink fields): invalid mode must error.
+	if err := load(map[string]any{
+		"evidence_object_lock_mode":         "MAGIC",
+		"evidence_object_lock_retain_until": "2031-06-15T12:00:00Z",
+	}); err == nil {
+		t.Fatal("lock-only invalid mode loaded")
+	}
+	// Lock-only one-sided must error.
+	if err := load(map[string]any{"evidence_object_lock_mode": "COMPLIANCE"}); err == nil {
+		t.Fatal("lock-only one-sided pair loaded")
+	}
+	// Lock-only valid pair loads (no sink wired, nothing to enforce yet).
+	if err := load(map[string]any{
+		"evidence_object_lock_mode":         "COMPLIANCE",
+		"evidence_object_lock_retain_until": "2031-06-15T12:00:00Z",
+	}); err != nil {
+		t.Fatalf("lock-only valid pair rejected: %v", err)
+	}
+}

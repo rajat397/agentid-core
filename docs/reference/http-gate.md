@@ -120,7 +120,7 @@ Broker secret sources (`broker_secret_source`): `env` (default),
 SigV4; credentials/region from `AWS_*` env, optional
 `broker_secret_aws_endpoint`), `gcpsecrets` (Secret Manager `:access`;
 `GOOGLE_CLOUD_PROJECT` + `GOOGLE_ACCESS_TOKEN`, optional
-`broker_secret_gcp_endpoint`), or `chain` (env + configured extras).
+`broker_secret_gcp_endpoint`), or `chain` (env → file → command → vault → awssecrets → gcpsecrets; each extra is included only when its config fields are explicitly set, and a chain with no extras refuses at load).
 Secret values are resolved at call time and never stored in the wrapper
 config file or receipts.
 

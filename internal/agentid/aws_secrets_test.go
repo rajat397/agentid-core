@@ -199,3 +199,77 @@ func TestAWSSecretsManagerSecretBinaryResolves(t *testing.T) {
 		t.Fatalf("binary resolve = %q, %v", got, err)
 	}
 }
+
+func TestBrokerChainComposesVaultAndAWS(t *testing.T) {
+	t.Setenv("TRYIT_DOWNSTREAM_TOKEN", "")
+	loadChain := func(extra map[string]any) (*MCPWrapper, error) {
+		dir := t.TempDir()
+		if _, _, code := runCLI(t, "mint-dev", "--out", dir); code != 0 {
+			t.Fatalf("mint-dev exit %d", code)
+		}
+		configPath := dir + "/mcp.json"
+		data, err := os.ReadFile(configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc["broker"] = true
+		doc["broker_secret_source"] = "chain"
+		for k, v := range extra {
+			doc[k] = v
+		}
+		patched, _ := json.Marshal(doc)
+		if err := os.WriteFile(configPath, patched, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return LoadMCPWrapper(configPath)
+	}
+	resolveVia := func(t *testing.T, wrapper *MCPWrapper) string {
+		t.Helper()
+		lease, err := wrapper.config.Broker.Issue("meta-ads", "ad.credit.purchase", "TRYIT_DOWNSTREAM_TOKEN", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secret, err := wrapper.config.Broker.Secret(lease.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return secret
+	}
+	// AWS composition: endpoint configured, env secret unset.
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	awsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"SecretString": "chain-aws-secret"})
+	}))
+	defer awsServer.Close()
+	wrapper, err := loadChain(map[string]any{"broker_secret_aws_endpoint": awsServer.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveVia(t, wrapper); got != "chain-aws-secret" {
+		t.Fatalf("chain aws secret = %q", got)
+	}
+	// Vault composition: addr configured, env secret unset.
+	t.Setenv("VAULT_TOKEN", "vault-token")
+	vaultServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"data": map[string]any{"value": "chain-vault-secret"}},
+		})
+	}))
+	defer vaultServer.Close()
+	wrapper, err = loadChain(map[string]any{"broker_secret_vault_addr": vaultServer.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveVia(t, wrapper); got != "chain-vault-secret" {
+		t.Fatalf("chain vault secret = %q", got)
+	}
+	// Chain with no extras configured must still refuse at load.
+	if _, err := loadChain(map[string]any{}); err == nil {
+		t.Fatal("chain with no extras loaded")
+	}
+}

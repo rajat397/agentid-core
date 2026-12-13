@@ -351,7 +351,8 @@ sourcing is a provider ladder shipped today: env → files → external
 command (validated names, no shell) → HashiCorp Vault KVv2 over HTTP
 (`broker_secret_source: vault`, token from `VAULT_TOKEN` env) → AWS
 Secrets Manager (`awssecrets`, stdlib SigV4) → GCP Secret Manager
-(`gcpsecrets`, OAuth bearer) → chained fallthrough, selected by
+(`gcpsecrets`, OAuth bearer) → chained fallthrough (`chain`: env → file → command → vault → aws → gcp,
+cloud providers included only when explicitly configured), selected by
 `broker_secret_source` config. Native cloud KMS SDKs remain target
 (zero-dependency constraint; command/HTTP provider seams are the
 integration points).

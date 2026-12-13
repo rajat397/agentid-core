@@ -732,6 +732,10 @@ func brokerSecretProvider(source, dir, command, vaultAddr, vaultPrefix, vaultFie
 		}
 		return CommandSecretProvider(command), nil
 	case "chain":
+		// Order: env → file → command → vault → awssecrets → gcpsecrets.
+		// Cloud providers join the chain only when explicitly configured
+		// (vault addr / aws endpoint / gcp endpoint non-empty), so chain
+		// never surprises with ambient-endpoint resolution attempts.
 		providers := []SecretProvider{envSecretProvider}
 		if dir != "" {
 			providers = append(providers, FileSecretProvider(dir))
@@ -739,8 +743,21 @@ func brokerSecretProvider(source, dir, command, vaultAddr, vaultPrefix, vaultFie
 		if command != "" {
 			providers = append(providers, CommandSecretProvider(command))
 		}
+		if vaultAddr != "" {
+			prefix := vaultPrefix
+			if prefix == "" {
+				prefix = "secret/agentid"
+			}
+			providers = append(providers, VaultSecretProvider(VaultOptions{Addr: vaultAddr, Prefix: prefix, Field: vaultField}))
+		}
+		if awsEndpoint != "" {
+			providers = append(providers, AWSSecretsManagerProvider{Endpoint: awsEndpoint}.Provider())
+		}
+		if gcpEndpoint != "" {
+			providers = append(providers, GCPSecretManagerProvider{Endpoint: gcpEndpoint}.Provider())
+		}
 		if len(providers) == 1 {
-			return nil, errors.New("broker_secret_source=chain requires broker_secret_dir and/or broker_secret_command")
+			return nil, errors.New("broker_secret_source=chain requires at least one of broker_secret_dir, broker_secret_command, broker_secret_vault_addr, broker_secret_aws_endpoint, broker_secret_gcp_endpoint")
 		}
 		return ChainSecretProvider(providers...), nil
 	case "awssecrets":
@@ -810,6 +827,11 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 			return nil, err
 		}
 		config.ApprovalReviewer = reviewer
+	}
+	if file.EvidenceObjectLockMode != "" || file.EvidenceObjectLockRetainUntil != "" {
+		if err := validateObjectLock(file.EvidenceObjectLockMode, file.EvidenceObjectLockRetainUntil); err != nil {
+			return nil, err
+		}
 	}
 	if file.EvidenceDir != "" || file.EvidenceWebhook != "" || file.EvidenceObjectURL != "" {
 		if err := validateObjectLock(file.EvidenceObjectLockMode, file.EvidenceObjectLockRetainUntil); err != nil {
