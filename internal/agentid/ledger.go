@@ -37,6 +37,30 @@ type Ledger struct {
 	// ObjectSinkToken is sent as a Bearer credential when set.
 	ObjectSinkURL   string
 	ObjectSinkToken string
+	// ObjectLockMode/ObjectLockRetainUntil, when both set, add S3
+	// Object Lock headers to S3 PUTs (WORM retention): mode is
+	// GOVERNANCE or COMPLIANCE, retain-until is RFC3339. S3 path only;
+	// the generic HTTP object sink ignores them.
+	ObjectLockMode        string
+	ObjectLockRetainUntil string
+}
+
+// validateObjectLock checks the S3 object-lock pair: both fields together,
+// a known mode, and an RFC3339 retain-until date.
+func validateObjectLock(mode, retainUntil string) error {
+	if mode == "" && retainUntil == "" {
+		return nil
+	}
+	if mode == "" || retainUntil == "" {
+		return fmt.Errorf("evidence object lock requires both mode and retain-until")
+	}
+	if mode != "GOVERNANCE" && mode != "COMPLIANCE" {
+		return fmt.Errorf("evidence_object_lock_mode must be GOVERNANCE or COMPLIANCE, got %q", mode)
+	}
+	if _, err := time.Parse(time.RFC3339, retainUntil); err != nil {
+		return fmt.Errorf("evidence_object_lock_retain_until must be RFC3339: %w", err)
+	}
+	return nil
 }
 
 // RegisterKeys records public key material used to sign receipts in this ledger.
@@ -508,6 +532,13 @@ func (l *Ledger) putS3Object(receipt *Receipt) error {
 	dateStamp := now.Format("20060102")
 	req.Header.Set("x-amz-content-sha256", payloadHashHex)
 	req.Header.Set("x-amz-date", amzDate)
+	if err := validateObjectLock(l.ObjectLockMode, l.ObjectLockRetainUntil); err != nil {
+		return err
+	}
+	if l.ObjectLockMode != "" {
+		req.Header.Set("X-Amz-Object-Lock-Mode", l.ObjectLockMode)
+		req.Header.Set("X-Amz-Object-Lock-Retain-Until-Date", l.ObjectLockRetainUntil)
+	}
 	if l.ObjectSinkToken != "" {
 		// Generic bearer token ignored in S3 mode (SigV4 is the auth);
 		// kept unset to avoid leaking credentials to third parties.

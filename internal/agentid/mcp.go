@@ -688,6 +688,10 @@ type MCPConfigFile struct {
 	// from the named env var at load (never stored in this file).
 	EvidenceObjectURL      string `json:"evidence_object_url,omitempty"`
 	EvidenceObjectTokenEnv string `json:"evidence_object_token_env,omitempty"`
+	// EvidenceObjectLockMode/RetainUntil request S3 Object Lock (WORM)
+	// retention on object-sink PUTs (mode GOVERNANCE|COMPLIANCE).
+	EvidenceObjectLockMode        string `json:"evidence_object_lock_mode,omitempty"`
+	EvidenceObjectLockRetainUntil string `json:"evidence_object_lock_retain_until,omitempty"`
 	// StatusFile is a status-token file re-read on change at call time.
 	StatusFile string `json:"status_file,omitempty"`
 }
@@ -808,7 +812,10 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		config.ApprovalReviewer = reviewer
 	}
 	if file.EvidenceDir != "" || file.EvidenceWebhook != "" || file.EvidenceObjectURL != "" {
-		ledger := &Ledger{SinkDir: file.EvidenceDir, WebhookURL: file.EvidenceWebhook, ObjectSinkURL: file.EvidenceObjectURL}
+		if err := validateObjectLock(file.EvidenceObjectLockMode, file.EvidenceObjectLockRetainUntil); err != nil {
+			return nil, err
+		}
+		ledger := &Ledger{SinkDir: file.EvidenceDir, WebhookURL: file.EvidenceWebhook, ObjectSinkURL: file.EvidenceObjectURL, ObjectLockMode: file.EvidenceObjectLockMode, ObjectLockRetainUntil: file.EvidenceObjectLockRetainUntil}
 		if file.EvidenceObjectTokenEnv != "" {
 			ledger.ObjectSinkToken = os.Getenv(file.EvidenceObjectTokenEnv)
 		}
