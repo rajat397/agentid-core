@@ -75,6 +75,12 @@ func TestDoctorImportCodexRejectsBadShapes(t *testing.T) {
 		"duplicate section":   "[mcp_servers.dup]\ncommand = \"a\"\n\n[mcp_servers.dup]\ncommand = \"b\"\n",
 		"unterminated string": "[mcp_servers.broken]\ncommand = \"oops\n",
 		"no servers":          "model = \"gpt-5\"\n",
+		"env before server":   "[mcp_servers.ghost.env]\nKEY = \"v\"\n[mcp_servers.ghost]\ncommand = \"x\"\n",
+		"inline table value":  "[mcp_servers.x]\ncommand = {bin = \"x\"}\n",
+		"dotted server name":  "[mcp_servers.my.server]\ncommand = \"x\"\n",
+		"malformed array":     "[mcp_servers.x]\ncommand = \"x\"\nargs = [\"a\"\n",
+		"duplicate command":   "[mcp_servers.x]\ncommand = \"a\"\ncommand = \"b\"\n",
+		"duplicate env table": "[mcp_servers.x]\ncommand = \"a\"\n[mcp_servers.x.env]\nK = \"1\"\n[mcp_servers.x.env]\nK = \"2\"\n",
 	}
 	for name, fixture := range cases {
 		t.Run(name, func(t *testing.T) {

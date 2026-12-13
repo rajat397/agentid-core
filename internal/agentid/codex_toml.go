@@ -20,7 +20,11 @@ func parseCodexMCPServerNames(data []byte) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	type server struct{ hasEndpoint bool }
+	type server struct {
+		hasEndpoint bool
+		envSeen     bool
+		seenKeys    map[string]bool
+	}
 	servers := map[string]*server{}
 	section := ""
 	serverKey := func(sec string) (name string, isEnv bool, ok bool) {
@@ -52,9 +56,14 @@ func parseCodexMCPServerNames(data []byte) ([]string, error) {
 				return nil, err
 			}
 			if isEnv {
-				if _, exists := servers[parsedName]; !exists {
+				srv, exists := servers[parsedName]
+				if !exists {
 					return nil, fmt.Errorf("codex config: env table for undeclared server %q", parsedName)
 				}
+				if srv.envSeen {
+					return nil, fmt.Errorf("codex config: duplicate mcp_servers.%s.env section", parsedName)
+				}
+				srv.envSeen = true
 				continue
 			}
 			if _, exists := servers[parsedName]; exists {
@@ -81,6 +90,13 @@ func parseCodexMCPServerNames(data []byte) ([]string, error) {
 		if srv == nil {
 			return nil, fmt.Errorf("codex config: keys before mcp_servers.%s section", parsedName)
 		}
+		if srv.seenKeys == nil {
+			srv.seenKeys = map[string]bool{}
+		}
+		if srv.seenKeys[key] {
+			return nil, fmt.Errorf("codex config: duplicate key %q in mcp_servers.%s", key, parsedName)
+		}
+		srv.seenKeys[key] = true
 		switch key {
 		case "command", "url":
 			if _, err := parseTOMLStringToken(value); err != nil {
