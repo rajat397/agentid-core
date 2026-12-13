@@ -936,7 +936,7 @@ This design does not override them.
 | Discovery | Manual tool mapping | Automatic registration + effect classification |
 | Benchmarks | One local deny-path line (`tools/benchgate`) | Harness-wide latency/false-positive suites |
 | PQ signing | Synchronous dual-sign (library/demo paths); `pending_pq` verdict **not shipped** | Async PQ with `valid_primary_pq_pending` verdict (§4.1/D3, target) |
-| Developer setup | `mint-dev` starter set + TRY-IT Go-only levels (`wrap` canonical first-run path, `hook-serve` curl contract); `doctor` wiring report + Claude-settings import (existing config → draft mandate/tools, dry-run) shipped MVP | Full per-harness import/dry-run matrix, signed template library, claim-later accounts |
+| Developer setup | `mint-dev` starter set + TRY-IT Go-only levels (`wrap` canonical first-run path, `hook-serve` curl contract); `doctor` wiring report + Claude-settings import + MCP-client imports (Claude/VS Code JSON, Codex TOML subset) shipped MVP (existing config → draft mandate/tools, dry-run) | Full per-harness import/dry-run matrix, signed template library, claim-later accounts |
 | Observability | OTel span projection shipped (DEVELOPMENT status); page demo spans are a static example | Live span emission bound to receipt ids + ops dashboards (§4.12) |
 | Keys/rotation | `rotate` CLI + `/v1/keys` shipped; dev signers for local use | KMS/HSM custody (target), rotation ceremony, pinned-CA external anchoring |
 

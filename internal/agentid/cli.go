@@ -638,25 +638,34 @@ func cmdDoctorImportMCP(clientPath, outDir string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	value, err := DecodeJSON(data)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+	var names []string
+	if value, err := DecodeJSON(data); err == nil {
+		servers := AsMap(AsMap(value)["mcpServers"])
+		if len(servers) == 0 {
+			// VS Code shape: {servers: {...}} (.vscode/mcp.json).
+			servers = AsMap(AsMap(value)["servers"])
+		}
+		if len(servers) == 0 {
+			fmt.Fprintln(stderr, "doctor --import-mcp: no mcpServers/servers found in config")
+			return 1
+		}
+		for name := range servers {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+	} else {
+		// Codex shape: TOML [mcp_servers.<name>] tables (subset parser).
+		parsed, perr := parseCodexMCPServerNames(data)
+		if perr != nil {
+			fmt.Fprintf(stderr, "doctor --import-mcp: %v\n", perr)
+			return 1
+		}
+		names = parsed
 	}
-	servers := AsMap(AsMap(value)["mcpServers"])
-	if len(servers) == 0 {
-		// VS Code shape: {servers: {...}} (.vscode/mcp.json).
-		servers = AsMap(AsMap(value)["servers"])
-	}
-	if len(servers) == 0 {
+	if len(names) == 0 {
 		fmt.Fprintln(stderr, "doctor --import-mcp: no mcpServers/servers found in config")
 		return 1
 	}
-	names := make([]string, 0, len(servers))
-	for name := range servers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	var tools []ToolMapping
 	for _, name := range names {
 		tools = append(tools, ToolMapping{
