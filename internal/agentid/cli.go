@@ -2453,8 +2453,8 @@ func cmdPQ(args []string, stdout, stderr io.Writer) int {
 	if outPath == "" {
 		outPath = filepath.Join(queueDir, "attached.jsonl")
 	}
-	attached, skipped, failed, errs := DrainPQQueue(queueDir, signer, func(r Receipt) error {
-		return AppendPQAttestation(outPath, r)
+	attached, skipped, failed, errs := DrainPQQueue(queueDir, signer, func(r Receipt, publicKey string) error {
+		return AppendPQAttestation(outPath, r, publicKey)
 	})
 	for _, message := range errs {
 		fmt.Fprintln(stderr, message)

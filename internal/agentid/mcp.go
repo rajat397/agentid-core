@@ -1308,8 +1308,8 @@ func (w *MCPWrapper) drainAsyncPQ() {
 	w.pqMu.Lock()
 	defer w.pqMu.Unlock()
 	attestPath := filepath.Join(w.config.PQQueueDir, "attached.jsonl")
-	_, _, _, _ = DrainPQQueue(w.config.PQQueueDir, w.config.PQSigner, func(r Receipt) error {
-		return AppendPQAttestation(attestPath, r)
+	_, _, _, _ = DrainPQQueue(w.config.PQQueueDir, w.config.PQSigner, func(r Receipt, publicKey string) error {
+		return AppendPQAttestation(attestPath, r, publicKey)
 	})
 }
 

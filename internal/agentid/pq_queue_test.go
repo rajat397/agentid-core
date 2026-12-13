@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func asyncActReceipt(t *testing.T, ledger *Ledger, queueDir string) (Receipt, Signer, ValidationResult, map[string]string) {
@@ -60,7 +61,7 @@ func TestActPQAsyncMintsPendingAndEnqueues(t *testing.T) {
 		t.Fatalf("queue = %+v, want the minted receipt %s", queued, receipt.ID)
 	}
 	// The queued receipt survives restart and drains to a complete leg.
-	attached, skipped, failed, errs := DrainPQQueue(queueDir, pq, func(r Receipt) error { return nil })
+	attached, skipped, failed, errs := DrainPQQueue(queueDir, pq, func(r Receipt, pub string) error { return nil })
 	if attached != 1 || skipped != 0 || failed != 0 || len(errs) != 0 {
 		t.Fatalf("drain = %d/%d/%d %v", attached, skipped, failed, errs)
 	}
@@ -95,7 +96,7 @@ func TestPQQueueDrainIsolatesFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	var attested []string
-	attached, _, failed, errs := DrainPQQueue(queueDir, pq, func(r Receipt) error {
+	attached, _, failed, errs := DrainPQQueue(queueDir, pq, func(r Receipt, pub string) error {
 		attested = append(attested, r.ID)
 		return nil
 	})
@@ -126,7 +127,7 @@ func TestPQQueueDrainSkipsCompleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	attested := 0
-	attached, skipped, failed, errs := DrainPQQueue(queueDir, pq, func(r Receipt) error { attested++; return nil })
+	attached, skipped, failed, errs := DrainPQQueue(queueDir, pq, func(r Receipt, pub string) error { attested++; return nil })
 	if attached != 0 || skipped != 1 || failed != 0 || len(errs) != 0 {
 		t.Fatalf("drain = %d/%d/%d %v", attached, skipped, failed, errs)
 	}
@@ -235,5 +236,104 @@ func TestPQDrainCLI(t *testing.T) {
 	}
 	if _, _, code := runCLI(t, "pq", "drain"); code != 2 {
 		t.Fatalf("missing args exit=%d want 2", code)
+	}
+}
+
+func TestPQQueueDrainRemovesReadEntryByName(t *testing.T) {
+	queueDir := t.TempDir()
+	pq, err := NewPQSigner("pq-async")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := durableReviewer(t)
+	first := mintTestReceipt(t, signer, true)
+	if err := EnqueuePQLeg(queueDir, first); err != nil {
+		t.Fatal(err)
+	}
+	// Rename the entry so the filename no longer matches the embedded id.
+	renamed := filepath.Join(queueDir, "renamed-entry.json")
+	if err := os.Rename(filepath.Join(queueDir, first.ID+".json"), renamed); err != nil {
+		t.Fatal(err)
+	}
+	second := mintTestReceipt(t, signer, true)
+	second.PrevHash = stringsRepeatedZero
+	second.Outcome = map[string]any{"status": "pending_pq"}
+	secondHash, _ := second.Hash()
+	second.ID = "rcp_" + secondHash
+	if err := EnqueuePQLeg(queueDir, second); err != nil {
+		t.Fatal(err)
+	}
+	attested := 0
+	attached, _, failed, errs := DrainPQQueue(queueDir, pq, func(r Receipt, pub string) error { attested++; return nil })
+	if attached != 2 || failed != 0 || len(errs) != 0 || attested != 2 {
+		t.Fatalf("drain = %d attached, %d failed, attested %d, errs %v", attached, failed, attested, errs)
+	}
+	// The renamed entry must be gone (removed by the name it was read from).
+	if _, err := os.Stat(renamed); !os.IsNotExist(err) {
+		t.Fatalf("renamed entry left behind: %v", err)
+	}
+	remaining, err := LoadPQQueue(queueDir)
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("queue after drain = %d, %v", len(remaining), err)
+	}
+}
+
+func TestPQQueueDrainConcurrentSingleAttestation(t *testing.T) {
+	queueDir := t.TempDir()
+	pq, err := NewPQSigner("pq-async")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := mintTestReceipt(t, durableReviewer(t), true)
+	if err := EnqueuePQLeg(queueDir, receipt); err != nil {
+		t.Fatal(err)
+	}
+	attested := make(chan string, 4)
+	emit := func(r Receipt, pub string) error {
+		time.Sleep(50 * time.Millisecond) // widen the overlap window
+		attested <- r.ID
+		return nil
+	}
+	done := make(chan struct{}, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			DrainPQQueue(queueDir, pq, emit)
+			done <- struct{}{}
+		}()
+	}
+	<-done
+	<-done
+	close(attested)
+	count := 0
+	for range attested {
+		count++
+	}
+	if count != 1 {
+		t.Fatalf("concurrent drains attested %d times, want exactly 1", count)
+	}
+}
+
+func TestPQQueueDrainTakesOverStaleLock(t *testing.T) {
+	queueDir := t.TempDir()
+	pq, err := NewPQSigner("pq-async")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := mintTestReceipt(t, durableReviewer(t), true)
+	if err := EnqueuePQLeg(queueDir, receipt); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(queueDir, ".drain.lock")
+	if err := os.WriteFile(lockPath, []byte("crashed-holder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(lockPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	attested := 0
+	attached, _, _, _ := DrainPQQueue(queueDir, pq, func(r Receipt, pub string) error { attested++; return nil })
+	if attached != 1 || attested != 1 {
+		t.Fatalf("stale lock not taken over: attached %d attested %d", attached, attested)
 	}
 }

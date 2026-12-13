@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Durable async-PQ queue (design §4.1/D3): when the PQ leg is deferred,
@@ -137,8 +138,34 @@ func readQueueEntry(queueDir, name string) (Receipt, error) {
 // DrainPQQueue attaches the PQ leg to every queued receipt. Completed
 // entries (PQ already present) are removed without emission; per-entry
 // errors are isolated, reported, and the entry is kept for a later run.
-// emit (optional) runs before removal, e.g. to append the attestation.
-func DrainPQQueue(queueDir string, signer Signer, emit func(Receipt) error) (attached, skipped, failed int, errs []string) {
+// emit (optional) receives the receipt and the public key of the attached
+// signature before removal, e.g. to append a self-contained attestation.
+// A cross-process lock (.drain.lock, O_EXCL; taken over when stale) makes
+// concurrent wrapper and CLI drains attest each entry exactly once.
+func DrainPQQueue(queueDir string, signer Signer, emit func(Receipt, string) error) (attached, skipped, failed int, errs []string) {
+	if err := os.MkdirAll(queueDir, 0o700); err != nil {
+		return 0, 0, 1, []string{err.Error()}
+	}
+	lockPath := filepath.Join(queueDir, ".drain.lock")
+	acquire := func() (*os.File, error) {
+		return os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	}
+	lock, lockErr := acquire()
+	if os.IsExist(lockErr) {
+		// A crashed drainer must not block the queue forever.
+		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > 10*time.Minute {
+			_ = os.Remove(lockPath)
+			lock, lockErr = acquire()
+		}
+	}
+	if lockErr != nil {
+		if os.IsExist(lockErr) {
+			return 0, 0, 0, nil // another drain is active
+		}
+		return 0, 0, 1, []string{lockErr.Error()}
+	}
+	lock.Close()
+	defer os.Remove(lockPath)
 	names, err := queueEntries(queueDir)
 	if err != nil {
 		return 0, 0, 1, []string{err.Error()}
@@ -151,7 +178,8 @@ func DrainPQQueue(queueDir string, signer Signer, emit func(Receipt) error) (att
 			continue
 		}
 		if PQLegPresent(receipt) {
-			if err := RemovePQLeg(queueDir, receipt.ID); err != nil {
+			// Remove the entry that was actually read, never by embedded id.
+			if err := os.Remove(filepath.Join(queueDir, name)); err != nil && !os.IsNotExist(err) {
 				failed++
 				errs = append(errs, err.Error())
 				continue
@@ -165,13 +193,17 @@ func DrainPQQueue(queueDir string, signer Signer, emit func(Receipt) error) (att
 			continue
 		}
 		if emit != nil {
-			if err := emit(receipt); err != nil {
+			publicKey := ""
+			if keys := signer.PublicKeys(); keys != nil {
+				publicKey = keys[signer.Kid()]
+			}
+			if err := emit(receipt, publicKey); err != nil {
 				failed++
 				errs = append(errs, fmt.Sprintf("pq queue entry %s: attestation: %v", name, err))
 				continue
 			}
 		}
-		if err := RemovePQLeg(queueDir, receipt.ID); err != nil {
+		if err := os.Remove(filepath.Join(queueDir, name)); err != nil && !os.IsNotExist(err) {
 			failed++
 			errs = append(errs, err.Error())
 			continue
@@ -185,7 +217,7 @@ func DrainPQQueue(queueDir string, signer Signer, emit func(Receipt) error) (att
 // late-attached PQ signature. The record names the receipt id and body
 // digest it binds to; the signature itself is excluded from the receipt
 // body, so the id is unchanged.
-func AppendPQAttestation(path string, receipt Receipt) error {
+func AppendPQAttestation(path string, receipt Receipt, publicKey string) error {
 	var leg Signature
 	for _, signature := range receipt.Signatures {
 		if signature.Alg == AlgMLDSA65 {
@@ -204,6 +236,7 @@ func AppendPQAttestation(path string, receipt Receipt) error {
 		"body_digest":    hash,
 		"alg":            leg.Alg,
 		"kid":            leg.Kid,
+		"public_key":     publicKey,
 		"signature":      leg.Value,
 		"attached_at":    dateTimeNow().Format(timeLayout),
 		"schema_version": 1,
