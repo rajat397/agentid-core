@@ -1,0 +1,50 @@
+package agentid
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"time"
+)
+
+// ApprovalNotifier is called after an approval request is created so a
+// human can be paged in an existing channel (design §4.5). Implementations
+// must be best-effort: notification failure never blocks request creation.
+type ApprovalNotifier interface {
+	Notify(req *ApprovalRequest) error
+}
+
+// SlackWebhookNotifier POSTs a Slack incoming-webhook message summarizing
+// the request. The message carries the request id and review instructions
+// only — no action links (approval still requires the authenticated
+// /v1/approvals endpoints) and no payloads beyond action/system/reason.
+type SlackWebhookNotifier struct {
+	URL    string
+	Client *http.Client
+}
+
+func (n *SlackWebhookNotifier) Notify(req *ApprovalRequest) error {
+	if n == nil || n.URL == "" || req == nil {
+		return fmt.Errorf("slack notifier not configured")
+	}
+	text := fmt.Sprintf("Approval needed: %s on %s — %s (request %s). Review via your authenticated agentid approvals endpoint.",
+		req.Action, req.System, req.Reason, req.ID)
+	payload, err := json.Marshal(map[string]any{"text": text})
+	if err != nil {
+		return err
+	}
+	client := n.Client
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+	resp, err := client.Post(n.URL, "application/json", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("approval webhook HTTP %d", resp.StatusCode)
+	}
+	return nil
+}

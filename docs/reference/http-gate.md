@@ -94,8 +94,14 @@ Approving requires a reviewer signer: set `"approval_reviewer_key"` in
 the wrapper config (PEM private key; dev keys only in the shipped
 wiring). Without it, approve returns 503 (reject still works). Approvals
 are recorded by the (optionally durable, `approval_dir`) workflow and
-bind to the envelope digest — channel-native transports (Slack/ticket)
-call these endpoints; they are not separate integrations yet.
+bind to the envelope digest.
+
+Paging: set `"approval_webhook_url"` to a Slack incoming webhook and
+new requests POST a summary message (request id, action, system,
+reason — no action links, no payloads) to it, best-effort: notifier
+failure never blocks request creation. Native Slack button flows and
+ticket/IdP transports remain target; reviewers approve through these
+authenticated endpoints.
 
 For Claude Code itself, the native hook path is documented in
 [claude-code-hook.md](claude-code-hook.md); for MCP servers,

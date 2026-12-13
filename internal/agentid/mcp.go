@@ -73,6 +73,9 @@ type MCPWrapperConfig struct {
 	// ApprovalReviewer signs approval artifacts on HTTP review
 	// (nil = approve endpoint fails closed with 503).
 	ApprovalReviewer Signer
+	// ApprovalNotifier, when set, is invoked best-effort after an
+	// approval request is created (§4.5 channel paging).
+	ApprovalNotifier ApprovalNotifier
 	// StatusFile, when set, is re-read on change (mtime/size) at each
 	// HandleRPC call; a refreshed token replaces the lookup atomically.
 	// Malformed refreshes keep the last-good token.
@@ -334,6 +337,9 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 						obligation, result.Reason)
 					if err == nil {
 						AsMap(AsMap(response["error"])["data"])["approval_request_id"] = request.ID
+						if w.config.ApprovalNotifier != nil {
+							_ = w.config.ApprovalNotifier.Notify(request)
+						}
 					}
 				}
 			}
@@ -629,6 +635,9 @@ type MCPConfigFile struct {
 	// ApprovalReviewerKey, when set, loads the reviewer signer (PEM
 	// private key) used by the approval HTTP review endpoint.
 	ApprovalReviewerKey string `json:"approval_reviewer_key,omitempty"`
+	// ApprovalWebhookURL installs a Slack webhook notifier for new
+	// approval requests (best-effort; see approval_notify.go).
+	ApprovalWebhookURL string `json:"approval_webhook_url,omitempty"`
 	// EvidenceDir, when set, spools every receipt to
 	// <dir>/receipts.jsonl before in-memory append (§4.7).
 	EvidenceDir string `json:"evidence_dir,omitempty"`
@@ -668,6 +677,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	if file.ApprovalDir != "" {
 		config.ApprovalWorkflow = NewDurableApprovalWorkflow(file.ApprovalDir)
+	}
+	if file.ApprovalWebhookURL != "" {
+		config.ApprovalNotifier = &SlackWebhookNotifier{URL: file.ApprovalWebhookURL}
 	}
 	if file.ApprovalReviewerKey != "" {
 		keyData, err := os.ReadFile(file.ApprovalReviewerKey)
