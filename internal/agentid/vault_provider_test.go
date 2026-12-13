@@ -2,7 +2,6 @@ package agentid
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -114,5 +113,4 @@ func TestVaultBrokerSourceConfigLoads(t *testing.T) {
 	if err != nil || secret != "cfg-vault-secret" {
 		t.Fatalf("vault secret via config = %q, %v", secret, err)
 	}
-	fmt.Sprintf("%v", lease)
 }
