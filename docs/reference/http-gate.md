@@ -113,6 +113,17 @@ Slack user id is recorded in the request notes). Native Slack button flows and
 ticket/IdP transports remain target; reviewers approve through these
 authenticated endpoints.
 
+Broker secret sources (`broker_secret_source`): `env` (default),
+`file` (`broker_secret_dir`), `command` (`broker_secret_command`),
+`vault` (KVv2; `broker_secret_vault_addr/prefix/field`, token from
+`VAULT_TOKEN`), `awssecrets` (Secrets Manager GetSecretValue via stdlib
+SigV4; credentials/region from `AWS_*` env, optional
+`broker_secret_aws_endpoint`), `gcpsecrets` (Secret Manager `:access`;
+`GOOGLE_CLOUD_PROJECT` + `GOOGLE_ACCESS_TOKEN`, optional
+`broker_secret_gcp_endpoint`), or `chain` (env + configured extras).
+Secret values are resolved at call time and never stored in the wrapper
+config file or receipts.
+
 For Claude Code itself, the native hook path is documented in
 [claude-code-hook.md](claude-code-hook.md); for MCP servers,
 [mcp-transport-adapter.md](mcp-transport-adapter.md).

@@ -2,7 +2,6 @@ package agentid
 
 import (
 	"bytes"
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -528,25 +527,5 @@ func (l *Ledger) putS3Object(receipt *Receipt) error {
 }
 
 func signS3Request(req *http.Request, accessKey, secretKey, region, dateStamp, amzDate, payloadHashHex string) {
-	scope := dateStamp + "/" + region + "/s3/aws4_request"
-	canonicalURI := req.URL.EscapedPath()
-	canonicalHeaders := "host:" + req.URL.Host + "\n" +
-		"x-amz-content-sha256:" + payloadHashHex + "\n" +
-		"x-amz-date:" + amzDate + "\n"
-	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
-	canonicalRequest := "PUT\n" + canonicalURI + "\n\n" + canonicalHeaders + "\n" + signedHeaders + "\n" + payloadHashHex
-	canonHash := sha256.Sum256([]byte(canonicalRequest))
-	stringToSign := "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + hex.EncodeToString(canonHash[:])
-	hmacSHA256 := func(key, data []byte) []byte {
-		m := hmac.New(sha256.New, key)
-		m.Write(data)
-		return m.Sum(nil)
-	}
-	kDate := hmacSHA256([]byte("AWS4"+secretKey), []byte(dateStamp))
-	kRegion := hmacSHA256(kDate, []byte(region))
-	kService := hmacSHA256(kRegion, []byte("s3"))
-	kSigning := hmacSHA256(kService, []byte("aws4_request"))
-	signature := hex.EncodeToString(hmacSHA256(kSigning, []byte(stringToSign)))
-	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+accessKey+"/"+scope+
-		", SignedHeaders="+signedHeaders+", Signature="+signature)
+	signSigV4Request(req, "s3", accessKey, secretKey, region, dateStamp, amzDate, payloadHashHex)
 }

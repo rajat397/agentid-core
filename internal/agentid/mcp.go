@@ -652,6 +652,12 @@ type MCPConfigFile struct {
 	BrokerSecretVaultAddr   string `json:"broker_secret_vault_addr,omitempty"`
 	BrokerSecretVaultPrefix string `json:"broker_secret_vault_prefix,omitempty"`
 	BrokerSecretVaultField  string `json:"broker_secret_vault_field,omitempty"`
+	// BrokerSecretAWSEndpoint overrides the Secrets Manager endpoint
+	// (tests, LocalStack, VPC endpoints); empty = regional default.
+	BrokerSecretAWSEndpoint string `json:"broker_secret_aws_endpoint,omitempty"`
+	// BrokerSecretGCPEndpoint overrides the Secret Manager API base
+	// (tests, private service connect); empty = Google default.
+	BrokerSecretGCPEndpoint string `json:"broker_secret_gcp_endpoint,omitempty"`
 	// ApprovalDir, when set, installs a durable approval workflow
 	// persisted under this directory (requests + used-keys survive restart).
 	ApprovalDir string `json:"approval_dir,omitempty"`
@@ -697,7 +703,7 @@ func readOptional(path string) ([]byte, error) {
 
 // brokerSecretProvider builds the secret provider for the lease broker
 // from file-config source/dir/command settings.
-func brokerSecretProvider(source, dir, command, vaultAddr, vaultPrefix, vaultField string) (SecretProvider, error) {
+func brokerSecretProvider(source, dir, command, vaultAddr, vaultPrefix, vaultField, awsEndpoint, gcpEndpoint string) (SecretProvider, error) {
 	switch source {
 	case "", "env":
 		return envSecretProvider, nil
@@ -733,6 +739,10 @@ func brokerSecretProvider(source, dir, command, vaultAddr, vaultPrefix, vaultFie
 			return nil, errors.New("broker_secret_source=chain requires broker_secret_dir and/or broker_secret_command")
 		}
 		return ChainSecretProvider(providers...), nil
+	case "awssecrets":
+		return AWSSecretsManagerProvider{Endpoint: awsEndpoint}.Provider(), nil
+	case "gcpsecrets":
+		return GCPSecretManagerProvider{Endpoint: gcpEndpoint}.Provider(), nil
 	default:
 		return nil, errors.New("unknown broker_secret_source: " + source)
 	}
@@ -756,7 +766,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint}
 	if file.Broker {
-		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand, file.BrokerSecretVaultAddr, file.BrokerSecretVaultPrefix, file.BrokerSecretVaultField)
+		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand, file.BrokerSecretVaultAddr, file.BrokerSecretVaultPrefix, file.BrokerSecretVaultField, file.BrokerSecretAWSEndpoint, file.BrokerSecretGCPEndpoint)
 		if err != nil {
 			return nil, err
 		}

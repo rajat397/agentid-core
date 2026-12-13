@@ -349,13 +349,17 @@ Where downstreams only accept static keys, the gate injects at call time
 and the agent still never sees the secret (today's PEP shape). Secret
 sourcing is a provider ladder shipped today: env → files → external
 command (validated names, no shell) → HashiCorp Vault KVv2 over HTTP
-(`broker_secret_source: vault`, token from `VAULT_TOKEN` env) → chained
-fallthrough, selected by `broker_secret_source` config. Native cloud
-KMS SDKs remain target (zero-dependency constraint; command/Vault HTTP
-seams are the integration points).
-*Status:* leases are target; shipped today is wrapper-held static secrets
-referenced by environment-variable name on routed paths (§9) — the agent
-never sees the value on those paths, but no scoped-lease minting exists yet.
+(`broker_secret_source: vault`, token from `VAULT_TOKEN` env) → AWS
+Secrets Manager (`awssecrets`, stdlib SigV4) → GCP Secret Manager
+(`gcpsecrets`, OAuth bearer) → chained fallthrough, selected by
+`broker_secret_source` config. Native cloud KMS SDKs remain target
+(zero-dependency constraint; command/HTTP provider seams are the
+integration points).
+*Status:* wrapper-held static secrets on routed paths plus an opt-in
+lease broker (`"broker": true`) issuing per-call scoped leases resolved
+through the provider ladder above are shipped (§9); leases survive
+restart only as metadata when `broker_dir` is set (secrets re-resolve
+lazily, never persisted).
 
 ### 4.5 Approval workflow
 
@@ -925,7 +929,7 @@ This design does not override them.
 |---|---|---|
 | Decision gate | Routed MCP paths fail closed incl. unknown-tool rejection; typed predicates, drift checks. Hook surfaces: **mapped-or-deny by default** (shipped: `allow_unmapped` legacy opt-in only; strict deny incl. shadow, integration-tested). MCP unknown-tool / invalid-arguments / policy-unavailable denials receipted (signed denial receipts, sink-visible); receipt-*mint* failures inside Act remain unreceipted by necessity | Receipted denials incl. policy-unavailable (target); same core, all discovered tools centrally |
 | Mandate authoring | `agentid compile` (JSON or YAML-subset mandate + tools registry → loadable bundle, format-independent deterministic digest, scoped predicates) shipped; signed mandate versions target | One signed mandate pack compiled to bundle |
-| Credentials | Wrapper-held static secrets on routed paths; opt-in lease broker (`"broker": true`) issues per-call scoped leases resolved from env (vault/KMS providers target) | JIT scoped leases from vault references |
+| Credentials | Wrapper-held static secrets on routed paths; opt-in lease broker (`"broker": true`) issues per-call scoped leases resolved via the provider ladder (env/file/command/chain/Vault KVv2/AWS Secrets Manager/GCP Secret Manager shipped; native cloud KMS target) | JIT scoped leases from vault references |
 | Approvals | Bound workflow slices + durable file-backed workflow (`approval_dir`) + authenticated HTTP review endpoints on `mcp-serve` (`/v1/approvals`, reviewer signer via `approval_reviewer_key`; generic webhook receiver + Slack paging/interactive buttons shipped (signed callbacks); ticket/IdP-native transports target) | Channel approvals bound to envelope, expiring |
 | Revocation | Expiry structural; status-list partial + opt-in `status_file` live refresh (mtime-gated; malformed keeps last-good; tested). Mandate/profile changes still need restart/reload — no combined today bound is claimed (§1.2) | Bounded-staleness propagation within the §1.2 target bound + instant lease kill |
 | Receipts/anchors | Signed chains in in-process ledger, offline bundles; opt-in evidence sink (`evidence_dir` spools receipts fsynced before append, reloadable; `evidence_webhook`/`evidence_object_url` deliver after spool — best-effort beside a durable spool, fatal when sole record (`s3://` URLs get stdlib SigV4 signing); `agentid anchor` bucket-stamps sink heads); `SQLiteLedger` partial unwired slice. RFC 3161 plumbing (local/mock TSA — external verification not claimed) + bucket stamps | + spool/sink pipeline (object/WORM/SIEM), scheduled anchoring with pinned-CA external TSA verification |
