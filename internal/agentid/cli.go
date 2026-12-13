@@ -31,7 +31,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -121,7 +121,7 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 		return cmdReceiptsMonitor(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "summary" {
-		fmt.Fprintln(stderr, "usage: agentid receipts summary --sink DIR | agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A")
+		fmt.Fprintln(stderr, "usage: agentid receipts summary --sink DIR | agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A | agentid receipts monitor --sink DIR --mandate PROMOTED.json")
 		return 2
 	}
 	sinkDir := ""

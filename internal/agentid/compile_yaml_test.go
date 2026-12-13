@@ -282,3 +282,29 @@ func TestParseYAMLBlockFolded(t *testing.T) {
 		}
 	}
 }
+
+func TestParseYAMLBlockScalarAnchoredSequence(t *testing.T) {
+	lines, err := preprocessYAML([]byte("notes:\n  - &a >\n    folded\n    text\n  - *a\n  - &b |-\n    literal\n    lines\n  - *b\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := 0
+	node, err := (&yamlParser{anchors: map[string]any{}}).parseBlock(lines, &idx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := node.(map[string]any)
+	if !ok {
+		t.Fatalf("top = %T", node)
+	}
+	items, ok := m["notes"].([]any)
+	if !ok || len(items) != 4 {
+		t.Fatalf("notes = %#v", m["notes"])
+	}
+	want := []any{"folded text\n", "folded text\n", "literal\nlines", "literal\nlines"}
+	for i, w := range want {
+		if items[i] != w {
+			t.Fatalf("item %d = %q want %q (all: %#v)", i, items[i], w, items)
+		}
+	}
+}
