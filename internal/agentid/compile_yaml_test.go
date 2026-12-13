@@ -308,3 +308,54 @@ func TestParseYAMLBlockScalarAnchoredSequence(t *testing.T) {
 		}
 	}
 }
+
+func TestParseYAMLMergeKeys(t *testing.T) {
+	parse := func(src string) (map[string]any, error) {
+		lines, err := preprocessYAML([]byte(src))
+		if err != nil {
+			return nil, err
+		}
+		idx := 0
+		node, err := (&yamlParser{anchors: map[string]any{}}).parseBlock(lines, &idx, 0)
+		if err != nil {
+			return nil, err
+		}
+		m, ok := node.(map[string]any)
+		if !ok {
+			t.Fatalf("top = %T", node)
+		}
+		return m, nil
+	}
+	// Explicit keys win over merged ones.
+	m, err := parse("base: &b\n  max: 500\n  systems: [stripe]\nallow:\n  <<: *b\n  max: 1000\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow := AsMap(m["allow"])
+	if allow["max"] != "1000" {
+		t.Fatalf("explicit key must win: %v", allow["max"])
+	}
+	if systems, _ := allow["systems"].([]any); len(systems) != 1 || systems[0] != "stripe" {
+		t.Fatalf("merged systems = %v", allow["systems"])
+	}
+	if _, present := allow["<<"]; present {
+		t.Fatal("merge key leaked into the result")
+	}
+	// Merge sequence: earlier entries take precedence.
+	m, err = parse("a: &a {k: from-a}\nb: &b {k: from-b, other: b}\nmerged:\n  <<: [*a, *b]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := AsMap(m["merged"])
+	if merged["k"] != "from-a" || merged["other"] != "b" {
+		t.Fatalf("merge precedence = %v", merged)
+	}
+	// Non-map merge target fails loudly.
+	if _, err := parse("scalar: &s hello\nmerged:\n  <<: *s\n"); err == nil {
+		t.Fatal("scalar merge accepted")
+	}
+	// Unresolved merge (no alias) fails loudly, never silently drops keys.
+	if _, err := parse("merged:\n  <<: not-an-alias\n"); err == nil {
+		t.Fatal("bare merge value accepted")
+	}
+}

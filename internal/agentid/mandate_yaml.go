@@ -41,6 +41,9 @@ func parseMandateYAML(data []byte) (*Mandate, error) {
 	if !ok {
 		return nil, fmt.Errorf("mandate YAML: top level must be a mapping")
 	}
+	if err := rejectUnresolvedYAMLMerge(root); err != nil {
+		return nil, err
+	}
 	normalized, err := normalizeMandateMap(root)
 	if err != nil {
 		return nil, err
@@ -242,16 +245,33 @@ func (p *yamlParser) parseSeq(lines []yamlLine, idx *int, indent int) ([]any, er
 
 func (p *yamlParser) parseMap(lines []yamlLine, idx *int, indent int) (map[string]any, error) {
 	out := map[string]any{}
+	// mergedKeys marks entries that came from a merge key: an explicit key
+	// may override them without being a duplicate (YAML merge semantics).
+	mergedKeys := map[string]bool{}
 	for *idx < len(lines) && lines[*idx].indent == indent && !isYAMLSeqItem(lines[*idx].text) {
 		line := lines[*idx]
 		key, rest, ok := splitYAMLKey(line.text)
 		if !ok {
 			return nil, fmt.Errorf("mandate YAML: line %d: expected \"key: value\", got %q", line.num, line.text)
 		}
-		if _, dup := out[key]; dup {
+		if _, dup := out[key]; dup && !mergedKeys[key] {
 			return nil, fmt.Errorf("mandate YAML: line %d: duplicate key %q", line.num, key)
 		}
+		mergedKeys[key] = false
 		*idx++
+		if key == "<<" {
+			merged, err := p.resolveYAMLMerge(rest, line.num)
+			if err != nil {
+				return nil, err
+			}
+			for mergedKey, mergedValue := range merged {
+				if _, exists := out[mergedKey]; !exists {
+					out[mergedKey] = mergedValue
+					mergedKeys[mergedKey] = true
+				}
+			}
+			continue
+		}
 		anchorName := ""
 		if strings.HasPrefix(rest, "&") {
 			anchorName, rest = splitYAMLAnchor(rest)
@@ -634,4 +654,70 @@ func (p *yamlParser) parseBlockScalar(lines []yamlLine, idx *int, parentIndent i
 		out += "\n"
 	}
 	return out, nil
+}
+
+// resolveYAMLMerge resolves a merge key value: an alias (*name) or a flow
+// sequence of aliases ([*a, *b]). Only mappings merge; earlier entries in a
+// sequence take precedence (YAML merge rules).
+func (p *yamlParser) resolveYAMLMerge(rest string, lineNum int) (map[string]any, error) {
+	rest = strings.TrimSpace(rest)
+	var values []any
+	switch {
+	case strings.HasPrefix(rest, "*"):
+		name := strings.TrimSpace(strings.TrimPrefix(rest, "*"))
+		anchor, ok := p.anchors[name]
+		if !ok {
+			return nil, fmt.Errorf("mandate YAML: line %d: merge references unknown anchor %q", lineNum, name)
+		}
+		values = []any{anchor}
+	case strings.HasPrefix(rest, "["):
+		parsed, err := p.parseFlow(rest, lineNum)
+		if err != nil {
+			return nil, err
+		}
+		list, ok := parsed.([]any)
+		if !ok {
+			return nil, fmt.Errorf("mandate YAML: line %d: merge sequence is not a list", lineNum)
+		}
+		values = list
+	default:
+		return nil, fmt.Errorf("mandate YAML: line %d: merge key value must be an alias or a sequence of aliases, got %q", lineNum, rest)
+	}
+	merged := map[string]any{}
+	for _, value := range values {
+		mapping := AsMap(value)
+		if mapping == nil {
+			return nil, fmt.Errorf("mandate YAML: line %d: merge target is not a mapping (%T)", lineNum, value)
+		}
+		for key, mergedValue := range mapping {
+			if _, exists := merged[key]; !exists {
+				merged[key] = deepCopyYAML(mergedValue)
+			}
+		}
+	}
+	return merged, nil
+}
+
+// rejectUnresolvedYAMLMerge walks a parsed tree and fails on any remaining
+// "<<" key: merge keys are handled in block mappings only, so a flow-style
+// merge must error instead of being silently ignored downstream.
+func rejectUnresolvedYAMLMerge(value any) error {
+	switch typed := value.(type) {
+	case map[string]any:
+		if _, present := typed["<<"]; present {
+			return fmt.Errorf("mandate YAML: merge key \"<<\" is only supported in block mappings (not flow style)")
+		}
+		for _, nested := range typed {
+			if err := rejectUnresolvedYAMLMerge(nested); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, nested := range typed {
+			if err := rejectUnresolvedYAMLMerge(nested); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

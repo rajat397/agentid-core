@@ -861,6 +861,11 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if err := requireSecureSinkURL(file.EvidenceSIEMURL, "evidence_siem_url"); err != nil {
 		return nil, err
 	}
+	if file.EvidenceObjectTokenEnv != "" && !strings.HasPrefix(file.EvidenceObjectURL, "s3://") {
+		if err := requireSecureSinkURL(file.EvidenceObjectURL, "evidence_object_url"); err != nil {
+			return nil, err
+		}
+	}
 	if file.EvidenceObjectLockMode != "" || file.EvidenceObjectLockRetainUntil != "" {
 		if err := validateObjectLock(file.EvidenceObjectLockMode, file.EvidenceObjectLockRetainUntil); err != nil {
 			return nil, err
