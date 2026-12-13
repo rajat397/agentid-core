@@ -81,6 +81,22 @@ In shadow mode the response also carries `shadow_verdict`
   otherwise Stop And Error. The workflow carries no credentials; the
   gate brokers them.
 
+## Approval endpoints (mcp-serve)
+
+When the wrapper runs under `mcp-serve`, approval requests created by
+threshold obligations are reviewable over HTTP (same bearer auth):
+
+- `GET /v1/approvals?status=pending` — list requests
+- `GET /v1/approvals/{id}` — one request
+- `POST /v1/approvals/{id}/review` — `{"decision":"approve"|"reject","notes":"…"}`
+
+Approving requires a reviewer signer: set `"approval_reviewer_key"` in
+the wrapper config (PEM private key; dev keys only in the shipped
+wiring). Without it, approve returns 503 (reject still works). Approvals
+are recorded by the (optionally durable, `approval_dir`) workflow and
+bind to the envelope digest — channel-native transports (Slack/ticket)
+call these endpoints; they are not separate integrations yet.
+
 For Claude Code itself, the native hook path is documented in
 [claude-code-hook.md](claude-code-hook.md); for MCP servers,
 [mcp-transport-adapter.md](mcp-transport-adapter.md).

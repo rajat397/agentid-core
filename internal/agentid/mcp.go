@@ -70,6 +70,9 @@ type MCPWrapperConfig struct {
 	// Broker, when set, resolves downstream credentials through scoped
 	// leases (§4.4) instead of the static env credential.
 	Broker *LeaseBroker
+	// ApprovalReviewer signs approval artifacts on HTTP review
+	// (nil = approve endpoint fails closed with 503).
+	ApprovalReviewer Signer
 	// StatusFile, when set, is re-read on change (mtime/size) at each
 	// HandleRPC call; a refreshed token replaces the lookup atomically.
 	// Malformed refreshes keep the last-good token.
@@ -623,6 +626,9 @@ type MCPConfigFile struct {
 	// ApprovalDir, when set, installs a durable approval workflow
 	// persisted under this directory (requests + used-keys survive restart).
 	ApprovalDir string `json:"approval_dir,omitempty"`
+	// ApprovalReviewerKey, when set, loads the reviewer signer (PEM
+	// private key) used by the approval HTTP review endpoint.
+	ApprovalReviewerKey string `json:"approval_reviewer_key,omitempty"`
 	// EvidenceDir, when set, spools every receipt to
 	// <dir>/receipts.jsonl before in-memory append (§4.7).
 	EvidenceDir string `json:"evidence_dir,omitempty"`
@@ -662,6 +668,25 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	if file.ApprovalDir != "" {
 		config.ApprovalWorkflow = NewDurableApprovalWorkflow(file.ApprovalDir)
+	}
+	if file.ApprovalReviewerKey != "" {
+		keyData, err := os.ReadFile(file.ApprovalReviewerKey)
+		if err != nil {
+			return nil, err
+		}
+		priv, err := ParsePrivatePEM(keyData)
+		if err != nil {
+			return nil, err
+		}
+		pubPEM, err := PublicPEMFromPrivate(priv)
+		if err != nil {
+			return nil, err
+		}
+		reviewer, err := NewDevSigner(keyData, pubPEM, "approver")
+		if err != nil {
+			return nil, err
+		}
+		config.ApprovalReviewer = reviewer
 	}
 	if file.EvidenceDir != "" || file.EvidenceWebhook != "" {
 		config.Ledger = &Ledger{SinkDir: file.EvidenceDir, WebhookURL: file.EvidenceWebhook}

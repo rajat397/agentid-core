@@ -1253,8 +1253,13 @@ func cmdMCPServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	wrapper.SetAuthToken(authToken)
-	fmt.Fprintf(stdout, "MCP wrapper mounted on %s (authenticated; credentials held by wrapper)\n", addr)
-	return serveError(http.ListenAndServe(addr, NewMCPHandler(wrapper)))
+	fmt.Fprintf(stdout, "MCP wrapper mounted on %s (authenticated; credentials held by wrapper; approvals at /v1/approvals)\n", addr)
+	mux := http.NewServeMux()
+	mux.Handle("/", NewMCPHandler(wrapper))
+	approvalHandler := ApprovalHandler(wrapper)
+	mux.Handle("/v1/approvals", approvalHandler)
+	mux.Handle("/v1/approvals/", approvalHandler)
+	return serveError(http.ListenAndServe(addr, mux))
 }
 
 func cmdGateway(args []string, stdout, stderr io.Writer) int {
