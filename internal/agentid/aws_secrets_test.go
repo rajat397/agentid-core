@@ -3,6 +3,7 @@ package agentid
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -137,4 +138,64 @@ func sigV4HexService(secret, date, region, service, stringToSign string) string 
 	kService := hmacSHA256(kRegion, []byte(service))
 	kSigning := hmacSHA256(kService, []byte("aws4_request"))
 	return hex.EncodeToString(hmacSHA256(kSigning, []byte(stringToSign)))
+}
+
+func TestAWSSecretsManagerSessionTokenSigned(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	t.Setenv("AWS_REGION", "eu-west-1")
+	t.Setenv("AWS_SESSION_TOKEN", "tok-session-123")
+	var gotAuth, gotDate, gotToken string
+	var gotBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotDate = r.Header.Get("X-Amz-Date")
+		gotToken = r.Header.Get("X-Amz-Security-Token")
+		gotBody, _ = io.ReadAll(r.Body)
+		json.NewEncoder(w).Encode(map[string]any{"SecretString": "aws-secret-value"})
+	}))
+	defer server.Close()
+	provider := AWSSecretsManagerProvider{Endpoint: server.URL}
+	got, err := provider.Resolve("MY_TOKEN")
+	if err != nil || got != "aws-secret-value" {
+		t.Fatalf("resolve = %q, %v", got, err)
+	}
+	if gotToken != "tok-session-123" {
+		t.Fatalf("security token header = %q", gotToken)
+	}
+	host := strings.TrimPrefix(server.URL, "http://")
+	host = strings.TrimPrefix(host, "https://")
+	payloadHash := sha256.Sum256(gotBody)
+	payloadHex := hex.EncodeToString(payloadHash[:])
+	canonicalHeaders := "host:" + host + "\n" +
+		"x-amz-date:" + gotDate + "\n" +
+		"x-amz-security-token:tok-session-123\n" +
+		"x-amz-target:secretsmanager.GetSecretValue\n"
+	canonicalRequest := "POST\n/\n\n" + canonicalHeaders + "\nhost;x-amz-date;x-amz-security-token;x-amz-target\n" + payloadHex
+	scope := gotDate[:8] + "/eu-west-1/secretsmanager/aws4_request"
+	stringToSign := "AWS4-HMAC-SHA256\n" + gotDate + "\n" + scope + "\n" + sha256Hex([]byte(canonicalRequest))
+	wantSig := sigV4HexService("test-secret-key", gotDate[:8], "eu-west-1", "secretsmanager", stringToSign)
+	if !strings.Contains(gotAuth, "Signature="+wantSig) {
+		t.Fatalf("Authorization %q does not contain session-token signature %s", gotAuth, wantSig)
+	}
+	if !strings.Contains(gotAuth, "SignedHeaders=host;x-amz-date;x-amz-security-token;x-amz-target") {
+		t.Fatalf("signed headers missing security token: %q", gotAuth)
+	}
+}
+
+func TestAWSSecretsManagerSecretBinaryResolves(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"SecretBinary": base64.StdEncoding.EncodeToString([]byte("binary-secret-value")),
+		})
+	}))
+	defer server.Close()
+	provider := AWSSecretsManagerProvider{Endpoint: server.URL}
+	got, err := provider.Resolve("MY_TOKEN")
+	if err != nil || got != "binary-secret-value" {
+		t.Fatalf("binary resolve = %q, %v", got, err)
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -59,6 +60,12 @@ func (p AWSSecretsManagerProvider) Resolve(credentialEnv string) (string, error)
 	}
 	req.Header.Set("Content-Type", "application/x-amz-json-1.1")
 	req.Header.Set("X-Amz-Target", "secretsmanager.GetSecretValue")
+	// STS temporary credentials (ECS/EKS/IRSA): signed when present.
+	if token := os.Getenv("AWS_SESSION_TOKEN"); token != "" {
+		req.Header.Set("X-Amz-Security-Token", token)
+	} else if token := os.Getenv("AWS_SECURITY_TOKEN"); token != "" {
+		req.Header.Set("X-Amz-Security-Token", token)
+	}
 	now := dateTimeNow()
 	amzDate := now.Format("20060102T150405Z")
 	req.Header.Set("X-Amz-Date", amzDate)
@@ -79,14 +86,25 @@ func (p AWSSecretsManagerProvider) Resolve(credentialEnv string) (string, error)
 	}
 	var doc struct {
 		SecretString string `json:"SecretString"`
+		SecretBinary string `json:"SecretBinary"`
 	}
 	if err := json.Unmarshal(respBody, &doc); err != nil {
 		return "", fmt.Errorf("secretsmanager get %s: invalid response: %w", credentialEnv, err)
 	}
-	if doc.SecretString == "" {
-		return "", fmt.Errorf("secretsmanager get %s: empty SecretString", credentialEnv)
+	if doc.SecretString != "" {
+		return doc.SecretString, nil
 	}
-	return doc.SecretString, nil
+	if doc.SecretBinary != "" {
+		raw, err := base64.StdEncoding.DecodeString(doc.SecretBinary)
+		if err != nil {
+			return "", fmt.Errorf("secretsmanager get %s: invalid SecretBinary: %w", credentialEnv, err)
+		}
+		if len(raw) == 0 {
+			return "", fmt.Errorf("secretsmanager get %s: empty SecretBinary", credentialEnv)
+		}
+		return string(raw), nil
+	}
+	return "", fmt.Errorf("secretsmanager get %s: empty SecretString and SecretBinary", credentialEnv)
 }
 
 // signSigV4Request signs req with AWS Signature V4 for the given service.
@@ -110,6 +128,9 @@ func signSigV4Request(req *http.Request, service, accessKey, secretKey, region, 
 	}
 	if v := req.Header.Get("X-Amz-Object-Lock-Retain-Until-Date"); v != "" {
 		present = append(present, headerKV{"x-amz-object-lock-retain-until-date", v})
+	}
+	if v := req.Header.Get("X-Amz-Security-Token"); v != "" {
+		present = append(present, headerKV{"x-amz-security-token", v})
 	}
 	sort.Slice(present, func(i, j int) bool { return present[i].k < present[j].k })
 	var canonicalHeaders strings.Builder
