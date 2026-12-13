@@ -91,9 +91,25 @@ func Run(args []string, stdout, stderr io.Writer) int {
 // cmdReceipts implements `agentid receipts summary --sink DIR`:
 // per-action outcome tallies over a sink ledger — the promotion
 // evidence base (§4.11). Read-only; never prints payloads or secrets.
+// summarizeLedger tallies receipts by action|system|result.
+func summarizeLedger(l *Ledger) map[string]int {
+	counts := map[string]int{}
+	for _, r := range l.Receipts {
+		result := stringField(r.Decision, "result")
+		if result == "" {
+			result = stringField(r.Outcome, "status")
+		}
+		counts[r.Action+"|"+r.ActionSystem()+"|"+result]++
+	}
+	return counts
+}
+
 func cmdReceipts(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "promote" {
+		return cmdReceiptsPromote(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "summary" {
-		fmt.Fprintln(stderr, "usage: agentid receipts summary --sink DIR")
+		fmt.Fprintln(stderr, "usage: agentid receipts summary --sink DIR | agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A")
 		return 2
 	}
 	sinkDir := ""
@@ -119,15 +135,7 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "receipt chain invalid: %v\n", problems)
 		return 1
 	}
-	counts := map[string]int{}
-	for _, r := range ledger.Receipts {
-		result := stringField(r.Decision, "result")
-		if result == "" {
-			result = stringField(r.Outcome, "status")
-		}
-		key := r.Action + "|" + r.ActionSystem() + "|" + result
-		counts[key]++
-	}
+	counts := summarizeLedger(ledger)
 	keys := make([]string, 0, len(counts))
 	for k := range counts {
 		keys = append(keys, k)
@@ -141,6 +149,101 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 	for _, k := range keys {
 		parts := strings.SplitN(k, "|", 3)
 		fmt.Fprintf(stdout, "  %s@%s  %s: %d\n", parts[0], parts[1], parts[2], counts[k])
+	}
+	return 0
+}
+
+// cmdReceiptsPromote writes a promoted mandate version: it verifies the
+// sink chain, tallies evidence, and stamps a PromotionRecord (approver +
+// stage + receipt count + sink head) onto a copy of the mandate with its
+// Version incremented. Promotion never happens from prompt text (§4.11).
+func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
+	sinkDir, mandatePath, outPath, stage, approver := "", "", "", "", ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--sink", "--mandate", "--out", "--stage", "--approver":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A")
+				return 2
+			}
+			switch args[i] {
+			case "--sink":
+				sinkDir = args[i+1]
+			case "--mandate":
+				mandatePath = args[i+1]
+			case "--out":
+				outPath = args[i+1]
+			case "--stage":
+				stage = args[i+1]
+			case "--approver":
+				approver = args[i+1]
+			}
+			i++
+		default:
+			fmt.Fprintf(stderr, "receipts promote: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if sinkDir == "" || mandatePath == "" || outPath == "" || stage == "" || approver == "" {
+		fmt.Fprintln(stderr, "usage: agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A")
+		return 2
+	}
+	ledger, err := LoadLedgerFromSinkDir(sinkDir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if problems := ledger.VerifyHashes(); len(problems) > 0 {
+		fmt.Fprintf(stderr, "receipt chain invalid: %v\n", problems)
+		return 1
+	}
+	if len(ledger.Receipts) == 0 {
+		fmt.Fprintln(stderr, "receipts promote: sink ledger is empty")
+		return 1
+	}
+	mandateData, err := os.ReadFile(mandatePath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	var mandate Mandate
+	if isYAMLMandate(mandatePath, mandateData) {
+		parsed, err := parseMandateYAML(mandateData)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		mandate = *parsed
+	} else if err := json.Unmarshal(mandateData, &mandate); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	head, err := ledger.Receipts[len(ledger.Receipts)-1].Hash()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	counts := summarizeLedger(ledger)
+	mandate.Version++
+	mandate.Promoted = &PromotionRecord{
+		Stage: stage, Approver: approver,
+		PromotedAt: dateTimeNow().Format(timeLayout),
+		Receipts:   len(ledger.Receipts), SinkHead: head,
+	}
+	outData, err := json.MarshalIndent(mandate, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := os.WriteFile(outPath, append(outData, '\n'), 0o644); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "promoted %s -> %s (version %d, receipts %d, approver %s) -> %s\n",
+		mandate.AgentID, stage, mandate.Version, len(ledger.Receipts), approver, outPath)
+	for k, n := range counts {
+		parts := strings.SplitN(k, "|", 3)
+		fmt.Fprintf(stdout, "  evidence: %s@%s %s: %d\n", parts[0], parts[1], parts[2], n)
 	}
 	return 0
 }

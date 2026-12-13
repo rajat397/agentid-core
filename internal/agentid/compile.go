@@ -28,7 +28,20 @@ type Mandate struct {
 	Deny            []string          `json:"deny,omitempty"`
 	ExpiresAt       string            `json:"expires_at"`
 	SessionScope    string            `json:"session_scope,omitempty"`
+	Version         int               `json:"version,omitempty"`
+	Promoted        *PromotionRecord  `json:"promoted,omitempty"`
 	RetentionYears  int               `json:"retention_years,omitempty"`
+}
+
+// PromotionRecord is the sign-off evidence stamped onto a promoted
+// mandate version (design §4.11): who approved, to which stage, on the
+// basis of how many chain-verified receipts.
+type PromotionRecord struct {
+	Stage      string `json:"stage"`
+	Approver   string `json:"approver"`
+	PromotedAt string `json:"promoted_at"`
+	Receipts   int    `json:"receipts"`
+	SinkHead   string `json:"sink_head"`
 }
 
 type MandateAllow struct {

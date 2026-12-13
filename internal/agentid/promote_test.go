@@ -1,0 +1,102 @@
+package agentid
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func promoteFixture(t *testing.T) (sinkDir, mandatePath, toolsPath string) {
+	t.Helper()
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(downstream.Close)
+	sinkDir = t.TempDir()
+	wrapper := sinkTestWrapper(t, downstream.URL, sinkDir)
+	sinkCall(t, wrapper)
+	dir := t.TempDir()
+	mandate := map[string]any{
+		"agent_id":   "support-refund-agent",
+		"principal":  map[string]any{"type": "human", "id": "acme-support"},
+		"allow":      map[string]any{"systems": []string{"meta-ads"}},
+		"expires_at": "2030-01-01T00:00:00Z",
+	}
+	mandateData, _ := json.Marshal(mandate)
+	mandatePath = filepath.Join(dir, "mandate.json")
+	if err := os.WriteFile(mandatePath, mandateData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tools := []any{
+		map[string]any{"name": "purchase", "action": "ad.credit.purchase", "system": "meta-ads",
+			"resource_type": "ad_credit_account", "resource_id_field": "account",
+			"allowed_args": []string{"amount", "currency"}, "stage": "side_effect", "provenance": "trusted",
+			"credential_env": "PROMOTE_TOKEN", "downstream_url": downstream.URL, "downstream_method": "POST"},
+	}
+	toolsData, _ := json.Marshal(tools)
+	toolsPath = filepath.Join(dir, "tools.json")
+	if err := os.WriteFile(toolsPath, toolsData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return sinkDir, mandatePath, toolsPath
+}
+
+func TestPromoteWritesVersionedMandateThatCompiles(t *testing.T) {
+	t.Setenv("PROMOTE_TOKEN", "promote-secret")
+	sinkDir, mandatePath, toolsPath := promoteFixture(t)
+	out := filepath.Join(t.TempDir(), "promoted.json")
+	stdout, errOut, code := runCLI(t, "receipts", "promote", "--sink", sinkDir, "--mandate", mandatePath,
+		"--out", out, "--stage", "approved-writes", "--approver", "alice@acme")
+	if code != 0 {
+		t.Fatalf("promote exit %d stdout=%s stderr=%s", code, stdout, errOut)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var promoted Mandate
+	if err := json.Unmarshal(data, &promoted); err != nil {
+		t.Fatal(err)
+	}
+	if promoted.Version != 1 {
+		t.Fatalf("promoted version=%d want 1", promoted.Version)
+	}
+	if promoted.Promoted == nil || promoted.Promoted.Stage != "approved-writes" || promoted.Promoted.Approver != "alice@acme" {
+		t.Fatalf("promotion record = %+v", promoted.Promoted)
+	}
+	if promoted.Promoted.Receipts < 1 || promoted.Promoted.SinkHead == "" {
+		t.Fatalf("promotion evidence missing: %+v", promoted.Promoted)
+	}
+	// Promoted mandate compiles and loads.
+	compileAndLoad(t, out, toolsPath, filepath.Join(t.TempDir(), "compiled"))
+}
+
+func TestPromoteRequiresApproverAndValidChain(t *testing.T) {
+	sinkDir, mandatePath, _ := promoteFixture(t)
+	out := filepath.Join(t.TempDir(), "promoted.json")
+	if _, _, code := runCLI(t, "receipts", "promote", "--sink", sinkDir, "--mandate", mandatePath,
+		"--out", out, "--stage", "approved-writes"); code == 0 {
+		t.Fatal("promote without --approver succeeded")
+	}
+	// Tamper sink chain → promote must refuse.
+	sinkFile := filepath.Join(sinkDir, "receipts.jsonl")
+	data, err := os.ReadFile(sinkFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := strings.Replace(string(data), `"action":"ad.credit.purchase"`, `"action":"ad.credit.purchaseX"`, 1)
+	if tampered == string(data) {
+		tampered = string(data) + "{\"bogus\":true}\n"
+	}
+	if err := os.WriteFile(sinkFile, []byte(tampered), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, code := runCLI(t, "receipts", "promote", "--sink", sinkDir, "--mandate", mandatePath,
+		"--out", out, "--stage", "approved-writes", "--approver", "alice@acme"); code == 0 {
+		t.Fatal("promote accepted tampered sink chain")
+	}
+}

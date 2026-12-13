@@ -457,10 +457,12 @@ history inside current bounds, false-positive/deny-quality review in
 shadow, and human sign-off recorded as a mandate version. Demotion is
 automatic on violation signals (drift, replay attempts, budget abuse).
 Promotion never happens from prompt text or self-reported
-confidence. Evidence base shipped: `agentid receipts summary --sink DIR`
-tallies per-action outcomes over a sink ledger (chain-verified before
-reporting); the promotion workflow itself (sign-off as mandate version)
-remains target.
+confidence. Evidence base shipped: `agentid receipts summary --sink DIR` tallies
+per-action outcomes over a chain-verified sink ledger, and
+`agentid receipts promote` stamps a PromotionRecord (approver, stage,
+receipt count, sink head) onto a version-incremented mandate copy —
+chain-invalid or empty sinks refuse. Full workflow gates (canary
+periods, dual sign-off on widening per §4.13) remain target.
 Quantified promotion bars (minimum receipt counts, max false-deny rate per
 rung) are TBD-with-owner (control-plane owner; needed before §8 step 6) —
 no numeric bar is claimed in this doc.
