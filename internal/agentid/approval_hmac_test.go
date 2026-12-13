@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -111,5 +110,4 @@ func TestApprovalHMACConfigLoads(t *testing.T) {
 	if wrapper.config.ApprovalHMACSecret != "cfg-hmac-secret" {
 		t.Fatalf("hmac secret = %q", wrapper.config.ApprovalHMACSecret)
 	}
-	fmt.Sprintf("%v", wrapper)
 }
