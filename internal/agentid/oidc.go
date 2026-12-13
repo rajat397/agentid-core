@@ -1,210 +1,185 @@
 package agentid
 
 import (
-	"crypto"
 	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rsa"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"math/big"
-	"os"
+	"net/url"
 	"strings"
 	"time"
 )
 
-// OIDCVerifier authenticates operator JWTs against a pinned issuer,
-// audience, and JWKS (design §4.5 IdP-bound operator identity). Stdlib
-// only: RS256 and ES256, no shared-secret algorithms, no implicit trust
-// from the token's own header.
-type OIDCVerifier struct {
+type OIDCVerifierOptions struct {
+	ExpectedIssuer   string
+	ExpectedClientID string
+	TrustedAudiences []string
+	ExpectedNonce    string
+	MaxAge           int64
+	ExpectedACR      string
+}
+
+type VerifiedIDToken struct {
 	Issuer    string
-	Audience  string
-	keys      map[string]oidcKey
-	clockSkew time.Duration
+	Subject   string
+	Audiences []string
+	ExpiresAt int64
+	IssuedAt  int64
+	AuthTime  int64
+	Nonce     string
+	ACR       string
+	AZP       string
+	AMR       []string
 }
 
-type oidcKey struct {
-	alg string
-	rsa *rsa.PublicKey
-	ec  *ecdsa.PublicKey
-}
-
-func b64urlDecode(s string) ([]byte, error) {
-	return base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "="))
-}
-
-// NewOIDCVerifier builds a verifier from a JWKS document
-// ({"keys":[{kty,kid,alg,n,e|x,y,crv}]}). RSA and EC P-256 keys are
-// accepted; anything else is skipped.
-func NewOIDCVerifier(issuer, audience string, jwks map[string]any) (*OIDCVerifier, error) {
-	if issuer == "" || audience == "" {
-		return nil, errors.New("oidc: issuer and audience are required")
+func VerifyIDToken(token string, keys map[string]*ecdsa.PublicKey, options OIDCVerifierOptions, now time.Time) (VerifiedIDToken, error) {
+	if options.ExpectedIssuer == "" || options.ExpectedClientID == "" {
+		return VerifiedIDToken{}, errors.New("expected issuer and client_id required")
 	}
-	keys := map[string]oidcKey{}
-	for _, raw := range AsSlice(jwks["keys"]) {
-		jwk := AsMap(raw)
-		kid := stringField(jwk, "kid")
-		if kid == "" {
+	claims, err := oidcClaimsFromToken(token)
+	if err != nil {
+		return VerifiedIDToken{}, err
+	}
+
+	issuer := stringField(claims, "iss")
+	if issuer == "" {
+		return VerifiedIDToken{}, errors.New("iss required")
+	}
+	parsedIssuer, err := url.Parse(issuer)
+	if err != nil || parsedIssuer.Scheme != "https" || parsedIssuer.Host == "" || parsedIssuer.RawQuery != "" || parsedIssuer.Fragment != "" {
+		return VerifiedIDToken{}, errors.New("invalid issuer")
+	}
+	if issuer != options.ExpectedIssuer {
+		return VerifiedIDToken{}, errors.New("issuer mismatch")
+	}
+
+	subject := stringField(claims, "sub")
+	if subject == "" {
+		return VerifiedIDToken{}, errors.New("sub required")
+	}
+	if len(subject) > 255 {
+		return VerifiedIDToken{}, errors.New("subject too long")
+	}
+	for _, b := range []byte(subject) {
+		if b > 127 {
+			return VerifiedIDToken{}, errors.New("subject must be ASCII")
+		}
+	}
+	if _, ok := claims["aud"]; !ok {
+		return VerifiedIDToken{}, errors.New("aud required")
+	}
+	if _, ok := claims["exp"]; !ok {
+		return VerifiedIDToken{}, errors.New("exp required")
+	}
+	issuedAt, err := numericClaim(claims, "iat")
+	if err != nil {
+		return VerifiedIDToken{}, errors.New("iat required")
+	}
+	if issuedAt > now.Unix() {
+		return VerifiedIDToken{}, errors.New("iat in future")
+	}
+
+	verified, err := VerifyJWT(token, keys, options.ExpectedClientID, now)
+	if err != nil {
+		return VerifiedIDToken{}, err
+	}
+
+	for _, audience := range verified.Audiences {
+		if audience == options.ExpectedClientID {
 			continue
 		}
-		decode := func(field string) []byte {
-			data, err := b64urlDecode(stringField(jwk, field))
-			if err != nil {
-				return nil
+		trusted := false
+		for _, allowed := range options.TrustedAudiences {
+			if audience == allowed {
+				trusted = true
 			}
-			return data
 		}
-		switch stringField(jwk, "kty") {
-		case "RSA":
-			n, e := decode("n"), decode("e")
-			if n == nil || e == nil {
-				continue
-			}
-			keys[kid] = oidcKey{alg: "RS256", rsa: &rsa.PublicKey{
-				N: new(big.Int).SetBytes(n), E: int(new(big.Int).SetBytes(e).Int64()),
-			}}
-		case "EC":
-			if stringField(jwk, "crv") != "P-256" {
-				continue
-			}
-			x, y := decode("x"), decode("y")
-			if x == nil || y == nil {
-				continue
-			}
-			keys[kid] = oidcKey{alg: "ES256", ec: &ecdsa.PublicKey{
-				Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y),
-			}}
+		if !trusted {
+			return VerifiedIDToken{}, errors.New("untrusted audience")
 		}
 	}
-	if len(keys) == 0 {
-		return nil, errors.New("oidc: JWKS contains no usable RSA or P-256 keys")
+
+	azp := stringField(claims, "azp")
+	if azp != "" && azp != options.ExpectedClientID {
+		return VerifiedIDToken{}, errors.New("azp mismatch")
 	}
-	return &OIDCVerifier{Issuer: issuer, Audience: audience, keys: keys, clockSkew: 60 * time.Second}, nil
+
+	result := VerifiedIDToken{
+		Issuer:    issuer,
+		Subject:   subject,
+		Audiences: verified.Audiences,
+		ExpiresAt: verified.ExpiresAt,
+		IssuedAt:  issuedAt,
+		Nonce:     stringField(claims, "nonce"),
+		ACR:       stringField(claims, "acr"),
+		AZP:       azp,
+	}
+
+	if _, ok := claims["auth_time"]; ok {
+		authTime, err := numericClaim(claims, "auth_time")
+		if err != nil {
+			return VerifiedIDToken{}, errors.New("invalid auth_time")
+		}
+		if authTime > now.Unix() {
+			return VerifiedIDToken{}, errors.New("auth_time in future")
+		}
+		if options.MaxAge > 0 {
+			const minInt64 = -1 << 63
+			threshold := now.Unix() - options.MaxAge
+			if threshold > now.Unix() {
+				threshold = minInt64
+			}
+			if authTime < threshold {
+				return VerifiedIDToken{}, errors.New("authentication too old")
+			}
+		}
+		result.AuthTime = authTime
+	} else if options.MaxAge > 0 {
+		return VerifiedIDToken{}, errors.New("auth_time required")
+	}
+
+	if options.ExpectedNonce != "" {
+		if result.Nonce != options.ExpectedNonce {
+			return VerifiedIDToken{}, errors.New("nonce mismatch")
+		}
+	} else if result.Nonce != "" {
+		return VerifiedIDToken{}, errors.New("nonce without expected value")
+	}
+
+	if result.ACR == "0" {
+		return VerifiedIDToken{}, errors.New("acr 0 rejected")
+	}
+	if options.ExpectedACR != "" && result.ACR != options.ExpectedACR {
+		return VerifiedIDToken{}, errors.New("acr mismatch")
+	}
+
+	if rawAMR, ok := claims["amr"]; ok {
+		items, ok := rawAMR.([]any)
+		if !ok {
+			return VerifiedIDToken{}, errors.New("invalid amr")
+		}
+		for _, item := range items {
+			value, ok := item.(string)
+			if !ok {
+				return VerifiedIDToken{}, errors.New("invalid amr")
+			}
+			result.AMR = append(result.AMR, value)
+		}
+	}
+	return result, nil
 }
 
-// LoadOIDCJWKSFile reads a JWKS JSON file.
-func LoadOIDCJWKSFile(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	value, err := DecodeJSON(data)
-	if err != nil {
-		return nil, fmt.Errorf("oidc jwks: %w", err)
-	}
-	jwks := AsMap(value)
-	if jwks == nil {
-		return nil, errors.New("oidc jwks: top level must be an object")
-	}
-	return jwks, nil
-}
-
-// Verify checks the JWT signature against the pinned JWKS and enforces
-// iss, aud, exp, and nbf. The header's alg must be RS256/ES256 and match
-// the key's type; "none" and HMAC algorithms are rejected outright.
-func (v *OIDCVerifier) Verify(token string) (map[string]any, error) {
+func oidcClaimsFromToken(token string) (map[string]any, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return nil, errors.New("oidc: token is not a three-part JWT")
+		return nil, errors.New("invalid compact JWT")
 	}
-	headerJSON, err := b64urlDecode(parts[0])
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return nil, fmt.Errorf("oidc: header: %w", err)
+		return nil, errors.New("invalid JWT payload encoding")
 	}
-	payloadJSON, err := b64urlDecode(parts[1])
+	value, err := DecodeJSON(payload)
 	if err != nil {
-		return nil, fmt.Errorf("oidc: payload: %w", err)
+		return nil, errors.New("invalid JWT claims JSON")
 	}
-	signature, err := b64urlDecode(parts[2])
-	if err != nil {
-		return nil, fmt.Errorf("oidc: signature: %w", err)
-	}
-	header := AsMap(mustDecodeJSONValue(headerJSON))
-	alg := stringField(header, "alg")
-	kid := stringField(header, "kid")
-	if alg != "RS256" && alg != "ES256" {
-		return nil, fmt.Errorf("oidc: unsupported alg %q (RS256/ES256 only)", alg)
-	}
-	key, ok := v.keys[kid]
-	if !ok {
-		return nil, fmt.Errorf("oidc: unknown kid %q", kid)
-	}
-	if key.alg != alg {
-		return nil, fmt.Errorf("oidc: alg %q does not match key type %q", alg, key.alg)
-	}
-	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	switch alg {
-	case "RS256":
-		if err := rsa.VerifyPKCS1v15(key.rsa, crypto.SHA256, digest[:], signature); err != nil {
-			return nil, errors.New("oidc: RS256 signature invalid")
-		}
-	case "ES256":
-		if len(signature) != 64 {
-			return nil, errors.New("oidc: ES256 signature must be 64 bytes")
-		}
-		r := new(big.Int).SetBytes(signature[:32])
-		s := new(big.Int).SetBytes(signature[32:])
-		if !ecdsa.Verify(key.ec, digest[:], r, s) {
-			return nil, errors.New("oidc: ES256 signature invalid")
-		}
-	}
-	claims := AsMap(mustDecodeJSONValue(payloadJSON))
-	now := dateTimeNow()
-	if stringField(claims, "iss") != v.Issuer {
-		return nil, fmt.Errorf("oidc: issuer %q is not the pinned issuer", stringField(claims, "iss"))
-	}
-	if !audienceMatches(claims["aud"], v.Audience) {
-		return nil, fmt.Errorf("oidc: audience does not include %q", v.Audience)
-	}
-	exp, hasExp := numericDate(claims["exp"])
-	if !hasExp || now.After(exp) {
-		return nil, errors.New("oidc: token expired or missing exp")
-	}
-	if nbf, hasNbf := numericDate(claims["nbf"]); hasNbf && now.Add(v.clockSkew).Before(nbf) {
-		return nil, errors.New("oidc: token not yet valid (nbf)")
-	}
-	if stringField(claims, "sub") == "" {
-		return nil, errors.New("oidc: token has no subject")
-	}
-	return claims, nil
-}
-
-func audienceMatches(raw any, want string) bool {
-	switch aud := raw.(type) {
-	case string:
-		return aud == want
-	case []any:
-		for _, item := range aud {
-			if value, ok := item.(string); ok && value == want {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func numericDate(raw any) (time.Time, bool) {
-	switch value := raw.(type) {
-	case json.Number:
-		seconds, err := value.Int64()
-		if err != nil {
-			return time.Time{}, false
-		}
-		return time.Unix(seconds, 0).UTC(), true
-	case float64:
-		return time.Unix(int64(value), 0).UTC(), true
-	}
-	return time.Time{}, false
-}
-
-func mustDecodeJSONValue(data []byte) any {
-	value, err := DecodeJSON(data)
-	if err != nil {
-		return map[string]any{}
-	}
-	return value
+	return AsMap(value), nil
 }
