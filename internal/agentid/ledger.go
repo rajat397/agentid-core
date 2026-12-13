@@ -29,6 +29,12 @@ type Ledger struct {
 	// after spooling. With a spool the webhook is best-effort (spool is
 	// the durable record); webhook-only failure fails the mint.
 	WebhookURL string
+	// ObjectSinkURL, when set, PUTs each receipt as one object at
+	// <url>/<receipt_id>.json. Same durability rule as the webhook:
+	// best-effort beside a spool, fatal when it is the only record.
+	// ObjectSinkToken is sent as a Bearer credential when set.
+	ObjectSinkURL   string
+	ObjectSinkToken string
 }
 
 // RegisterKeys records public key material used to sign receipts in this ledger.
@@ -65,17 +71,26 @@ func (l *Ledger) Append(receipt *Receipt) error {
 		// S2-04 full-digest id; reject wrong/truncated id.
 		return fmt.Errorf("receipt id must be full body digest %q", wantID)
 	}
+	durable := false
 	if l.SinkDir != "" {
 		if err := l.appendToSink(receipt); err != nil {
 			return err
 		}
+		durable = true
 	}
-	if l.WebhookURL != "" {
-		if err := l.postToWebhook(receipt); err != nil {
-			if l.SinkDir == "" {
+	if l.ObjectSinkURL != "" {
+		if err := l.putObject(receipt); err != nil {
+			if !durable {
 				return err
 			}
-			// Spool already durable: webhook is best-effort (§4.7).
+			// Spool already durable: object sink is best-effort (§4.7).
+		} else {
+			durable = true
+		}
+	}
+	if l.WebhookURL != "" {
+		if err := l.postToWebhook(receipt); err != nil && !durable {
+			return err
 		}
 	}
 	l.Receipts = append(l.Receipts, receipt)
@@ -410,6 +425,34 @@ func (l *Ledger) postToWebhook(receipt *Receipt) error {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("evidence webhook HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// putObject PUTs one receipt as a single object at
+// <ObjectSinkURL>/<receipt_id>.json.
+func (l *Ledger) putObject(receipt *Receipt) error {
+	line, err := CanonicalJSON(receipt.ToMap())
+	if err != nil {
+		return err
+	}
+	url := strings.TrimSuffix(l.ObjectSinkURL, "/") + "/" + receipt.ID + ".json"
+	client := &http.Client{Timeout: 10 * time.Second}
+	req, err := http.NewRequest(http.MethodPut, url, bytes.NewReader(line))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if l.ObjectSinkToken != "" {
+		req.Header.Set("Authorization", "Bearer "+l.ObjectSinkToken)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("evidence object sink HTTP %d", resp.StatusCode)
 	}
 	return nil
 }

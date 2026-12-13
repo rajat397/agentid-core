@@ -643,6 +643,10 @@ type MCPConfigFile struct {
 	EvidenceDir string `json:"evidence_dir,omitempty"`
 	// EvidenceWebhook POSTs each receipt to this endpoint after spooling.
 	EvidenceWebhook string `json:"evidence_webhook,omitempty"`
+	// EvidenceObjectURL PUTs each receipt as one object; token resolved
+	// from the named env var at load (never stored in this file).
+	EvidenceObjectURL      string `json:"evidence_object_url,omitempty"`
+	EvidenceObjectTokenEnv string `json:"evidence_object_token_env,omitempty"`
 	// StatusFile is a status-token file re-read on change at call time.
 	StatusFile string `json:"status_file,omitempty"`
 }
@@ -700,8 +704,12 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		config.ApprovalReviewer = reviewer
 	}
-	if file.EvidenceDir != "" || file.EvidenceWebhook != "" {
-		config.Ledger = &Ledger{SinkDir: file.EvidenceDir, WebhookURL: file.EvidenceWebhook}
+	if file.EvidenceDir != "" || file.EvidenceWebhook != "" || file.EvidenceObjectURL != "" {
+		ledger := &Ledger{SinkDir: file.EvidenceDir, WebhookURL: file.EvidenceWebhook, ObjectSinkURL: file.EvidenceObjectURL}
+		if file.EvidenceObjectTokenEnv != "" {
+			ledger.ObjectSinkToken = os.Getenv(file.EvidenceObjectTokenEnv)
+		}
+		config.Ledger = ledger
 	}
 	if file.StatusFile != "" {
 		config.StatusFile = file.StatusFile
