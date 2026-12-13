@@ -406,6 +406,8 @@ into chat (target).
 ### 4.8 Anchoring
 
 Batch cadence (e.g. hourly/daily per fleet policy): anchor chain head.
+Shipped: `agentid anchor` one-shot + `--interval` loop with head-change
+dedupe (unchanged heads skip appends); scheduling itself stays ops-side.
 Today: RFC 3161 request/response plumbing ships with a local/mock TSA, the
 customer bucket-signer flavor ships, and CMS verification (`openssl ts
 -verify`) ships — proven only against a locally generated TSA/CMS. No real

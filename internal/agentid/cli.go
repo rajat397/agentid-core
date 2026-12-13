@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -148,66 +149,30 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 // signature (design §4.8): appends one JSONL record (flavor=bucket) to
 // --out. The anchor signer key never leaves this process; the stamp's
 // public key is published alongside for offline verification.
-func cmdAnchor(args []string, stdout, stderr io.Writer) int {
-	sinkDir, signerPath, outPath := "", "", ""
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--sink", "--signer", "--out":
-			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "usage: agentid anchor --sink DIR --signer signer.pem --out anchors.jsonl")
-				return 2
-			}
-			switch args[i] {
-			case "--sink":
-				sinkDir = args[i+1]
-			case "--signer":
-				signerPath = args[i+1]
-			case "--out":
-				outPath = args[i+1]
-			}
-			i++
-		default:
-			fmt.Fprintf(stderr, "anchor: unknown argument %q\n", args[i])
-			return 2
-		}
-	}
-	if sinkDir == "" || signerPath == "" || outPath == "" {
-		fmt.Fprintln(stderr, "usage: agentid anchor --sink DIR --signer signer.pem --out anchors.jsonl")
-		return 2
-	}
+// anchorOnce stamps the current sink head once. It returns appended=false
+// (and writes nothing) when the last stamp in outPath already names the
+// current head — scheduled runs at a stable head are no-ops.
+func anchorOnce(sinkDir string, signer Signer, pubPEM []byte, outPath string) (bool, string, error) {
 	ledger, err := LoadLedgerFromSinkDir(sinkDir)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return false, "", err
 	}
 	if len(ledger.Receipts) == 0 {
-		fmt.Fprintln(stderr, "anchor: sink ledger is empty")
-		return 1
+		return false, "", errors.New("anchor: sink ledger is empty")
 	}
 	head, err := ledger.Receipts[len(ledger.Receipts)-1].Hash()
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return false, "", err
 	}
-	privData, err := os.ReadFile(signerPath)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	priv, err := ParsePrivatePEM(privData)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	pubPEM, err := PublicPEMFromPrivate(priv)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	signer, err := NewDevSigner(privData, pubPEM, "anchor_signer")
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+	if data, rerr := os.ReadFile(outPath); rerr == nil {
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		if len(lines) > 0 && lines[len(lines)-1] != "" {
+			if value, derr := DecodeJSON([]byte(lines[len(lines)-1])); derr == nil {
+				if BucketStampFromMap(AsMap(value)).HeadHash == head {
+					return false, head, nil
+				}
+			}
+		}
 	}
 	stamp := BucketStamp{
 		HeadSeq:   len(ledger.Receipts) - 1,
@@ -218,8 +183,7 @@ func cmdAnchor(args []string, stdout, stderr io.Writer) int {
 	}
 	sig, err := signer.Sign(stamp.Body())
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return false, "", err
 	}
 	stamp.Signature = sig.Value
 	record := map[string]any{
@@ -234,30 +198,103 @@ func cmdAnchor(args []string, stdout, stderr io.Writer) int {
 	}
 	line, err := CanonicalJSON(record)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return false, "", err
 	}
 	f, err := os.OpenFile(outPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return false, "", err
+	}
+	defer f.Close()
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		return false, "", err
+	}
+	return true, head, nil
+}
+
+func loadAnchorSigner(signerPath string) (Signer, []byte, error) {
+	privData, err := os.ReadFile(signerPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	priv, err := ParsePrivatePEM(privData)
+	if err != nil {
+		return nil, nil, err
+	}
+	pubPEM, err := PublicPEMFromPrivate(priv)
+	if err != nil {
+		return nil, nil, err
+	}
+	signer, err := NewDevSigner(privData, pubPEM, "anchor_signer")
+	return signer, pubPEM, err
+}
+
+func cmdAnchor(args []string, stdout, stderr io.Writer) int {
+	sinkDir, signerPath, outPath, intervalFlag := "", "", "", ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--sink", "--signer", "--out", "--interval":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid anchor --sink DIR --signer signer.pem --out anchors.jsonl [--interval 1h]")
+				return 2
+			}
+			switch args[i] {
+			case "--sink":
+				sinkDir = args[i+1]
+			case "--signer":
+				signerPath = args[i+1]
+			case "--out":
+				outPath = args[i+1]
+			case "--interval":
+				intervalFlag = args[i+1]
+			}
+			i++
+		default:
+			fmt.Fprintf(stderr, "anchor: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if sinkDir == "" || signerPath == "" || outPath == "" {
+		fmt.Fprintln(stderr, "usage: agentid anchor --sink DIR --signer signer.pem --out anchors.jsonl [--interval 1h]")
+		return 2
+	}
+	var interval time.Duration
+	if intervalFlag != "" {
+		d, err := time.ParseDuration(intervalFlag)
+		if err != nil || d <= 0 {
+			fmt.Fprintf(stderr, "anchor: --interval must be a positive duration, got %q\n", intervalFlag)
+			return 2
+		}
+		interval = d
+	}
+	signer, pubPEM, err := loadAnchorSigner(signerPath)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	defer f.Close()
-	if _, err := f.Write(append(line, '\n')); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+	runOnce := func() int {
+		appended, head, err := anchorOnce(sinkDir, signer, pubPEM, outPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if appended {
+			fmt.Fprintf(stdout, "anchored head %s -> %s\n", head, outPath)
+		} else {
+			fmt.Fprintf(stdout, "anchor: head %s unchanged, skipped\n", head)
+		}
+		return 0
 	}
-	fmt.Fprintf(stdout, "anchored head %s seq %d -> %s\n", head, stamp.HeadSeq, outPath)
-	return 0
+	if interval == 0 {
+		return runOnce()
+	}
+	for {
+		if code := runOnce(); code != 0 {
+			return code
+		}
+		time.Sleep(interval)
+	}
 }
 
-// cmdDoctor validates a wrapper config and reports the wiring: tools
-// with their action/system/stage, credential-env presence (names only,
-// never values), strict mode, and profile predicates. It never probes
-// the network and never modifies files.
-// cmdDoctorImport converts an existing Claude Code settings file with an
-// agentid PreToolUse hook into draft mandate + tools files (dry-run:
-// nothing enforces until the operator reviews and compiles the draft).
 func cmdDoctorImport(settingsPath, outDir string, stdout, stderr io.Writer) int {
 	data, err := os.ReadFile(settingsPath)
 	if err != nil {

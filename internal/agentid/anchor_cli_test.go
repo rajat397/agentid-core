@@ -64,3 +64,45 @@ func TestAnchorRejectsEmptySink(t *testing.T) {
 		t.Fatal("anchor accepted sink without receipts.jsonl")
 	}
 }
+
+func TestAnchorDedupesUnchangedHead(t *testing.T) {
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	sinkDir := t.TempDir()
+	wrapper := sinkTestWrapper(t, downstream.URL, sinkDir)
+	sinkCall(t, wrapper)
+	keyDir := t.TempDir()
+	if _, _, code := runCLI(t, "mint-dev", "--out", keyDir); code != 0 {
+		t.Fatalf("mint-dev exit %d", code)
+	}
+	out := filepath.Join(t.TempDir(), "anchors.jsonl")
+	args := []string{"anchor", "--sink", sinkDir, "--signer", filepath.Join(keyDir, "signer.pem"), "--out", out}
+	if _, _, code := runCLI(t, args...); code != 0 {
+		t.Fatalf("first anchor exit %d", code)
+	}
+	stdout, _, code := runCLI(t, args...)
+	if code != 0 {
+		t.Fatalf("second anchor exit %d", code)
+	}
+	if !strings.Contains(stdout, "skipped") {
+		t.Fatalf("second anchor at same head must skip, got: %s", stdout)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Count(strings.TrimSpace(string(data)), "\n") + 1; lines != 1 {
+		t.Fatalf("anchor lines=%d want 1 after dedupe", lines)
+	}
+	// New receipt advances head → next anchor appends.
+	sinkCall(t, wrapper)
+	if _, _, code := runCLI(t, args...); code != 0 {
+		t.Fatalf("third anchor exit %d", code)
+	}
+	data, _ = os.ReadFile(out)
+	if lines := strings.Count(strings.TrimSpace(string(data)), "\n") + 1; lines != 2 {
+		t.Fatalf("anchor lines=%d want 2 after head advance", lines)
+	}
+}
