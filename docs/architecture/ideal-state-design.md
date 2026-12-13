@@ -487,8 +487,9 @@ no numeric bar is claimed in this doc.
 Metrics: decision latency histograms (by outcome), deny-reason counts,
 approval latency + paging rate, spool depth/sink lag, anchor staleness,
 classification drift events. Traces: OTel spans per action bound to
-receipt ids (span projection shipped, DEVELOPMENT status; page example
-is a static demo, live emission is target).
+receipt ids (span projection shipped, DEVELOPMENT status; live emission
+shipped MVP: opt-in `otel_endpoint` POSTs one OTLP span per decision,
+best-effort async; page example remains a static demo).
 Dashboards answer: "what did agents almost do this week, and what did
 humans approve?" Trial/shadow metrics count *exposed* (actually gated)
 actions only; unmapped surface is reported as a separate coverage

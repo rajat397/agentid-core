@@ -76,6 +76,9 @@ type MCPWrapperConfig struct {
 	// ApprovalReviewer signs approval artifacts on HTTP review
 	// (nil = approve endpoint fails closed with 503).
 	ApprovalReviewer Signer
+	// OTelEndpoint, when set, emits one OTLP span per gate decision
+	// (best-effort async; failures never affect decisions).
+	OTelEndpoint string
 	// ApprovalNotifier, when set, is invoked best-effort after an
 	// approval request is created (§4.5 channel paging).
 	ApprovalNotifier ApprovalNotifier
@@ -100,6 +103,7 @@ type MCPWrapper struct {
 	statusSize   int64
 	sessionsMu   sync.Mutex
 	sessions     map[string]string
+	otelExporter *OTLPExporter
 	httpClient   *http.Client
 	mu           sync.RWMutex
 	authToken    string
@@ -134,6 +138,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	wrapper := &MCPWrapper{config: config, metrics: config.Metrics, ledger: ledger,
 		sessions:   map[string]string{},
 		httpClient: &http.Client{CheckRedirect: SafeRedirect}}
+	if config.OTelEndpoint != "" {
+		wrapper.otelExporter = &OTLPExporter{Endpoint: config.OTelEndpoint}
+	}
 	if config.StatusFile != "" {
 		if info, err := os.Stat(config.StatusFile); err == nil {
 			wrapper.statusMod = info.ModTime()
@@ -182,9 +189,6 @@ func checkStatusAtIssuedTime(token string, idx int, keys map[string]string, maxA
 func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (response map[string]any) {
 	started := time.Now()
 	defer func() {
-		if w.metrics == nil {
-			return
-		}
 		outcome := "allow"
 		if AsMap(response["error"]) != nil {
 			outcome = "deny"
@@ -205,8 +209,13 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		} else if verdict, ok := shadowVerdictOf(response); ok && w.config.Mode == OperatorModeShadow {
 			outcome = "shadow_" + verdict
 		}
-		w.metrics.RecordDecision(outcome)
-		w.metrics.RecordLatency(time.Since(started))
+		if w.metrics != nil {
+			w.metrics.RecordDecision(outcome)
+			w.metrics.RecordLatency(time.Since(started))
+		}
+		if w.otelExporter != nil {
+			go w.emitDecisionSpan(request, response, outcome)
+		}
 	}()
 	id := request["id"]
 	method := stringField(request, "method")
@@ -655,7 +664,9 @@ type MCPConfigFile struct {
 	// ApprovalSlackSigningSecretEnv names the env var holding the Slack
 	// app signing secret for interactive approval callbacks.
 	ApprovalSlackSigningSecretEnv string `json:"approval_slack_signing_secret_env,omitempty"`
-	ApprovalSlackButtons          bool   `json:"approval_slack_buttons,omitempty"`
+	// OTelEndpoint receives one OTLP span per gate decision (best-effort).
+	OTelEndpoint         string `json:"otel_endpoint,omitempty"`
+	ApprovalSlackButtons bool   `json:"approval_slack_buttons,omitempty"`
 	// EvidenceDir, when set, spools every receipt to
 	// <dir>/receipts.jsonl before in-memory append (§4.7).
 	EvidenceDir string `json:"evidence_dir,omitempty"`
@@ -737,7 +748,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if mode != OperatorModeEnforce && mode != OperatorModeShadow {
 		return nil, errors.New("mode must be enforce or shadow")
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint}
 	if file.Broker {
 		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand, file.BrokerSecretVaultAddr, file.BrokerSecretVaultPrefix, file.BrokerSecretVaultField)
 		if err != nil {
@@ -902,6 +913,39 @@ func (w *MCPWrapper) refreshStatusFileIfChanged() {
 	w.statusMod = info.ModTime()
 	w.statusSize = info.Size()
 	w.mu.Unlock()
+}
+
+// emitDecisionSpan exports one OTLP span for a completed HandleRPC
+// decision (best-effort; exporter errors are deliberately dropped —
+// telemetry must never affect gate behavior, §4.12).
+func (w *MCPWrapper) emitDecisionSpan(request, response map[string]any, outcome string) {
+	name := stringField(AsMap(request["params"]), "name")
+	if name == "" {
+		name = stringField(request, "method")
+	}
+	receiptID := ""
+	if meta := AsMap(AsMap(response["result"])["_meta"]); meta != nil {
+		receiptID = stringField(meta, "receipt_id")
+	}
+	if receiptID == "" {
+		receiptID = stringField(AsMap(AsMap(response["error"])["data"]), "receipt_id")
+	}
+	attrs := AgentSpanAttributes{Operation: name, Decision: outcome}
+	if len(w.config.Chain) > 0 {
+		leaf := w.config.Chain[len(w.config.Chain)-1]
+		attrs.AgentID = stringField(leaf.Actor, "id")
+		attrs.AgentName = attrs.AgentID
+		attrs.DelegationID = leaf.ID
+	}
+	if receiptID != "" {
+		attrs.Constraints = map[string]any{"receipt_id": receiptID}
+	}
+	trace, err := NewTraceContext()
+	if err != nil {
+		return
+	}
+	trace.AuthorityHash = AuthorityHash(name, attrs.DelegationID, receiptID)
+	_ = w.otelExporter.ExportSpan(attrs, trace, receiptID)
 }
 
 // RefreshStatus atomically swaps the PEP's status token. A stale or malformed
