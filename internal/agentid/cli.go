@@ -1767,8 +1767,19 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 			}
 			return 1
 		}
-		fmt.Fprintf(stdout, "evidence bundle VERIFIED (%d receipts, %d delegations, %d anchors, %d status tokens)\n",
-			len(bundle.Receipts), len(bundle.Delegations), len(bundle.Anchors), len(bundle.StatusTokens))
+		receipts := make([]Receipt, 0, len(bundle.Receipts))
+		for _, raw := range bundle.Receipts {
+			receipts = append(receipts, ReceiptFromMap(AsMap(raw)))
+		}
+		pqComplete, pqPending := PQLegSummary(receipts)
+		verdict := "VERIFIED"
+		if pqPending > 0 {
+			// Both legs reported distinctly; a declared pending PQ leg is
+			// never presented as plain valid (design §4.1/D3).
+			verdict = "VERIFIED_PRIMARY_PQ_PENDING"
+		}
+		fmt.Fprintf(stdout, "evidence bundle %s (%d receipts, %d delegations, %d anchors, %d status tokens; pq legs: %d complete, %d pending)\n",
+			verdict, len(bundle.Receipts), len(bundle.Delegations), len(bundle.Anchors), len(bundle.StatusTokens), pqComplete, pqPending)
 		return 0
 	default:
 		fmt.Fprintf(stderr, "unknown evidence command %q\n", args[0])

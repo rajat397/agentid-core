@@ -23,9 +23,13 @@ type checkResult struct {
 }
 
 type verifyResponse struct {
-	Verified bool          `json:"verified"`
-	Checks   []checkResult `json:"checks"`
-	Reason   string        `json:"reason,omitempty"`
+	Verified bool `json:"verified"`
+	// Verdict is the leg-aware classification: "valid", "invalid", or
+	// "valid_primary_pq_pending" (primary leg valid, declared PQ leg not
+	// yet attached). Verified is true only for "valid" (design §4.1/D3).
+	Verdict string        `json:"verdict,omitempty"`
+	Checks  []checkResult `json:"checks"`
+	Reason  string        `json:"reason,omitempty"`
 }
 
 // InferKeyInfo classifies public key material held in a signer key registry.
@@ -163,7 +167,18 @@ func VerifyReceiptExternal(receipt Receipt, keys map[string]string) verifyRespon
 			break
 		}
 	}
-	return verifyResponse{Verified: verified, Checks: checks, Reason: reason}
+	verdict := "invalid"
+	switch {
+	case verified && PQLegPending(receipt):
+		// Every other check passed and the only missing leg is the
+		// declared PQ signature: never plain valid, never invalid.
+		verdict = "valid_primary_pq_pending"
+		verified = false
+		reason = "pq_leg: primary leg valid, ML-DSA-65 signature pending"
+	case verified:
+		verdict = "valid"
+	}
+	return verifyResponse{Verified: verified, Verdict: verdict, Checks: checks, Reason: reason}
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

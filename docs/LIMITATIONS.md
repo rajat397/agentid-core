@@ -82,6 +82,7 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - **`MaxClockSkew`,`issued_at`** — not checked + `timeLayout` seconds-only + no fractional + `TotalFor` string; needs S2-18 time + migration + tests.
 - **`schema_version`,schema-v2** — v1 signed fields can't change silently; needs versioned v1/v2 verifier + regen + append-only history.
 - **KMS/HSM + key custody** — `DevSigner` rejected production; `ExternalSigner` not proven KMS/HSM; `RotatingSigner`; production key ownership unresolved.
+- PQ pending verdict (2026-12-13): receipt verify returns `verdict` (`valid`/`invalid`/`valid_primary_pq_pending`); a receipt declaring outcome `pending_pq` without an ML-DSA-65 signature is never plain valid (`verified=false`, reason names the PQ leg), `AttachPQLeg` appends the late PQ signature with id/body digest unchanged (verified), and `evidence verify` prints both legs (`pq legs: N complete, M pending`, verdict `VERIFIED_PRIMARY_PQ_PENDING` when pending). The async signing pipeline (queue, signer-down recovery, automatic late attach) remains target.
 - **Multi-sig + PQ full** — `SignatureAlg`, `Signatures`, `DualSign`, `PQSign`, `ML-DSA-65`, key persistence/trust anchor not full; `DefaultPQSigner` ephemeral; no second-language PQ.
 - **Go/Python v1 parity** — superseded 2026-12-12: `tools/py-reference` removed (Go-only); see removal bullet below.
 - **exactly-once** — can't prove local authorization receipt + downstream + crash + retry + network + atomic cross-system.
