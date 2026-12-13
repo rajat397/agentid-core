@@ -377,7 +377,7 @@ func cmdReceiptsMonitor(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "receipts monitor: --rollback-to and --out must be given together")
 		return 2
 	}
-	if rollbackTo != "" && (filepath.Clean(outPath) == filepath.Clean(mandatePath) || filepath.Clean(outPath) == filepath.Clean(rollbackTo)) {
+	if rollbackTo != "" && (samePath(outPath, mandatePath) || samePath(outPath, rollbackTo)) {
 		fmt.Fprintln(stderr, "receipts monitor: --out must differ from --mandate and --rollback-to")
 		return 2
 	}
@@ -452,20 +452,14 @@ func cmdReceiptsMonitor(args []string, stdout, stderr io.Writer) int {
 	if canaryDenied > 0 && canaryRate > baseRate*multiple {
 		fmt.Fprintf(stdout, "canary: breach (deny-rate exceeds %.1fx baseline)\n", multiple)
 		if rollbackTo != "" {
-			prevData, err := os.ReadFile(rollbackTo)
-			if err != nil {
-				fmt.Fprintln(stderr, err)
-				return 1
+			// Breach is the verdict: restore failure is reported on
+			// stderr but never changes the exit code (still 3), so
+			// automation keying on breach cannot miss it.
+			if err := restoreRollback(rollbackTo, outPath); err != nil {
+				fmt.Fprintf(stderr, "rollback: FAILED to restore %s -> %s: %v\n", rollbackTo, outPath, err)
+			} else {
+				fmt.Fprintf(stdout, "rollback: restored %s -> %s (canary breach)\n", rollbackTo, outPath)
 			}
-			if _, _, err := readMandateFile(rollbackTo, prevData); err != nil {
-				fmt.Fprintf(stderr, "receipts monitor: rollback mandate invalid: %v\n", err)
-				return 1
-			}
-			if err := os.WriteFile(outPath, prevData, 0o644); err != nil {
-				fmt.Fprintln(stderr, err)
-				return 1
-			}
-			fmt.Fprintf(stdout, "rollback: restored %s -> %s (canary breach)\n", rollbackTo, outPath)
 		}
 		return 3
 	}
@@ -475,6 +469,70 @@ func cmdReceiptsMonitor(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "canary: pass")
 	return 0
+}
+
+// canonicalPath resolves p to an absolute, symlink-evaluated path for
+// alias comparisons (existing targets fully evaluated; missing targets
+// via their parent directory).
+func canonicalPath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+	if resolvedDir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		return filepath.Join(resolvedDir, filepath.Base(abs))
+	}
+	return abs
+}
+
+// samePath reports whether a and b name the same file, accounting for
+// relative/absolute spellings, symlinks, and same-file identity.
+func samePath(a, b string) bool {
+	if canonicalPath(a) == canonicalPath(b) {
+		return true
+	}
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
+// restoreRollback validates the previous mandate and atomically installs
+// its bytes at dst (temp file in the same directory + fsync + rename),
+// so an interrupted restore never leaves a truncated ACTIVE file.
+func restoreRollback(prevPath, dstPath string) error {
+	prevData, err := os.ReadFile(prevPath)
+	if err != nil {
+		return err
+	}
+	if _, _, err := readMandateFile(prevPath, prevData); err != nil {
+		return fmt.Errorf("rollback mandate invalid: %w", err)
+	}
+	dir := filepath.Dir(dstPath)
+	tmp, err := os.CreateTemp(dir, ".agentid-rollback-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // no-op after successful rename
+	if _, err := tmp.Write(prevData); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, dstPath)
 }
 
 // cmdAnchor stamps the current sink chain head with a customer bucket

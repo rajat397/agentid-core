@@ -173,3 +173,82 @@ func TestCanaryMonitorAutoRollback(t *testing.T) {
 		}
 	}
 }
+
+func TestCanaryMonitorRollbackPathAliasing(t *testing.T) {
+	sinkDir, mandatePath := monitorSetup(t, -2*time.Hour, 0, true)
+	prevDir := t.TempDir()
+	prev := filepath.Join(prevDir, "previous.json")
+	if err := os.WriteFile(prev, []byte(`{"agent_id":"support-refund-agent","principal":{"type":"human","id":"acme-support"},"allow":{"systems":["billing"]},"expires_at":"2030-01-01T00:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Relative spelling of the mandate as --out must be refused (2).
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relMandate, err := filepath.Rel(cwd, mandatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--rollback-to", prev, "--out", relMandate); code != 2 {
+		t.Fatalf("relative --out==mandate exit=%d want 2", code)
+	}
+	// Symlink --out pointing at the mandate must be refused (2).
+	linkToMandate := filepath.Join(prevDir, "link-to-mandate.json")
+	if err := os.Symlink(mandatePath, linkToMandate); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--rollback-to", prev, "--out", linkToMandate); code != 2 {
+		t.Fatalf("symlink --out==mandate exit=%d want 2", code)
+	}
+	// Symlink --out pointing at the previous mandate must be refused (2).
+	linkToPrev := filepath.Join(prevDir, "link-to-prev.json")
+	if err := os.Symlink(prev, linkToPrev); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--rollback-to", prev, "--out", linkToPrev); code != 2 {
+		t.Fatalf("symlink --out==previous exit=%d want 2", code)
+	}
+}
+
+func TestCanaryMonitorRollbackFailurePreservesBreach(t *testing.T) {
+	sinkDir, mandatePath := monitorSetup(t, -2*time.Hour, 0, true)
+	dir := t.TempDir()
+	garbagePrev := filepath.Join(dir, "garbage.json")
+	if err := os.WriteFile(garbagePrev, []byte("not a mandate"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "active.json")
+	if err := os.WriteFile(out, []byte("keep-me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout, errOut, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--rollback-to", garbagePrev, "--out", out)
+	if code != 3 {
+		t.Fatalf("breach+bad-prev exit=%d want 3 stdout=%s stderr=%s", code, stdout, errOut)
+	}
+	if !strings.Contains(stdout, "canary: breach") {
+		t.Fatalf("missing breach verdict:\n%s", stdout)
+	}
+	if !strings.Contains(errOut, "rollback: FAILED") {
+		t.Fatalf("missing rollback failure report:\n%s", errOut)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "keep-me\n" {
+		t.Fatalf("active file clobbered on failed restore: %q", got)
+	}
+	// Missing previous file: still breach exit 3, nothing written.
+	missingOut := filepath.Join(dir, "active2.json")
+	_, errOut, code = runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--rollback-to", filepath.Join(dir, "nope.json"), "--out", missingOut)
+	if code != 3 {
+		t.Fatalf("breach+missing-prev exit=%d want 3 stderr=%s", code, errOut)
+	}
+	if !strings.Contains(errOut, "rollback: FAILED") {
+		t.Fatalf("missing rollback failure report (missing prev):\n%s", errOut)
+	}
+	if _, err := os.Stat(missingOut); !os.IsNotExist(err) {
+		t.Fatalf("missing-prev case wrote out (stat err=%v)", err)
+	}
+}
