@@ -1,4 +1,16 @@
-# Install and verify
+# Install
+
+## Canonical install surfaces
+
+| Surface | Command | Status |
+|---|---|---|
+| Homebrew tap | `brew install rajat397/tap/agentid` | Tap published (rajat397/homebrew-tap) with the v0.3.0 formula; not tested on a brew host here |
+| Release installer | `AGENTID_VERSION=v0.3.0 bash <(curl -fsSL "https://github.com/rajat397/agentid-core/releases/download/v0.3.0/install.sh")` | Verified end-to-end (cosign-verified manifest) |
+| Go toolchain | `go install github.com/rajat397/agentid-core/cmd/agentid@v0.3.0` | Developer path |
+| npm launcher | `npx @agentid/cli` | Prepared in `packages/npm/agentid/`; needs an npm account to publish |
+| Container | `docker run ghcr.io/rajat397/agentid-core:v0.3.0` | Image published and signed; the GHCR package must be set public once |
+| Owned domain | `https://<domain>/install/install.sh` | Assets in `site/install/`; live once a domain points at them |
+ and verify
 
 Supported release artifact: a versioned binary plus a checksum manifest and Sigstore signature bundle.
 

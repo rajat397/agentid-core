@@ -1,0 +1,11 @@
+{
+  "name": "@agentid/cli",
+  "version": "0.3.0",
+  "description": "Agent authority gate: scoped credentials, signed receipts, offline proof",
+  "bin": { "agentid": "bin/agentid.js" },
+  "agentidVersion": "v0.3.0",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/rajat397/agentid-core" },
+  "engines": { "node": ">=18" },
+  "files": ["bin/agentid.js"]
+}

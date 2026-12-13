@@ -54,6 +54,8 @@ A blocked over-cap call, an approved call, and an offline-verified bundle. Demo 
 Install a verified release (requires `cosign`; Homebrew and the container image are described in [reference/install.md](docs/reference/install.md)):
 
 ```bash
+brew install rajat397/tap/agentid        # Homebrew tap
+# or, with cosign installed:
 AGENTID_VERSION=<release> bash <(curl -fsSL "https://github.com/rajat397/agentid-core/releases/download/${AGENTID_VERSION}/install.sh")
 agentid quickstart --out ./quickstart
 ```
