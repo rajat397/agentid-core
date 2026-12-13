@@ -10,7 +10,7 @@
 2. **Broker** — real credentials stay at the gate on routed paths; the agent gets scoped, expiring authority.
 3. **Prove** — every verdict is signed and hash-chained; auditors verify offline, no vendor call.
 
-Target mandate shape (today it is delegation + profile + mappings, three operator files):
+Mandate shape (`agentid compile` accepts this as JSON or a YAML subset and emits a loadable bundle; `agentid sign` adds a signed envelope):
 
 ```yaml
 agent: support-refund-agent
@@ -28,12 +28,12 @@ evidence_retention: 7 years
 
 |  | Today (proven) | Target (labeled) |
 |---|---|---|
-| Mandate | Delegation + profile + mappings | One pack compiles to all three |
-| Credentials | Wrapper-held on routed paths | JIT scoped virtual credentials |
-| Approvals | Bound workflow slices, partial | Slack/ticket/IdP, envelope-bound |
-| Revocation | Expiry structural; status-list partial | Instant revoke + recertification on schedule (periodic mandate review; not certification of the product) |
+| Mandate | `agentid compile` (mandate + tools registry → bundle), signed versions via `agentid sign` | One signed pack for every harness |
+| Credentials | Wrapper-held on routed paths; opt-in lease broker (env/file/command/chain/Vault/AWS Secrets Manager/GCP Secret Manager); gate keys via file, AWS/GCP KMS, or an external signing command | JIT scoped virtual credentials |
+| Approvals | Durable workflow, authenticated HTTP review, Slack paging + interactive buttons, HMAC-signed callbacks, OIDC operator identity (JWKS file or URL) | Channel-native ticket/IdP transports, envelope-bound |
+| Revocation | Expiry structural; status-list partial; `status_file` live refresh | Instant revoke + recertification on schedule (periodic mandate review; not certification of the product) |
 
-*Expiry is structural today; binding, revocation, and anchoring remain partial — the pilot proves what is real.*
+*Expiry is structural today; binding and revocation remain partial, and anchoring is operator-scheduled. The pilot proves what is real; `docs/architecture/ideal-state-design.md` §9 is the per-component today/target ledger.*
 
 ## The problem
 
@@ -145,12 +145,29 @@ The agent sees ordinary JSON-RPC tools. The wrapper holds downstream credentials
 go run ./cmd/agentid profile
 go run ./cmd/agentid evidence export --demo --out bundle.json
 go run ./cmd/agentid evidence verify --file bundle.json
+go run ./cmd/agentid evidence provision-bucket --bucket NAME --object-lock   # S3 backend
 go run ./cmd/agentid verify-signed --artifact <file>
+go run ./cmd/agentid verify-tsa --resp RESP.der --cacert ROOT.pem [--head HEX]
+
+# Author and sign
+go run ./cmd/agentid mint-dev --out ./dev
+go run ./cmd/agentid compile --mandate mandate.yaml --tools tools.json --out ./bundle
+go run ./cmd/agentid sign --mandate mandate.json --signer signer.pem --out signed.json
+go run ./cmd/agentid template sign|verify|use|fetch ...
+
+# Operate
+go run ./cmd/agentid doctor [--config mcp.json | --import settings.json | --import-mcp client.json | --discover tools.json | --discover-live --command CMD|--url URL] --out DIR
+go run ./cmd/agentid receipts summary|promote|monitor|simulate ...
+go run ./cmd/agentid anchor --sink DIR --signer signer.pem --out anchors.jsonl [--interval 1h]
+go run ./cmd/agentid rotate [status|request|approve] ...
+go run ./cmd/agentid pq drain --queue DIR --key SEEDFILE
 
 # Lifecycle and public verification
 go run ./cmd/agentid demo
 go run ./cmd/agentid w5-demo --out ./w5-artifact
 go run ./cmd/agentid serve --bundle bundle.json --addr 127.0.0.1:8080
+go run ./cmd/agentid mcp-serve --config mcp.json --addr 127.0.0.1:8090 --auth-token-env TOKEN
+go run ./cmd/agentid hook-serve --config mcp.json --addr 127.0.0.1:8099
 
 # Adapters
 go run ./cmd/agentid wrap --config <profile> -- <mcp-server>
@@ -175,6 +192,11 @@ The commercial operator layer lives in the private `agentid-enterprise` module a
 |---|---|
 | [reference/quickstart.md](docs/reference/quickstart.md) | Get from cold clone to an offline-verified receipt |
 | [architecture/overview.md](docs/architecture/overview.md) | Understand components, constraints, flows and open questions |
+| [architecture/ideal-state-design.md](docs/architecture/ideal-state-design.md) | Read the exhaustive design, decision records and the §9 today/target ledger |
+| [TRY-IT.md](docs/TRY-IT.md) | Follow the executed Go-only getting-started guide |
+| [ops/anchoring.md](docs/ops/anchoring.md) | Schedule the anchoring loop (systemd/cron) |
+| [ops/otel-collector.md](docs/ops/otel-collector.md) | Wire OTLP spans into a collector |
+| [ops/tsa.md](docs/ops/tsa.md) | Provision, pin and rotate an RFC 3161 TSA root |
 | [reference/standards-matrix.md](docs/reference/standards-matrix.md) | Check every NIST/IETF claim against the normative text |
 | [reference/constraints.md](docs/reference/constraints.md) | Write action envelopes, predicates and stage ceilings |
 | [reference/mcp-wrapper.md](docs/reference/mcp-wrapper.md) | Understand where credentials are held and how denial is returned |
@@ -199,7 +221,7 @@ Every claim about a standard is checked against the normative text in [reference
 
 ## Limits
 
-Not tamper-proof storage: receipts are tamper-evident. Not a certified product. Not a substitute for your own threat model: see [security/threat-model.md](docs/security/threat-model.md). CMS chain verification remains unresolved, and no second-language PQ verifier is shipped; see [reference/hardening.md](docs/reference/hardening.md).
+Not tamper-proof storage: receipts are tamper-evident. Not a certified product. Not a substitute for your own threat model: see [security/threat-model.md](docs/security/threat-model.md). RFC 3161 responses verify in-process against pinned roots (`verify-tsa`); TSA contracting and rotation are operator-run. No second-language PQ verifier is shipped; see [reference/hardening.md](docs/reference/hardening.md) and [LIMITATIONS.md](docs/LIMITATIONS.md) for the full ledger.
 
 ## Contact
 

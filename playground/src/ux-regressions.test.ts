@@ -67,7 +67,7 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("Deny what exceeds it; prove the rest");
     expect(sourceHtml).toContain("Target: one mandate per agent");
     expect(sourceHtml).not.toContain("one mandate for every routed tool");
-    expect(sourceHtml).toContain("Today: signed delegation, profile and mappings");
+    expect(sourceHtml).toContain("compiled mandate bundle, a credential-holding gate and signed receipts");
     expect(sourceHtml).toContain("Unwired paths stay uncovered");
     expect(sourceHtml).toContain("Human approval, bound to the exact action");
     expect(sourceHtml).toContain("We invent no customers, claim no certification");
@@ -80,7 +80,7 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("An authority broker for your agents");
     expect(sourceHtml).toContain("Your agent gets a signed mandate with scoped, expiring authority");
     expect(sourceHtml).toContain("Platform teams shipping agents that spend or change prod");
-    expect(sourceHtml).toContain("Today it compiles from delegation + profile + mappings");
+    expect(sourceHtml).toContain("builds the bundle from a mandate plus tools registry");
     expect(sourceHtml).toContain("Autonomy you can hand over");
     expect(sourceHtml).toContain("Every verdict leaves a signed receipt your auditor verifies offline");
     expect(sourceHtml).toContain("Only gated paths are covered");

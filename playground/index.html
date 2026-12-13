@@ -53,7 +53,7 @@
       <span class="hline"><span class="grad">Deny what exceeds it; prove the rest.</span></span>
     </h1>
     <p class="sr-only">Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest.</p>
-    <p class="sub">Target: one mandate per agent — define it once at the agent's authority boundary, broker scoped authority centrally, deny what exceeds it, prove the rest offline. Today: signed delegation, profile and mappings gate consequential calls before downstream. Unwired paths stay uncovered. Verification does not call a vendor service.</p>
+    <p class="sub">Target: one mandate per agent — define it once at the agent's authority boundary, broker scoped authority centrally, deny what exceeds it, prove the rest offline. Today: a compiled mandate bundle, a credential-holding gate and signed receipts cover routed calls. Unwired paths stay uncovered. Verification does not call a vendor service.</p>
     <div class="hero-ctas">
       <a class="btn primary" href="#run">Wire one path <span aria-hidden="true">→</span></a>
       <a class="btn ghost" id="denial-cta" href="#flow">See the denial</a>
@@ -97,7 +97,7 @@
       <article class="value-card">
         <span class="mono">01 · DEFINE ONCE</span>
         <h3>One mandate per agent</h3>
-        <p>Systems, effects, caps, approvers, expiry — one signed file in Git. Target: it compiles to delegations and policy automatically.</p>
+        <p>Systems, effects, caps, approvers, expiry — one signed file in Git. Today <code>agentid compile</code> turns it into a loadable bundle; one signed pack across harnesses is the target.</p>
       </article>
       <article class="value-card">
         <span class="mono">02 · BROKER</span>
@@ -110,7 +110,7 @@
         <p>Every verdict is signed and hash-chained. Verification runs offline from artifacts — no vendor call, ever.</p>
       </article>
     </div>
-    <div class="quickstart-bar mono"><span>yaml · target mandate shape</span><button type="button" class="copy-btn" data-copy-source="mandate-code" aria-label="Copy mandate example">copy</button></div>
+    <div class="quickstart-bar mono"><span>yaml · mandate shape (compile accepts this)</span><button type="button" class="copy-btn" data-copy-source="mandate-code" aria-label="Copy mandate example">copy</button></div>
     <pre class="quickstart mono" id="mandate-code">agent: support-refund-agent
 principal: acme-support
 environment: production
@@ -122,7 +122,7 @@ deny: [delete_production_data, export_customer_database, grant_admin_access]
 expires: 2026-12-31
 session_scope: ticket-batch
 evidence_retention: 7 years</pre>
-    <p class="value-note mono">Today the mandate is three operator files — signed delegation, profile, tool mappings. One pack compiling to all three is the target; the loop above is the final state, labeled as such.</p>
+    <p class="value-note mono">Today <code>agentid compile</code> turns this mandate plus a tools registry into a loadable bundle (and <code>agentid sign</code> signs it). One pack distributed across every harness is the target; the loop above is the final state, labeled as such.</p>
     <p class="value-note mono">Trust ladder: sandbox → read-only → local writes → external reads → approved consequential writes → narrowly autonomous production operations.</p>
   </div>
 </section>
@@ -195,7 +195,7 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
       <article class="value-card">
         <span class="mono">03 · HOW DOES IT WORK</span>
                 <h3>Define the mandate once</h3>
-                <p>One signed mandate per agent defines systems, effects, caps, and approvers; enforcement is central. Today it compiles from delegation + profile + mappings; the one-pack compile is the labeled target.</p>
+                <p>One signed mandate per agent defines systems, effects, caps, and approvers; enforcement is central. Today <code>agentid compile</code> builds the bundle from a mandate plus tools registry; cross-harness distribution is the labeled target.</p>
       </article>
       <article class="value-card">
         <span class="mono">04 · WHAT DO YOU GET</span>
@@ -256,7 +256,7 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
     <div class="sec-head"><h2>Every agent has an identity. None has authority by default.</h2></div>
     <p class="lead">agentid separates the agent that reasons from the boundary that decides. The decision is deterministic, the credentials stay at the boundary, and the evidence survives the agent. On paths routed through the gate — unwired paths stay uncovered.</p>
     <div class="map-grid">
-      <article class="map-card"><div class="cap-top"><span class="cap-pill blue">Identity</span></div><h3>Distinct agent identity</h3><p>A signed delegation chain names the actor, audience, exact permissions, expiry and attestation. Each hop can only narrow the parent grant. Today authored per delegation; target: compiled from one mandate pack.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/key-chain.md">key chain →</a></article>
+      <article class="map-card"><div class="cap-top"><span class="cap-pill blue">Identity</span></div><h3>Distinct agent identity</h3><p>A signed delegation chain names the actor, audience, exact permissions, expiry and attestation. Each hop can only narrow the parent grant. Today compiled by <code>agentid compile</code> from a mandate; cross-harness distribution is the target.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/key-chain.md">key chain →</a></article>
       <article class="map-card"><div class="cap-top"><span class="cap-pill amber">No credentials</span></div><h3>Credential-holding PEP</h3><p>On routed paths the MCP wrapper holds downstream secrets. The agent sees tools and arguments, never the credential that executes them.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/mcp-wrapper.md">wrapper →</a></article>
       <article class="map-card"><div class="cap-top"><span class="cap-pill pink">No widening</span></div><h3>Deterministic decision</h3><p>Deny-overrides across profiles, implicit deny, typed predicates, budgets, stage ceilings and provenance taint. Computed from policy — never predicted.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/policy-combining.md">decision →</a></article>
       <article class="map-card"><div class="cap-top"><span class="cap-pill green">No re-trust</span></div><h3>Offline-verifiable evidence</h3><p>Receipts, status lists, anchors and signer keys travel in one bundle. (OTel spans are a separate static demo — see Proof.) The auditor checks the math, not our service.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">bundle →</a></article>
@@ -318,11 +318,11 @@ PII: subject refs pseudonymous by default
     <p class="lead">If the final state lands, the advantage compounds from assets a follower cannot shortcut: mandate packs, harness integrations, and evidence customers keep.</p>
     <div class="moat-grid">
       <article class="moat-item"><span class="mono">NO VENDOR CALLS</span><h3>Nothing to call</h3><p>Verification needs the bundle and a verifier, not our service. Third parties can mount <code>/receipts/verify</code> themselves.</p></article>
-      <article class="moat-item"><span class="mono">MANDATE PACKS</span><h3>Defined once, enforced everywhere</h3><p>Target: one signed mandate per agent in Git, compiled to delegations and policy. Today: delegation + profile + mappings on routed paths.</p></article>
+      <article class="moat-item"><span class="mono">MANDATE PACKS</span><h3>Defined once, enforced everywhere</h3><p>One signed mandate per agent in Git, compiled to a bundle today (<code>agentid compile</code>). Cross-harness distribution is the target.</p></article>
       <article class="moat-item"><span class="mono">HARNESS SURFACE</span><h3>Already in your stack</h3><p>Paste-in gates for the harnesses teams already run. A follower must rebuild that surface harness by harness.</p></article>
       <article class="moat-item"><span class="mono">PORTABLE EVIDENCE</span><h3>Your receipts outlive us</h3><p>Signed bundles verify offline with your keys, and corrections stay public. Evidence portability compounds as fleets grow.</p></article>
     </div>
-    <p class="value-note mono">TARGET · FINAL STATE — mandate packs count as moat only once the one-pack compile ships (Stage-1 roadmap). Dual signatures and offline verification are table stakes, not the moat.</p>
+    <p class="value-note mono">TARGET · FINAL STATE — the one-pack compile ships; distributing one pack across every harness is the remaining moat step (Stage-1 roadmap). Dual signatures and offline verification are table stakes, not the moat.</p>
     <div class="thesis-links">
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-log.md">Verification log →</a>
       <a href="#flow">Follow one action →</a>
@@ -452,7 +452,7 @@ docker pull ghcr.io/rajat397/agentid-core:v0.2.0
     <div class="evidence-grid">
       <a class="ev-card" href="https://github.com/rajat397/agentid-core"><div class="ev-k mono">REPOSITORY</div><div class="ev-t">github.com/rajat397/agentid-core</div><div class="ev-d">Apache-2.0 interface. Go 1.27 standard-library core, signed receipts, offline verification, no external Go modules.</div><div class="ev-arrow mono">→</div></a>
       <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md"><div class="ev-k mono">STANDARDS</div><div class="ev-t">Claim → source → code</div><div class="ev-d">Every NIST/IETF statement mapped to what is implemented and what is not, with our own corrections recorded.</div><div class="ev-arrow mono">→</div></a>
-      <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/hardening.md"><div class="ev-k mono">HONEST LIMITS</div><div class="ev-t">Hardening report</div><div class="ev-d">Coverage gaps, unresolved CMS chain verification and the absence of a second-language PQ verifier, stated plainly.</div><div class="ev-arrow mono">→</div></a>
+      <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/hardening.md"><div class="ev-k mono">HONEST LIMITS</div><div class="ev-t">Hardening report</div><div class="ev-d">Coverage gaps, the remaining external-TSA operator steps and the absence of a second-language PQ verifier, stated plainly.</div><div class="ev-arrow mono">→</div></a>
       <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md"><div class="ev-k mono">VERIFICATION API</div><div class="ev-t">Check it yourself</div><div class="ev-d">Mount /receipts/verify and /v1/keys so a third party can verify decisions without calling us.</div><div class="ev-arrow mono">→</div></a>
     </div>
     <div class="limits-band">

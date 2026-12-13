@@ -1,13 +1,33 @@
 # Architecture — Agent Identity & Authorization Control Plane
 
-**Status:** Draft v0.1 (steering document; design target, not shipped product form)
-**Product form:** Self-hosted `agentid-core` verifier + private `agentid-enterprise` operator layer. SaaS, SPIRE, full NGAC/ANSI conformance and KMS/HSM are design targets or optional commercial deployment layers, not shipped in V1.
+**Status:** Draft v0.2 (steering document). The core gate, wrapper, evidence and approval primitives are shipped in `agentid-core`; the control-plane components below remain design targets or enterprise layers. The per-component today/target ledger is [ideal-state-design.md](ideal-state-design.md) §9, and the enforced limitations list is [../LIMITATIONS.md](../LIMITATIONS.md).
+**Product form:** Self-hosted `agentid-core` verifier + private `agentid-enterprise` operator layer. SaaS, SPIRE, full NGAC/ANSI conformance and native HSM are design targets or optional commercial deployment layers, not shipped in V1.
 **Standards in scope:** MCP · OAuth 2.1 (+ extensions) · OIDC · SPIFFE/SPIRE · SCIM · NGAC. Public verification slices ship for RFC 8693, OIDC ID tokens, SPIFFE IDs, SCIM lifecycle and NGAC-style graphs; full IdP/AS, SPIRE, provisioning stack and ANSI NGAC remain design commitments.
 **Primary source:** NIST NCCoE concept paper, "Accelerating the Adoption of Software and AI Agent Identity and Authorization" (DRAFT, February 2026)
 
-> **Scope note.** This describes the target control plane. What this repository implements is the
-> slice in README “What exists today” (Validation Profile, validator, receipt ledger, erasure
-> planner, OTel emitter, RFC 3161 anchoring). The remaining components are designs, not code.
+> **Scope note.** This describes the target control plane. What `agentid-core` implements today is
+> the core enforcement and evidence path listed below; the remaining components are designs, not code.
+
+### Implementation status (agentid-core, 2026-12-13)
+
+Shipped primitives: validation gate + MCP wrapper/PEP; MCP stdio transport adapter
+(`wrap`) with opt-in wrap-mode tool auto-registration; Claude Code hook (mapped-or-deny
+by default); mandate compiler (`compile`) with signing (`sign`) over a JSON/YAML-subset
+input (anchors, merge keys, folded/keep block scalars); receipt ledger with dual ES256 +
+ML-DSA-65 signatures, async PQ queue with `valid_primary_pq_pending` verdict, and
+evidence sinks (fsynced spool, webhook, object/S3 with Object Lock headers and bucket
+provisioning helper, Splunk HEC SIEM); anchoring loop with `verify-tsa` pinned-root CMS
+verification; durable approval workflow with authenticated HTTP review, Slack paging and
+interactive buttons, HMAC-signed callbacks and OIDC operator identity (JWKS file or URL);
+lease broker with env/file/command/chain/Vault/AWS/GCP secret providers; gate-key custody
+via file, AWS/GCP KMS or an external signing command; rotation ceremony with dual control;
+tool discovery (offline, live stdio and streamable HTTP), signed template library with
+verified fetch, mandate simulation against sink receipts, and a benchmark suite.
+
+Design targets remaining (see §9): SPIRE/SPIFFE issuance stack, SCIM provisioning,
+full ANSI NGAC conformance, OAuth/OIDC authorization-server flows, hosted control plane
+and registry, native PKCS#11 HSM binding, hosted template service, and multi-region
+evidence chains (ADR D4, founder-deferred 2026-12-13).
 
 ---
 
