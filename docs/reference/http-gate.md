@@ -115,7 +115,9 @@ authenticated endpoints.
 
 OIDC operator identity (optional, beside the bearer token): set
 `"approval_oidc_issuer"`, `"approval_oidc_audience"`, and
-`"approval_oidc_jwks_file"` (all three together). Reviewers may then send
+`"approval_oidc_jwks_file"` or `"approval_oidc_jwks_url"` (issuer+audience
+plus exactly one JWKS source). URL mode refetches on an unknown `kid`
+(rate-limited) and keeps the last-good keys if the fetch fails. Reviewers may then send
 `Authorization: Bearer <JWT>` signed by a JWKS key (RS256 or ES256),
 with `iss`/`aud`/`exp`/`nbf` enforced; the verified `sub` is appended to
 the request notes as `[oidc:<sub>]`. The JWKS file is read at startup.

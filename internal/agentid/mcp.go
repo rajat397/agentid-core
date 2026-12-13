@@ -707,6 +707,9 @@ type MCPConfigFile struct {
 	ApprovalOIDCIssuer   string `json:"approval_oidc_issuer,omitempty"`
 	ApprovalOIDCAudience string `json:"approval_oidc_audience,omitempty"`
 	ApprovalOIDCJWKSFile string `json:"approval_oidc_jwks_file,omitempty"`
+	// ApprovalOIDCJWKSURL is the alternative to the file: fetched lazily
+	// and refreshed on unknown kid (https required, loopback allowed).
+	ApprovalOIDCJWKSURL string `json:"approval_oidc_jwks_url,omitempty"`
 	// EvidenceDir, when set, spools every receipt to
 	// <dir>/receipts.jsonl before in-memory append (§4.7).
 	EvidenceDir string `json:"evidence_dir,omitempty"`
@@ -848,15 +851,22 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if file.ApprovalHMACSecretEnv != "" {
 		config.ApprovalHMACSecret = os.Getenv(file.ApprovalHMACSecretEnv)
 	}
-	if file.ApprovalOIDCIssuer != "" || file.ApprovalOIDCAudience != "" || file.ApprovalOIDCJWKSFile != "" {
-		if file.ApprovalOIDCIssuer == "" || file.ApprovalOIDCAudience == "" || file.ApprovalOIDCJWKSFile == "" {
-			return nil, errors.New("approval_oidc_issuer, approval_oidc_audience, and approval_oidc_jwks_file are required together")
+	if file.ApprovalOIDCIssuer != "" || file.ApprovalOIDCAudience != "" || file.ApprovalOIDCJWKSFile != "" || file.ApprovalOIDCJWKSURL != "" {
+		if file.ApprovalOIDCIssuer == "" || file.ApprovalOIDCAudience == "" {
+			return nil, errors.New("approval_oidc_issuer and approval_oidc_audience are required with a JWKS source")
 		}
-		jwks, err := LoadOIDCJWKSFile(file.ApprovalOIDCJWKSFile)
-		if err != nil {
-			return nil, err
+		if (file.ApprovalOIDCJWKSFile == "") == (file.ApprovalOIDCJWKSURL == "") {
+			return nil, errors.New("exactly one of approval_oidc_jwks_file or approval_oidc_jwks_url is required")
 		}
-		config.ApprovalOIDC, err = NewOIDCVerifier(file.ApprovalOIDCIssuer, file.ApprovalOIDCAudience, jwks)
+		if file.ApprovalOIDCJWKSURL != "" {
+			config.ApprovalOIDC, err = NewOIDCVerifierWithJWKSURL(file.ApprovalOIDCIssuer, file.ApprovalOIDCAudience, file.ApprovalOIDCJWKSURL)
+		} else {
+			jwks, err := LoadOIDCJWKSFile(file.ApprovalOIDCJWKSFile)
+			if err != nil {
+				return nil, err
+			}
+			config.ApprovalOIDC, err = NewOIDCVerifier(file.ApprovalOIDCIssuer, file.ApprovalOIDCAudience, jwks)
+		}
 		if err != nil {
 			return nil, err
 		}

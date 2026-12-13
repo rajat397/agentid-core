@@ -10,9 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,6 +28,13 @@ type OIDCVerifier struct {
 	Audience  string
 	keys      map[string]oidcKey
 	clockSkew time.Duration
+	// JWKS URL mode (optional): lazy fetch, refetch on unknown kid but no
+	// more often than minRefetch, and last-good keys survive fetch errors.
+	jwksURL    string
+	client     *http.Client
+	mu         sync.Mutex
+	fetchedAt  time.Time
+	minRefetch time.Duration
 }
 
 type oidcKey struct {
@@ -44,6 +54,16 @@ func NewOIDCVerifier(issuer, audience string, jwks map[string]any) (*OIDCVerifie
 	if issuer == "" || audience == "" {
 		return nil, errors.New("oidc: issuer and audience are required")
 	}
+	keys, err := parseOIDCKeys(jwks)
+	if err != nil {
+		return nil, err
+	}
+	return &OIDCVerifier{Issuer: issuer, Audience: audience, keys: keys, clockSkew: 60 * time.Second}, nil
+}
+
+// parseOIDCKeys converts a JWKS document into verifier keys (RSA and EC
+// P-256 only; anything else is skipped).
+func parseOIDCKeys(jwks map[string]any) (map[string]oidcKey, error) {
 	keys := map[string]oidcKey{}
 	for _, raw := range AsSlice(jwks["keys"]) {
 		jwk := AsMap(raw)
@@ -83,7 +103,7 @@ func NewOIDCVerifier(issuer, audience string, jwks map[string]any) (*OIDCVerifie
 	if len(keys) == 0 {
 		return nil, errors.New("oidc: JWKS contains no usable RSA or P-256 keys")
 	}
-	return &OIDCVerifier{Issuer: issuer, Audience: audience, keys: keys, clockSkew: 60 * time.Second}, nil
+	return keys, nil
 }
 
 // LoadOIDCJWKSFile reads a JWKS JSON file.
@@ -129,9 +149,9 @@ func (v *OIDCVerifier) Verify(token string) (map[string]any, error) {
 	if alg != "RS256" && alg != "ES256" {
 		return nil, fmt.Errorf("oidc: unsupported alg %q (RS256/ES256 only)", alg)
 	}
-	key, ok := v.keys[kid]
-	if !ok {
-		return nil, fmt.Errorf("oidc: unknown kid %q", kid)
+	key, err := v.ensureKey(kid)
+	if err != nil {
+		return nil, err
 	}
 	if key.alg != alg {
 		return nil, fmt.Errorf("oidc: alg %q does not match key type %q", alg, key.alg)
@@ -207,4 +227,80 @@ func mustDecodeJSONValue(data []byte) any {
 		return map[string]any{}
 	}
 	return value
+}
+
+// NewOIDCVerifierWithJWKSURL builds a verifier that fetches the JWKS from
+// jwksURL lazily (first verify, then on unknown kid, rate-limited by
+// minRefetch=10s) instead of a pinned file. A fetch failure is reported and
+// never discards the last-good keys.
+func NewOIDCVerifierWithJWKSURL(issuer, audience, jwksURL string) (*OIDCVerifier, error) {
+	if issuer == "" || audience == "" {
+		return nil, errors.New("oidc: issuer and audience are required")
+	}
+	if jwksURL == "" {
+		return nil, errors.New("oidc: jwks url is required")
+	}
+	if err := requireSecureSinkURL(jwksURL, "approval_oidc_jwks_url"); err != nil {
+		return nil, err
+	}
+	return &OIDCVerifier{
+		Issuer: issuer, Audience: audience,
+		keys: map[string]oidcKey{}, clockSkew: 60 * time.Second,
+		jwksURL: jwksURL, client: &http.Client{Timeout: 10 * time.Second},
+		minRefetch: 10 * time.Second,
+	}, nil
+}
+
+// refreshJWKS fetches and replaces the key set. Caller holds v.mu.
+func (v *OIDCVerifier) refreshJWKS() error {
+	resp, err := v.client.Get(v.jwksURL)
+	if err != nil {
+		return fmt.Errorf("oidc jwks fetch: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("oidc jwks fetch: HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		return fmt.Errorf("oidc jwks: %w", err)
+	}
+	jwks := AsMap(value)
+	if jwks == nil {
+		return errors.New("oidc jwks: top level must be an object")
+	}
+	keys, err := parseOIDCKeys(jwks)
+	if err != nil {
+		return err
+	}
+	v.keys = keys
+	v.fetchedAt = dateTimeNow()
+	return nil
+}
+
+// ensureKey returns the key for kid, fetching the JWKS when it is not
+// cached and the rate limit permits.
+func (v *OIDCVerifier) ensureKey(kid string) (oidcKey, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if key, ok := v.keys[kid]; ok {
+		return key, nil
+	}
+	if v.jwksURL == "" {
+		return oidcKey{}, fmt.Errorf("oidc: unknown kid %q", kid)
+	}
+	if !v.fetchedAt.IsZero() && dateTimeNow().Sub(v.fetchedAt) < v.minRefetch {
+		return oidcKey{}, fmt.Errorf("oidc: unknown kid %q (JWKS refetch rate-limited)", kid)
+	}
+	if err := v.refreshJWKS(); err != nil {
+		return oidcKey{}, err
+	}
+	if key, ok := v.keys[kid]; ok {
+		return key, nil
+	}
+	return oidcKey{}, fmt.Errorf("oidc: unknown kid %q after JWKS refresh", kid)
 }
