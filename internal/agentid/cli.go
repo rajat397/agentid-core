@@ -773,6 +773,22 @@ func cmdDoctorDiscoverLive(commandPath string, commandArgs []string, server, out
 	return writeDiscoveryDrafts(server, tools, outDir, stdout, stderr)
 }
 
+// cmdDoctorDiscoverLiveURL fetches tools/list from a streamable-HTTP MCP
+// endpoint and writes discovery drafts (dry-run).
+func cmdDoctorDiscoverLiveURL(endpoint, server, outDir string, stdout, stderr io.Writer) int {
+	result, err := FetchToolsListHTTP(endpoint, nil)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	tools, err := DiscoverTools(server, result)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return writeDiscoveryDrafts(server, tools, outDir, stdout, stderr)
+}
+
 // writeDiscoveryDrafts writes tools.json + mandate.draft.json and the
 // classification summary for a discovered tool set.
 func writeDiscoveryDrafts(server string, tools []ToolMapping, outDir string, stdout, stderr io.Writer) int {
@@ -1021,6 +1037,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	discoverPath := ""
 	discoverServer := ""
 	discoverLive := false
+	discoverURL := ""
 	commandPath := ""
 	var commandArgs []string
 	importOut := ""
@@ -1056,6 +1073,13 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			i++
 		case "--discover-live":
 			discoverLive = true
+		case "--url":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor --discover-live --url URL --server NAME --out DIR")
+				return 2
+			}
+			discoverURL = args[i+1]
+			i++
 		case "--command":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "usage: agentid doctor --discover-live --command EXE [args...] --server NAME --out DIR")
@@ -1089,9 +1113,13 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if discoverLive {
-		if commandPath == "" || discoverServer == "" || importOut == "" || discoverPath != "" || path != "" || importPath != "" || importMCPPath != "" {
-			fmt.Fprintln(stderr, "usage: agentid doctor --discover-live --command EXE [args...] --server NAME --out DIR")
+		if discoverServer == "" || importOut == "" || discoverPath != "" || path != "" || importPath != "" || importMCPPath != "" ||
+			(commandPath == "") == (discoverURL == "") {
+			fmt.Fprintln(stderr, "usage: agentid doctor --discover-live (--command EXE [args...] | --url URL) --server NAME --out DIR")
 			return 2
+		}
+		if discoverURL != "" {
+			return cmdDoctorDiscoverLiveURL(discoverURL, discoverServer, importOut, stdout, stderr)
 		}
 		return cmdDoctorDiscoverLive(commandPath, commandArgs, discoverServer, importOut, stdout, stderr)
 	}

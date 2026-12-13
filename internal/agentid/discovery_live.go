@@ -2,9 +2,14 @@ package agentid
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
 )
 
 // FetchToolsList performs the MCP stdio handshake (initialize →
@@ -63,4 +68,122 @@ func FetchToolsList(stdin io.Writer, stdout io.Reader) (map[string]any, error) {
 		return nil, err
 	}
 	return readResponse(2)
+}
+
+// FetchToolsListHTTP performs the MCP streamable-HTTP handshake
+// (initialize → notifications/initialized → tools/list). Responses may be
+// plain JSON or an SSE stream (text/event-stream), both parsed. The
+// Mcp-Session-Id returned by initialize is echoed on later requests, and
+// the negotiated protocol version is sent as MCP-Protocol-Version.
+func FetchToolsListHTTP(endpoint string, client *http.Client) (map[string]any, error) {
+	if endpoint == "" {
+		return nil, fmt.Errorf("mcp http: endpoint is required")
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	sessionID := ""
+	protocolVersion := ""
+	post := func(message map[string]any) (map[string]any, error) {
+		body, err := json.Marshal(message)
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if sessionID != "" {
+			req.Header.Set("Mcp-Session-Id", sessionID)
+		}
+		if protocolVersion != "" {
+			req.Header.Set("MCP-Protocol-Version", protocolVersion)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("mcp http %v: %w", message["method"], err)
+		}
+		defer resp.Body.Close()
+		id := message["id"]
+		if id == nil {
+			// Notification: 202 expected, body ignored.
+			if resp.StatusCode >= 300 {
+				return nil, fmt.Errorf("mcp http %v: HTTP %d", message["method"], resp.StatusCode)
+			}
+			return nil, nil
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("mcp http %v: HTTP %d", message["method"], resp.StatusCode)
+		}
+		if header := resp.Header.Get("Mcp-Session-Id"); header != "" {
+			sessionID = header
+		}
+		wantID, _ := strconv.Atoi(fmt.Sprint(id))
+		handle := func(raw []byte) (map[string]any, bool, error) {
+			var reply map[string]any
+			if err := json.Unmarshal(raw, &reply); err != nil {
+				return nil, false, fmt.Errorf("mcp http: invalid server message: %w", err)
+			}
+			replyID, ok := reply["id"].(float64)
+			if !ok || int(replyID) != wantID {
+				return nil, false, nil
+			}
+			if rpcErr := AsMap(reply["error"]); rpcErr != nil {
+				return nil, false, fmt.Errorf("mcp http: server error %v: %s", rpcErr["code"], stringField(rpcErr, "message"))
+			}
+			if version := stringField(AsMap(reply["result"]), "protocolVersion"); version != "" {
+				protocolVersion = version
+			}
+			return AsMap(reply["result"]), true, nil
+		}
+		if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+			scanner := bufio.NewScanner(resp.Body)
+			scanner.Buffer(make([]byte, 0, 1<<20), 1<<20)
+			for scanner.Scan() {
+				line := scanner.Text()
+				if !strings.HasPrefix(line, "data:") {
+					continue
+				}
+				result, done, err := handle([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))))
+				if err != nil {
+					return nil, err
+				}
+				if done {
+					return result, nil
+				}
+			}
+			if err := scanner.Err(); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("mcp http: event stream closed before response to id %d", wantID)
+		}
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		if err != nil {
+			return nil, err
+		}
+		result, done, err := handle(raw)
+		if err != nil {
+			return nil, err
+		}
+		if !done {
+			return nil, fmt.Errorf("mcp http: no response with id %d", wantID)
+		}
+		return result, nil
+	}
+	if _, err := post(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-06-18",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "agentid-doctor", "version": "1"},
+		},
+	}); err != nil {
+		return nil, err
+	}
+	if _, err := post(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
+		return nil, err
+	}
+	return post(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}})
 }
