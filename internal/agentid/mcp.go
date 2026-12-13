@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"encoding/base64"
 	"strings"
@@ -67,14 +68,17 @@ type MCPWrapperConfig struct {
 	// with fail-closed stage classification.
 	AutoRegisterTools  bool
 	AutoRegisterSystem string
-	Fleet              string
-	StatusToken        string
-	StatusKeys         map[string]string
-	Approval           map[string]any
-	Ledger             *Ledger
-	Trace              *TraceContext
-	PolicyProvider     func() (Profile, error)
-	ApprovalWorkflow   *ApprovalWorkflow
+	// AutoRegisterTrustAnnotations opts in to server-declared annotation
+	// stages; the default is side_effect for every auto-registered tool.
+	AutoRegisterTrustAnnotations bool
+	Fleet                        string
+	StatusToken                  string
+	StatusKeys                   map[string]string
+	Approval                     map[string]any
+	Ledger                       *Ledger
+	Trace                        *TraceContext
+	PolicyProvider               func() (Profile, error)
+	ApprovalWorkflow             *ApprovalWorkflow
 	// StrictUnmapped forces unmapped-tool denial on the hook adapter.
 	// Default deny also applies when AllowUnmapped is false (the
 	// shipped default since the mapped-or-deny flip); AllowUnmapped is
@@ -125,6 +129,24 @@ type MCPWrapper struct {
 	mu           sync.RWMutex
 	authToken    string
 	pqMu         sync.Mutex
+	// tools is an immutable snapshot of config.Tools (atomic swap only):
+	// auto-registration replaces the whole slice, readers never see a
+	// torn slice. config.Tools itself is load-time config and is not
+	// mutated after NewMCPWrapper.
+	tools atomic.Value // []ToolMapping
+}
+
+// toolSnapshot returns the current immutable tool list.
+func (w *MCPWrapper) toolSnapshot() []ToolMapping {
+	if value := w.tools.Load(); value != nil {
+		return value.([]ToolMapping)
+	}
+	return w.config.Tools
+}
+
+// setToolSnapshot atomically publishes a new immutable tool list.
+func (w *MCPWrapper) setToolSnapshot(tools []ToolMapping) {
+	w.tools.Store(tools)
 }
 
 // NewMCPWrapper validates configuration and installs fail-closed revocation
@@ -156,6 +178,7 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	wrapper := &MCPWrapper{config: config, metrics: config.Metrics, ledger: ledger,
 		sessions:   map[string]string{},
 		httpClient: &http.Client{CheckRedirect: SafeRedirect}}
+	wrapper.setToolSnapshot(append([]ToolMapping(nil), config.Tools...))
 	if config.OTelEndpoint != "" {
 		wrapper.otelExporter = &OTLPExporter{Endpoint: config.OTelEndpoint}
 	}
@@ -247,7 +270,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	}
 	if method == "tools/list" {
 		tools := []any{}
-		for _, tool := range w.config.Tools {
+		for _, tool := range w.toolSnapshot() {
 			tools = append(tools, map[string]any{"name": tool.Name, "description": "gated by agentid"})
 		}
 		return map[string]any{"jsonrpc": "2.0", "id": id,
@@ -472,7 +495,7 @@ func withShadowVerdict(response map[string]any, verdict, receiptID string) map[s
 }
 
 func (w *MCPWrapper) tool(name string) (ToolMapping, bool) {
-	for _, tool := range w.config.Tools {
+	for _, tool := range w.toolSnapshot() {
 		if tool.Name == name {
 			return tool, true
 		}
@@ -747,6 +770,8 @@ type MCPConfigFile struct {
 	// under AutoRegisterSystem (required with it). Explicit mappings win.
 	AutoRegisterTools  bool   `json:"auto_register_tools,omitempty"`
 	AutoRegisterSystem string `json:"auto_register_system,omitempty"`
+	// AutoRegisterTrustAnnotations opts in to annotation-derived stages.
+	AutoRegisterTrustAnnotations bool `json:"auto_register_trust_annotations,omitempty"`
 	// StatusFile is a status-token file re-read on change at call time.
 	StatusFile string `json:"status_file,omitempty"`
 }
@@ -849,7 +874,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if file.AutoRegisterTools && !validDiscoveryName(file.AutoRegisterSystem) {
 		return nil, fmt.Errorf("auto_register_system %q is not a valid system name", file.AutoRegisterSystem)
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations}
 	if file.Broker {
 		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand, file.BrokerSecretVaultAddr, file.BrokerSecretVaultPrefix, file.BrokerSecretVaultField, file.BrokerSecretAWSEndpoint, file.BrokerSecretGCPEndpoint)
 		if err != nil {
@@ -1194,9 +1219,7 @@ func firstObligationType(obligations []any) string {
 
 // HasTool reports whether a tool is covered by the wrapper's operator config.
 func (w *MCPWrapper) HasTool(name string) bool {
-	w.mu.RLock()
-	defer w.mu.RUnlock()
-	for _, tool := range w.config.Tools {
+	for _, tool := range w.toolSnapshot() {
 		if tool.Name == name {
 			return true
 		}
@@ -1227,7 +1250,7 @@ func (w *MCPWrapper) resolveCredential(mapping ToolMapping) string {
 		}
 		actions := []string{}
 		seen := map[string]bool{}
-		for _, tool := range w.config.Tools {
+		for _, tool := range w.toolSnapshot() {
 			if tool.System == mapping.System && !seen[tool.Action] {
 				seen[tool.Action] = true
 				actions = append(actions, tool.Action)

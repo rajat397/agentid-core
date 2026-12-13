@@ -158,7 +158,13 @@ func TestWrapperRefusesInsecureDownstreamRedirect(t *testing.T) {
 	}}
 	wrapper.config.Tools[0].DownstreamURL = redirect.URL
 	wrapper.config.Tools[0].CredentialEnv = tokenEnv
-	response := callRPC(wrapper, 1, map[string]any{
+	// Tool list is an immutable snapshot: rebuild after config changes.
+	rebuilt, err := NewMCPWrapper(wrapper.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebuilt.httpClient = wrapper.httpClient
+	response := callRPC(rebuilt, 1, map[string]any{
 		"amount": "100.00", "currency": "USD", "account": "acct_1",
 	})
 	if AsMap(response["error"]) == nil {
@@ -258,6 +264,12 @@ func TestWrapperUsesConnectorForDownstream(t *testing.T) {
 	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
 	wrapper.config.Tools[0].Connector = connector
 	wrapper.config.Tools[0].CredentialEnv = tokenEnv
+	// Tool list is an immutable snapshot: rebuild after config changes.
+	rebuilt, err := NewMCPWrapper(wrapper.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper = rebuilt
 	response := callRPC(wrapper, 1, map[string]any{
 		"amount": "100.00", "currency": "USD", "account": "acct_1",
 	})

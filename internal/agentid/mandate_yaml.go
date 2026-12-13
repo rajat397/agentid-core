@@ -18,6 +18,9 @@ type yamlLine struct {
 	num    int
 	indent int
 	text   string
+	// blank marks a preserved empty line inside a block scalar: it is
+	// content regardless of indentation.
+	blank bool
 }
 
 func parseMandateYAML(data []byte) (*Mandate, error) {
@@ -76,7 +79,7 @@ func preprocessYAML(data []byte) ([]yamlLine, error) {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
 			if blockIndent >= 0 {
-				out = append(out, yamlLine{num: num, indent: blockIndent + 1, text: ""})
+				out = append(out, yamlLine{num: num, indent: blockIndent + 1, text: "", blank: true})
 			}
 			continue
 		}
@@ -132,6 +135,10 @@ func yamlBlockHeaderRest(text string) string {
 	candidate := text
 	if strings.HasPrefix(candidate, "- ") {
 		candidate = strings.TrimSpace(candidate[2:])
+		// "- key: |" opens a scalar in the item's map.
+		if _, rest, ok := splitYAMLKey(candidate); ok {
+			candidate = rest
+		}
 	} else if _, rest, ok := splitYAMLKey(candidate); ok {
 		candidate = rest
 	} else {
@@ -706,9 +713,15 @@ func (p *yamlParser) parseBlockScalar(lines []yamlLine, idx *int, parentIndent i
 	if hdr.indent > 0 {
 		base = parentIndent + hdr.indent
 	}
-	for *idx < len(lines) && lines[*idx].indent > parentIndent {
+	for *idx < len(lines) && (lines[*idx].blank || lines[*idx].indent > parentIndent) {
 		line := lines[*idx]
-		if hdr.indent > 0 && line.text != "" && line.indent < base {
+		if line.text == "" {
+			// Blank content line: never padded, never defines the base.
+			parts = append(parts, yamlBlockLine{text: "", indent: line.indent})
+			*idx++
+			continue
+		}
+		if hdr.indent > 0 && line.indent < base {
 			return "", fmt.Errorf("mandate YAML: line %d: content is under-indented for the explicit indicator (%d < %d)", line.num, line.indent, base)
 		}
 		if base < 0 && line.text != "" {
@@ -753,6 +766,9 @@ func (p *yamlParser) parseBlockScalar(lines []yamlLine, idx *int, parentIndent i
 			moreIndented := part.indent > base
 			switch {
 			case !wrote:
+				if pendingBlanks > 0 {
+					b.WriteString(strings.Repeat("\n", pendingBlanks))
+				}
 				b.WriteString(part.text)
 			case pendingBlanks > 0:
 				b.WriteString(strings.Repeat("\n", pendingBlanks))
@@ -773,6 +789,10 @@ func (p *yamlParser) parseBlockScalar(lines []yamlLine, idx *int, parentIndent i
 	case hdr.strip:
 		return text, nil
 	case hdr.keep:
+		if text == "" {
+			// Blank-only block: each blank line is one line break.
+			return strings.Repeat("\n", trailingBlanks), nil
+		}
 		return text + strings.Repeat("\n", trailingBlanks+1), nil
 	default:
 		if text == "" {

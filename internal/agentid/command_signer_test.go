@@ -1,13 +1,19 @@
 package agentid
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestCommandSignerHelperProcess is the re-exec target used as the fake
@@ -16,6 +22,10 @@ import (
 func TestCommandSignerHelperProcess(t *testing.T) {
 	if os.Getenv("AGENTID_SIGNER_HELPER") != "1" {
 		return
+	}
+	if sleep := os.Getenv("AGENTID_SIGNER_HELPER_SLEEP"); sleep != "" {
+		seconds, _ := strconv.Atoi(sleep)
+		time.Sleep(time.Duration(seconds) * time.Second)
 	}
 	if os.Getenv("AGENTID_SIGNER_HELPER_FAIL") == "1" {
 		fmt.Fprintln(os.Stderr, "hsm exploded")
@@ -178,5 +188,44 @@ func TestCommandSignerConfigLoads(t *testing.T) {
 	}
 	if _, err := load(both); err == nil {
 		t.Fatal("signer_command + signer_key loaded")
+	}
+}
+
+func TestCommandSignerRejectsNonP256PublicKey(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&rsaKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	if _, err := NewCommandSigner(commandSignerArgs(t), rsaPEM, "hsm"); err == nil {
+		t.Fatal("non-P256 public key accepted (would mint ES256-labeled unverifiable evidence)")
+	}
+}
+
+func TestCommandSignerTimeout(t *testing.T) {
+	priv, pub, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTID_SIGNER_HELPER", "1")
+	t.Setenv("AGENTID_SIGNER_HELPER_KEY", string(priv))
+	t.Setenv("AGENTID_SIGNER_HELPER_SLEEP", "5")
+	previous := commandSignerTimeout
+	commandSignerTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { commandSignerTimeout = previous })
+	signer, err := NewCommandSigner(commandSignerArgs(t), string(pub), "hsm-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, err := signer.Sign(map[string]any{"x": 1}); err == nil {
+		t.Fatal("sleeping helper did not time out")
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("timeout took %s, want the bounded 200ms", elapsed)
 	}
 }

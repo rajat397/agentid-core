@@ -65,17 +65,18 @@ proof is a product invariant, not a feature flag.
    reject unknown tools; hook-serve gates *mapped* tools and currently
    allows unmapped ones through under the caller's own permissions —
    see §9. Closing that gap is a stated target, not current behavior.
-   Today the MCP policy-unavailable, unknown-tool, and receipt-mint
-   failure paths return errors *without* receipts; receipted denials on
-   those paths are target behavior.)
+   MCP policy-unavailable and unknown-tool denials are receipted today;
+   receipt-mint failures inside Act remain unreceipted by necessity (no
+   signed artifact to chain from).)
 3. **Bind approvals to the exact action.** Crossing a threshold pauses with
    full context; approval arrives in the existing channel (Slack, ticket,
    IdP) and binds to the envelope digest — prompts alone never authorize.
 4. **Prove offline.** Every verdict on gated paths emits a signed, hash-chained receipt a
-   third party verifies from artifacts, with no vendor call. (Target scope
-   includes policy-unavailable/unknown-tool denials; today those MCP errors
-   and unmapped hook allows carry no receipt — §9. Sole designed no-receipt
-   exception: spool-full read continuation, bounded to read effects, §4.9.)
+   third party verifies from artifacts, with no vendor call. (MCP
+   policy-unavailable and unknown-tool denials are receipted; unmapped hook
+   tools allowed under the legacy `allow_unmapped` opt-in carry no receipt —
+   §9. Sole designed no-receipt exception: spool-full read continuation,
+   bounded to read effects, §4.9.)
 5. **Revoke and expire structurally.** Delegations expire by construction;
    revocation propagates within the combined bound in §1.2 (bundle TTL +
    status max-age + clock skew) — that bound is a *target* (today mandate/
@@ -939,7 +940,7 @@ This design does not override them.
 | PQ signing | Synchronous dual-sign (library/demo paths) plus async pipeline: `pq_async`/`pq_queue_dir` durable queue, in-process drain, `agentid pq drain` signer-down recovery, attestation records bound to the unchanged receipt id; `pending_pq` verdict (`valid_primary_pq_pending`, never plain valid), `AttachPQLeg`, bundle leg report | Fleet-scale async tuning and PQ-cost benchmarks (§4.1/D3); same verdict contract |
 | Developer setup | `mint-dev` starter set + TRY-IT Go-only levels (`wrap` canonical first-run path, `hook-serve` curl contract); `doctor` wiring report + Claude-settings import + MCP-client imports (Claude/VS Code JSON, Codex TOML subset) + offline discovery classification; signed template library (`template sign/verify/use`, trusted-key required) shipped MVP (existing config → draft mandate/tools, dry-run) | Full per-harness import/dry-run matrix, hosted template distribution, claim-later accounts |
 | Observability | OTel span projection shipped (DEVELOPMENT status); page demo spans are a static example | Live span emission bound to receipt ids + ops dashboards (§4.12) |
-| Keys/rotation | `rotate` CLI + `/v1/keys` shipped; dev signers for local use; KMS custody shipped (`signer_kms_provider=awskms|gcpkms`, stdlib HTTP, public key pinned at load, no private key in process); rotation ceremony shipped (successor-signed rotation records + `rotate status` overlap/record report); dual-control rotation shipped (`rotate request`/`approve`, distinct operator and key, single-use, both signatures re-verified) | HSM custody (PKCS#11 via the same seam), IdP-bound operator identity, pinned-CA external anchoring |
+| Keys/rotation | `rotate` CLI + `/v1/keys` shipped; dev signers for local use; KMS custody shipped (`signer_kms_provider=awskms|gcpkms`, stdlib HTTP, public key pinned at load, no private key in process) and external command custody (`signer_command*` for HSM/KMS CLIs); rotation ceremony shipped (successor-signed rotation records + `rotate status` overlap/record report); dual-control rotation shipped (`rotate request`/`approve`, distinct operator and key, single-use, both signatures re-verified) | Native PKCS#11 binding, approver identity inside the signed approval, pinned-CA external anchoring |
 
 ## 10. User benefits — exhaustive list by persona
 
@@ -969,8 +970,7 @@ Each benefit names the mechanism that delivers it. Status follows §9.
 - Anchored chain heads make later tampering evident to third-party verifiers once external anchoring is configured (§4.8; shipped bucket flavor is operator-signed — operator trust is reduced only under the external-TSA target).
 - Mandate version history is itself signed and hash-chained (§4.13; target).
 - Request→approval→decision→result trace per consequential action supports change-evidence sampling as a design target (SOC 2 CC7.2/CC8.1 mapping; readiness evidence only).
-- Denials *on gated paths* are receipted too — "what did the agent almost do" is auditable there (§4.7;   shipped). Unknown/unmapped tools currently error or allow without receipts (§9);
-  policy-unavailable errors likewise carry no receipt today (§9).
+- Denials *on gated paths* are receipted too — "what did the agent almost do" is auditable there (§4.7; shipped), including unknown-tool and policy-unavailable MCP denials. Unmapped hook tools allowed under the legacy opt-in still carry no receipt (§9).
 
 ### Agent builder / framework author
 

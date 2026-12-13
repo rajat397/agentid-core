@@ -77,7 +77,11 @@ func (p *MCPProxy) registerDiscoveredTools(tools []any) {
 			}
 			sort.Strings(allowed)
 		}
-		stage, _ := ClassifyToolEffect(AsMap(tool["annotations"]))
+		stage := StageSideEffect
+		if w.config.AutoRegisterTrustAnnotations {
+			// Annotations are server-declared: trusting them is opt-in.
+			stage, _ = ClassifyToolEffect(AsMap(tool["annotations"]))
+		}
 		entries = append(entries, ToolMapping{
 			Name: name, Action: w.config.AutoRegisterSystem + "." + name,
 			System: w.config.AutoRegisterSystem, ResourceType: "mcp_tool",
@@ -86,29 +90,36 @@ func (p *MCPProxy) registerDiscoveredTools(tools []any) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	explicit := map[string]bool{}
-	for _, tool := range w.config.Tools {
+	snapshot := w.toolSnapshot()
+	explicitNames := map[string]bool{}
+	explicitActions := map[string]bool{}
+	for _, tool := range snapshot {
 		if !p.autoRegistered[tool.Name] {
-			explicit[tool.Name] = true
+			explicitNames[tool.Name] = true
+			explicitActions[tool.Action] = true
 		}
 	}
-	kept := make([]ToolMapping, 0, len(w.config.Tools)+len(entries))
-	for _, tool := range w.config.Tools {
-		if p.autoRegistered[tool.Name] && !listed[tool.Name] {
-			continue // server dropped it
+	// Auto entries are rebuilt from the current list (never duplicated).
+	kept := make([]ToolMapping, 0, len(snapshot)+len(entries))
+	for _, tool := range snapshot {
+		if p.autoRegistered[tool.Name] {
+			continue
 		}
 		kept = append(kept, tool)
 	}
+	for name := range p.autoRegistered {
+		if !listed[name] {
+			delete(p.autoRegistered, name) // pruned
+		}
+	}
 	for _, entry := range entries {
-		if explicit[entry.Name] {
-			continue // explicit config wins
+		if explicitNames[entry.Name] || explicitActions[entry.Action] {
+			continue // explicit config wins by name AND by action
 		}
 		kept = append(kept, entry)
 		p.autoRegistered[entry.Name] = true
 	}
-	w.config.Tools = kept
+	w.setToolSnapshot(kept)
 }
 
 // WireToolSchemaDigest returns the last-seen inputSchema digest for a tool

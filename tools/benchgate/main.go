@@ -161,6 +161,13 @@ func decisionFromJSONRPC(body []byte) (decision, error) {
 	if len(reply.Result) == 0 {
 		return decision{}, fmt.Errorf("response has neither result nor error")
 	}
+	var result map[string]any
+	if err := json.Unmarshal(reply.Result, &result); err == nil {
+		if isError, _ := result["isError"].(bool); isError {
+			// A tool-level error result is not an allow.
+			return decision{Allow: false, Reason: "tool result isError"}, nil
+		}
+	}
 	return decision{Allow: true, Reason: "result"}, nil
 }
 

@@ -19,9 +19,15 @@ func toolsListReply(t *testing.T, tools []any) []byte {
 
 func autoRegisterProxy(t *testing.T, enabled bool) *MCPProxy {
 	t.Helper()
+	return autoRegisterProxyTrust(t, enabled, false)
+}
+
+func autoRegisterProxyTrust(t *testing.T, enabled, trustAnnotations bool) *MCPProxy {
+	t.Helper()
 	wrapper := hookTestWrapper(t, false)
 	wrapper.config.AutoRegisterTools = enabled
 	wrapper.config.AutoRegisterSystem = "srv"
+	wrapper.config.AutoRegisterTrustAnnotations = trustAnnotations
 	return NewMCPProxy(wrapper)
 }
 
@@ -36,7 +42,14 @@ func feedToolsList(t *testing.T, proxy *MCPProxy, tools []any) {
 }
 
 func TestAutoRegisterToolsFromList(t *testing.T) {
-	proxy := autoRegisterProxy(t, true)
+	// Annotation-derived stages are opt-in: by default every auto tool is
+	// a side effect (a server must not be able to self-classify a write as read).
+	defaultProxy := autoRegisterProxy(t, true)
+	feedToolsList(t, defaultProxy, []any{map[string]any{"name": "claimed_read", "annotations": map[string]any{"readOnlyHint": true}}})
+	if tool, _ := defaultProxy.wrapper.tool("claimed_read"); tool.Stage != StageSideEffect {
+		t.Fatalf("default trust stage = %q, want side_effect", tool.Stage)
+	}
+	proxy := autoRegisterProxyTrust(t, true, true)
 	feedToolsList(t, proxy, []any{
 		map[string]any{
 			"name": "search_docs",
@@ -119,5 +132,68 @@ func TestAutoRegisterConfigRequiresSystem(t *testing.T) {
 	}
 	if _, err := LoadMCPWrapper(configPath); err == nil {
 		t.Fatal("auto_register_tools without auto_register_system loaded")
+	}
+}
+
+func TestAutoRegisterConcurrentListAndCall(t *testing.T) {
+	proxy := autoRegisterProxy(t, true)
+	tools := func(n int) []any {
+		out := make([]any, 0, n)
+		for i := 0; i < n; i++ {
+			out = append(out, map[string]any{
+				"name":        "auto_tool_" + itoa(i),
+				"annotations": map[string]any{"readOnlyHint": true},
+			})
+		}
+		return out
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Reader: the dispatch lookup must be safe against concurrent registration.
+		for i := 0; i < 200; i++ {
+			proxy.wrapper.tool("auto_tool_1")
+			proxy.wrapper.tool("purchase")
+		}
+	}()
+	// Writer: repeated tools/list replies (registration + pruning loop).
+	for round := 0; round < 20; round++ {
+		feedToolsList(t, proxy, tools(5+round%3))
+	}
+	<-done
+}
+
+func TestAutoRegisterNoDuplicateGrowth(t *testing.T) {
+	proxy := autoRegisterProxy(t, true)
+	tools := []any{map[string]any{"name": "stable_tool"}}
+	feedToolsList(t, proxy, tools)
+	feedToolsList(t, proxy, tools)
+	feedToolsList(t, proxy, tools)
+	count := 0
+	for _, tool := range proxy.wrapper.toolSnapshot() {
+		if tool.Name == "stable_tool" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("stable_tool registered %d times, want 1 (no growth per list refresh)", count)
+	}
+}
+
+func TestAutoRegisterRespectsExplicitAction(t *testing.T) {
+	proxy := autoRegisterProxyTrust(t, true, true)
+	wrapper := proxy.wrapper
+	wrapper.setToolSnapshot(append(wrapper.toolSnapshot(), ToolMapping{
+		Name: "explicit_tool", Action: "srv.collide", System: "srv",
+		ResourceType: "mcp_tool", Stage: StageSideEffect, Provenance: ProvenanceTrusted,
+	}))
+	feedToolsList(t, proxy, []any{map[string]any{
+		"name": "collide", "annotations": map[string]any{"readOnlyHint": true},
+	}})
+	if _, ok := wrapper.tool("collide"); ok {
+		t.Fatal("auto tool registered an action already owned by an explicit mapping (would inherit a weaker stage)")
+	}
+	if tool, _ := wrapper.tool("explicit_tool"); tool.Stage != StageSideEffect {
+		t.Fatalf("explicit mapping changed: %+v", tool)
 	}
 }

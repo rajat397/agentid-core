@@ -474,3 +474,32 @@ func TestParseYAMLBlockScalarChompingAndBlankLines(t *testing.T) {
 		t.Fatal("duplicate chomping accepted")
 	}
 }
+
+func TestParseYAMLBlockScalarLeadingBlanks(t *testing.T) {
+	parse := func(src string) map[string]any {
+		t.Helper()
+		lines, err := preprocessYAML([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx := 0
+		node, err := (&yamlParser{anchors: map[string]any{}}).parseBlock(lines, &idx, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return node.(map[string]any)
+	}
+	if got := parse("desc: |\n\n  a\n")["desc"]; got != "\na\n" {
+		t.Fatalf("literal leading blank = %q", got)
+	}
+	if got := parse("desc: |+\n\nnext: 1\n")["desc"]; got != "\n" {
+		t.Fatalf("blank-only keep = %q", got)
+	}
+	if got := parse("desc: >\n\n  a\n")["desc"]; got != "\na\n" {
+		t.Fatalf("folded leading blank = %q", got)
+	}
+	// Nested in a sequence-item map: blank lines are still preserved.
+	if got := parse("notes:\n  - desc: |+\n      x\n\n      y\n")["notes"].([]any)[0].(map[string]any)["desc"]; got != "x\n\ny\n" {
+		t.Fatalf("nested seq-item block = %q", got)
+	}
+}

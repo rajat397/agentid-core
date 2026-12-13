@@ -119,3 +119,13 @@ func TestDefaultMCPScenarios(t *testing.T) {
 		t.Fatalf("MCP suite needs both an allow and a deny scenario: %+v", scenarios)
 	}
 }
+
+func TestDecisionFromJSONRPCErrorResult(t *testing.T) {
+	d, err := decisionFromJSONRPC([]byte(`{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"boom"}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Allow {
+		t.Fatal("a tool-level error result must not count as an allow")
+	}
+}
