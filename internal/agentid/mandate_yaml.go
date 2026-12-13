@@ -61,9 +61,22 @@ func parseMandateYAML(data []byte) (*Mandate, error) {
 
 func preprocessYAML(data []byte) ([]yamlLine, error) {
 	var out []yamlLine
+	documentSeen := false
 	for i, raw := range strings.Split(string(data), "\n") {
 		num := i + 1
-		if strings.TrimSpace(raw) == "" {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		// Document markers: one document only (a mandate is one object).
+		if trimmed == "---" || strings.HasPrefix(trimmed, "--- ") {
+			if documentSeen {
+				return nil, fmt.Errorf("mandate YAML: line %d: multi-document YAML is not supported (one document per mandate)", num)
+			}
+			documentSeen = true
+			continue
+		}
+		if trimmed == "..." {
 			continue
 		}
 		indent := 0
@@ -579,23 +592,37 @@ func splitYAMLAnchor(s string) (string, string) {
 type yamlBlockHeader struct {
 	folded bool
 	strip  bool
+	// indent is the explicit indentation indicator (1-9), or 0 when the
+	// indentation is inferred from the first content line.
+	indent int
 }
 
 func parseYAMLBlockHeader(s string) (yamlBlockHeader, bool, error) {
-	switch s {
-	case "|":
-		return yamlBlockHeader{}, true, nil
-	case "|-":
-		return yamlBlockHeader{strip: true}, true, nil
-	case ">":
-		return yamlBlockHeader{folded: true}, true, nil
-	case ">-":
-		return yamlBlockHeader{folded: true, strip: true}, true, nil
+	if s == "" || (s[0] != '|' && s[0] != '>') {
+		return yamlBlockHeader{}, false, nil
 	}
-	if strings.HasPrefix(s, "|") || strings.HasPrefix(s, ">") {
-		return yamlBlockHeader{}, false, fmt.Errorf("unsupported block scalar header %q (subset supports |, |-, >, >-)", s)
+	header := yamlBlockHeader{folded: s[0] == '>'}
+	rest := s[1:]
+	// Chomping and indentation indicators may appear in either order
+	// (YAML 1.2 §8.1.1.1): |2-, |-2, >-2, >2- are all one header.
+	for len(rest) > 0 {
+		switch c := rest[0]; {
+		case c == '-':
+			if header.strip {
+				return yamlBlockHeader{}, false, fmt.Errorf("unsupported block scalar header %q (duplicate chomping indicator)", s)
+			}
+			header.strip = true
+		case c >= '1' && c <= '9':
+			if header.indent != 0 {
+				return yamlBlockHeader{}, false, fmt.Errorf("unsupported block scalar header %q (duplicate indentation indicator)", s)
+			}
+			header.indent = int(c - '0')
+		default:
+			return yamlBlockHeader{}, false, fmt.Errorf("unsupported block scalar header %q (subset supports |, |-, >, >- with an optional 1-9 indentation indicator)", s)
+		}
+		rest = rest[1:]
 	}
-	return yamlBlockHeader{}, false, nil
+	return header, true, nil
 }
 
 type yamlBlockLine struct {
@@ -613,6 +640,9 @@ type yamlBlockLine struct {
 func (p *yamlParser) parseBlockScalar(lines []yamlLine, idx *int, parentIndent int, hdr yamlBlockHeader) (string, error) {
 	var parts []yamlBlockLine
 	base := -1
+	if hdr.indent > 0 {
+		base = parentIndent + hdr.indent
+	}
 	for *idx < len(lines) && lines[*idx].indent > parentIndent {
 		line := lines[*idx]
 		if base < 0 {

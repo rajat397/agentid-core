@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -357,5 +358,47 @@ func TestParseYAMLMergeKeys(t *testing.T) {
 	// Unresolved merge (no alias) fails loudly, never silently drops keys.
 	if _, err := parse("merged:\n  <<: not-an-alias\n"); err == nil {
 		t.Fatal("bare merge value accepted")
+	}
+}
+
+func TestParseYAMLDocumentMarkersAndIndentIndicator(t *testing.T) {
+	// A single document with explicit start/end markers parses.
+	m, err := parseMandateYAML([]byte("---\nagent: doc-agent\nprincipal: acme\nallow:\n  systems: [stripe]\nexpires: 2026-12-31\n...\n"))
+	if err != nil {
+		t.Fatalf("document markers rejected: %v", err)
+	}
+	if m.AgentID != "doc-agent" {
+		t.Fatalf("agent = %q", m.AgentID)
+	}
+	// Two documents are refused loudly, not silently truncated.
+	if _, err := parseMandateYAML([]byte("---\nagent: a\n---\nagent: b\n")); err == nil || !strings.Contains(err.Error(), "multi-document") {
+		t.Fatalf("multi-document error = %v", err)
+	}
+	// Explicit indentation indicators: |2 means content starts 2 columns
+	// right of the parent; deeper lines keep their extra spaces.
+	parse := func(src string) map[string]any {
+		t.Helper()
+		lines, err := preprocessYAML([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx := 0
+		node, err := (&yamlParser{anchors: map[string]any{}}).parseBlock(lines, &idx, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return node.(map[string]any)
+	}
+	got := parse("desc: |2\n    indented\n  base\n")
+	if got["desc"] != "  indented\nbase\n" {
+		t.Fatalf("|2 = %q", got["desc"])
+	}
+	got = parse("desc: >2-\n  folded\n  text\n")
+	if got["desc"] != "folded text" {
+		t.Fatalf(">2- = %q", got["desc"])
+	}
+	// Indicator 0 is invalid.
+	if _, err := parseMandateYAML([]byte("x: |0\n  y\n")); err == nil {
+		t.Fatal("|0 accepted")
 	}
 }
