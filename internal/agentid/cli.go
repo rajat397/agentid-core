@@ -730,6 +730,52 @@ func cmdDoctorDiscover(toolsPath, server, outDir string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	return writeDiscoveryDrafts(server, tools, outDir, stdout, stderr)
+}
+
+// cmdDoctorDiscoverLive spawns an MCP stdio server, fetches tools/list
+// live, and writes the same discovery drafts as --discover (dry-run).
+func cmdDoctorDiscoverLive(commandPath string, commandArgs []string, server, outDir string, stdout, stderr io.Writer) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, commandPath, commandArgs...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(stderr, "doctor --discover-live: start %s: %v\n", commandPath, err)
+		return 1
+	}
+	result, fetchErr := FetchToolsList(stdin, stdoutPipe)
+	_ = stdin.Close()
+	_ = cmd.Wait() // child exits on stdin EOF; the context kills a hung one
+	if fetchErr != nil {
+		if ctx.Err() != nil {
+			fmt.Fprintln(stderr, "doctor --discover-live: timed out")
+		} else {
+			fmt.Fprintln(stderr, fetchErr)
+		}
+		return 1
+	}
+	tools, err := DiscoverTools(server, result)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return writeDiscoveryDrafts(server, tools, outDir, stdout, stderr)
+}
+
+// writeDiscoveryDrafts writes tools.json + mandate.draft.json and the
+// classification summary for a discovered tool set.
+func writeDiscoveryDrafts(server string, tools []ToolMapping, outDir string, stdout, stderr io.Writer) int {
 	draft := Mandate{
 		AgentID:   "imported-agent",
 		Principal: map[string]any{"type": "human", "id": "operator"},
@@ -974,6 +1020,9 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	importMCPPath := ""
 	discoverPath := ""
 	discoverServer := ""
+	discoverLive := false
+	commandPath := ""
+	var commandArgs []string
 	importOut := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -1005,6 +1054,18 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			}
 			discoverPath = args[i+1]
 			i++
+		case "--discover-live":
+			discoverLive = true
+		case "--command":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor --discover-live --command EXE [args...] --server NAME --out DIR")
+				return 2
+			}
+			commandPath = args[i+1]
+			i++
+		case "--":
+			commandArgs = args[i+1:]
+			i = len(args)
 		case "--server":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "usage: agentid doctor --discover <tools-list.json> --server NAME --out DIR")
@@ -1026,6 +1087,13 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			}
 			path = args[i]
 		}
+	}
+	if discoverLive {
+		if commandPath == "" || discoverServer == "" || importOut == "" || discoverPath != "" || path != "" || importPath != "" || importMCPPath != "" {
+			fmt.Fprintln(stderr, "usage: agentid doctor --discover-live --command EXE [args...] --server NAME --out DIR")
+			return 2
+		}
+		return cmdDoctorDiscoverLive(commandPath, commandArgs, discoverServer, importOut, stdout, stderr)
 	}
 	if discoverPath != "" {
 		if importOut == "" || discoverServer == "" || path != "" || importPath != "" || importMCPPath != "" {
