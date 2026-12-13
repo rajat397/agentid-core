@@ -98,3 +98,78 @@ func TestCanaryMonitorPendingAndNoRecord(t *testing.T) {
 		t.Fatalf("no-record exit=%d want 2", code)
 	}
 }
+
+func TestCanaryMonitorAutoRollback(t *testing.T) {
+	prevBytes := []byte(`{"agent_id":"support-refund-agent","principal":{"type":"human","id":"acme-support"},"allow":{"systems":["billing"]},"expires_at":"2030-01-01T00:00:00Z"}` + "\n")
+	writePrev := func() string {
+		p := filepath.Join(t.TempDir(), "previous.json")
+		if err := os.WriteFile(p, prevBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// Breach + rollback flags → previous bytes restored to out, exit 3.
+	sinkDir, mandatePath := monitorSetup(t, -2*time.Hour, 0, true)
+	{
+		prev := writePrev()
+		out := filepath.Join(t.TempDir(), "active.json")
+		stdout, errOut, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--rollback-to", prev, "--out", out)
+		if code != 3 {
+			t.Fatalf("rollback breach exit=%d want 3 stdout=%s stderr=%s", code, stdout, errOut)
+		}
+		got, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatalf("rollback out missing: %v", err)
+		}
+		if string(got) != string(prevBytes) {
+			t.Fatalf("rolled back bytes = %s want previous mandate bytes", got)
+		}
+		if !strings.Contains(stdout, "rollback: restored") {
+			t.Fatalf("missing rollback line:\n%s", stdout)
+		}
+	}
+	// Pass + flags → nothing written, exit 0.
+	sinkDirPass, mandatePass := monitorSetup(t, -2*time.Hour, 0, false)
+	{
+		prev := writePrev()
+		out := filepath.Join(t.TempDir(), "active.json")
+		_, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDirPass, "--mandate", mandatePass, "--rollback-to", prev, "--out", out)
+		if code != 0 {
+			t.Fatalf("pass exit=%d want 0", code)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatalf("pass case wrote rollback out (stat err=%v)", err)
+		}
+	}
+	// Pending + flags → nothing written, exit 2.
+	sinkDirPend, mandatePend := monitorSetup(t, -1*time.Hour, 1*time.Hour, false)
+	{
+		prev := writePrev()
+		out := filepath.Join(t.TempDir(), "active.json")
+		_, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDirPend, "--mandate", mandatePend, "--rollback-to", prev, "--out", out)
+		if code != 2 {
+			t.Fatalf("pending exit=%d want 2", code)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatalf("pending case wrote rollback out (stat err=%v)", err)
+		}
+	}
+	// Only one of the pair → usage error 2. out aliasing mandate or
+	// previous → usage error 2 (never clobber the evaluated record).
+	{
+		prev := writePrev()
+		out := filepath.Join(t.TempDir(), "active.json")
+		if _, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--rollback-to", prev); code != 2 {
+			t.Fatalf("rollback-to alone exit=%d want 2", code)
+		}
+		if _, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--out", out); code != 2 {
+			t.Fatalf("out alone exit=%d want 2", code)
+		}
+		if _, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--rollback-to", prev, "--out", mandatePath); code != 2 {
+			t.Fatalf("out==mandate exit=%d want 2", code)
+		}
+		if _, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--rollback-to", prev, "--out", prev); code != 2 {
+			t.Fatalf("out==previous exit=%d want 2", code)
+		}
+	}
+}

@@ -328,13 +328,17 @@ func anchorLoop(ctx context.Context, interval time.Duration, once func() error, 
 // the pre-promotion baseline. Exit codes: 0 pass (window elapsed, no
 // breach), 3 breach (deny-rate > baseline x multiple), 2 pending
 // (window still open, no breach yet) or usage/record errors. It never
-// mutates the mandate — rollback remains an operator compile action.
+// mutates the evaluated mandate. With --rollback-to PREV --out ACTIVE
+// (both required, ACTIVE distinct from both inputs), a breach verdict
+// additionally restores PREV's bytes to ACTIVE; pass/pending write
+// nothing.
 func cmdReceiptsMonitor(args []string, stdout, stderr io.Writer) int {
 	sinkDir, mandatePath := "", ""
+	rollbackTo, outPath := "", ""
 	multiple := 2.0
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case "--sink", "--mandate", "--breach-multiple":
+		case "--sink", "--mandate", "--breach-multiple", "--rollback-to", "--out":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "usage: agentid receipts monitor --sink DIR --mandate PROMOTED.json [--breach-multiple 2.0]")
 				return 2
@@ -344,6 +348,10 @@ func cmdReceiptsMonitor(args []string, stdout, stderr io.Writer) int {
 				sinkDir = args[i+1]
 			case "--mandate":
 				mandatePath = args[i+1]
+			case "--rollback-to":
+				rollbackTo = args[i+1]
+			case "--out":
+				outPath = args[i+1]
 			case "--breach-multiple":
 				v, err := strconv.ParseFloat(args[i+1], 64)
 				if err != nil || v <= 0 {
@@ -359,7 +367,15 @@ func cmdReceiptsMonitor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if sinkDir == "" || mandatePath == "" {
-		fmt.Fprintln(stderr, "usage: agentid receipts monitor --sink DIR --mandate PROMOTED.json [--breach-multiple 2.0]")
+		fmt.Fprintln(stderr, "usage: agentid receipts monitor --sink DIR --mandate PROMOTED.json [--breach-multiple 2.0] [--rollback-to PREV.json --out ACTIVE.json]")
+		return 2
+	}
+	if (rollbackTo == "") != (outPath == "") {
+		fmt.Fprintln(stderr, "receipts monitor: --rollback-to and --out must be given together")
+		return 2
+	}
+	if rollbackTo != "" && (filepath.Clean(outPath) == filepath.Clean(mandatePath) || filepath.Clean(outPath) == filepath.Clean(rollbackTo)) {
+		fmt.Fprintln(stderr, "receipts monitor: --out must differ from --mandate and --rollback-to")
 		return 2
 	}
 	mandateData, err := os.ReadFile(mandatePath)
@@ -432,6 +448,22 @@ func cmdReceiptsMonitor(args []string, stdout, stderr io.Writer) int {
 		baseRate*100, baseDenied, baseTotal, canaryRate*100, canaryDenied, canaryTotal)
 	if canaryDenied > 0 && canaryRate > baseRate*multiple {
 		fmt.Fprintf(stdout, "canary: breach (deny-rate exceeds %.1fx baseline)\n", multiple)
+		if rollbackTo != "" {
+			prevData, err := os.ReadFile(rollbackTo)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			if _, _, err := readMandateFile(rollbackTo, prevData); err != nil {
+				fmt.Fprintf(stderr, "receipts monitor: rollback mandate invalid: %v\n", err)
+				return 1
+			}
+			if err := os.WriteFile(outPath, prevData, 0o644); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			fmt.Fprintf(stdout, "rollback: restored %s -> %s (canary breach)\n", rollbackTo, outPath)
+		}
 		return 3
 	}
 	if hasCanary && now.Before(canaryUntil) {

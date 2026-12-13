@@ -482,7 +482,7 @@ per-action outcomes over a chain-verified sink ledger, and
 receipt count, sink head) onto a version-incremented mandate copy —
 chain-invalid or empty sinks refuse. Dual-signoff (distinct
 co-approver) and canary windows stamp into the record (slice F);
-canary evaluation shipped via `receipts monitor` (pass/breach/pending verdicts vs pre-promotion baseline); auto-rollback at window end remains target.
+canary evaluation shipped via `receipts monitor` (pass/breach/pending verdicts vs pre-promotion baseline); breach-triggered rollback restore shipped behind explicit `--rollback-to`/`--out` flags (evaluated mandate never mutated; scheduling is operator-side).
 Quantified promotion bars (minimum receipt counts, max false-deny rate per
 rung) are TBD-with-owner (control-plane owner; needed before §8 step 6) —
 no numeric bar is claimed in this doc.
