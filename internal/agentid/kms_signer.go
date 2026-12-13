@@ -2,6 +2,8 @@ package agentid
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -102,6 +104,9 @@ func NewAWSKMSSigner(keyID, endpoint, region string) (Signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("aws kms: public key: %w", err)
 	}
+	if ec, ok := parsed.(*ecdsa.PublicKey); !ok || ec.Curve != elliptic.P256() {
+		return nil, errors.New("aws kms: public key must be ECDSA P-256 (ExternalSigner labels ES256)")
+	}
 	spki, err := x509.MarshalPKIXPublicKey(parsed)
 	if err != nil {
 		return nil, err
@@ -183,6 +188,9 @@ func NewGCPKMSSigner(keyVersion, endpoint string) (Signer, error) {
 	if pubPEM == "" {
 		return nil, errors.New("gcp kms: publicKey returned no pem")
 	}
+	if err := requireP256PublicKey(pubPEM); err != nil {
+		return nil, fmt.Errorf("gcp kms: %w", err)
+	}
 	signFn := func(data []byte) ([]byte, error) {
 		digest := sha256.Sum256(data)
 		signResp, err := call(http.MethodPost, keyVersion+":asymmetricSign", map[string]any{
@@ -198,4 +206,21 @@ func NewGCPKMSSigner(keyVersion, endpoint string) (Signer, error) {
 		return sig, nil
 	}
 	return NewExternalSigner(kmsKID(pubPEM), pubPEM, signFn), nil
+}
+
+// requireP256PublicKey enforces the only algorithm ExternalSigner can
+// honestly label (ES256): a P-256 ECDSA key.
+func requireP256PublicKey(pubPEM string) error {
+	block, _ := pem.Decode([]byte(pubPEM))
+	if block == nil {
+		return errors.New("public key is not PEM")
+	}
+	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return fmt.Errorf("public key: %w", err)
+	}
+	if ec, ok := parsed.(*ecdsa.PublicKey); !ok || ec.Curve != elliptic.P256() {
+		return errors.New("public key must be ECDSA P-256 (ES256)")
+	}
+	return nil
 }

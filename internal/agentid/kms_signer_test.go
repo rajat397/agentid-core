@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -215,5 +216,34 @@ func TestKMSConfigLoadsAsWrapperSigner(t *testing.T) {
 	}
 	if _, err := LoadMCPWrapper(configPath); err == nil {
 		t.Fatal("signer_key + KMS provider loaded")
+	}
+}
+
+func TestKMSRejectsNonP256Keys(t *testing.T) {
+	t.Setenv("GOOGLE_ACCESS_TOKEN", "ya29.test-token")
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&rsaKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	gcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"pem": rsaPEM, "algorithm": "RSA_SIGN_PKCS1_2048_SHA256"})
+	}))
+	defer gcp.Close()
+	if _, err := NewGCPKMSSigner("projects/p/locations/global/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1", gcp.URL); err == nil {
+		t.Fatal("GCP KMS accepted a non-P256 key (would mint ES256-labeled unverifiable evidence)")
+	}
+	aws := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"PublicKey": base64.StdEncoding.EncodeToString(der)})
+	}))
+	defer aws.Close()
+	if _, err := NewAWSKMSSigner("alias/x", aws.URL, "eu-west-1"); err == nil {
+		t.Fatal("AWS KMS accepted a non-P256 key")
 	}
 }
