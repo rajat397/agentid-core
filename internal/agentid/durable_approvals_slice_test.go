@@ -72,17 +72,25 @@ func TestWrapperDurableApprovalAcrossRestart(t *testing.T) {
 	}))
 	defer downstream.Close()
 	dir := t.TempDir()
-	build := func() *MCPWrapper {
-		w := hookTestWrapper(t, false)
-		w.config.Tools[0].CredentialEnv = "DURABLE_APPROVAL_TOKEN"
-		w.config.Tools[0].DownstreamURL = downstream.URL
-		w.config.Tools[0].DownstreamMethod = "POST"
-		w.config.ApprovalWorkflow = NewDurableApprovalWorkflow(dir)
-		rebuilt, err := NewMCPWrapper(w.config)
+	// buildFrom models a process restart: the same config (delegation
+	// chain, signer, tools) re-read from disk, with a fresh wrapper and a
+	// fresh workflow instance over the same durable dir. Regenerating the
+	// delegation on "restart" would mint a new issued_at -> new leaf ID
+	// and is not a restart (it made this test flake across second
+	// boundaries; the approval correctly binds the delegation ID).
+	buildFrom := func(base MCPWrapperConfig) *MCPWrapper {
+		base.Tools[0].CredentialEnv = "DURABLE_APPROVAL_TOKEN"
+		base.Tools[0].DownstreamURL = downstream.URL
+		base.Tools[0].DownstreamMethod = "POST"
+		base.ApprovalWorkflow = NewDurableApprovalWorkflow(dir)
+		rebuilt, err := NewMCPWrapper(base)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return rebuilt
+	}
+	build := func() *MCPWrapper {
+		return buildFrom(hookTestWrapper(t, false).config)
 	}
 	ctx := context.Background()
 	args := func(reqID string) map[string]any {
@@ -108,8 +116,8 @@ func TestWrapperDurableApprovalAcrossRestart(t *testing.T) {
 	if _, err := w1.config.ApprovalWorkflow.Review(reqID, true, durableReviewer(t), "approved"); err != nil {
 		t.Fatal(err)
 	}
-	// Restart: fresh wrapper + workflow over the same durable dir.
-	w2 := build()
+	// Restart: same delegation re-read, fresh wrapper + workflow.
+	w2 := buildFrom(w1.config)
 	resp = call(w2, reqID)
 	if AsMap(resp["error"]) != nil {
 		t.Fatalf("approved call after restart denied: %v", resp["error"])
@@ -124,6 +132,15 @@ func TestWrapperDurableApprovalAcrossRestart(t *testing.T) {
 	}
 	if hits != 1 {
 		t.Fatalf("replay reached downstream: hits=%d", hits)
+	}
+	// A genuinely RE-ISSUED delegation (new issued_at -> new leaf ID) must
+	// not honor the old approval: fail closed, no downstream hit.
+	w3 := build() // fresh delegation, same durable dir
+	if AsMap(call(w3, reqID)["error"]) == nil {
+		t.Fatal("approval accepted against a re-issued delegation")
+	}
+	if hits != 1 {
+		t.Fatalf("re-issued delegation reached downstream: hits=%d", hits)
 	}
 }
 
