@@ -113,6 +113,13 @@ Slack user id is recorded in the request notes). Native Slack button flows and
 ticket/IdP transports remain target; reviewers approve through these
 authenticated endpoints.
 
+OIDC operator identity (optional, beside the bearer token): set
+`"approval_oidc_issuer"`, `"approval_oidc_audience"`, and
+`"approval_oidc_jwks_file"` (all three together). Reviewers may then send
+`Authorization: Bearer <JWT>` signed by a JWKS key (RS256 or ES256),
+with `iss`/`aud`/`exp`/`nbf` enforced; the verified `sub` is appended to
+the request notes as `[oidc:<sub>]`. The JWKS file is read at startup.
+
 Broker secret sources (`broker_secret_source`): `env` (default),
 `file` (`broker_secret_dir`), `command` (`broker_secret_command`),
 `vault` (KVv2; `broker_secret_vault_addr/prefix/field`, token from

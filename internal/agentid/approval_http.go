@@ -31,7 +31,7 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/approvals/slack/interactive", (&approvalSlack{wrapper: wrapper}).handle)
 	mux.HandleFunc("/v1/approvals", func(w http.ResponseWriter, r *http.Request) {
-		if !approvalAuth(wrapper, w, r, nil) {
+		if ok, _ := approvalAuth(wrapper, w, r, nil); !ok {
 			return
 		}
 		if r.Method != http.MethodGet {
@@ -55,7 +55,8 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 				return
 			}
 		}
-		if !approvalAuth(wrapper, w, r, rawBody) {
+		ok, oidcSubject := approvalAuth(wrapper, w, r, rawBody)
+		if !ok {
 			return
 		}
 		rest := strings.TrimPrefix(r.URL.Path, "/v1/approvals/")
@@ -95,7 +96,12 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "no approval reviewer signer configured"})
 				return
 			}
-			updated, err := wf.Review(id, approve, wrapper.config.ApprovalReviewer, body.Notes)
+			notes := body.Notes
+			if oidcSubject != "" {
+				// Record the verified identity next to the reviewer key.
+				notes = strings.TrimSpace(notes + " [oidc:" + oidcSubject + "]")
+			}
+			updated, err := wf.Review(id, approve, wrapper.config.ApprovalReviewer, notes)
 			if err != nil {
 				writeApprovalError(w, err)
 				return
@@ -121,10 +127,17 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 // secret is configured — an X-Agentid-Timestamp/X-Agentid-Signature
 // pair over ts+"."+body (ticket/IdP webhook callbacks, §4.5). With
 // neither configured it fails closed with 503.
-func approvalAuth(wrapper *MCPWrapper, w http.ResponseWriter, r *http.Request, body []byte) bool {
+func approvalAuth(wrapper *MCPWrapper, w http.ResponseWriter, r *http.Request, body []byte) (bool, string) {
 	token := wrapper.currentAuthToken()
-	if token != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) == 1 {
-		return true
+	authorization := r.Header.Get("Authorization")
+	if token != "" && subtle.ConstantTimeCompare([]byte(authorization), []byte("Bearer "+token)) == 1 {
+		return true, ""
+	}
+	// OIDC operator identity: verified JWT, subject recorded by callers.
+	if verifier := wrapper.config.ApprovalOIDC; verifier != nil && strings.HasPrefix(authorization, "Bearer ") {
+		if claims, err := verifier.Verify(strings.TrimPrefix(authorization, "Bearer ")); err == nil {
+			return true, stringField(claims, "sub")
+		}
 	}
 	secret := wrapper.config.ApprovalHMACSecret
 	if secret != "" {
@@ -137,18 +150,18 @@ func approvalAuth(wrapper *MCPWrapper, w http.ResponseWriter, r *http.Request, b
 			mac.Write(body)
 			expected := hex.EncodeToString(mac.Sum(nil))
 			if subtle.ConstantTimeCompare([]byte(sig), []byte(expected)) == 1 {
-				return true
+				return true, ""
 			}
 		}
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return false
+		return false, ""
 	}
-	if token == "" {
+	if token == "" && wrapper.config.ApprovalOIDC == nil {
 		http.Error(w, "MCP auth token not configured", http.StatusServiceUnavailable)
-		return false
+		return false, ""
 	}
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
-	return false
+	return false, ""
 }
 
 func writeApprovalError(w http.ResponseWriter, err error) {

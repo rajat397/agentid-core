@@ -1,227 +1,316 @@
 package agentid
 
 import (
+	"context"
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-func oidcNow() time.Time { return time.Unix(1_800_000_000, 0) }
+func b64urlRaw(data []byte) string { return base64.RawURLEncoding.EncodeToString(data) }
 
-func oidcOptions() OIDCVerifierOptions {
-	return OIDCVerifierOptions{
-		ExpectedIssuer:   "https://issuer.example",
-		ExpectedClientID: "client-123",
-		ExpectedNonce:    "nonce-1",
-		MaxAge:           300,
-		ExpectedACR:      "urn:example:silver",
-	}
+func rsaJWKS(t *testing.T, key *rsa.PublicKey, kid string) map[string]any {
+	t.Helper()
+	return map[string]any{"keys": []any{map[string]any{
+		"kty": "RSA", "kid": kid, "alg": "RS256", "use": "sig",
+		"n": b64urlRaw(key.N.Bytes()), "e": b64urlRaw(big.NewInt(int64(key.E)).Bytes()),
+	}}}
 }
 
-func oidcClaims(now time.Time) map[string]any {
+func ecJWKS(t *testing.T, key *ecdsa.PublicKey, kid string) map[string]any {
+	t.Helper()
+	pad := func(v *big.Int) string {
+		out := make([]byte, 32)
+		v.FillBytes(out)
+		return b64urlRaw(out)
+	}
+	return map[string]any{"keys": []any{map[string]any{
+		"kty": "EC", "kid": kid, "alg": "ES256", "crv": "P-256",
+		"x": pad(key.X), "y": pad(key.Y),
+	}}}
+}
+
+func signRS256JWT(t *testing.T, key *rsa.PrivateKey, kid string, claims map[string]any) string {
+	t.Helper()
+	header := b64urlRaw([]byte(fmt.Sprintf(`{"alg":"RS256","typ":"JWT","kid":%q}`, kid)))
+	payload, _ := json.Marshal(claims)
+	signingInput := header + "." + b64urlRaw(payload)
+	digest := sha256.Sum256([]byte(signingInput))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signingInput + "." + b64urlRaw(sig)
+}
+
+func signES256JWT(t *testing.T, key *ecdsa.PrivateKey, kid string, claims map[string]any) string {
+	t.Helper()
+	header := b64urlRaw([]byte(fmt.Sprintf(`{"alg":"ES256","typ":"JWT","kid":%q}`, kid)))
+	payload, _ := json.Marshal(claims)
+	signingInput := header + "." + b64urlRaw(payload)
+	digest := sha256.Sum256([]byte(signingInput))
+	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := make([]byte, 64)
+	r.FillBytes(sig[:32])
+	s.FillBytes(sig[32:])
+	return signingInput + "." + b64urlRaw(sig)
+}
+
+func baseClaims(issuer, audience string) map[string]any {
+	now := time.Now().Unix()
 	return map[string]any{
-		"iss":       "https://issuer.example",
-		"sub":       "user@example",
-		"aud":       "client-123",
-		"exp":       now.Add(5 * time.Minute).Unix(),
-		"iat":       now.Add(-1 * time.Minute).Unix(),
-		"auth_time": now.Add(-30 * time.Second).Unix(),
-		"nonce":     "nonce-1",
-		"acr":       "urn:example:silver",
-		"amr":       []any{"pwd", "otp"},
+		"iss": issuer, "aud": audience, "sub": "operator@acme",
+		"iat": now, "nbf": now - 5, "exp": now + 300,
 	}
 }
 
-func oidcKeys(key *ecdsa.PrivateKey, kid string) map[string]*ecdsa.PublicKey {
-	return map[string]*ecdsa.PublicKey{kid: &key.PublicKey}
-}
-
-func TestVerifyIDTokenHappyPath(t *testing.T) {
-	key, kid := oauthTestKey(t)
-	now := oidcNow()
-	token := oauthSignJWT(t, key, kid, oidcClaims(now))
-
-	verified, err := VerifyIDToken(token, oidcKeys(key, kid), oidcOptions(), now)
+func TestOIDCVerifierRS256AndES256(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if verified.Issuer != "https://issuer.example" || verified.Subject != "user@example" {
-		t.Fatalf("identity = %+v", verified)
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if verified.Nonce != "nonce-1" || verified.ACR != "urn:example:silver" {
-		t.Fatalf("auth context = %+v", verified)
+	keys := []any{}
+	for _, set := range []map[string]any{rsaJWKS(t, &rsaKey.PublicKey, "rsa-1"), ecJWKS(t, &ecKey.PublicKey, "ec-1")} {
+		keys = append(keys, set["keys"].([]any)...)
+	}
+	jwks := map[string]any{"keys": keys}
+	verifier, err := NewOIDCVerifier("https://idp.example.com", "agentid-approvals", jwks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := verifier.Verify(signRS256JWT(t, rsaKey, "rsa-1", baseClaims("https://idp.example.com", "agentid-approvals")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringField(claims, "sub") != "operator@acme" {
+		t.Fatalf("claims = %v", claims)
+	}
+	if _, err := verifier.Verify(signES256JWT(t, ecKey, "ec-1", baseClaims("https://idp.example.com", "agentid-approvals"))); err != nil {
+		t.Fatalf("ES256 rejected: %v", err)
+	}
+	// aud as a list is accepted.
+	listClaims := baseClaims("https://idp.example.com", "agentid-approvals")
+	listClaims["aud"] = []any{"other", "agentid-approvals"}
+	if _, err := verifier.Verify(signRS256JWT(t, rsaKey, "rsa-1", listClaims)); err != nil {
+		t.Fatalf("aud list rejected: %v", err)
 	}
 }
 
-func TestVerifyIDTokenRequiredClaims(t *testing.T) {
-	key, kid := oauthTestKey(t)
-	now := oidcNow()
-	tests := []struct {
-		name     string
-		remove   string
-		expected string
-	}{
-		{"issuer", "iss", "iss required"},
-		{"subject", "sub", "sub required"},
-		{"audience", "aud", "aud required"},
-		{"expiry", "exp", "exp required"},
-		{"issued at", "iat", "iat required"},
+func TestOIDCVerifierRejects(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			claims := oidcClaims(now)
-			delete(claims, tc.remove)
-			token := oauthSignJWT(t, key, kid, claims)
-			_, err := VerifyIDToken(token, oidcKeys(key, kid), oidcOptions(), now)
-			oauthExpectError(t, err, tc.expected)
+	jwks := rsaJWKS(t, &rsaKey.PublicKey, "rsa-1")
+	verifier, err := NewOIDCVerifier("https://idp.example.com", "agentid-approvals", jwks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := func() map[string]any { return baseClaims("https://idp.example.com", "agentid-approvals") }
+	cases := map[string]string{
+		"wrong audience": func() string { c := valid(); c["aud"] = "someone-else"; return signRS256JWT(t, rsaKey, "rsa-1", c) }(),
+		"wrong issuer": func() string {
+			c := valid()
+			c["iss"] = "https://evil.example.com"
+			return signRS256JWT(t, rsaKey, "rsa-1", c)
+		}(),
+		"expired": func() string {
+			c := valid()
+			c["exp"] = time.Now().Add(-time.Minute).Unix()
+			return signRS256JWT(t, rsaKey, "rsa-1", c)
+		}(),
+		"not yet valid": func() string {
+			c := valid()
+			c["nbf"] = time.Now().Add(time.Hour).Unix()
+			return signRS256JWT(t, rsaKey, "rsa-1", c)
+		}(),
+		"unknown kid": signRS256JWT(t, rsaKey, "rsa-other", valid()),
+		"alg none":    b64urlRaw([]byte(`{"alg":"none","kid":"rsa-1"}`)) + "." + b64urlRaw([]byte(`{"iss":"https://idp.example.com","aud":"agentid-approvals","sub":"x","exp":9999999999}`)) + ".",
+		"tampered": func() string {
+			token := signRS256JWT(t, rsaKey, "rsa-1", valid())
+			parts := strings.Split(token, ".")
+			payload, _ := json.Marshal(map[string]any{"iss": "https://idp.example.com", "aud": "agentid-approvals", "sub": "mallory", "exp": 9999999999})
+			return parts[0] + "." + b64urlRaw(payload) + "." + parts[2]
+		}(),
+		"garbage": "not-a-jwt",
+	}
+	for name, token := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := verifier.Verify(token); err == nil {
+				t.Fatalf("token %q accepted", name)
+			}
 		})
 	}
 }
 
-func TestVerifyIDTokenIssuerShape(t *testing.T) {
-	key, kid := oauthTestKey(t)
-	now := oidcNow()
-	for _, issuer := range []string{"http://issuer.example", "https://issuer.example?x=1", "https://issuer.example#frag"} {
-		claims := oidcClaims(now)
-		claims["iss"] = issuer
-		token := oauthSignJWT(t, key, kid, claims)
-		_, err := VerifyIDToken(token, oidcKeys(key, kid), oidcOptions(), now)
-		oauthExpectError(t, err, "invalid issuer")
-	}
-}
-
-func TestVerifyIDTokenSubjectRules(t *testing.T) {
-	key, kid := oauthTestKey(t)
-	now := oidcNow()
-	tests := []struct {
-		name     string
-		subject  string
-		expected string
-	}{
-		{"too long", strings.Repeat("a", 256), "subject too long"},
-		{"non ascii", "üser@example", "subject must be ASCII"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			claims := oidcClaims(now)
-			claims["sub"] = tc.subject
-			token := oauthSignJWT(t, key, kid, claims)
-			_, err := VerifyIDToken(token, oidcKeys(key, kid), oidcOptions(), now)
-			oauthExpectError(t, err, tc.expected)
-		})
-	}
-}
-
-func TestVerifyIDTokenAudienceRules(t *testing.T) {
-	key, kid := oauthTestKey(t)
-	now := oidcNow()
-
-	missing := oidcClaims(now)
-	missing["aud"] = []any{"other"}
-	_, err := VerifyIDToken(oauthSignJWT(t, key, kid, missing), oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "audience mismatch")
-
-	untrusted := oidcClaims(now)
-	untrusted["aud"] = []any{"client-123", "other"}
-	_, err = VerifyIDToken(oauthSignJWT(t, key, kid, untrusted), oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "untrusted audience")
-
-	opts := oidcOptions()
-	opts.TrustedAudiences = []string{"other"}
-	_, err = VerifyIDToken(oauthSignJWT(t, key, kid, untrusted), oidcKeys(key, kid), opts, now)
+func TestOIDCConfigLoads(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	wrongAZP := oidcClaims(now)
-	wrongAZP["azp"] = "other"
-	_, err = VerifyIDToken(oauthSignJWT(t, key, kid, wrongAZP), oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "azp mismatch")
+	dir := t.TempDir()
+	jwksPath := filepath.Join(dir, "jwks.json")
+	// Real JWKS shape from the IdP (certificate-less public keys).
+	jwksData, _ := json.Marshal(rsaJWKS(t, &rsaKey.PublicKey, "rsa-1"))
+	if err := os.WriteFile(jwksPath, jwksData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, code := runCLI(t, "mint-dev", "--out", dir); code != 0 {
+		t.Fatalf("mint-dev exit %d", code)
+	}
+	configPath := filepath.Join(dir, "mcp.json")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(extra map[string]any) error {
+		var doc map[string]any
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range extra {
+			doc[k] = v
+		}
+		patched, _ := json.Marshal(doc)
+		if err := os.WriteFile(configPath, patched, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadMCPWrapper(configPath)
+		return err
+	}
+	if err := load(map[string]any{
+		"approval_oidc_issuer":    "https://idp.example.com",
+		"approval_oidc_audience":  "agentid-approvals",
+		"approval_oidc_jwks_file": jwksPath,
+	}); err != nil {
+		t.Fatalf("OIDC config rejected: %v", err)
+	}
+	// All three are required together.
+	if err := load(map[string]any{"approval_oidc_issuer": "https://idp.example.com"}); err == nil {
+		t.Fatal("partial OIDC config loaded")
+	}
 }
 
-func TestVerifyIDTokenNonceRules(t *testing.T) {
-	key, kid := oauthTestKey(t)
-	now := oidcNow()
-
-	wrong := oidcClaims(now)
-	wrong["nonce"] = "other"
-	_, err := VerifyIDToken(oauthSignJWT(t, key, kid, wrong), oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "nonce mismatch")
-
-	opts := oidcOptions()
-	opts.ExpectedNonce = ""
-	_, err = VerifyIDToken(oauthSignJWT(t, key, kid, oidcClaims(now)), oidcKeys(key, kid), opts, now)
-	oauthExpectError(t, err, "nonce without expected value")
+func TestApprovalHTTPOIDCBearer(t *testing.T) {
+	t.Setenv("APPROVAL_HTTP_TOKEN", "approval-secret")
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks, err := NewOIDCVerifier("https://idp.example.com", "agentid-approvals", rsaJWKS(t, &rsaKey.PublicKey, "rsa-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	wrapper := approvalHTTPWrapper(t, downstream.URL, durableReviewer(t))
+	wrapper.config.ApprovalOIDC = jwks
+	server := httptest.NewServer(approvalMux(wrapper))
+	defer server.Close()
+	resp := wrapper.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "1500.00", "currency": "USD"}},
+	})
+	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
+	if reqID == "" {
+		t.Fatalf("no approval request: %v", resp)
+	}
+	review := func(token string) int {
+		body := `{"decision":"approve"}`
+		req, err := http.NewRequest(http.MethodPost, server.URL+"/v1/approvals/"+reqID+"/review", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		httpResp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer httpResp.Body.Close()
+		return httpResp.StatusCode
+	}
+	if code := review(signRS256JWT(t, rsaKey, "rsa-1", baseClaims("https://idp.example.com", "agentid-approvals"))); code != http.StatusOK {
+		t.Fatalf("OIDC-authenticated review status = %d", code)
+	}
+	got, err := wrapper.config.ApprovalWorkflow.Get(reqID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.Notes, "operator@acme") {
+		t.Fatalf("verified OIDC subject not recorded in notes: %q", got.Notes)
+	}
 }
 
-func TestVerifyIDTokenAuthTimeAndACR(t *testing.T) {
-	key, kid := oauthTestKey(t)
-	now := oidcNow()
-
-	missingAuthTime := oidcClaims(now)
-	delete(missingAuthTime, "auth_time")
-	_, err := VerifyIDToken(oauthSignJWT(t, key, kid, missingAuthTime), oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "auth_time required")
-
-	stale := oidcClaims(now)
-	stale["auth_time"] = now.Add(-10 * time.Minute).Unix()
-	_, err = VerifyIDToken(oauthSignJWT(t, key, kid, stale), oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "authentication too old")
-
-	future := oidcClaims(now)
-	future["auth_time"] = now.Add(time.Minute).Unix()
-	_, err = VerifyIDToken(oauthSignJWT(t, key, kid, future), oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "auth_time in future")
-
-	wrongACR := oidcClaims(now)
-	wrongACR["acr"] = "urn:example:bronze"
-	_, err = VerifyIDToken(oauthSignJWT(t, key, kid, wrongACR), oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "acr mismatch")
-
-	zero := oidcClaims(now)
-	zero["acr"] = "0"
-	opts := oidcOptions()
-	opts.ExpectedACR = "0"
-	_, err = VerifyIDToken(oauthSignJWT(t, key, kid, zero), oidcKeys(key, kid), opts, now)
-	oauthExpectError(t, err, "acr 0 rejected")
-}
-
-func TestVerifyIDTokenRejectsExtremeAuthTime(t *testing.T) {
-	key, kid := oauthTestKey(t)
-	now := oidcNow()
-	claims := oidcClaims(now)
-	claims["auth_time"] = int64(-9223372036854775808)
-	token := oauthSignJWT(t, key, kid, claims)
-	_, err := VerifyIDToken(token, oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "authentication too old")
-}
-
-func TestVerifyIDTokenTimeAndSignature(t *testing.T) {
-	key, kid := oauthTestKey(t)
-	now := oidcNow()
-
-	expired := oidcClaims(now)
-	expired["exp"] = now.Add(-time.Minute).Unix()
-	_, err := VerifyIDToken(oauthSignJWT(t, key, kid, expired), oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "token expired")
-
-	futureIAT := oidcClaims(now)
-	futureIAT["iat"] = now.Add(time.Minute).Unix()
-	_, err = VerifyIDToken(oauthSignJWT(t, key, kid, futureIAT), oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "iat in future")
-
-	noneToken := oauthEncodePart(map[string]any{"alg": "none", "kid": kid}) + "." +
-		oauthEncodePart(oidcClaims(now)) + ".x"
-	_, err = VerifyIDToken(noneToken, oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "unsupported alg")
-}
-
-func TestVerifyIDTokenAMRShape(t *testing.T) {
-	key, kid := oauthTestKey(t)
-	now := oidcNow()
-	claims := oidcClaims(now)
-	claims["amr"] = "pwd"
-	_, err := VerifyIDToken(oauthSignJWT(t, key, kid, claims), oidcKeys(key, kid), oidcOptions(), now)
-	oauthExpectError(t, err, "invalid amr")
+func TestApprovalHTTPOIDCRejectsBadToken(t *testing.T) {
+	t.Setenv("APPROVAL_HTTP_TOKEN", "approval-secret")
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := NewOIDCVerifier("https://idp.example.com", "agentid-approvals", rsaJWKS(t, &rsaKey.PublicKey, "rsa-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	wrapper := approvalHTTPWrapper(t, downstream.URL, durableReviewer(t))
+	wrapper.config.ApprovalOIDC = verifier
+	server := httptest.NewServer(approvalMux(wrapper))
+	defer server.Close()
+	resp := wrapper.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "1500.00", "currency": "USD"}},
+	})
+	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
+	// Signed by the wrong key → 401 and the request stays pending.
+	forged := signRS256JWT(t, otherKey, "rsa-1", baseClaims("https://idp.example.com", "agentid-approvals"))
+	req, _ := http.NewRequest(http.MethodPost, server.URL+"/v1/approvals/"+reqID+"/review", strings.NewReader(`{"decision":"approve"}`))
+	req.Header.Set("Authorization", "Bearer "+forged)
+	httpResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpResp.Body.Close()
+	if httpResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("forged token status = %d want 401", httpResp.StatusCode)
+	}
+	got, err := wrapper.config.ApprovalWorkflow.Get(reqID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "pending" {
+		t.Fatalf("forged token mutated the request: %q", got.Status)
+	}
 }

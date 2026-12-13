@@ -93,6 +93,9 @@ type MCPWrapperConfig struct {
 	// ApprovalHMACSecret, when set, accepts HMAC-signed approval
 	// callbacks (X-Agentid-Timestamp/Signature) as alternate auth.
 	ApprovalHMACSecret string
+	// ApprovalOIDC, when set, also accepts verified OIDC bearer JWTs
+	// on the approval endpoints and records the subject.
+	ApprovalOIDC *OIDCVerifier
 	// StatusFile, when set, is re-read on change (mtime/size) at each
 	// HandleRPC call; a refreshed token replaces the lookup atomically.
 	// Malformed refreshes keep the last-good token.
@@ -698,6 +701,12 @@ type MCPConfigFile struct {
 	// ApprovalHMACSecretEnv names the env var with the shared HMAC
 	// secret for ticket/IdP webhook review callbacks.
 	ApprovalHMACSecretEnv string `json:"approval_hmac_secret_env,omitempty"`
+	// OIDC operator identity for approval endpoints (all three required
+	// together): JWT bearer verified against the pinned issuer, audience,
+	// and JWKS file.
+	ApprovalOIDCIssuer   string `json:"approval_oidc_issuer,omitempty"`
+	ApprovalOIDCAudience string `json:"approval_oidc_audience,omitempty"`
+	ApprovalOIDCJWKSFile string `json:"approval_oidc_jwks_file,omitempty"`
 	// EvidenceDir, when set, spools every receipt to
 	// <dir>/receipts.jsonl before in-memory append (§4.7).
 	EvidenceDir string `json:"evidence_dir,omitempty"`
@@ -838,6 +847,19 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	if file.ApprovalHMACSecretEnv != "" {
 		config.ApprovalHMACSecret = os.Getenv(file.ApprovalHMACSecretEnv)
+	}
+	if file.ApprovalOIDCIssuer != "" || file.ApprovalOIDCAudience != "" || file.ApprovalOIDCJWKSFile != "" {
+		if file.ApprovalOIDCIssuer == "" || file.ApprovalOIDCAudience == "" || file.ApprovalOIDCJWKSFile == "" {
+			return nil, errors.New("approval_oidc_issuer, approval_oidc_audience, and approval_oidc_jwks_file are required together")
+		}
+		jwks, err := LoadOIDCJWKSFile(file.ApprovalOIDCJWKSFile)
+		if err != nil {
+			return nil, err
+		}
+		config.ApprovalOIDC, err = NewOIDCVerifier(file.ApprovalOIDCIssuer, file.ApprovalOIDCAudience, jwks)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if file.ApprovalReviewerKey != "" {
 		keyData, err := os.ReadFile(file.ApprovalReviewerKey)
