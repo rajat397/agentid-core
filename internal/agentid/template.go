@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Template is one signed starter configuration in the template library
@@ -186,4 +189,52 @@ func UseTemplate(template Template, trustedPublicPEM, outDir string) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(outDir, "tools.json"), append(toolsData, '\n'), 0o644)
+}
+
+// FetchTemplate downloads a signed template over HTTPS (no redirects,
+// 1 MiB bound, 10s timeout), validates it structurally, and verifies its
+// signature against the explicitly trusted public key before returning.
+// Fetching never implies trust: the same VerifyTemplate gate applies.
+func FetchTemplate(rawURL, trustedPublicPEM string, client *http.Client) (Template, error) {
+	if rawURL == "" {
+		return Template{}, errors.New("template fetch: url is required")
+	}
+	if err := requireSecureSinkURL(rawURL, "template url"); err != nil {
+		return Template{}, err
+	}
+	if client == nil {
+		client = noRedirectClient(10 * time.Second)
+	}
+	resp, err := client.Get(rawURL)
+	if err != nil {
+		return Template{}, fmt.Errorf("template fetch: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return Template{}, fmt.Errorf("template fetch: HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	if err != nil {
+		return Template{}, err
+	}
+	if len(data) > 1<<20 {
+		return Template{}, errors.New("template fetch: response exceeds 1 MiB")
+	}
+	value, err := DecodeJSON(data)
+	if err != nil || AsMap(value) == nil {
+		return Template{}, errors.New("template fetch: response is not a JSON object")
+	}
+	var template Template
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&template); err != nil {
+		return Template{}, fmt.Errorf("template fetch: %w", err)
+	}
+	if err := template.validate(); err != nil {
+		return Template{}, err
+	}
+	if err := VerifyTemplate(template, trustedPublicPEM); err != nil {
+		return Template{}, fmt.Errorf("template fetch: %w", err)
+	}
+	return template, nil
 }

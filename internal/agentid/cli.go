@@ -2279,6 +2279,49 @@ func cmdTemplate(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "signed template %s (kid %s) -> %s\n", template.Name, kid, outPath)
 		return 0
+	case "fetch":
+		rawURL, trustedPath, outDir := "", "", ""
+		for i := 1; i < len(args); i++ {
+			switch args[i] {
+			case "--url", "--trusted-signer", "--out":
+				if i+1 >= len(args) {
+					fmt.Fprintln(stderr, "usage: agentid template fetch --url URL --trusted-signer pub.pem --out DIR")
+					return 2
+				}
+				switch args[i] {
+				case "--url":
+					rawURL = args[i+1]
+				case "--trusted-signer":
+					trustedPath = args[i+1]
+				case "--out":
+					outDir = args[i+1]
+				}
+				i++
+			default:
+				fmt.Fprintf(stderr, "template fetch: unknown argument %q\n", args[i])
+				return 2
+			}
+		}
+		if rawURL == "" || trustedPath == "" || outDir == "" {
+			fmt.Fprintln(stderr, "usage: agentid template fetch --url URL --trusted-signer pub.pem --out DIR")
+			return 2
+		}
+		trustedPEM, err := os.ReadFile(trustedPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		template, err := FetchTemplate(rawURL, string(trustedPEM), nil)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := UseTemplate(template, string(trustedPEM), outDir); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "template %s fetched and applied -> %s (mandate.json, tools.json)\n", template.Name, outDir)
+		return 0
 	case "verify", "use":
 		templatePath, trustedPath, outDir := "", "", ""
 		for i := 1; i < len(args); i++ {
