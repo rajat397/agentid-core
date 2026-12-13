@@ -256,3 +256,38 @@ func sigV4Hex(secret, date, region, stringToSign string) string {
 	kSigning := hmacSHA256(kService, []byte("aws4_request"))
 	return hex.EncodeToString(hmacSHA256(kSigning, []byte(stringToSign)))
 }
+
+func TestObjectSinkS3SignsSessionToken(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	t.Setenv("AWS_REGION", "eu-west-1")
+	t.Setenv("AWS_SESSION_TOKEN", "tok-session-456")
+	var gotToken, gotAuth string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotToken = r.Header.Get("X-Amz-Security-Token")
+		gotAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	t.Setenv("AGENTID_S3_ENDPOINT", server.URL)
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	wrapper := sinkTestWrapper(t, downstream.URL, t.TempDir())
+	wrapper.config.Ledger.ObjectSinkURL = "s3://mybucket/receipts/"
+	rebuilt, err := NewMCPWrapper(wrapper.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := sinkCall(t, rebuilt)
+	if AsMap(resp["error"]) != nil {
+		t.Fatalf("s3 session-token call denied: %v", resp["error"])
+	}
+	if gotToken != "tok-session-456" {
+		t.Fatalf("security token header = %q", gotToken)
+	}
+	if !strings.Contains(gotAuth, "x-amz-security-token") {
+		t.Fatalf("security token not signed: %q", gotAuth)
+	}
+}

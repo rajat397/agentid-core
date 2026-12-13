@@ -532,6 +532,13 @@ func (l *Ledger) putS3Object(receipt *Receipt) error {
 	dateStamp := now.Format("20060102")
 	req.Header.Set("x-amz-content-sha256", payloadHashHex)
 	req.Header.Set("x-amz-date", amzDate)
+	// STS temporary credentials: signed when present (same env
+	// precedence as the AWS secret provider).
+	if token := os.Getenv("AWS_SESSION_TOKEN"); token != "" {
+		req.Header.Set("X-Amz-Security-Token", token)
+	} else if token := os.Getenv("AWS_SECURITY_TOKEN"); token != "" {
+		req.Header.Set("X-Amz-Security-Token", token)
+	}
 	if err := validateObjectLock(l.ObjectLockMode, l.ObjectLockRetainUntil); err != nil {
 		return err
 	}

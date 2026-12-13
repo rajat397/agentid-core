@@ -252,3 +252,48 @@ func TestCanaryMonitorRollbackFailurePreservesBreach(t *testing.T) {
 		t.Fatalf("missing-prev case wrote out (stat err=%v)", err)
 	}
 }
+
+func TestCanaryMonitorRollbackPreservesActiveMode(t *testing.T) {
+	sinkDir, mandatePath := monitorSetup(t, -2*time.Hour, 0, true)
+	dir := t.TempDir()
+	prev := filepath.Join(dir, "previous.json")
+	if err := os.WriteFile(prev, []byte(`{"agent_id":"support-refund-agent","principal":{"type":"human","id":"acme-support"},"allow":{"systems":["billing"]},"expires_at":"2030-01-01T00:00:00Z"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "active.json")
+	if err := os.WriteFile(out, []byte("old-active\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--rollback-to", prev, "--out", out); code != 3 {
+		t.Fatalf("breach rollback exit=%d want 3", code)
+	}
+	info, err := os.Stat(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("restored mode = %v, want pre-existing 0600 preserved", info.Mode().Perm())
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "support-refund-agent") {
+		t.Fatalf("restored content = %q", got)
+	}
+	// Fresh out path (no pre-existing file) → 0644 default.
+	out2 := filepath.Join(dir, "fresh.json")
+	if _, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath, "--rollback-to", prev, "--out", out2); code != 3 {
+		t.Fatalf("breach rollback exit=%d want 3", code)
+	}
+	info2, err := os.Stat(out2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info2.Mode().Perm() != 0o644 {
+		t.Fatalf("fresh restored mode = %v, want 0644", info2.Mode().Perm())
+	}
+}

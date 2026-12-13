@@ -511,6 +511,11 @@ func restoreRollback(prevPath, dstPath string) error {
 		return fmt.Errorf("rollback mandate invalid: %w", err)
 	}
 	dir := filepath.Dir(dstPath)
+	// Preserve the existing ACTIVE file's mode (e.g. 0600); default 0644.
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(dstPath); err == nil {
+		mode = info.Mode().Perm()
+	}
 	tmp, err := os.CreateTemp(dir, ".agentid-rollback-*")
 	if err != nil {
 		return err
@@ -521,7 +526,7 @@ func restoreRollback(prevPath, dstPath string) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -532,7 +537,18 @@ func restoreRollback(prevPath, dstPath string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, dstPath)
+	if err := os.Rename(tmpName, dstPath); err != nil {
+		return err
+	}
+	// Fsync the directory so the rename itself is durable.
+	if dirHandle, err := os.Open(dir); err == nil {
+		syncErr := dirHandle.Sync()
+		dirHandle.Close()
+		if syncErr != nil {
+			return syncErr
+		}
+	}
+	return nil
 }
 
 // cmdAnchor stamps the current sink chain head with a customer bucket
