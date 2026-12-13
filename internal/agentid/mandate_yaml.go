@@ -186,6 +186,18 @@ func (p *yamlParser) parseSeq(lines []yamlLine, idx *int, indent int) ([]any, er
 				out = append(out, node)
 				continue
 			}
+			if hdr, isBlock, herr := parseYAMLBlockHeader(remainder); herr != nil {
+				return nil, fmt.Errorf("mandate YAML: line %d: %w", line.num, herr)
+			} else if isBlock {
+				*idx++
+				block, err := p.parseBlockScalar(lines, idx, indent, hdr)
+				if err != nil {
+					return nil, err
+				}
+				p.anchors[anchorName] = block
+				out = append(out, block)
+				continue
+			}
 			value, err := p.parseFlow(remainder, line.num)
 			if err != nil {
 				return nil, err
@@ -193,6 +205,17 @@ func (p *yamlParser) parseSeq(lines []yamlLine, idx *int, indent int) ([]any, er
 			p.anchors[anchorName] = value
 			out = append(out, value)
 			*idx++
+			continue
+		}
+		if hdr, isBlock, herr := parseYAMLBlockHeader(itemText); herr != nil {
+			return nil, fmt.Errorf("mandate YAML: line %d: %w", line.num, herr)
+		} else if isBlock {
+			*idx++
+			block, err := p.parseBlockScalar(lines, idx, indent, hdr)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, block)
 			continue
 		}
 		if key, _, isMap := splitYAMLKey(itemText); isMap {
@@ -233,15 +256,17 @@ func (p *yamlParser) parseMap(lines []yamlLine, idx *int, indent int) (map[strin
 		if strings.HasPrefix(rest, "&") {
 			anchorName, rest = splitYAMLAnchor(rest)
 		}
-		if rest == "|" || rest == "|-" {
-			literal, err := p.parseLiteral(lines, idx, indent, rest == "|-")
+		if hdr, isBlock, herr := parseYAMLBlockHeader(rest); herr != nil {
+			return nil, fmt.Errorf("mandate YAML: line %d: %w", line.num, herr)
+		} else if isBlock {
+			block, err := p.parseBlockScalar(lines, idx, indent, hdr)
 			if err != nil {
 				return nil, err
 			}
 			if anchorName != "" {
-				p.anchors[anchorName] = literal
+				p.anchors[anchorName] = block
 			}
-			out[key] = literal
+			out[key] = block
 			continue
 		}
 		if rest != "" {
@@ -526,12 +551,47 @@ func splitYAMLAnchor(s string) (string, string) {
 	return rest, ""
 }
 
-// parseLiteral collects a literal block scalar (| clip / |- strip):
-// following lines deeper than parentIndent, verbatim join. Note the
-// subset limitation: comments are stripped during preprocessing, so
-// literal content containing " #" is not preserved (documented subset).
-func (p *yamlParser) parseLiteral(lines []yamlLine, idx *int, parentIndent int, strip bool) (string, error) {
-	var parts []string
+// yamlBlockHeader describes a block scalar indicator: literal (|) or
+// folded (>), with clip (default) or strip (-) chomping. Keep (+)
+// chomping and explicit indentation indicators are outside the subset
+// and error rather than silently differing (blank lines are dropped in
+// preprocessing, so keep semantics cannot be honored honestly).
+type yamlBlockHeader struct {
+	folded bool
+	strip  bool
+}
+
+func parseYAMLBlockHeader(s string) (yamlBlockHeader, bool, error) {
+	switch s {
+	case "|":
+		return yamlBlockHeader{}, true, nil
+	case "|-":
+		return yamlBlockHeader{strip: true}, true, nil
+	case ">":
+		return yamlBlockHeader{folded: true}, true, nil
+	case ">-":
+		return yamlBlockHeader{folded: true, strip: true}, true, nil
+	}
+	if strings.HasPrefix(s, "|") || strings.HasPrefix(s, ">") {
+		return yamlBlockHeader{}, false, fmt.Errorf("unsupported block scalar header %q (subset supports |, |-, >, >-)", s)
+	}
+	return yamlBlockHeader{}, false, nil
+}
+
+type yamlBlockLine struct {
+	text   string // content with relative extra indentation preserved
+	indent int
+}
+
+// parseBlockScalar collects a literal (|) or folded (>) block scalar:
+// following lines deeper than parentIndent. Literal joins lines with
+// newlines verbatim. Folded joins consecutive lines at the base indent
+// with a space; joins touching a more-indented line keep the newline
+// (YAML folding rules, subset). Note the subset limitation: comments
+// are stripped during preprocessing, so block content containing " #"
+// is not preserved (documented subset).
+func (p *yamlParser) parseBlockScalar(lines []yamlLine, idx *int, parentIndent int, hdr yamlBlockHeader) (string, error) {
+	var parts []yamlBlockLine
 	base := -1
 	for *idx < len(lines) && lines[*idx].indent > parentIndent {
 		line := lines[*idx]
@@ -542,11 +602,35 @@ func (p *yamlParser) parseLiteral(lines []yamlLine, idx *int, parentIndent int, 
 		if line.indent > base {
 			pad = strings.Repeat(" ", line.indent-base)
 		}
-		parts = append(parts, pad+line.text)
+		parts = append(parts, yamlBlockLine{text: pad + line.text, indent: line.indent})
 		*idx++
 	}
-	out := strings.Join(parts, "\n")
-	if !strip && len(parts) > 0 {
+	if len(parts) == 0 {
+		return "", nil
+	}
+	var out string
+	if !hdr.folded {
+		texts := make([]string, len(parts))
+		for i, part := range parts {
+			texts[i] = part.text
+		}
+		out = strings.Join(texts, "\n")
+	} else {
+		var b strings.Builder
+		for i, part := range parts {
+			if i == 0 {
+				b.WriteString(part.text)
+				continue
+			}
+			if part.indent > base || parts[i-1].indent > base {
+				b.WriteString("\n" + part.text)
+			} else {
+				b.WriteString(" " + part.text)
+			}
+		}
+		out = b.String()
+	}
+	if !hdr.strip {
 		out += "\n"
 	}
 	return out, nil

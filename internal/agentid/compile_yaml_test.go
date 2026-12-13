@@ -233,3 +233,52 @@ func TestParseYAMLBlockLiteral(t *testing.T) {
 		t.Fatalf("strip literal = %q", got)
 	}
 }
+
+func TestParseYAMLBlockFolded(t *testing.T) {
+	parse := func(src string) map[string]any {
+		t.Helper()
+		lines, err := preprocessYAML([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx := 0
+		node, err := (&yamlParser{anchors: map[string]any{}}).parseBlock(lines, &idx, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, ok := node.(map[string]any)
+		if !ok {
+			t.Fatalf("top = %T", node)
+		}
+		return m
+	}
+	if got := parse("desc: >\n  line one\n  line two\nkeep: 1\n")["desc"]; got != "line one line two\n" {
+		t.Fatalf("folded clip = %q", got)
+	}
+	if got := parse("desc: >-\n  line one\n  line two\n")["desc"]; got != "line one line two" {
+		t.Fatalf("folded strip = %q", got)
+	}
+	if got := parse("desc: >\n  a\n    indented\n  b\n")["desc"]; got != "a\n  indented\nb\n" {
+		t.Fatalf("folded more-indented = %q", got)
+	}
+	anchored := parse("desc: &d >\n  folded\n  text\nother: *d\n")
+	if anchored["desc"] != "folded text\n" || anchored["other"] != "folded text\n" {
+		t.Fatalf("anchored folded = %q / %q", anchored["desc"], anchored["other"])
+	}
+	seq := parse("notes:\n  - >\n    folded\n    text\n  - plain\n")
+	items, ok := seq["notes"].([]any)
+	if !ok || len(items) != 2 || items[0] != "folded text\n" || items[1] != "plain" {
+		t.Fatalf("seq folded = %#v", seq["notes"])
+	}
+	for name, src := range map[string]string{
+		"keep folded":   "desc: >+\n  x\n",
+		"keep literal":  "desc: |+\n  x\n",
+		"bad indicator": "desc: >x\n  x\n",
+	} {
+		lines, _ := preprocessYAML([]byte(src))
+		idx := 0
+		if _, err := (&yamlParser{anchors: map[string]any{}}).parseBlock(lines, &idx, 0); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
