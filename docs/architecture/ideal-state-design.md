@@ -342,7 +342,10 @@ system-scoped, action-scoped, TTL minutes, single-purpose token/credential
 where the downstream API allows it. Revocation = lease kill + status-list
 entry; blast radius bounded by TTL even if revocation propagation lags.
 Where downstreams only accept static keys, the gate injects at call time
-and the agent still never sees the secret (today's PEP shape).
+and the agent still never sees the secret (today's PEP shape). Secret
+sourcing is a provider ladder shipped today: env → files → external
+command (the vault/KMS CLI seam, validated names, no shell) → chained
+fallthrough, selected by `broker_secret_source` config.
 *Status:* leases are target; shipped today is wrapper-held static secrets
 referenced by environment-variable name on routed paths (§9) — the agent
 never sees the value on those paths, but no scoped-lease minting exists yet.

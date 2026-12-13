@@ -629,6 +629,12 @@ type MCPConfigFile struct {
 	AllowUnmapped bool `json:"allow_unmapped,omitempty"`
 	// Broker installs the lease broker (env-resolved secrets).
 	Broker bool `json:"broker,omitempty"`
+	// BrokerSecretSource selects the secret provider ladder:
+	// "env" (default), "file" (BrokerSecretDir), "command"
+	// (BrokerSecretCommand), or "chain" (env + configured extras).
+	BrokerSecretSource  string `json:"broker_secret_source,omitempty"`
+	BrokerSecretDir     string `json:"broker_secret_dir,omitempty"`
+	BrokerSecretCommand string `json:"broker_secret_command,omitempty"`
 	// ApprovalDir, when set, installs a durable approval workflow
 	// persisted under this directory (requests + used-keys survive restart).
 	ApprovalDir string `json:"approval_dir,omitempty"`
@@ -659,6 +665,40 @@ func readOptional(path string) ([]byte, error) {
 }
 
 // LoadMCPWrapper builds a wrapper from a configuration file.
+
+// brokerSecretProvider builds the secret provider for the lease broker
+// from file-config source/dir/command settings.
+func brokerSecretProvider(source, dir, command string) (SecretProvider, error) {
+	switch source {
+	case "", "env":
+		return envSecretProvider, nil
+	case "file":
+		if dir == "" {
+			return nil, errors.New("broker_secret_source=file requires broker_secret_dir")
+		}
+		return FileSecretProvider(dir), nil
+	case "command":
+		if command == "" {
+			return nil, errors.New("broker_secret_source=command requires broker_secret_command")
+		}
+		return CommandSecretProvider(command), nil
+	case "chain":
+		providers := []SecretProvider{envSecretProvider}
+		if dir != "" {
+			providers = append(providers, FileSecretProvider(dir))
+		}
+		if command != "" {
+			providers = append(providers, CommandSecretProvider(command))
+		}
+		if len(providers) == 1 {
+			return nil, errors.New("broker_secret_source=chain requires broker_secret_dir and/or broker_secret_command")
+		}
+		return ChainSecretProvider(providers...), nil
+	default:
+		return nil, errors.New("unknown broker_secret_source: " + source)
+	}
+}
+
 func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -677,7 +717,11 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped}
 	if file.Broker {
-		config.Broker = NewLeaseBroker(envSecretProvider)
+		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand)
+		if err != nil {
+			return nil, err
+		}
+		config.Broker = NewLeaseBroker(provider)
 	}
 	if file.ApprovalDir != "" {
 		config.ApprovalWorkflow = NewDurableApprovalWorkflow(file.ApprovalDir)
