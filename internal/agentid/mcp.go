@@ -649,13 +649,19 @@ type MCPConfigFile struct {
 	// signer_key): provider awskms|gcpkms, key id, optional endpoint and
 	// (AWS) region. Credentials come from the cloud env vars at load.
 	SignerKMSProvider string `json:"signer_kms_provider,omitempty"`
-	SignerKMSKeyID    string `json:"signer_kms_key_id,omitempty"`
-	SignerKMSEndpoint string `json:"signer_kms_endpoint,omitempty"`
-	SignerKMSRegion   string `json:"signer_kms_region,omitempty"`
-	StatusToken       string `json:"status_token"`
-	StatusKeys        string `json:"status_keys"`
-	Approval          string `json:"approval"`
-	Fleet             string `json:"fleet"`
+	// External command signer (mutually exclusive with signer_key and the
+	// KMS provider): argv plus the public key of the signing key.
+	SignerCommand       string   `json:"signer_command,omitempty"`
+	SignerCommandArgs   []string `json:"signer_command_args,omitempty"`
+	SignerCommandPublic string   `json:"signer_command_public,omitempty"`
+	SignerCommandKid    string   `json:"signer_command_kid,omitempty"`
+	SignerKMSKeyID      string   `json:"signer_kms_key_id,omitempty"`
+	SignerKMSEndpoint   string   `json:"signer_kms_endpoint,omitempty"`
+	SignerKMSRegion     string   `json:"signer_kms_region,omitempty"`
+	StatusToken         string   `json:"status_token"`
+	StatusKeys          string   `json:"status_keys"`
+	Approval            string   `json:"approval"`
+	Fleet               string   `json:"fleet"`
 	// StrictUnmapped: force unmapped-tool denial (default deny applies
 	// unless allow_unmapped is set).
 	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
@@ -960,18 +966,33 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if err != nil {
 		return nil, err
 	}
-	if file.SignerKMSProvider != "" {
-		// KMS custody: the private key never enters this process.
+	if file.SignerKMSProvider != "" || file.SignerCommand != "" {
+		// Custody backends: the private key never enters this process.
 		if file.SignerKey != "" {
-			return nil, errors.New("signer_key and signer_kms_provider are mutually exclusive")
+			return nil, errors.New("signer_key and a custody backend (KMS/command) are mutually exclusive")
 		}
-		switch file.SignerKMSProvider {
-		case "awskms":
-			config.Signer, err = NewAWSKMSSigner(file.SignerKMSKeyID, file.SignerKMSEndpoint, file.SignerKMSRegion)
-		case "gcpkms":
-			config.Signer, err = NewGCPKMSSigner(file.SignerKMSKeyID, file.SignerKMSEndpoint)
-		default:
-			return nil, errors.New("unknown signer_kms_provider: " + file.SignerKMSProvider)
+		if file.SignerKMSProvider != "" && file.SignerCommand != "" {
+			return nil, errors.New("signer_kms_provider and signer_command are mutually exclusive")
+		}
+		if file.SignerCommand != "" {
+			if file.SignerCommandPublic == "" {
+				return nil, errors.New("signer_command requires signer_command_public")
+			}
+			publicPEM, err := os.ReadFile(file.SignerCommandPublic)
+			if err != nil {
+				return nil, err
+			}
+			argv := append([]string{file.SignerCommand}, file.SignerCommandArgs...)
+			config.Signer, err = NewCommandSigner(argv, string(publicPEM), file.SignerCommandKid)
+		} else {
+			switch file.SignerKMSProvider {
+			case "awskms":
+				config.Signer, err = NewAWSKMSSigner(file.SignerKMSKeyID, file.SignerKMSEndpoint, file.SignerKMSRegion)
+			case "gcpkms":
+				config.Signer, err = NewGCPKMSSigner(file.SignerKMSKeyID, file.SignerKMSEndpoint)
+			default:
+				return nil, errors.New("unknown signer_kms_provider: " + file.SignerKMSProvider)
+			}
 		}
 		if err != nil {
 			return nil, err
