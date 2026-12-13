@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -56,10 +57,10 @@ func ProvisionObjectLockBucket(endpoint, bucket, region string, objectLock bool)
 	if objectLock {
 		req.Header.Set("X-Amz-Bucket-Object-Lock-Enabled", "true")
 	}
-	if len(body) > 0 {
-		sum := sha256.Sum256(body)
-		req.Header.Set("X-Amz-Content-Sha256", hex.EncodeToString(sum[:]))
-	}
+	// S3 requires the payload hash header on every request, including the
+	// empty-body us-east-1 CreateBucket form.
+	sum := sha256.Sum256(body)
+	req.Header.Set("X-Amz-Content-Sha256", hex.EncodeToString(sum[:]))
 	req.Header.Set("X-Amz-Date", amzDate)
 	if token := os.Getenv("AWS_SESSION_TOKEN"); token != "" {
 		req.Header.Set("X-Amz-Security-Token", token)
@@ -73,6 +74,11 @@ func ProvisionObjectLockBucket(endpoint, bucket, region string, objectLock bool)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// S3 error bodies are the actionable part (code + message).
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if text := strings.TrimSpace(string(detail)); text != "" {
+			return fmt.Errorf("provision bucket %s: HTTP %d: %s", bucket, resp.StatusCode, text)
+		}
 		return fmt.Errorf("provision bucket %s: HTTP %d", bucket, resp.StatusCode)
 	}
 	return nil

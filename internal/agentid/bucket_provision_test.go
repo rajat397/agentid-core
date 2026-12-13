@@ -12,12 +12,13 @@ func TestProvisionObjectLockBucket(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
 	t.Setenv("AWS_REGION", "eu-west-1")
-	var gotMethod, gotPath, gotLock, gotAuth, gotBody string
+	var gotMethod, gotPath, gotLock, gotAuth, gotBody, gotSha string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotMethod = r.Method
 		gotPath = r.URL.Path
 		gotLock = r.Header.Get("X-Amz-Bucket-Object-Lock-Enabled")
 		gotAuth = r.Header.Get("Authorization")
+		gotSha = r.Header.Get("X-Amz-Content-Sha256")
 		body, _ := io.ReadAll(r.Body)
 		gotBody = string(body)
 		w.WriteHeader(http.StatusOK)
@@ -38,6 +39,12 @@ func TestProvisionObjectLockBucket(t *testing.T) {
 	if !strings.Contains(gotAuth, "Credential=AKIDEXAMPLE/") {
 		t.Fatalf("authorization missing credential scope: %q", gotAuth)
 	}
+	if gotSha != sha256Hex([]byte(gotBody)) {
+		t.Fatalf("x-amz-content-sha256 = %q, want hash of the body", gotSha)
+	}
+	if !strings.Contains(gotAuth, "x-amz-content-sha256") {
+		t.Fatalf("payload hash header not signed: %q", gotAuth)
+	}
 	if !strings.Contains(gotBody, "eu-west-1") {
 		t.Fatalf("non-us-east-1 create-bucket must carry LocationConstraint, body = %q", gotBody)
 	}
@@ -51,18 +58,21 @@ func TestProvisionBucketErrors(t *testing.T) {
 	}
 	t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	conflict := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
+		io.WriteString(w, "<Error><Code>BucketAlreadyOwnedByYou</Code></Error>")
 	}))
-	defer server.Close()
-	if err := ProvisionObjectLockBucket(server.URL, "b", "us-east-1", true); err == nil {
-		t.Fatal("HTTP 409 accepted")
+	defer conflict.Close()
+	if err := ProvisionObjectLockBucket(conflict.URL, "b", "us-east-1", true); err == nil || !strings.Contains(err.Error(), "BucketAlreadyOwnedByYou") {
+		t.Fatalf("409 error must carry the S3 error body verbatim, got %v", err)
 	}
-	// us-east-1 sends no LocationConstraint body.
-	var gotBody string
+	// us-east-1 sends no LocationConstraint body, but the payload hash
+	// header is still required and signed.
+	var gotBody, gotEmptySha string
 	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		gotBody = string(body)
+		gotEmptySha = r.Header.Get("X-Amz-Content-Sha256")
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer ok.Close()
@@ -71,6 +81,9 @@ func TestProvisionBucketErrors(t *testing.T) {
 	}
 	if gotBody != "" {
 		t.Fatalf("us-east-1 body = %q, want empty", gotBody)
+	}
+	if gotEmptySha != sha256Hex(nil) {
+		t.Fatalf("us-east-1 x-amz-content-sha256 = %q, want empty-body hash", gotEmptySha)
 	}
 }
 
