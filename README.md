@@ -204,6 +204,7 @@ The commercial operator layer lives in the private `agentid-enterprise` module a
 | [reference/quickstart.md](docs/reference/quickstart.md) | Get from cold clone to an offline-verified receipt |
 | [architecture/overview.md](docs/architecture/overview.md) | Understand components, constraints, flows and open questions |
 | [architecture/ideal-state-design.md](docs/architecture/ideal-state-design.md) | Read the exhaustive design, decision records and the §9 today/target ledger |
+| [architecture/target-completion-design.md](docs/architecture/target-completion-design.md) | Read the design for the remaining target items (pack, control plane, regions, HSM, import matrix, classification) |
 | [TRY-IT.md](docs/TRY-IT.md) | Follow the executed Go-only getting-started guide |
 | [ops/anchoring.md](docs/ops/anchoring.md) | Schedule the anchoring loop (systemd/cron) |
 | [ops/otel-collector.md](docs/ops/otel-collector.md) | Wire OTLP spans into a collector |
