@@ -59,16 +59,22 @@ type MCPWrapperConfig struct {
 	PQSigner   Signer
 	// PQAsync defers the PQ leg to a durable queue (D3); PQQueueDir is
 	// required when enabled.
-	PQAsync          bool
-	PQQueueDir       string
-	Fleet            string
-	StatusToken      string
-	StatusKeys       map[string]string
-	Approval         map[string]any
-	Ledger           *Ledger
-	Trace            *TraceContext
-	PolicyProvider   func() (Profile, error)
-	ApprovalWorkflow *ApprovalWorkflow
+	PQAsync    bool
+	PQQueueDir string
+	// AutoRegisterTools registers tools discovered in tools/list responses
+	// of the wrapped server (wrap mode) under AutoRegisterSystem.
+	// Explicit config mappings always win; discovered tools are untrusted
+	// with fail-closed stage classification.
+	AutoRegisterTools  bool
+	AutoRegisterSystem string
+	Fleet              string
+	StatusToken        string
+	StatusKeys         map[string]string
+	Approval           map[string]any
+	Ledger             *Ledger
+	Trace              *TraceContext
+	PolicyProvider     func() (Profile, error)
+	ApprovalWorkflow   *ApprovalWorkflow
 	// StrictUnmapped forces unmapped-tool denial on the hook adapter.
 	// Default deny also applies when AllowUnmapped is false (the
 	// shipped default since the mapped-or-deny flip); AllowUnmapped is
@@ -737,6 +743,10 @@ type MCPConfigFile struct {
 	// (design §4.1/D3); PQQueueDir is required when enabled.
 	PQAsync    bool   `json:"pq_async,omitempty"`
 	PQQueueDir string `json:"pq_queue_dir,omitempty"`
+	// AutoRegisterTools registers the wrapped server's tools/list tools
+	// under AutoRegisterSystem (required with it). Explicit mappings win.
+	AutoRegisterTools  bool   `json:"auto_register_tools,omitempty"`
+	AutoRegisterSystem string `json:"auto_register_system,omitempty"`
 	// StatusFile is a status-token file re-read on change at call time.
 	StatusFile string `json:"status_file,omitempty"`
 }
@@ -833,7 +843,13 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if file.PQAsync && file.PQQueueDir == "" {
 		return nil, errors.New("pq_async requires pq_queue_dir")
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir}
+	if file.AutoRegisterTools && file.AutoRegisterSystem == "" {
+		return nil, errors.New("auto_register_tools requires auto_register_system")
+	}
+	if file.AutoRegisterTools && !validDiscoveryName(file.AutoRegisterSystem) {
+		return nil, fmt.Errorf("auto_register_system %q is not a valid system name", file.AutoRegisterSystem)
+	}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem}
 	if file.Broker {
 		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand, file.BrokerSecretVaultAddr, file.BrokerSecretVaultPrefix, file.BrokerSecretVaultField, file.BrokerSecretAWSEndpoint, file.BrokerSecretGCPEndpoint)
 		if err != nil {

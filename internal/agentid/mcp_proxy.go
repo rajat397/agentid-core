@@ -3,6 +3,7 @@ package agentid
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 )
@@ -28,6 +29,9 @@ type MCPProxy struct {
 	wireSchemas map[string]string
 	wireStale   bool
 	wireSeen    bool
+	// autoRegistered tracks proxy-registered tool names so a changed list
+	// prunes tools the server no longer exposes.
+	autoRegistered map[string]bool
 }
 
 // NewMCPProxy creates a stdio/Streamable-HTTP transport proxy.
@@ -40,7 +44,71 @@ func NewMCPProxy(wrapper *MCPWrapper) *MCPProxy {
 		shadowVerdicts: map[string]string{},
 		pendingLists:   map[string]bool{},
 		wireSchemas:    map[string]string{},
+		autoRegistered: map[string]bool{},
 	}
+}
+
+// registerDiscoveredTools auto-registers tools from a successful
+// tools/list when enabled: explicit config mappings win, stages are
+// classified fail-closed from annotations, allowed args come from the
+// schema, provenance is untrusted (the server declared them), and tools
+// that disappeared from the list are pruned. The mandate still decides
+// what any registered tool may actually do.
+func (p *MCPProxy) registerDiscoveredTools(tools []any) {
+	w := p.wrapper
+	if !w.config.AutoRegisterTools {
+		return
+	}
+	listed := map[string]bool{}
+	entries := make([]ToolMapping, 0, len(tools))
+	for _, raw := range tools {
+		tool := AsMap(raw)
+		name := stringField(tool, "name")
+		if name == "" || !validDiscoveryName(name) {
+			continue // untrusted list: invalid entries stay unregistered (deny)
+		}
+		listed[name] = true
+		var allowed []string
+		if properties := AsMap(AsMap(tool["inputSchema"])["properties"]); len(properties) > 0 {
+			for arg := range properties {
+				if validDiscoveryName(arg) {
+					allowed = append(allowed, arg)
+				}
+			}
+			sort.Strings(allowed)
+		}
+		stage, _ := ClassifyToolEffect(AsMap(tool["annotations"]))
+		entries = append(entries, ToolMapping{
+			Name: name, Action: w.config.AutoRegisterSystem + "." + name,
+			System: w.config.AutoRegisterSystem, ResourceType: "mcp_tool",
+			Stage: stage, AllowedArgs: allowed, Provenance: ProvenanceUntrusted,
+		})
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	explicit := map[string]bool{}
+	for _, tool := range w.config.Tools {
+		if !p.autoRegistered[tool.Name] {
+			explicit[tool.Name] = true
+		}
+	}
+	kept := make([]ToolMapping, 0, len(w.config.Tools)+len(entries))
+	for _, tool := range w.config.Tools {
+		if p.autoRegistered[tool.Name] && !listed[tool.Name] {
+			continue // server dropped it
+		}
+		kept = append(kept, tool)
+	}
+	for _, entry := range entries {
+		if explicit[entry.Name] {
+			continue // explicit config wins
+		}
+		kept = append(kept, entry)
+		p.autoRegistered[entry.Name] = true
+	}
+	w.config.Tools = kept
 }
 
 // WireToolSchemaDigest returns the last-seen inputSchema digest for a tool
@@ -190,6 +258,7 @@ func (p *MCPProxy) ProcessServerResponse(line []byte) ([]byte, error) {
 		// stays stale until a successful retry; success populates cache.
 		if result := AsMap(object["result"]); result != nil {
 			if tools, ok := result["tools"].([]any); ok {
+				p.registerDiscoveredTools(tools)
 				p.mu.Lock()
 				if p.wireSchemas == nil {
 					p.wireSchemas = map[string]string{}
@@ -256,11 +325,17 @@ func (p *MCPProxy) ProcessServerResponse(line []byte) ([]byte, error) {
 
 func requestIDKey(id any) string {
 	// JSON-RPC id type-preserving key; number 1 vs string "1" distinct; null explicit.
-	data, err := CanonicalJSON(id); if err != nil { return fmt.Sprintf("%T:%s", id, fmt.Sprint(id)) }
+	data, err := CanonicalJSON(id)
+	if err != nil {
+		return fmt.Sprintf("%T:%s", id, fmt.Sprint(id))
+	}
 	switch id.(type) {
-	case string: return "string:" + string(data)
-	case nil: return "null"
-	default: return fmt.Sprintf("%T:%s", id, string(data))
+	case string:
+		return "string:" + string(data)
+	case nil:
+		return "null"
+	default:
+		return fmt.Sprintf("%T:%s", id, string(data))
 	}
 }
 
