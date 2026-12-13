@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/rajat397/agentid-core/attest"
@@ -274,6 +276,30 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// anchorLoop runs once immediately, then on every tick, logging transient
+// failures and continuing (daemon semantics, §4.8). Returns 0 when ctx is
+// cancelled (operator stop); once-errors never exit the loop.
+func anchorLoop(ctx context.Context, interval time.Duration, once func() error, logf func(string)) int {
+	if interval <= 0 {
+		interval = time.Millisecond
+	}
+	if err := once(); err != nil {
+		logf("anchor: " + err.Error())
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return 0
+		case <-ticker.C:
+			if err := once(); err != nil {
+				logf("anchor: " + err.Error())
+			}
+		}
+	}
+}
+
 // cmdAnchor stamps the current sink chain head with a customer bucket
 // signature (design §4.8): appends one JSONL record (flavor=bucket) to
 // --out. The anchor signer key never leaves this process; the stamp's
@@ -400,28 +426,30 @@ func cmdAnchor(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	runOnce := func() int {
+	runOnceErr := func() error {
 		appended, head, err := anchorOnce(sinkDir, signer, pubPEM, outPath)
 		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
+			return err
 		}
 		if appended {
 			fmt.Fprintf(stdout, "anchored head %s -> %s\n", head, outPath)
 		} else {
 			fmt.Fprintf(stdout, "anchor: head %s unchanged, skipped\n", head)
 		}
-		return 0
+		return nil
 	}
 	if interval == 0 {
-		return runOnce()
-	}
-	for {
-		if code := runOnce(); code != 0 {
-			return code
+		if err := runOnceErr(); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
 		}
-		time.Sleep(interval)
+		return 0
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return anchorLoop(ctx, interval, runOnceErr, func(msg string) {
+		fmt.Fprintln(stderr, msg)
+	})
 }
 
 // cmdDoctorImportMCP drafts mandate + tools from an MCP-client config

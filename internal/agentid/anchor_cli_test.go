@@ -1,6 +1,8 @@
 package agentid
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -104,5 +106,27 @@ func TestAnchorDedupesUnchangedHead(t *testing.T) {
 	data, _ = os.ReadFile(out)
 	if lines := strings.Count(strings.TrimSpace(string(data)), "\n") + 1; lines != 2 {
 		t.Fatalf("anchor lines=%d want 2 after head advance", lines)
+	}
+}
+
+func TestAnchorLoopSurvivesTransientErrors(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	calls := 0
+	var logs []string
+	code := anchorLoop(ctx, 0, func() error {
+		calls++
+		if calls >= 3 {
+			cancel()
+		}
+		return errors.New("transient sink failure")
+	}, func(msg string) { logs = append(logs, msg) })
+	if code != 0 {
+		t.Fatalf("loop returned code %d, want 0 on cancel", code)
+	}
+	if calls < 3 {
+		t.Fatalf("loop stopped after %d calls despite transient errors", calls)
+	}
+	if len(logs) == 0 {
+		t.Fatal("loop did not log transient failures")
 	}
 }
