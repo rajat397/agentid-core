@@ -122,3 +122,43 @@ func TestMCPHelperProcess(t *testing.T) {
 	fakeMCPStdioServer(t, os.Stdin, os.Stdout, "ok")
 	os.Exit(0)
 }
+
+func TestFetchToolsListAnswersServerRequests(t *testing.T) {
+	stdinR, stdinW := io.Pipe()
+	stdoutR, stdoutW := io.Pipe()
+	go func() {
+		defer stdoutW.Close()
+		encoder := json.NewEncoder(stdoutW)
+		scanner := bufio.NewScanner(stdinR)
+		scanner.Buffer(make([]byte, 0, 1<<20), 1<<20)
+		for scanner.Scan() {
+			var msg map[string]any
+			json.Unmarshal(scanner.Bytes(), &msg)
+			switch stringField(msg, "method") {
+			case "initialize":
+				encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": msg["id"], "result": map[string]any{}})
+			case "tools/list":
+				// Server-initiated ping while the client waits for the list.
+				encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": 99, "method": "ping"})
+				if !scanner.Scan() {
+					return
+				}
+				var reply map[string]any
+				json.Unmarshal(scanner.Bytes(), &reply)
+				if intValue(reply["id"]) != 99 {
+					encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": msg["id"], "error": map[string]any{"code": -32603, "message": "client did not answer ping"}})
+					return
+				}
+				encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": msg["id"], "result": toolsListFixture()})
+			}
+		}
+	}()
+	result, err := FetchToolsList(stdinW, stdoutR)
+	stdinW.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tools, _ := result["tools"].([]any); len(tools) != 4 {
+		t.Fatalf("tools = %#v", result["tools"])
+	}
+}

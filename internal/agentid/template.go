@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,7 +108,11 @@ func LoadTemplate(path string) (Template, error) {
 		return Template{}, errors.New("template: top level must be an object")
 	}
 	var template Template
-	if err := json.Unmarshal(data, &template); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	// Unknown fields are rejected: a template is a trust-bearing artifact,
+	// so a misspelled or future field must fail loudly, not be ignored.
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&template); err != nil {
 		return Template{}, fmt.Errorf("template: %w", err)
 	}
 	if err := template.validate(); err != nil {
@@ -141,7 +146,9 @@ func SignTemplate(template *Template, signer Signer) error {
 
 // VerifyTemplate checks the template's signature against an explicitly
 // trusted public key (PEM). There is no implicit trust: an unsigned
-// template or an unknown key always fails.
+// template or an unknown key always fails. Signature.Kid is a label only:
+// trust comes from the supplied PEM, never from the kid, so a mismatched
+// kid cannot downgrade verification.
 func VerifyTemplate(template Template, trustedPublicPEM string) error {
 	if err := template.validate(); err != nil {
 		return err

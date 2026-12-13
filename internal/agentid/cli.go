@@ -1999,7 +1999,7 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "evidence bundle %s (%d receipts, %d delegations, %d anchors, %d status tokens; pq legs: %d complete, %d pending)\n",
 			verdict, len(bundle.Receipts), len(bundle.Delegations), len(bundle.Anchors), len(bundle.StatusTokens), pqComplete, pqPending)
-		return 0
+		return evidenceVerifyExitCode(false, pqPending)
 	default:
 		fmt.Fprintf(stderr, "unknown evidence command %q\n", args[0])
 		return 2
@@ -2874,4 +2874,16 @@ func cmdHookServe(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "agentid pre-tool decisions on %s/v1/pre-tool\n", addr)
 	return serveError(http.ListenAndServe(addr, HTTPHookHandler(NewClaudeHookAdapter(wrapper))))
+}
+
+// evidenceVerifyExitCode: 0 fully verified, 3 primary verified but PQ leg
+// pending (never success for automation), 1 any failure.
+func evidenceVerifyExitCode(hasFailure bool, pqPending int) int {
+	if hasFailure {
+		return 1
+	}
+	if pqPending > 0 {
+		return 3
+	}
+	return 0
 }

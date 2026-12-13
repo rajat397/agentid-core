@@ -35,6 +35,20 @@ func FetchToolsList(stdin io.Writer, stdout io.Reader) (map[string]any, error) {
 				return nil, fmt.Errorf("mcp: invalid server message: %w", err)
 			}
 			id, ok := message["id"].(float64)
+			if method := stringField(message, "method"); method != "" && ok {
+				// Server-initiated request (e.g. ping): answer so the
+				// server is never left waiting on us.
+				reply := map[string]any{"jsonrpc": "2.0", "id": message["id"]}
+				if method == "ping" {
+					reply["result"] = map[string]any{}
+				} else {
+					reply["error"] = map[string]any{"code": -32601, "message": "client does not support " + method}
+				}
+				if err := encoder.Encode(reply); err != nil {
+					return nil, fmt.Errorf("mcp: reply to server %s: %w", method, err)
+				}
+				continue
+			}
 			if !ok || int(id) != wantID {
 				continue // notification or unrelated response
 			}
@@ -141,21 +155,38 @@ func FetchToolsListHTTP(endpoint string, client *http.Client) (map[string]any, e
 		if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 			scanner := bufio.NewScanner(resp.Body)
 			scanner.Buffer(make([]byte, 0, 1<<20), 1<<20)
+			var dataLines []string
+			dispatch := func() (map[string]any, bool, error) {
+				if len(dataLines) == 0 {
+					return nil, false, nil
+				}
+				payload := strings.Join(dataLines, "\n")
+				dataLines = dataLines[:0]
+				return handle([]byte(payload))
+			}
 			for scanner.Scan() {
 				line := scanner.Text()
-				if !strings.HasPrefix(line, "data:") {
-					continue
-				}
-				result, done, err := handle([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))))
-				if err != nil {
-					return nil, err
-				}
-				if done {
-					return result, nil
+				switch {
+				case line == "":
+					// End of one SSE event: dispatch the joined data field.
+					result, done, err := dispatch()
+					if err != nil {
+						return nil, err
+					}
+					if done {
+						return result, nil
+					}
+				case strings.HasPrefix(line, "data:"):
+					dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
 				}
 			}
 			if err := scanner.Err(); err != nil {
 				return nil, err
+			}
+			if result, done, err := dispatch(); err != nil {
+				return nil, err
+			} else if done {
+				return result, nil
 			}
 			return nil, fmt.Errorf("mcp http: event stream closed before response to id %d", wantID)
 		}

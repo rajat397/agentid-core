@@ -153,3 +153,32 @@ func TestDoctorDiscoverLiveURLCLI(t *testing.T) {
 		t.Fatalf("tools.json not written: %v", err)
 	}
 }
+
+func TestFetchToolsListHTTPMultiLineSSE(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var msg map[string]any
+		json.Unmarshal(body, &msg)
+		switch stringField(msg, "method") {
+		case "initialize":
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": msg["id"], "result": map[string]any{}})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			w.Header().Set("Content-Type", "text/event-stream")
+			id, _ := json.Marshal(msg["id"])
+			result := mustJSONString(toolsListFixture())
+			// One SSE event whose data field spans several data: lines.
+			fmt.Fprintf(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\ndata: \"id\":%s,\ndata: \"result\":%s}\n\n", id, result)
+		}
+	}))
+	defer server.Close()
+	result, err := FetchToolsListHTTP(server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tools, _ := result["tools"].([]any); len(tools) != 4 {
+		t.Fatalf("multi-line SSE tools = %#v", result["tools"])
+	}
+}

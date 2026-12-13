@@ -194,7 +194,7 @@ Entities (fields that matter to the design; ids/digests everywhere):
   signatures[]`. Shipped outcome statuses: `allowed_pending` (pre-downstream),
   `blocked` (validation-fail), and result receipts
   `succeeded`/`failed`/`not_executed`. Target adds `unknown` (§4.6) and
-  `pending_pq` (§4.1; verdict `valid_primary_pq_pending` shipped for receipt verify + bundle leg report + late attach; async pipeline target — §9).
+  `pending_pq` (§4.1; verdict `valid_primary_pq_pending` shipped for receipt verify + bundle leg report + late attach; async queue/drain pipeline shipped — §9).
   Hash-chained per fleet. Signatures are excluded from the body digest, so
   a late PQ signature would append without changing the receipt id (§4.1).
 - **AnchorStamp** — `head_hash, head_seq, tsa_url|bucket signer, gen_time,
@@ -870,7 +870,7 @@ superseding ADR (§11).
   mandate, no receipt-grade evidence. Deterministic predicates only.
 - **Synchronous dual-signing everywhere** — rejected as the *only* mode:
   PQ cost in the hot path at fleet QPS (§4.1/D3). Kept as today's shipped
-  library/demo behavior; async PQ is the target shape.
+  library/demo behavior; async PQ is the shipped shape.
 - **Fail-open on policy-unavailable** — rejected (D2): silent ungated
   execution defeats the product; availability is bought with bundles/TTL,
   not permissiveness (§4.9).

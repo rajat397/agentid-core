@@ -17,7 +17,7 @@ production-signer measurement, and no production-wide denominator is claimed.
 
 ## Concurrent run (same day)
 
-    benchgate -suite -base http://127.0.0.1:18135 -n 100 -warmup 5 -concurrency 8 -out suite-concurrent.json
+    benchgate -suite -base http://127.0.0.1:18134 -n 100 -warmup 5 -concurrency 8 -out suite-concurrent.json
 
 (against a freshly minted config; a stale dev delegation expires and denies
 everything, which is what an early run showed before re-minting.)
