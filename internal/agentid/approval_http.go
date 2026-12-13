@@ -31,7 +31,7 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/approvals/slack/interactive", (&approvalSlack{wrapper: wrapper}).handle)
 	mux.HandleFunc("/v1/approvals", func(w http.ResponseWriter, r *http.Request) {
-		if !approvalAuth(wrapper, w, r) {
+		if !approvalAuth(wrapper, w, r, nil) {
 			return
 		}
 		if r.Method != http.MethodGet {
@@ -46,7 +46,16 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 		writeJSON(w, http.StatusOK, wf.List(r.URL.Query().Get("status")))
 	})
 	mux.HandleFunc("/v1/approvals/", func(w http.ResponseWriter, r *http.Request) {
-		if !approvalAuth(wrapper, w, r) {
+		var rawBody []byte
+		if r.Method == http.MethodPost {
+			var err error
+			rawBody, err = io.ReadAll(io.LimitReader(r.Body, 1<<16))
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "read error"})
+				return
+			}
+		}
+		if !approvalAuth(wrapper, w, r, rawBody) {
 			return
 		}
 		rest := strings.TrimPrefix(r.URL.Path, "/v1/approvals/")
@@ -73,8 +82,7 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 				Decision string `json:"decision"`
 				Notes    string `json:"notes"`
 			}
-			raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
-			if err != nil || json.Unmarshal(raw, &body) != nil {
+			if json.Unmarshal(rawBody, &body) != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid review body"})
 				return
 			}
@@ -109,17 +117,38 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 	return mux
 }
 
-func approvalAuth(wrapper *MCPWrapper, w http.ResponseWriter, r *http.Request) bool {
+// approvalAuth accepts the wrapper bearer token, or — when an HMAC
+// secret is configured — an X-Agentid-Timestamp/X-Agentid-Signature
+// pair over ts+"."+body (ticket/IdP webhook callbacks, §4.5). With
+// neither configured it fails closed with 503.
+func approvalAuth(wrapper *MCPWrapper, w http.ResponseWriter, r *http.Request, body []byte) bool {
 	token := wrapper.currentAuthToken()
+	if token != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) == 1 {
+		return true
+	}
+	secret := wrapper.config.ApprovalHMACSecret
+	if secret != "" {
+		ts := r.Header.Get("X-Agentid-Timestamp")
+		sig := r.Header.Get("X-Agentid-Signature")
+		tsNum, err := strconv.ParseInt(ts, 10, 64)
+		if err == nil && abs64(time.Now().Unix()-tsNum) <= 300 {
+			mac := hmac.New(sha256.New, []byte(secret))
+			mac.Write([]byte(ts + "."))
+			mac.Write(body)
+			expected := hex.EncodeToString(mac.Sum(nil))
+			if subtle.ConstantTimeCompare([]byte(sig), []byte(expected)) == 1 {
+				return true
+			}
+		}
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	}
 	if token == "" {
 		http.Error(w, "MCP auth token not configured", http.StatusServiceUnavailable)
 		return false
 	}
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return false
-	}
-	return true
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+	return false
 }
 
 func writeApprovalError(w http.ResponseWriter, err error) {

@@ -85,6 +85,9 @@ type MCPWrapperConfig struct {
 	// ApprovalSlackSecret verifies Slack interactive signatures
 	// (resolved from env at load; empty disables the endpoint).
 	ApprovalSlackSecret string
+	// ApprovalHMACSecret, when set, accepts HMAC-signed approval
+	// callbacks (X-Agentid-Timestamp/Signature) as alternate auth.
+	ApprovalHMACSecret string
 	// StatusFile, when set, is re-read on change (mtime/size) at each
 	// HandleRPC call; a refreshed token replaces the lookup atomically.
 	// Malformed refreshes keep the last-good token.
@@ -667,6 +670,9 @@ type MCPConfigFile struct {
 	// OTelEndpoint receives one OTLP span per gate decision (best-effort).
 	OTelEndpoint         string `json:"otel_endpoint,omitempty"`
 	ApprovalSlackButtons bool   `json:"approval_slack_buttons,omitempty"`
+	// ApprovalHMACSecretEnv names the env var with the shared HMAC
+	// secret for ticket/IdP webhook review callbacks.
+	ApprovalHMACSecretEnv string `json:"approval_hmac_secret_env,omitempty"`
 	// EvidenceDir, when set, spools every receipt to
 	// <dir>/receipts.jsonl before in-memory append (§4.7).
 	EvidenceDir string `json:"evidence_dir,omitempty"`
@@ -768,6 +774,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	if file.ApprovalSlackSigningSecretEnv != "" {
 		config.ApprovalSlackSecret = os.Getenv(file.ApprovalSlackSigningSecretEnv)
+	}
+	if file.ApprovalHMACSecretEnv != "" {
+		config.ApprovalHMACSecret = os.Getenv(file.ApprovalHMACSecretEnv)
 	}
 	if file.ApprovalReviewerKey != "" {
 		keyData, err := os.ReadFile(file.ApprovalReviewerKey)

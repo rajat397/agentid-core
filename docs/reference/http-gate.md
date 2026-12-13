@@ -92,7 +92,12 @@ threshold obligations are reviewable over HTTP (same bearer auth):
 
 Approving requires a reviewer signer: set `"approval_reviewer_key"` in
 the wrapper config (PEM private key; dev keys only in the shipped
-wiring). Without it, approve returns 503 (reject still works). Approvals
+wiring). Without it, approve returns 503 (reject still works).
+
+Besides the bearer token, ticket/IdP systems can authenticate with an
+HMAC signature: set `"approval_hmac_secret_env"` (env var name holding
+the shared secret) and send `X-Agentid-Timestamp` (unix seconds, ±5m)
+plus `X-Agentid-Signature` = hex HMAC-SHA256(secret, ts+"."+body). Approvals
 are recorded by the (optionally durable, `approval_dir`) workflow and
 bind to the envelope digest.
 
