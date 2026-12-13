@@ -2,6 +2,9 @@ package agentid
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -430,8 +433,14 @@ func (l *Ledger) postToWebhook(receipt *Receipt) error {
 }
 
 // putObject PUTs one receipt as a single object at
-// <ObjectSinkURL>/<receipt_id>.json.
+// <ObjectSinkURL>/<receipt_id>.json. s3:// URLs use S3 SigV4 signing
+// (stdlib only; credentials from AWS_ACCESS_KEY_ID /
+// AWS_SECRET_ACCESS_KEY, region from AWS_REGION/AWS_DEFAULT_REGION,
+// endpoint override AGENTID_S3_ENDPOINT for S3-compatible stores).
 func (l *Ledger) putObject(receipt *Receipt) error {
+	if strings.HasPrefix(l.ObjectSinkURL, "s3://") {
+		return l.putS3Object(receipt)
+	}
 	line, err := CanonicalJSON(receipt.ToMap())
 	if err != nil {
 		return err
@@ -455,4 +464,89 @@ func (l *Ledger) putObject(receipt *Receipt) error {
 		return fmt.Errorf("evidence object sink HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// putS3Object PUTs one receipt to an S3-compatible endpoint with SigV4
+// auth. Path-style addressing: <endpoint>/<bucket>/<prefix><id>.json.
+func (l *Ledger) putS3Object(receipt *Receipt) error {
+	rest := strings.TrimPrefix(l.ObjectSinkURL, "s3://")
+	bucket, prefix, _ := strings.Cut(rest, "/")
+	if bucket == "" {
+		return fmt.Errorf("evidence object sink: s3 URL %q has no bucket", l.ObjectSinkURL)
+	}
+	if prefix != "" && !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	accessKey := os.Getenv("AWS_ACCESS_KEY_ID")
+	secretKey := os.Getenv("AWS_SECRET_ACCESS_KEY")
+	if accessKey == "" || secretKey == "" {
+		return fmt.Errorf("evidence object sink: AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY not set")
+	}
+	region := os.Getenv("AWS_REGION")
+	if region == "" {
+		region = os.Getenv("AWS_DEFAULT_REGION")
+	}
+	if region == "" {
+		region = "us-east-1"
+	}
+	body, err := CanonicalJSON(receipt.ToMap())
+	if err != nil {
+		return err
+	}
+	endpoint := strings.TrimSuffix(os.Getenv("AGENTID_S3_ENDPOINT"), "/")
+	if endpoint == "" {
+		endpoint = "https://s3." + region + ".amazonaws.com"
+	}
+	payloadHash := sha256.Sum256(body)
+	payloadHashHex := hex.EncodeToString(payloadHash[:])
+	objectPath := "/" + bucket + "/" + prefix + receipt.ID + ".json"
+	req, err := http.NewRequest(http.MethodPut, endpoint+objectPath, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	now := dateTimeNow()
+	amzDate := now.Format("20060102T150405Z")
+	dateStamp := now.Format("20060102")
+	req.Header.Set("x-amz-content-sha256", payloadHashHex)
+	req.Header.Set("x-amz-date", amzDate)
+	if l.ObjectSinkToken != "" {
+		// Generic bearer token ignored in S3 mode (SigV4 is the auth);
+		// kept unset to avoid leaking credentials to third parties.
+		_ = l.ObjectSinkToken
+	}
+	signS3Request(req, accessKey, secretKey, region, dateStamp, amzDate, payloadHashHex)
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("evidence object sink HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func signS3Request(req *http.Request, accessKey, secretKey, region, dateStamp, amzDate, payloadHashHex string) {
+	scope := dateStamp + "/" + region + "/s3/aws4_request"
+	canonicalURI := req.URL.EscapedPath()
+	canonicalHeaders := "host:" + req.URL.Host + "\n" +
+		"x-amz-content-sha256:" + payloadHashHex + "\n" +
+		"x-amz-date:" + amzDate + "\n"
+	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
+	canonicalRequest := "PUT\n" + canonicalURI + "\n\n" + canonicalHeaders + "\n" + signedHeaders + "\n" + payloadHashHex
+	canonHash := sha256.Sum256([]byte(canonicalRequest))
+	stringToSign := "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + hex.EncodeToString(canonHash[:])
+	hmacSHA256 := func(key, data []byte) []byte {
+		m := hmac.New(sha256.New, key)
+		m.Write(data)
+		return m.Sum(nil)
+	}
+	kDate := hmacSHA256([]byte("AWS4"+secretKey), []byte(dateStamp))
+	kRegion := hmacSHA256(kDate, []byte(region))
+	kService := hmacSHA256(kRegion, []byte("s3"))
+	kSigning := hmacSHA256(kService, []byte("aws4_request"))
+	signature := hex.EncodeToString(hmacSHA256(kSigning, []byte(stringToSign)))
+	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+accessKey+"/"+scope+
+		", SignedHeaders="+signedHeaders+", Signature="+signature)
 }

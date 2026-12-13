@@ -1,6 +1,9 @@
 package agentid
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -151,4 +154,105 @@ func TestObjectSinkConfigLoads(t *testing.T) {
 	if wrapper.Ledger().ObjectSinkToken != "cfg-secret" {
 		t.Fatal("object token env not resolved at load")
 	}
+}
+
+func TestObjectSinkS3SignsPut(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	t.Setenv("AWS_REGION", "eu-west-1")
+	var gotPath, gotAuth, gotContentHash, gotDate string
+	var gotBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		gotContentHash = r.Header.Get("X-Amz-Content-Sha256")
+		gotDate = r.Header.Get("X-Amz-Date")
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	t.Setenv("AGENTID_S3_ENDPOINT", server.URL)
+
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	sinkDir := t.TempDir()
+	wrapper := sinkTestWrapper(t, downstream.URL, sinkDir)
+	wrapper.config.Ledger.ObjectSinkURL = "s3://mybucket/receipts/"
+	rebuilt, err := NewMCPWrapper(wrapper.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := sinkCall(t, rebuilt)
+	if AsMap(resp["error"]) != nil {
+		t.Fatalf("s3-backed call denied: %v", resp["error"])
+	}
+	last := rebuilt.Ledger().Receipts[len(rebuilt.Ledger().Receipts)-1]
+	wantPath := "/mybucket/receipts/" + last.ID + ".json"
+	if gotPath != wantPath {
+		t.Fatalf("PUT path=%q want %q", gotPath, wantPath)
+	}
+	bodyHash := sha256Hex(gotBody)
+	if gotContentHash != bodyHash {
+		t.Fatalf("x-amz-content-sha256 %q != body hash %q", gotContentHash, bodyHash)
+	}
+	if gotDate == "" {
+		t.Fatal("x-amz-date missing")
+	}
+	// Independently recompute the SigV4 signature from captured headers.
+	host := strings.TrimPrefix(server.URL, "http://")
+	host = strings.TrimPrefix(host, "https://")
+	canonicalHeaders := "host:" + host + "\n" +
+		"x-amz-content-sha256:" + gotContentHash + "\n" +
+		"x-amz-date:" + gotDate + "\n"
+	canonicalRequest := "PUT\n" + wantPath + "\n\n" + canonicalHeaders + "\n" +
+		"host;x-amz-content-sha256;x-amz-date\n" + bodyHash
+	scope := gotDate[:8] + "/eu-west-1/s3/aws4_request"
+	stringToSign := "AWS4-HMAC-SHA256\n" + gotDate + "\n" + scope + "\n" + sha256Hex([]byte(canonicalRequest))
+	wantSig := sigV4Hex("test-secret-key", gotDate[:8], "eu-west-1", stringToSign)
+	if !strings.Contains(gotAuth, "Signature="+wantSig) {
+		t.Fatalf("Authorization %q does not contain recomputed signature %s", gotAuth, wantSig)
+	}
+	if !strings.Contains(gotAuth, "Credential=AKIDEXAMPLE/"+gotDate[:8]+"/eu-west-1/s3/aws4_request") {
+		t.Fatalf("Authorization credential scope wrong: %q", gotAuth)
+	}
+}
+
+func TestObjectSinkS3MissingCredsFailsClosed(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+	os.Unsetenv("AGENTID_S3_ENDPOINT")
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	wrapper := sinkTestWrapper(t, downstream.URL, "")
+	wrapper.config.Ledger.ObjectSinkURL = "s3://mybucket/receipts/"
+	rebuilt, err := NewMCPWrapper(wrapper.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := sinkCall(t, rebuilt)
+	if AsMap(resp["error"]) == nil {
+		t.Fatalf("s3 mint without credentials unexpectedly succeeded: %v", resp)
+	}
+	if len(rebuilt.Ledger().Receipts) != 0 {
+		t.Fatal("receipt appended despite S3 credential failure")
+	}
+}
+
+func sha256Hex(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }
+
+func sigV4Hex(secret, date, region, stringToSign string) string {
+	hmacSHA256 := func(key, data []byte) []byte {
+		m := hmac.New(sha256.New, key)
+		m.Write(data)
+		return m.Sum(nil)
+	}
+	kDate := hmacSHA256([]byte("AWS4"+secret), []byte(date))
+	kRegion := hmacSHA256(kDate, []byte(region))
+	kService := hmacSHA256(kRegion, []byte("s3"))
+	kSigning := hmacSHA256(kService, []byte("aws4_request"))
+	return hex.EncodeToString(hmacSHA256(kSigning, []byte(stringToSign)))
 }
