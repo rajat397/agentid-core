@@ -27,3 +27,13 @@ Per-scenario p50 ~13-16 ms / p95 ~20-26 ms on the same single laptop: contention
 on one core, reported as measured, not as a production denominator. The harness
 verifies decisions under parallel load; it does not verify sink chain integrity
 after load.
+
+## MCP-surface run (same day)
+
+    MCP_TOKEN=bench-token TRYIT_DOWNSTREAM_TOKEN=bench-token agentid mcp-serve --config cfg/mcp.json --addr 127.0.0.1:18140 --auth-token-env MCP_TOKEN &
+    benchgate -suite -mcp -base http://127.0.0.1:18140/ -token bench-token -n 50 -warmup 5 -concurrency 4 -out suite-mcp.json
+
+Result: concurrency 4, all three scenarios matched 50/50 (read-tool allow, side-effect deny,
+unknown-tool deny), false positives 0; p50 0.8-9.5 ms / p95 2.5-18.6 ms (the unknown-tool
+deny is the cheapest path). Still a single laptop; approval-HTTP and production-signer
+numbers are not measured here.

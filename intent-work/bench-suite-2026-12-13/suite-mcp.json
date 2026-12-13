@@ -1,0 +1,58 @@
+{
+  "measured_at": "2026-12-13T21:04:56Z",
+  "base": "http://127.0.0.1:18140/",
+  "path": "POST / (MCP JSON-RPC tools/call, bearer auth)",
+  "n": 50,
+  "warmup": 5,
+  "concurrency": 4,
+  "scenarios": [
+    {
+      "name": "mcp_allow_read_tool",
+      "payload": "{\"args\":{\"text\":\"hello\",\"ticket_id\":\"T-1\"},\"tool\":\"echo_via_child\"}",
+      "expect": "allow",
+      "n": 50,
+      "matched": 50,
+      "failed": 0,
+      "all_matched": true,
+      "latency": {
+        "p50_ms": 9.464218,
+        "p95_ms": 18.636745,
+        "mean_ms": 9.964876440000001,
+        "max_ms": 20.682297
+      }
+    },
+    {
+      "name": "mcp_deny_side_effect",
+      "payload": "{\"args\":{\"account\":\"acme\",\"amount\":\"5000.00\",\"currency\":\"USD\"},\"tool\":\"purchase_ads\"}",
+      "expect": "deny",
+      "n": 50,
+      "matched": 50,
+      "failed": 0,
+      "all_matched": true,
+      "latency": {
+        "p50_ms": 8.247481,
+        "p95_ms": 15.25992,
+        "mean_ms": 8.9014175,
+        "max_ms": 22.591071
+      }
+    },
+    {
+      "name": "mcp_deny_unknown_tool",
+      "payload": "{\"args\":{},\"tool\":\"not_a_tool\"}",
+      "expect": "deny",
+      "n": 50,
+      "matched": 50,
+      "failed": 0,
+      "all_matched": true,
+      "latency": {
+        "p50_ms": 0.821371,
+        "p95_ms": 2.452771,
+        "mean_ms": 1.06778498,
+        "max_ms": 2.554213
+      }
+    }
+  ],
+  "false_positives": 0,
+  "all_matched": true,
+  "percentile": "nearest-rank ceil(p*N)"
+}

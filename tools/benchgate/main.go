@@ -120,6 +120,50 @@ func summarizeTimings(sorted []float64) latencySummary {
 	}
 }
 
+// MCP-surface suite (design §9 Benchmarks): JSON-RPC tools/call against
+// `agentid mcp-serve` over HTTP with bearer auth. The response decides:
+// result => allow; error => deny carrying the denial receipt id.
+
+type mcpScenario struct {
+	Name   string
+	Tool   string
+	Args   map[string]any
+	Expect string
+}
+
+func defaultMCPScenarios() []mcpScenario {
+	return []mcpScenario{
+		// No downstream on this read tool: a clean allow (a tool with a downstream needs a live server).
+		{Name: "mcp_allow_read_tool", Tool: "echo_via_child", Args: map[string]any{"ticket_id": "T-1", "text": "hello"}, Expect: expectAllow},
+		{Name: "mcp_deny_side_effect", Tool: "purchase_ads", Args: map[string]any{"account": "acme", "amount": "5000.00", "currency": "USD"}, Expect: expectDeny},
+		{Name: "mcp_deny_unknown_tool", Tool: "not_a_tool", Args: map[string]any{}, Expect: expectDeny},
+	}
+}
+
+// decisionFromJSONRPC maps an MCP JSON-RPC response to a decision: a
+// result is an allow; an error is a deny with its receipt id (when the
+// denial was receipted).
+func decisionFromJSONRPC(body []byte) (decision, error) {
+	var reply struct {
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
+			Message string         `json:"message"`
+			Data    map[string]any `json:"data"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &reply); err != nil {
+		return decision{}, err
+	}
+	if reply.Error != nil {
+		receiptID, _ := reply.Error.Data["receipt_id"].(string)
+		return decision{Allow: false, ReceiptID: receiptID, Reason: reply.Error.Message}, nil
+	}
+	if len(reply.Result) == 0 {
+		return decision{}, fmt.Errorf("response has neither result nor error")
+	}
+	return decision{Allow: true, Reason: "result"}, nil
+}
+
 // runLoad executes n requests with the given concurrency (clamped to at
 // least 1) and returns raw elapsed times in ms, every decision, and every
 // error. Order is completion order: callers sort timings and classify
@@ -214,10 +258,19 @@ func main() {
 	out := flag.String("out", "", "write JSON summary to this file (also stdout)")
 	suite := flag.Bool("suite", false, "run the harness-wide suite (deny / approval / allow + false positives)")
 	concurrency := flag.Int("concurrency", 1, "parallel in-flight requests per suite scenario (suite mode)")
+	mcpMode := flag.Bool("mcp", false, "suite mode against agentid mcp-serve (JSON-RPC over HTTP) instead of hook-serve")
+	mcpToken := flag.String("token", "", "bearer token for mcp-serve (with -mcp; default env MCP_TOKEN)")
 	flag.Parse()
 	if *n <= 0 || *warmup < 0 {
 		fmt.Fprintln(os.Stderr, "benchgate: --n must be > 0 and --warmup >= 0")
 		os.Exit(2)
+	}
+	if *suite && *mcpMode {
+		token := *mcpToken
+		if token == "" {
+			token = os.Getenv("MCP_TOKEN")
+		}
+		os.Exit(runMCPSuite(*base, token, *n, *warmup, *concurrency, *out))
 	}
 	if *suite {
 		os.Exit(runSuite(*base, *n, *warmup, *concurrency, *out))
@@ -389,6 +442,111 @@ func runSuite(base string, n, warmup, concurrency int, outPath string) int {
 	}
 	if !suite.AllMatched {
 		fmt.Fprintln(os.Stderr, "benchgate: suite has mismatched scenarios")
+		return 1
+	}
+	return 0
+}
+
+// runMCPSuite measures the MCP tools/call surface: allow, side-effect
+// deny, and unknown-tool deny, each with warm-up, optional concurrency,
+// per-scenario latency, and false-positive counting.
+func runMCPSuite(base, token string, n, warmup, concurrency int, outPath string) int {
+	if token == "" {
+		fmt.Fprintln(os.Stderr, "benchgate: -mcp requires -token or MCP_TOKEN")
+		return 2
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	post := func(sc mcpScenario) (decision, time.Duration, error) {
+		requestBody, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": sc.Tool, "arguments": sc.Args},
+		})
+		if err != nil {
+			return decision{}, 0, err
+		}
+		req, err := http.NewRequest(http.MethodPost, base, bytes.NewReader(requestBody))
+		if err != nil {
+			return decision{}, 0, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		start := time.Now()
+		resp, err := client.Do(req)
+		if err != nil {
+			return decision{}, 0, err
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		elapsed := time.Since(start)
+		if err != nil {
+			return decision{}, elapsed, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			return decision{}, elapsed, fmt.Errorf("status %d: %s", resp.StatusCode, body)
+		}
+		d, err := decisionFromJSONRPC(body)
+		return d, elapsed, err
+	}
+	suite := suiteSummary{
+		MeasuredAt:  time.Now().UTC().Format(time.RFC3339),
+		Base:        base,
+		Path:        "POST / (MCP JSON-RPC tools/call, bearer auth)",
+		N:           n,
+		Warmup:      warmup,
+		Concurrency: concurrency,
+		AllMatched:  true,
+		Percentile:  "nearest-rank ceil(p*N)",
+	}
+	for _, sc := range defaultMCPScenarios() {
+		payloadBytes, _ := json.Marshal(map[string]any{"tool": sc.Tool, "args": sc.Args})
+		for i := 0; i < warmup; i++ {
+			if _, _, err := post(sc); err != nil {
+				fmt.Fprintln(os.Stderr, "warm-up:", err)
+				return 1
+			}
+		}
+		timings, decisions, errs := runLoad(n, concurrency, func() (decision, time.Duration, error) {
+			return post(sc)
+		})
+		if len(errs) > 0 {
+			fmt.Fprintln(os.Stderr, "request:", errs[0])
+			return 1
+		}
+		matched, failed := 0, 0
+		for _, d := range decisions {
+			if evaluateScenario(sc.Expect, d) == nil {
+				matched++
+			} else {
+				failed++
+				if sc.Expect == expectAllow {
+					suite.FalsePositives++
+				}
+			}
+		}
+		sort.Float64s(timings)
+		if failed != 0 {
+			suite.AllMatched = false
+		}
+		suite.Scenarios = append(suite.Scenarios, scenarioSummary{
+			Name: sc.Name, Payload: string(payloadBytes), Expect: sc.Expect, N: n,
+			Matched: matched, Failed: failed, AllMatched: failed == 0,
+			Latency: summarizeTimings(timings),
+		})
+	}
+	data, err := json.MarshalIndent(suite, "", "  ")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Println(string(data))
+	if outPath != "" {
+		if err := os.WriteFile(outPath, append(data, '\n'), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	if !suite.AllMatched {
+		fmt.Fprintln(os.Stderr, "benchgate: MCP suite has mismatched scenarios")
 		return 1
 	}
 	return 0

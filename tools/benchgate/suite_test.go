@@ -83,3 +83,39 @@ func TestRunLoadConcurrent(t *testing.T) {
 }
 
 var errAlways = errors.New("always fails")
+
+func TestDecisionFromJSONRPC(t *testing.T) {
+	allow, err := decisionFromJSONRPC([]byte(`{"jsonrpc":"2.0","id":1,"result":{"content":[]}}`))
+	if err != nil || !allow.Allow {
+		t.Fatalf("allow = %+v, %v", allow, err)
+	}
+	deny, err := decisionFromJSONRPC([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"blocked: over cap","data":{"receipt_id":"rcp_abc"}}}`))
+	if err != nil || deny.Allow || deny.ReceiptID != "rcp_abc" {
+		t.Fatalf("deny = %+v, %v", deny, err)
+	}
+	if _, err := decisionFromJSONRPC([]byte(`not json`)); err == nil {
+		t.Fatal("malformed body accepted")
+	}
+}
+
+func TestDefaultMCPScenarios(t *testing.T) {
+	scenarios := defaultMCPScenarios()
+	seen := map[string]bool{}
+	for _, sc := range scenarios {
+		if seen[sc.Name] {
+			t.Fatalf("duplicate scenario %q", sc.Name)
+		}
+		seen[sc.Name] = true
+		if sc.Expect != expectAllow && sc.Expect != expectDeny {
+			t.Fatalf("scenario %q has unknown expectation %q", sc.Name, sc.Expect)
+		}
+	}
+	hasAllow, hasDeny := false, false
+	for _, sc := range scenarios {
+		hasAllow = hasAllow || sc.Expect == expectAllow
+		hasDeny = hasDeny || sc.Expect == expectDeny
+	}
+	if !hasAllow || !hasDeny {
+		t.Fatalf("MCP suite needs both an allow and a deny scenario: %+v", scenarios)
+	}
+}
