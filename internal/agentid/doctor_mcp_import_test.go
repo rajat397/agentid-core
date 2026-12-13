@@ -70,3 +70,25 @@ func TestDoctorImportMCPRejectsEmpty(t *testing.T) {
 		t.Fatal("empty mcpServers accepted")
 	}
 }
+
+func TestDoctorImportVSCodeServersShape(t *testing.T) {
+	dir := t.TempDir()
+	client := map[string]any{
+		"servers": map[string]any{
+			"filesystem": map[string]any{"command": "npx", "args": []any{"-y", "@modelcontextprotocol/server-filesystem", "/tmp"}},
+		},
+	}
+	data, _ := jsonMarshalForTest(t, client)
+	clientPath := filepath.Join(dir, "mcp.json")
+	if err := os.WriteFile(clientPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(dir, "imported")
+	stdout, errOut, code := runCLI(t, "doctor", "--import-mcp", clientPath, "--out", outDir)
+	if code != 0 {
+		t.Fatalf("import exit %d stdout=%s stderr=%s", code, stdout, errOut)
+	}
+	if !strings.Contains(stdout, "imported 1 servers") {
+		t.Fatalf("summary missing:\n%s", stdout)
+	}
+}

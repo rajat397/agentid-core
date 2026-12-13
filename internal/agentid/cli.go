@@ -489,7 +489,11 @@ func cmdDoctorImportMCP(clientPath, outDir string, stdout, stderr io.Writer) int
 	}
 	servers := AsMap(AsMap(value)["mcpServers"])
 	if len(servers) == 0 {
-		fmt.Fprintln(stderr, "doctor --import-mcp: no mcpServers found in config")
+		// VS Code shape: {servers: {...}} (.vscode/mcp.json).
+		servers = AsMap(AsMap(value)["servers"])
+	}
+	if len(servers) == 0 {
+		fmt.Fprintln(stderr, "doctor --import-mcp: no mcpServers/servers found in config")
 		return 1
 	}
 	names := make([]string, 0, len(servers))
