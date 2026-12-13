@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"encoding/base64"
@@ -48,14 +49,18 @@ type ToolMapping struct {
 
 // MCPWrapperConfig supplies the evidence and policy inputs to the wrapper.
 type MCPWrapperConfig struct {
-	Mode             string
-	Metrics          *Metrics
-	Tools            []ToolMapping
-	Chain            []Delegation
-	Profile          Profile
-	RootKeyPEM       []byte
-	Signer           Signer
-	PQSigner         Signer
+	Mode       string
+	Metrics    *Metrics
+	Tools      []ToolMapping
+	Chain      []Delegation
+	Profile    Profile
+	RootKeyPEM []byte
+	Signer     Signer
+	PQSigner   Signer
+	// PQAsync defers the PQ leg to a durable queue (D3); PQQueueDir is
+	// required when enabled.
+	PQAsync          bool
+	PQQueueDir       string
 	Fleet            string
 	StatusToken      string
 	StatusKeys       map[string]string
@@ -110,6 +115,7 @@ type MCPWrapper struct {
 	httpClient   *http.Client
 	mu           sync.RWMutex
 	authToken    string
+	pqMu         sync.Mutex
 }
 
 // NewMCPWrapper validates configuration and installs fail-closed revocation
@@ -191,6 +197,11 @@ func checkStatusAtIssuedTime(token string, idx int, keys map[string]string, maxA
 // downstream service; tools/list advertises names without credentials.
 func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (response map[string]any) {
 	started := time.Now()
+	// Async PQ drain (D3): best-effort after the call settles; the queue is
+	// durable, so a failure here only delays the PQ leg, never loses it.
+	if w.config.PQAsync {
+		defer w.drainAsyncPQ()
+	}
 	defer func() {
 		outcome := "allow"
 		if AsMap(response["error"]) != nil {
@@ -288,6 +299,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		receipt, result, err = Act(w.ledger, w.config.Chain, action, policy,
 			w.config.RootKeyPEM, ActOptions{
 				Fleet: w.config.Fleet, Signer: w.config.Signer, PQSigner: w.config.PQSigner,
+				PQAsync: w.config.PQAsync, PQQueueDir: w.config.PQQueueDir,
 				Approval:     firstApproval(approval, w.config.Approval),
 				StatusLookup: statusLookup,
 				Trace:        w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,
@@ -696,6 +708,10 @@ type MCPConfigFile struct {
 	// is resolved from EvidenceSIEMTokenEnv at load (never stored here).
 	EvidenceSIEMURL      string `json:"evidence_siem_url,omitempty"`
 	EvidenceSIEMTokenEnv string `json:"evidence_siem_token_env,omitempty"`
+	// PQAsync defers the PQ signature to a durable queue directory
+	// (design §4.1/D3); PQQueueDir is required when enabled.
+	PQAsync    bool   `json:"pq_async,omitempty"`
+	PQQueueDir string `json:"pq_queue_dir,omitempty"`
 	// StatusFile is a status-token file re-read on change at call time.
 	StatusFile string `json:"status_file,omitempty"`
 }
@@ -789,7 +805,10 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if mode != OperatorModeEnforce && mode != OperatorModeShadow {
 		return nil, errors.New("mode must be enforce or shadow")
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint}
+	if file.PQAsync && file.PQQueueDir == "" {
+		return nil, errors.New("pq_async requires pq_queue_dir")
+	}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir}
 	if file.Broker {
 		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand, file.BrokerSecretVaultAddr, file.BrokerSecretVaultPrefix, file.BrokerSecretVaultField, file.BrokerSecretAWSEndpoint, file.BrokerSecretGCPEndpoint)
 		if err != nil {
@@ -1249,4 +1268,19 @@ func randomToken16() string {
 		return DigestSHA256([]byte(time.Now().UTC().String()))[:16]
 	}
 	return fmt.Sprintf("%x", b)[:16]
+}
+
+// drainAsyncPQ attaches queued PQ legs when a PQ signer is available,
+// appending attestation records to <pq_queue_dir>/attached.jsonl. It is
+// best-effort: entries stay queued on any failure.
+func (w *MCPWrapper) drainAsyncPQ() {
+	if w.config.PQSigner == nil {
+		return
+	}
+	w.pqMu.Lock()
+	defer w.pqMu.Unlock()
+	attestPath := filepath.Join(w.config.PQQueueDir, "attached.jsonl")
+	_, _, _, _ = DrainPQQueue(w.config.PQQueueDir, w.config.PQSigner, func(r Receipt) error {
+		return AppendPQAttestation(attestPath, r)
+	})
 }

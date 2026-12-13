@@ -936,7 +936,7 @@ This design does not override them.
 | Receipts/anchors | Signed chains in in-process ledger, offline bundles; opt-in evidence sink (`evidence_dir` spools receipts fsynced before append, reloadable; `evidence_webhook`/`evidence_object_url`/`evidence_siem_url` (Splunk HEC) deliver after spool — best-effort beside a durable spool, fatal when sole record (`s3://` URLs get stdlib SigV4 signing + optional signed S3 Object Lock/WORM headers when `evidence_object_lock_mode`+`retain_until` are configured — bucket must have Object Lock enabled); `agentid anchor` bucket-stamps sink heads; `agentid evidence provision-bucket --object-lock` provisions WORM buckets); `SQLiteLedger` partial unwired slice. RFC 3161 plumbing: in-process CMS verification (`VerifyTimestampRespCMS`, Sectigo fixture) + `verify-tsa` CLI against pinned roots + bucket stamps; ops runbooks shipped (`docs/ops/`: anchoring loop systemd/cron, OTel collector, TSA pin/rotation) | + managed TSA provision/rotation (operator-run today per `docs/ops`) |
 | Discovery | Manual tool mapping | Automatic registration + effect classification |
 | Benchmarks | One local deny-path line (`tools/benchgate`) | Harness-wide latency/false-positive suites |
-| PQ signing | Synchronous dual-sign (library/demo paths); `pending_pq` verdict shipped: receipt verify (`verdict: valid_primary_pq_pending`, never plain valid), `AttachPQLeg` late signature with unchanged id, bundle leg report (`pq legs: N complete, M pending`) | Async PQ pipeline (queue, signer-down recovery, automatic late attach) with `valid_primary_pq_pending` verdict (§4.1/D3) |
+| PQ signing | Synchronous dual-sign (library/demo paths) plus async pipeline: `pq_async`/`pq_queue_dir` durable queue, in-process drain, `agentid pq drain` signer-down recovery, attestation records bound to the unchanged receipt id; `pending_pq` verdict (`valid_primary_pq_pending`, never plain valid), `AttachPQLeg`, bundle leg report | Fleet-scale async tuning and PQ-cost benchmarks (§4.1/D3); same verdict contract |
 | Developer setup | `mint-dev` starter set + TRY-IT Go-only levels (`wrap` canonical first-run path, `hook-serve` curl contract); `doctor` wiring report + Claude-settings import + MCP-client imports (Claude/VS Code JSON, Codex TOML subset) shipped MVP (existing config → draft mandate/tools, dry-run) | Full per-harness import/dry-run matrix, signed template library, claim-later accounts |
 | Observability | OTel span projection shipped (DEVELOPMENT status); page demo spans are a static example | Live span emission bound to receipt ids + ops dashboards (§4.12) |
 | Keys/rotation | `rotate` CLI + `/v1/keys` shipped; dev signers for local use | KMS/HSM custody (target), rotation ceremony, pinned-CA external anchoring |
@@ -1040,7 +1040,7 @@ from these entries on approval, per `doc/adr` convention.)
   by superseding ADR with pilot availability data.
 - **D3 Primary-sync / PQ-async signing.** Alternative: fully synchronous
   dual-sign. Rejected: PQ cost in the hot path at scale (§4.1).
-  Consequence: `pending_pq` verdict state exists (shipped: receipt verdict + late attach + bundle leg report; async pipeline target, §9)
+  Consequence: `pending_pq` verdict state exists (shipped: receipt verdict + late attach + bundle leg report + durable async queue/drain, §9)
   and bundle verify must never present it as plain valid. Reevaluate when
   fleet QPS data lands. Confidence: medium. Reversibility: two-way door
   (signing pipeline is internal; verdict migration is the costly part).

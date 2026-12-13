@@ -7,15 +7,21 @@ import (
 
 // ActOptions carries optional evidence into the action path.
 type ActOptions struct {
-	SkipReplayConsume bool
+	SkipReplayConsume      bool
 	RequireTrustedApprover bool
-	TrustedApproverKeys map[string]string
-	Fleet         string
-	Approval      map[string]any
-	At            string
-	Revoked       map[string]bool
-	Signer        Signer
-	PQSigner      Signer
+	TrustedApproverKeys    map[string]string
+	Fleet                  string
+	Approval               map[string]any
+	At                     string
+	Revoked                map[string]bool
+	Signer                 Signer
+	PQSigner               Signer
+	// PQAsync defers the PQ signature (design §4.1/D3): the primary leg is
+	// signed synchronously, the receipt is marked pending_pq, and it is
+	// durably enqueued to PQQueueDir for a later drain. Applies to allowed
+	// receipts only; denied receipts sign synchronously as before.
+	PQAsync       bool
+	PQQueueDir    string
 	ExtraSigners  []Signer
 	StatusLookup  func(uri string, idx int) (int, error)
 	ExtraProfiles []Profile
@@ -161,6 +167,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		// S2-03: do NOT claim `succeeded` before downstream; authorization != execution.
 		receipt.Outcome["status"] = "allowed_pending"
 	}
+	pqDeferred := false
 	if opts.Signer != nil {
 		signature, err := opts.Signer.Sign(receipt.Body())
 		if err != nil {
@@ -172,15 +179,29 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		extra := []Signer{}
 		if profile.PQSign {
 			pq := opts.PQSigner
-			if pq == nil {
-				if opts.Fleet == "production" { return nil, ValidationResult{}, fmt.Errorf("PQ signer: production forbids DefaultPQSigner; supply PQSigner") }
-				pq, err = DefaultPQSigner()
-				if err != nil {
-					return nil, ValidationResult{}, fmt.Errorf("PQ signer: %w", err)
+			switch {
+			case opts.PQAsync && result.Outcome == "valid":
+				if opts.PQQueueDir == "" {
+					return nil, ValidationResult{}, fmt.Errorf("PQ async signing requires a PQ queue directory")
 				}
+				if pq != nil {
+					ledger.RegisterKeys(pq.PublicKeys())
+				}
+				receipt.Outcome["status"] = "pending_pq"
+				pqDeferred = true
+			default:
+				if pq == nil {
+					if opts.Fleet == "production" {
+						return nil, ValidationResult{}, fmt.Errorf("PQ signer: production forbids DefaultPQSigner; supply PQSigner")
+					}
+					pq, err = DefaultPQSigner()
+					if err != nil {
+						return nil, ValidationResult{}, fmt.Errorf("PQ signer: %w", err)
+					}
+				}
+				extra = append(extra, pq)
+				ledger.RegisterKeys(pq.PublicKeys())
 			}
-			extra = append(extra, pq)
-			ledger.RegisterKeys(pq.PublicKeys())
 		}
 		extra = append(extra, opts.ExtraSigners...)
 		for _, signer := range opts.ExtraSigners {
@@ -194,7 +215,20 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 			receipt.Signatures = signatures
 		}
 	}
+	if pqDeferred {
+		hash, err := receipt.Hash()
+		if err != nil {
+			return nil, ValidationResult{}, err
+		}
+		receipt.ID = "rcp_" + hash
+		if err := EnqueuePQLeg(opts.PQQueueDir, *receipt); err != nil {
+			return nil, ValidationResult{}, fmt.Errorf("enqueue pq leg: %w", err)
+		}
+	}
 	if err := ledger.Append(receipt); err != nil {
+		if pqDeferred {
+			_ = RemovePQLeg(opts.PQQueueDir, receipt.ID)
+		}
 		return nil, ValidationResult{}, err
 	}
 	return receipt, result, nil

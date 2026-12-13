@@ -31,7 +31,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -77,6 +77,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdVerifySigned(args[1:], stdout, stderr)
 	case "verify-tsa":
 		return cmdVerifyTSA(args[1:], stdout, stderr)
+	case "pq":
+		return cmdPQ(args[1:], stdout, stderr)
 	case "flow-demo":
 		return cmdFlowDemo(args[1:], stdout, stderr)
 	case "wrap":
@@ -2016,6 +2018,68 @@ func cmdOTelDemo(args []string, stdout, stderr io.Writer) int {
 		"spans": spans, "reconciliation": result,
 	})
 	fmt.Fprintln(stdout, string(data))
+	return 0
+}
+
+// cmdPQ drains the async-PQ queue during signer-down recovery: attach the
+// ML-DSA-65 leg to every queued receipt and append attestation records.
+// Exit: 0 all clean, 1 some entries failed (kept for a later run), 2 usage.
+func cmdPQ(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "drain" {
+		fmt.Fprintln(stderr, "usage: agentid pq drain --queue DIR --key SEEDFILE [--kid K] [--out FILE]")
+		return 2
+	}
+	queueDir, keyPath, kid, outPath := "", "", "", ""
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--queue", "--key", "--kid", "--out":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid pq drain --queue DIR --key SEEDFILE [--kid K] [--out FILE]")
+				return 2
+			}
+			switch args[i] {
+			case "--queue":
+				queueDir = args[i+1]
+			case "--key":
+				keyPath = args[i+1]
+			case "--kid":
+				kid = args[i+1]
+			case "--out":
+				outPath = args[i+1]
+			}
+			i++
+		default:
+			fmt.Fprintf(stderr, "pq drain: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if queueDir == "" || keyPath == "" {
+		fmt.Fprintln(stderr, "usage: agentid pq drain --queue DIR --key SEEDFILE [--kid K] [--out FILE]")
+		return 2
+	}
+	seed, err := os.ReadFile(keyPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	signer, err := PQSignerFromSeed(seed, kid)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if outPath == "" {
+		outPath = filepath.Join(queueDir, "attached.jsonl")
+	}
+	attached, skipped, failed, errs := DrainPQQueue(queueDir, signer, func(r Receipt) error {
+		return AppendPQAttestation(outPath, r)
+	})
+	for _, message := range errs {
+		fmt.Fprintln(stderr, message)
+	}
+	fmt.Fprintf(stdout, "pq drain: attached %d, skipped %d, failed %d\n", attached, skipped, failed)
+	if failed > 0 {
+		return 1
+	}
 	return 0
 }
 
