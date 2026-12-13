@@ -337,3 +337,55 @@ func TestPQQueueDrainTakesOverStaleLock(t *testing.T) {
 		t.Fatalf("stale lock not taken over: attached %d attested %d", attached, attested)
 	}
 }
+
+func TestPQQueueDrainLockOwnership(t *testing.T) {
+	queueDir := t.TempDir()
+	pq, err := NewPQSigner("pq-async")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := mintTestReceipt(t, durableReviewer(t), true)
+	if err := EnqueuePQLeg(queueDir, receipt); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(queueDir, ".drain.lock")
+	emit := func(r Receipt, pub string) error {
+		// Simulate a stale-lock takeover while this drain is still running.
+		if err := os.Remove(lockPath); err != nil {
+			return err
+		}
+		return os.WriteFile(lockPath, []byte("successor-token"), 0o600)
+	}
+	if attached, _, _, _ := DrainPQQueue(queueDir, pq, emit); attached != 1 {
+		t.Fatalf("attached = %d", attached)
+	}
+	// The original drainer must not delete the successor's lock.
+	data, err := os.ReadFile(lockPath)
+	if err != nil || string(data) != "successor-token" {
+		t.Fatalf("successor lock = %q, %v (original drainer deleted it)", data, err)
+	}
+	os.Remove(lockPath)
+}
+
+func TestPQQueueDrainBusyIsNotSilentSuccess(t *testing.T) {
+	queueDir := t.TempDir()
+	pq, err := NewPQSigner("pq-async")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := mintTestReceipt(t, durableReviewer(t), true)
+	if err := EnqueuePQLeg(queueDir, receipt); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(queueDir, ".drain.lock")
+	if err := os.WriteFile(lockPath, []byte("other-drain"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, failed, errs := DrainPQQueue(queueDir, pq, func(r Receipt, pub string) error { return nil })
+	if failed != 1 || len(errs) != 1 {
+		t.Fatalf("busy drain = failed %d errs %v (must not look like an empty queue)", failed, errs)
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("foreign fresh lock removed: %v", err)
+	}
+}

@@ -160,12 +160,25 @@ func DrainPQQueue(queueDir string, signer Signer, emit func(Receipt, string) err
 	}
 	if lockErr != nil {
 		if os.IsExist(lockErr) {
-			return 0, 0, 0, nil // another drain is active
+			// Not an empty queue: report it so automation never reads the
+			// zeros as "nothing left to drain".
+			return 0, 0, 1, []string{"pq drain: another drain is active (lock held)"}
 		}
 		return 0, 0, 1, []string{lockErr.Error()}
 	}
+	token := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	if _, err := lock.WriteString(token); err != nil {
+		lock.Close()
+		return 0, 0, 1, []string{err.Error()}
+	}
 	lock.Close()
-	defer os.Remove(lockPath)
+	defer func() {
+		// Remove only our own lock: a stale-takeover successor's lock
+		// must survive this drainer's exit.
+		if data, err := os.ReadFile(lockPath); err == nil && strings.TrimSpace(string(data)) == token {
+			_ = os.Remove(lockPath)
+		}
+	}()
 	names, err := queueEntries(queueDir)
 	if err != nil {
 		return 0, 0, 1, []string{err.Error()}

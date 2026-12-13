@@ -98,6 +98,7 @@ func TestTemplateInvalidContents(t *testing.T) {
 		"empty tools":    `{"schema_version":1,"name":"x","mandate":{"agent_id":"a","principal":{"type":"human","id":"u"},"allow":{"systems":["s"]},"expires_at":"2030-01-01T00:00:00Z"},"tools":[]}`,
 		"dup tool names": `{"schema_version":1,"name":"x","mandate":{"agent_id":"a","principal":{"type":"human","id":"u"},"allow":{"systems":["s"]},"expires_at":"2030-01-01T00:00:00Z"},"tools":[{"name":"t","action":"s.a","system":"s","stage":"read"},{"name":"t","action":"s.b","system":"s","stage":"read"}]}`,
 		"bad stage":      `{"schema_version":1,"name":"x","mandate":{"agent_id":"a","principal":{"type":"human","id":"u"},"allow":{"systems":["s"]},"expires_at":"2030-01-01T00:00:00Z"},"tools":[{"name":"t","action":"s.a","system":"s","stage":"magic"}]}`,
+		"unknown field":  `{"schema_version":1,"name":"x","mandate":{"agent_id":"a","principal":{"type":"human","id":"u"},"allow":{"systems":["s"]},"expires_at":"2030-01-01T00:00:00Z"},"tools":[{"name":"t","action":"s.a","system":"s","stage":"read"}],"signer_public":"future-field"}`,
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -873,6 +873,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		ledger := &Ledger{SinkDir: file.EvidenceDir, WebhookURL: file.EvidenceWebhook, ObjectSinkURL: file.EvidenceObjectURL, ObjectLockMode: file.EvidenceObjectLockMode, ObjectLockRetainUntil: file.EvidenceObjectLockRetainUntil, SIEMURL: file.EvidenceSIEMURL}
 		if file.EvidenceSIEMTokenEnv != "" {
 			ledger.SIEMToken = os.Getenv(file.EvidenceSIEMTokenEnv)
+			if ledger.SIEMToken == "" {
+				return nil, errors.New("evidence_siem_token_env names an unset or empty variable (refusing unauthenticated HEC posts)")
+			}
 		}
 		if file.EvidenceObjectTokenEnv != "" {
 			ledger.ObjectSinkToken = os.Getenv(file.EvidenceObjectTokenEnv)
