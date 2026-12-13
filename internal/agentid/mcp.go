@@ -642,10 +642,17 @@ type MCPConfigFile struct {
 	Profile     string        `json:"profile"`
 	RootKey     string        `json:"root_key"`
 	SignerKey   string        `json:"signer_key"`
-	StatusToken string        `json:"status_token"`
-	StatusKeys  string        `json:"status_keys"`
-	Approval    string        `json:"approval"`
-	Fleet       string        `json:"fleet"`
+	// KMS custody for the gate signing key (mutually exclusive with
+	// signer_key): provider awskms|gcpkms, key id, optional endpoint and
+	// (AWS) region. Credentials come from the cloud env vars at load.
+	SignerKMSProvider string `json:"signer_kms_provider,omitempty"`
+	SignerKMSKeyID    string `json:"signer_kms_key_id,omitempty"`
+	SignerKMSEndpoint string `json:"signer_kms_endpoint,omitempty"`
+	SignerKMSRegion   string `json:"signer_kms_region,omitempty"`
+	StatusToken       string `json:"status_token"`
+	StatusKeys        string `json:"status_keys"`
+	Approval          string `json:"approval"`
+	Fleet             string `json:"fleet"`
 	// StrictUnmapped: force unmapped-tool denial (default deny applies
 	// unless allow_unmapped is set).
 	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
@@ -907,21 +914,39 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if err != nil {
 		return nil, err
 	}
-	signerData, err := os.ReadFile(file.SignerKey)
-	if err != nil {
-		return nil, err
-	}
-	privateKey, err := ParsePrivatePEM(signerData)
-	if err != nil {
-		return nil, err
-	}
-	publicPEM, err := PublicPEMFromPrivate(privateKey)
-	if err != nil {
-		return nil, err
-	}
-	config.Signer, err = NewDevSigner(signerData, publicPEM, "mcp_signer")
-	if err != nil {
-		return nil, err
+	if file.SignerKMSProvider != "" {
+		// KMS custody: the private key never enters this process.
+		if file.SignerKey != "" {
+			return nil, errors.New("signer_key and signer_kms_provider are mutually exclusive")
+		}
+		switch file.SignerKMSProvider {
+		case "awskms":
+			config.Signer, err = NewAWSKMSSigner(file.SignerKMSKeyID, file.SignerKMSEndpoint, file.SignerKMSRegion)
+		case "gcpkms":
+			config.Signer, err = NewGCPKMSSigner(file.SignerKMSKeyID, file.SignerKMSEndpoint)
+		default:
+			return nil, errors.New("unknown signer_kms_provider: " + file.SignerKMSProvider)
+		}
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		signerData, err := os.ReadFile(file.SignerKey)
+		if err != nil {
+			return nil, err
+		}
+		privateKey, err := ParsePrivatePEM(signerData)
+		if err != nil {
+			return nil, err
+		}
+		publicPEM, err := PublicPEMFromPrivate(privateKey)
+		if err != nil {
+			return nil, err
+		}
+		config.Signer, err = NewDevSigner(signerData, publicPEM, "mcp_signer")
+		if err != nil {
+			return nil, err
+		}
 	}
 	if tokenData, err := readOptional(file.StatusToken); err != nil {
 		return nil, err

@@ -939,7 +939,7 @@ This design does not override them.
 | PQ signing | Synchronous dual-sign (library/demo paths) plus async pipeline: `pq_async`/`pq_queue_dir` durable queue, in-process drain, `agentid pq drain` signer-down recovery, attestation records bound to the unchanged receipt id; `pending_pq` verdict (`valid_primary_pq_pending`, never plain valid), `AttachPQLeg`, bundle leg report | Fleet-scale async tuning and PQ-cost benchmarks (§4.1/D3); same verdict contract |
 | Developer setup | `mint-dev` starter set + TRY-IT Go-only levels (`wrap` canonical first-run path, `hook-serve` curl contract); `doctor` wiring report + Claude-settings import + MCP-client imports (Claude/VS Code JSON, Codex TOML subset) + offline discovery classification; signed template library (`template sign/verify/use`, trusted-key required) shipped MVP (existing config → draft mandate/tools, dry-run) | Full per-harness import/dry-run matrix, hosted template distribution, claim-later accounts |
 | Observability | OTel span projection shipped (DEVELOPMENT status); page demo spans are a static example | Live span emission bound to receipt ids + ops dashboards (§4.12) |
-| Keys/rotation | `rotate` CLI + `/v1/keys` shipped; dev signers for local use | KMS/HSM custody (target), rotation ceremony, pinned-CA external anchoring |
+| Keys/rotation | `rotate` CLI + `/v1/keys` shipped; dev signers for local use; KMS custody shipped (`signer_kms_provider=awskms|gcpkms`, stdlib HTTP, public key pinned at load, no private key in process) | HSM custody (PKCS#11 via the same seam), rotation ceremony, pinned-CA external anchoring |
 
 ## 10. User benefits — exhaustive list by persona
 
