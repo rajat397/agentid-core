@@ -705,6 +705,62 @@ func cmdAnchor(args []string, stdout, stderr io.Writer) int {
 	})
 }
 
+// cmdDoctorDiscover registers one server's tools from a captured
+// tools/list JSON and classifies each effect from its declared
+// annotations (fail-closed). Writes tools.json + mandate.draft.json,
+// dry-run only: nothing enforces until compiled and reviewed.
+func cmdDoctorDiscover(toolsPath, server, outDir string, stdout, stderr io.Writer) int {
+	data, err := os.ReadFile(toolsPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	tools, err := DiscoverTools(server, AsMap(value))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	draft := Mandate{
+		AgentID:   "imported-agent",
+		Principal: map[string]any{"type": "human", "id": "operator"},
+		Allow:     MandateAllow{Systems: []string{server}},
+		ExpiresAt: dateTimeNow().Add(90 * 24 * time.Hour).Format(timeLayout),
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	draftData, err := json.MarshalIndent(draft, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	toolsData, err := json.MarshalIndent(tools, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "mandate.draft.json"), append(draftData, '\n'), 0o644); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "tools.json"), append(toolsData, '\n'), 0o644); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stderr, "warning: stages are classified from server-declared annotations (unannotated = side_effect); review each tool before enforcing\n")
+	for _, tool := range tools {
+		fmt.Fprintf(stdout, "  %s: %s\n", tool.Name, tool.Stage)
+	}
+	fmt.Fprintf(stdout, "discovered %d tools from %s\ndraft mandate: %s\n", len(tools), server, filepath.Join(outDir, "mandate.draft.json"))
+	return 0
+}
+
 // cmdDoctorImportMCP drafts mandate + tools from an MCP-client config
 // ({mcpServers: {name: {command, args}}}): one placeholder tool per
 // server (name = server, action = "<server>.call", stage read, no
@@ -911,6 +967,8 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	path := ""
 	importPath := ""
 	importMCPPath := ""
+	discoverPath := ""
+	discoverServer := ""
 	importOut := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -935,6 +993,20 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			}
 			importMCPPath = args[i+1]
 			i++
+		case "--discover":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor --discover <tools-list.json> --server NAME --out DIR")
+				return 2
+			}
+			discoverPath = args[i+1]
+			i++
+		case "--server":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor --discover <tools-list.json> --server NAME --out DIR")
+				return 2
+			}
+			discoverServer = args[i+1]
+			i++
 		case "--config", "--file":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "usage: agentid doctor [--config] <mcp.json>")
@@ -949,6 +1021,13 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			}
 			path = args[i]
 		}
+	}
+	if discoverPath != "" {
+		if importOut == "" || discoverServer == "" || path != "" || importPath != "" || importMCPPath != "" {
+			fmt.Fprintln(stderr, "usage: agentid doctor --discover <tools-list.json> --server NAME --out DIR")
+			return 2
+		}
+		return cmdDoctorDiscover(discoverPath, discoverServer, importOut, stdout, stderr)
 	}
 	if importMCPPath != "" {
 		if importOut == "" || path != "" || importPath != "" {
