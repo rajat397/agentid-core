@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -128,5 +129,42 @@ func TestAnchorLoopSurvivesTransientErrors(t *testing.T) {
 	}
 	if len(logs) == 0 {
 		t.Fatal("loop did not log transient failures")
+	}
+}
+
+func TestVerifyTimestampRespCMSInProcess(t *testing.T) {
+	der, err := os.ReadFile(filepath.Join("..", "..", "tests", "fixtures", "tsa-sectigo-resp.der"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootPEM, err := os.ReadFile(filepath.Join("..", "..", "tests", "fixtures", "tsa-sectigo-root-ca.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(rootPEM) {
+		t.Fatal("root ca pem unusable")
+	}
+	const head = "601539add0fd7e1709e5bbbe0482047e58519f8e54131a28131e5ec8aea13cd4"
+	if problems := VerifyTimestampRespCMS(der, roots, head); len(problems) > 0 {
+		t.Fatalf("sectigo fixture does not verify in-process: %v", problems)
+	}
+	// Signature-only mode (no roots): still verifies signature + imprint.
+	if problems := VerifyTimestampRespCMS(der, nil, head); len(problems) > 0 {
+		t.Fatalf("signature-only verify failed: %v", problems)
+	}
+	// Wrong head binds nothing.
+	if problems := VerifyTimestampRespCMS(der, roots, strings.Repeat("00", 32)); len(problems) == 0 {
+		t.Fatal("wrong head verified")
+	}
+	// Tampered signature bytes (near DER tail).
+	tampered := append([]byte{}, der...)
+	tampered[len(tampered)-16] ^= 0xff
+	if problems := VerifyTimestampRespCMS(tampered, roots, head); len(problems) == 0 {
+		t.Fatal("tampered signature verified")
+	}
+	// Wrong roots: chain must fail.
+	if problems := VerifyTimestampRespCMS(der, x509.NewCertPool(), head); len(problems) == 0 {
+		t.Fatal("empty roots verified chain")
 	}
 }

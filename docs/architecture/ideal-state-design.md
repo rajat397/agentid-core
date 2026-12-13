@@ -421,11 +421,12 @@ dedupe (unchanged heads skip appends) and transient-error tolerance
 (loop logs and continues; SIGINT/SIGTERM stop gracefully); scheduling
 itself stays ops-side.
 Today: RFC 3161 request/response plumbing ships with a local/mock TSA, the
-customer bucket-signer flavor ships, and CMS verification (`openssl ts
--verify`) ships — proven only against a locally generated TSA/CMS. No real
-external TSA, pinned public CA, or external trust root is claimed. Target:
-pinned-CA external TSA verification (provisioning/rotation/revocation per
-`docs/LIMITATIONS.md` hard blockers).
+customer bucket-signer flavor ships, and CMS verification ships two ways:
+external `openssl ts -verify` (legacy path) and in-process
+`VerifyTimestampRespCMS` (imprint + messageDigest + CMS signature +
+optional pinned-root chain at genTime; verified against a real Sectigo
+response fixture). Pinned-CA provisioning/rotation/revocation for
+external TSAs remains target per `docs/LIMITATIONS.md` hard blockers.
 Anchor outage delays stamps, never decisions; staleness is a reported
 metric. Anchoring proves existence/integrity over time; it is not a
 per-action timestamp service.
