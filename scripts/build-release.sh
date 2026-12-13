@@ -28,6 +28,12 @@ for target in "${targets[@]}"; do
     -o "$out/$name" ./cmd/agentid
 done
 
+# The convenience installer is published with the release so the
+# documented one-liner works. Like any bootstrap installer it is trust on
+# first use; the signed binaries + cosign-verified SHA256SUMS are the
+# authoritative path.
+cp scripts/install.sh "$out/install.sh"
+
 (
   cd "$out"
   sha256sum agentid_* > SHA256SUMS

@@ -62,6 +62,10 @@ With `cosign` installed, the installer verifies the signed checksum manifest bef
 
 ```bash
 AGENTID_VERSION=v1.2.3 INSTALL_DIR="$HOME/.agentid/bin" bash scripts/install.sh
+# The installer ships as a release asset, so the one-liner form works from a published release:
+AGENTID_VERSION=v1.2.3 bash <(curl -fsSL "https://github.com/rajat397/agentid-core/releases/download/${AGENTID_VERSION}/install.sh")
+# Developer path (Go 1.27):
+go install github.com/rajat397/agentid-core/cmd/agentid@latest
 ```
 
 Set `AGENTID_OS` and `AGENTID_ARCH` to override detection. Set `AGENTID_RELEASE_BASE` only for mirrors or local testing; the default is the GitHub release for the chosen tag.

@@ -64,7 +64,7 @@
       <a class="audience-tab" href="https://github.com/rajat397/agentid-core/blob/main/docs/security/threat-model.md"><b>Auditor</b><span>threat → evidence</span></a>
     </nav>
     <a class="verify-link" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md">Verify a receipt without our service →</a>
-    <div class="hero-cmd mono"><span class="prompt">$</span><code id="hero-cmd">go run ./cmd/agentid demo</code><button type="button" class="copy-btn" data-copy="go run ./cmd/agentid demo" aria-label="Copy command">copy</button></div>
+    <div class="hero-cmd mono"><span class="prompt">$</span><code id="hero-cmd">agentid demo</code><button type="button" class="copy-btn" data-copy="agentid demo" aria-label="Copy command">copy</button></div>
     <div class="hero-meta mono">
       <span><b>9</b> harnesses</span><span><b>0</b> hosted services</span><span><b>offline</b> verification</span>      <span><b>Open-core early access</b> · Go 1.27 · Apache-2.0</span><span><b>Your keys</b> · your receipts</span>
     </div>
@@ -178,9 +178,9 @@ evidence_retention: 7 years</pre>
   <div class="wrap">
     <div class="sec-head"><h2>Start here. Six answers, each under thirty words.</h2></div>
     <div class="quickstart-bar mono"><span>bash</span><button type="button" class="copy-btn" data-copy-source="start-code" aria-label="Copy start commands">copy</button></div>
-    <pre class="quickstart mono" id="start-code">git clone https://github.com/rajat397/agentid-core.git
-cd agentid-core
-go run ./cmd/agentid quickstart --out ./quickstart</pre>
+    <pre class="quickstart mono" id="start-code"># install a verified release (cosign required)
+AGENTID_VERSION=&lt;release&gt; bash &lt;(curl -fsSL "https://github.com/rajat397/agentid-core/releases/download/${AGENTID_VERSION}/install.sh")
+agentid quickstart --out ./quickstart</pre>
     <div class="value-grid">
               <article class="value-card">
                 <span class="mono">01 · WHAT IS IT</span>
@@ -381,7 +381,8 @@ PII: subject refs pseudonymous by default
     <div class="sec-head"><h2>From cold clone to a verified receipt</h2></div>
     <p class="lead">Go 1.27. Standard-library core. No cloud account, no SDK. The same commands run in CI on every push.</p>
     <div class="quickstart-bar mono"><span>bash</span><button type="button" class="copy-btn" data-copy-source="quickstart-code" aria-label="Copy quickstart commands">copy</button></div>
-    <pre class="quickstart mono" id="quickstart-code">git clone https://github.com/rajat397/agentid-core.git
+    <pre class="quickstart mono" id="quickstart-code"># developer path: from source (Go 1.27)
+git clone https://github.com/rajat397/agentid-core.git
 cd agentid-core
 go run ./cmd/agentid quickstart --out ./quickstart
 go test ./...

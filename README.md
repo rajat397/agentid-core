@@ -49,15 +49,24 @@ go run ./cmd/agentid evidence verify --file bundle.json
 
 A blocked over-cap call, an approved call, and an offline-verified bundle. Demo fixtures only — not production enforcement.
 
-## Start in 3 commands
+## Start
+
+Install a verified release (requires `cosign`; Homebrew and the container image are described in [reference/install.md](docs/reference/install.md)):
 
 ```bash
-git clone https://github.com/rajat397/agentid-core.git
-cd agentid-core
-go run ./cmd/agentid quickstart --out ./quickstart
+AGENTID_VERSION=<release> bash <(curl -fsSL "https://github.com/rajat397/agentid-core/releases/download/${AGENTID_VERSION}/install.sh")
+agentid quickstart --out ./quickstart
+```
+
+Or from source (Go 1.27):
+
+```bash
+go install github.com/rajat397/agentid-core/cmd/agentid@latest
+agentid quickstart --out ./quickstart
 ```
 
 Expected shape: `blocked calls: 1`, `downstream executed: 1 call(s)`, `verify: offline VERIFIED`.
+No release has been published yet from this tree, so `go install`/checkout is the working path until a tag is cut.
 
 ## Why not just a hook?
 
