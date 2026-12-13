@@ -171,3 +171,65 @@ func TestCompileYAMLJSONSameDigest(t *testing.T) {
 		t.Fatalf("YAML/JSON digest mismatch: %q vs %q", dy, dj)
 	}
 }
+
+func TestParseMandateYAMLAnchorsAliases(t *testing.T) {
+	doc := "agent: support-refund-agent\n" +
+		"principal: acme-support\n" +
+		"allow:\n" +
+		"  systems: [stripe]\n" +
+		"require_approval:\n" +
+		"  - &route\n" +
+		"    action: refund\n" +
+		"    above_usd: 500\n" +
+		"    approver: finance-lead\n" +
+		"  - *route\n" +
+		"deny: [export]\n" +
+		"expires: 2030-01-01\n" +
+		"session_scope: &scope ticket-batch\n"
+	m, err := parseMandateYAML([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.RequireApproval) != 2 {
+		t.Fatalf("require_approval len=%d", len(m.RequireApproval))
+	}
+	for i, r := range m.RequireApproval {
+		if r.Action != "refund" || r.Approver != "finance-lead" || r.AboveUSD != "500" {
+			t.Fatalf("entry %d = %+v", i, r)
+		}
+	}
+	if m.SessionScope != "ticket-batch" {
+		t.Fatalf("session_scope=%q", m.SessionScope)
+	}
+	if _, err := parseMandateYAML([]byte("agent: *missing\n")); err == nil {
+		t.Fatal("unknown alias accepted")
+	}
+}
+
+func TestParseYAMLBlockLiteral(t *testing.T) {
+	lines, err := preprocessYAML([]byte("desc: |\n  line1\n  line2\nkeep: 1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := 0
+	node, err := (&yamlParser{anchors: map[string]any{}}).parseBlock(lines, &idx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := node.(map[string]any)
+	if !ok {
+		t.Fatalf("top = %T", node)
+	}
+	if m["desc"] != "line1\nline2\n" {
+		t.Fatalf("literal block = %q", m["desc"])
+	}
+	lines2, _ := preprocessYAML([]byte("desc: |-\n  line1\n  line2\n"))
+	idx = 0
+	node2, err := (&yamlParser{anchors: map[string]any{}}).parseBlock(lines2, &idx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := node2.(map[string]any)["desc"]; got != "line1\nline2" {
+		t.Fatalf("strip literal = %q", got)
+	}
+}

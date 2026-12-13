@@ -29,7 +29,8 @@ func parseMandateYAML(data []byte) (*Mandate, error) {
 		return nil, fmt.Errorf("mandate YAML: empty document")
 	}
 	idx := 0
-	node, err := parseYAMLBlock(lines, &idx, lines[0].indent)
+	parser := &yamlParser{anchors: map[string]any{}}
+	node, err := parser.parseBlock(lines, &idx, lines[0].indent)
 	if err != nil {
 		return nil, err
 	}
@@ -99,21 +100,45 @@ func stripYAMLComment(s string) string {
 	return s
 }
 
-func parseYAMLBlock(lines []yamlLine, idx *int, indent int) (any, error) {
+// yamlParser holds anchor definitions for alias resolution.
+type yamlParser struct {
+	anchors map[string]any
+}
+
+func (p *yamlParser) parseBlock(lines []yamlLine, idx *int, indent int) (any, error) {
 	if *idx >= len(lines) {
 		return nil, nil
 	}
 	if isYAMLSeqItem(lines[*idx].text) {
-		return parseYAMLSeq(lines, idx, indent)
+		return p.parseSeq(lines, idx, indent)
 	}
-	return parseYAMLMap(lines, idx, indent)
+	return p.parseMap(lines, idx, indent)
+}
+
+func deepCopyYAML(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			out[k] = deepCopyYAML(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, val := range t {
+			out[i] = deepCopyYAML(val)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func isYAMLSeqItem(text string) bool {
 	return text == "-" || strings.HasPrefix(text, "- ")
 }
 
-func parseYAMLSeq(lines []yamlLine, idx *int, indent int) ([]any, error) {
+func (p *yamlParser) parseSeq(lines []yamlLine, idx *int, indent int) ([]any, error) {
 	var out []any
 	for *idx < len(lines) && lines[*idx].indent == indent && isYAMLSeqItem(lines[*idx].text) {
 		line := lines[*idx]
@@ -121,7 +146,7 @@ func parseYAMLSeq(lines []yamlLine, idx *int, indent int) ([]any, error) {
 		if itemText == "" {
 			*idx++
 			if *idx < len(lines) && lines[*idx].indent > indent {
-				node, err := parseYAMLBlock(lines, idx, lines[*idx].indent)
+				node, err := p.parseBlock(lines, idx, lines[*idx].indent)
 				if err != nil {
 					return nil, err
 				}
@@ -131,19 +156,58 @@ func parseYAMLSeq(lines []yamlLine, idx *int, indent int) ([]any, error) {
 			}
 			continue
 		}
+		// Anchored sequence item: "&name" alone, "&name scalar", or
+		// "&name key: value" starting an inline map.
+		if strings.HasPrefix(itemText, "&") {
+			anchorName, remainder := splitYAMLAnchor(itemText)
+			if remainder == "" {
+				*idx++
+				var node any
+				var err error
+				if *idx < len(lines) && lines[*idx].indent > indent {
+					node, err = p.parseBlock(lines, idx, lines[*idx].indent)
+				} else {
+					node = ""
+				}
+				if err != nil {
+					return nil, err
+				}
+				p.anchors[anchorName] = node
+				out = append(out, node)
+				continue
+			}
+			if _, _, isMap := splitYAMLKey(remainder); isMap {
+				lines[*idx] = yamlLine{num: line.num, indent: indent + 2, text: remainder}
+				node, err := p.parseBlock(lines, idx, indent+2)
+				if err != nil {
+					return nil, err
+				}
+				p.anchors[anchorName] = node
+				out = append(out, node)
+				continue
+			}
+			value, err := p.parseFlow(remainder, line.num)
+			if err != nil {
+				return nil, err
+			}
+			p.anchors[anchorName] = value
+			out = append(out, value)
+			*idx++
+			continue
+		}
 		if key, _, isMap := splitYAMLKey(itemText); isMap {
 			_ = key
 			// Inline map start: reframe this line at virtual indent+2 so
 			// following sibling keys at that indent join the same map.
 			lines[*idx] = yamlLine{num: line.num, indent: indent + 2, text: itemText}
-			node, err := parseYAMLBlock(lines, idx, indent+2)
+			node, err := p.parseBlock(lines, idx, indent+2)
 			if err != nil {
 				return nil, err
 			}
 			out = append(out, node)
 			continue
 		}
-		value, err := parseYAMLFlow(itemText, line.num)
+		value, err := p.parseFlow(itemText, line.num)
 		if err != nil {
 			return nil, err
 		}
@@ -153,7 +217,7 @@ func parseYAMLSeq(lines []yamlLine, idx *int, indent int) ([]any, error) {
 	return out, nil
 }
 
-func parseYAMLMap(lines []yamlLine, idx *int, indent int) (map[string]any, error) {
+func (p *yamlParser) parseMap(lines []yamlLine, idx *int, indent int) (map[string]any, error) {
 	out := map[string]any{}
 	for *idx < len(lines) && lines[*idx].indent == indent && !isYAMLSeqItem(lines[*idx].text) {
 		line := lines[*idx]
@@ -165,22 +229,46 @@ func parseYAMLMap(lines []yamlLine, idx *int, indent int) (map[string]any, error
 			return nil, fmt.Errorf("mandate YAML: line %d: duplicate key %q", line.num, key)
 		}
 		*idx++
-		if rest != "" {
-			value, err := parseYAMLFlow(rest, line.num)
+		anchorName := ""
+		if strings.HasPrefix(rest, "&") {
+			anchorName, rest = splitYAMLAnchor(rest)
+		}
+		if rest == "|" || rest == "|-" {
+			literal, err := p.parseLiteral(lines, idx, indent, rest == "|-")
 			if err != nil {
 				return nil, err
+			}
+			if anchorName != "" {
+				p.anchors[anchorName] = literal
+			}
+			out[key] = literal
+			continue
+		}
+		if rest != "" {
+			value, err := p.parseFlow(rest, line.num)
+			if err != nil {
+				return nil, err
+			}
+			if anchorName != "" {
+				p.anchors[anchorName] = value
 			}
 			out[key] = value
 			continue
 		}
 		// Nested block on following lines, or empty value.
 		if *idx < len(lines) && lines[*idx].indent > indent {
-			node, err := parseYAMLBlock(lines, idx, lines[*idx].indent)
+			node, err := p.parseBlock(lines, idx, lines[*idx].indent)
 			if err != nil {
 				return nil, err
 			}
+			if anchorName != "" {
+				p.anchors[anchorName] = node
+			}
 			out[key] = node
 		} else {
+			if anchorName != "" {
+				p.anchors[anchorName] = ""
+			}
 			out[key] = ""
 		}
 	}
@@ -219,8 +307,25 @@ func splitYAMLKey(text string) (key, rest string, ok bool) {
 	return "", "", false
 }
 
-func parseYAMLFlow(s string, lineNum int) (any, error) {
+func (p *yamlParser) parseFlow(s string, lineNum int) (any, error) {
 	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "*") {
+		name := strings.TrimSpace(s[1:])
+		node, ok := p.anchors[name]
+		if !ok {
+			return nil, fmt.Errorf("mandate YAML: line %d: unknown alias *%s", lineNum, name)
+		}
+		return deepCopyYAML(node), nil
+	}
+	if strings.HasPrefix(s, "&") {
+		name, rest := splitYAMLAnchor(s)
+		value, err := p.parseFlow(strings.TrimSpace(rest), lineNum)
+		if err != nil {
+			return nil, err
+		}
+		p.anchors[name] = value
+		return value, nil
+	}
 	if strings.HasPrefix(s, "[") {
 		if !strings.HasSuffix(s, "]") {
 			return nil, fmt.Errorf("mandate YAML: line %d: unclosed flow sequence", lineNum)
@@ -235,7 +340,7 @@ func parseYAMLFlow(s string, lineNum int) (any, error) {
 		}
 		out := make([]any, 0, len(parts))
 		for _, part := range parts {
-			v, err := parseYAMLFlow(part, lineNum)
+			v, err := p.parseFlow(part, lineNum)
 			if err != nil {
 				return nil, err
 			}
@@ -261,7 +366,7 @@ func parseYAMLFlow(s string, lineNum int) (any, error) {
 			if !ok {
 				return nil, fmt.Errorf("mandate YAML: line %d: flow mapping entry %q has no ':'", lineNum, part)
 			}
-			v, err := parseYAMLFlow(rest, lineNum)
+			v, err := p.parseFlow(rest, lineNum)
 			if err != nil {
 				return nil, err
 			}
@@ -406,4 +511,43 @@ func leadingInt(s string) (int, error) {
 		return 0, fmt.Errorf("no leading integer in %q", s)
 	}
 	return strconv.Atoi(s[:end])
+}
+
+// splitYAMLAnchor splits "&name rest" into name and remainder.
+func splitYAMLAnchor(s string) (string, string) {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "&") {
+		return "", s
+	}
+	rest := s[1:]
+	if i := strings.IndexAny(rest, " \t"); i >= 0 {
+		return rest[:i], strings.TrimSpace(rest[i+1:])
+	}
+	return rest, ""
+}
+
+// parseLiteral collects a literal block scalar (| clip / |- strip):
+// following lines deeper than parentIndent, verbatim join. Note the
+// subset limitation: comments are stripped during preprocessing, so
+// literal content containing " #" is not preserved (documented subset).
+func (p *yamlParser) parseLiteral(lines []yamlLine, idx *int, parentIndent int, strip bool) (string, error) {
+	var parts []string
+	base := -1
+	for *idx < len(lines) && lines[*idx].indent > parentIndent {
+		line := lines[*idx]
+		if base < 0 {
+			base = line.indent
+		}
+		pad := ""
+		if line.indent > base {
+			pad = strings.Repeat(" ", line.indent-base)
+		}
+		parts = append(parts, pad+line.text)
+		*idx++
+	}
+	out := strings.Join(parts, "\n")
+	if !strip && len(parts) > 0 {
+		out += "\n"
+	}
+	return out, nil
 }
