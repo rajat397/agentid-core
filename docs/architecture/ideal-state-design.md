@@ -1048,6 +1048,9 @@ from these entries on approval, per `doc/adr` convention.)
   Rejected: forked `prev_hash` with no fork choice breaks offline proof.
   Consequence: per-region chains + cross-anchors is an open question.
   Reevaluate when a second region is commissioned. Confidence: medium-high
+  **Founder decision 2026-12-13: deferral confirmed.** No second region is
+  commissioned; single-region chains stand and the per-region +
+  cross-anchor-of-anchors question stays open until commissioning.
   (fork argument is structural). Reversibility: one-way door once a second
   region ships — chain format choices cannot be retro-merged.
 - **D5 Spool-full fails closed.** Alternative: drop oldest receipts under
