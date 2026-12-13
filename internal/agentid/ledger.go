@@ -43,6 +43,13 @@ type Ledger struct {
 	// the generic HTTP object sink ignores them.
 	ObjectLockMode        string
 	ObjectLockRetainUntil string
+	// SIEMURL, when set, POSTs each receipt as a Splunk HEC event
+	// ({"time": unix, "sourcetype": ..., "event": receipt}) with an
+	// "Authorization: Splunk <SIEMToken>" header. Same durability rule
+	// as the webhook/object sinks: best-effort beside a spool, fatal
+	// when it is the only record.
+	SIEMURL   string
+	SIEMToken string
 }
 
 // validateObjectLock checks the S3 object-lock pair: both fields together,
@@ -116,6 +123,11 @@ func (l *Ledger) Append(receipt *Receipt) error {
 	}
 	if l.WebhookURL != "" {
 		if err := l.postToWebhook(receipt); err != nil && !durable {
+			return err
+		}
+	}
+	if l.SIEMURL != "" {
+		if err := l.postToSIEM(receipt); err != nil && !durable {
 			return err
 		}
 	}
@@ -451,6 +463,37 @@ func (l *Ledger) postToWebhook(receipt *Receipt) error {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("evidence webhook HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// postToSIEM sends one receipt as a Splunk HEC JSON event.
+func (l *Ledger) postToSIEM(receipt *Receipt) error {
+	payload, err := CanonicalJSON(map[string]any{
+		"time":       time.Now().Unix(),
+		"sourcetype": "agentid:receipt",
+		"source":     "agentid",
+		"event":      receipt.ToMap(),
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, l.SIEMURL, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if l.SIEMToken != "" {
+		req.Header.Set("Authorization", "Splunk "+l.SIEMToken)
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("evidence siem sink HTTP %d", resp.StatusCode)
 	}
 	return nil
 }

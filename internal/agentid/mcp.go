@@ -692,6 +692,10 @@ type MCPConfigFile struct {
 	// retention on object-sink PUTs (mode GOVERNANCE|COMPLIANCE).
 	EvidenceObjectLockMode        string `json:"evidence_object_lock_mode,omitempty"`
 	EvidenceObjectLockRetainUntil string `json:"evidence_object_lock_retain_until,omitempty"`
+	// EvidenceSIEMURL POSTs each receipt as a Splunk HEC event; the token
+	// is resolved from EvidenceSIEMTokenEnv at load (never stored here).
+	EvidenceSIEMURL      string `json:"evidence_siem_url,omitempty"`
+	EvidenceSIEMTokenEnv string `json:"evidence_siem_token_env,omitempty"`
 	// StatusFile is a status-token file re-read on change at call time.
 	StatusFile string `json:"status_file,omitempty"`
 }
@@ -833,11 +837,14 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 			return nil, err
 		}
 	}
-	if file.EvidenceDir != "" || file.EvidenceWebhook != "" || file.EvidenceObjectURL != "" {
+	if file.EvidenceDir != "" || file.EvidenceWebhook != "" || file.EvidenceObjectURL != "" || file.EvidenceSIEMURL != "" {
 		if err := validateObjectLock(file.EvidenceObjectLockMode, file.EvidenceObjectLockRetainUntil); err != nil {
 			return nil, err
 		}
-		ledger := &Ledger{SinkDir: file.EvidenceDir, WebhookURL: file.EvidenceWebhook, ObjectSinkURL: file.EvidenceObjectURL, ObjectLockMode: file.EvidenceObjectLockMode, ObjectLockRetainUntil: file.EvidenceObjectLockRetainUntil}
+		ledger := &Ledger{SinkDir: file.EvidenceDir, WebhookURL: file.EvidenceWebhook, ObjectSinkURL: file.EvidenceObjectURL, ObjectLockMode: file.EvidenceObjectLockMode, ObjectLockRetainUntil: file.EvidenceObjectLockRetainUntil, SIEMURL: file.EvidenceSIEMURL}
+		if file.EvidenceSIEMTokenEnv != "" {
+			ledger.SIEMToken = os.Getenv(file.EvidenceSIEMTokenEnv)
+		}
 		if file.EvidenceObjectTokenEnv != "" {
 			ledger.ObjectSinkToken = os.Getenv(file.EvidenceObjectTokenEnv)
 		}
