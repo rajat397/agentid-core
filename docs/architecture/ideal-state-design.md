@@ -337,7 +337,9 @@ upgrades (the R15 property: policy follows the agent, not the tool list).
 ### 4.4 Broker and just-in-time credentials
 
 Long-lived secrets live in the customer's vault/KMS; the gate holds only
-references. Per call (or short session), broker mints a scoped lease:
+references. Per call (or short session), broker mints a scoped lease
+(session-scoped tools reuse one lease per system until expiry/revoke —
+shipped, `session_scoped` mapping flag):
 system-scoped, action-scoped, TTL minutes, single-purpose token/credential
 where the downstream API allows it. Revocation = lease kill + status-list
 entry; blast radius bounded by TTL even if revocation propagation lags.

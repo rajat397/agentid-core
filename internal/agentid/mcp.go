@@ -35,8 +35,11 @@ type ToolMapping struct {
 	DownstreamURL    string   `json:"downstream_url"`
 	DownstreamMethod string   `json:"downstream_method"`
 	CredentialEnv    string   `json:"credential_env"`
-	ToolSchema       any      `json:"tool_schema,omitempty"`
-	ToolSchemaDigest string   `json:"tool_schema_digest,omitempty"`
+	// SessionScoped reuses one broker session lease per system across
+	// calls instead of issuing a fresh lease per call.
+	SessionScoped    bool   `json:"session_scoped,omitempty"`
+	ToolSchema       any    `json:"tool_schema,omitempty"`
+	ToolSchemaDigest string `json:"tool_schema_digest,omitempty"`
 	// Connector is an optional real transport adapter. When set, the gate
 	// delegates delivery to it (after the policy decision) instead of the
 	// static bearer call used for local/reference downstreams.
@@ -92,6 +95,8 @@ type MCPWrapper struct {
 	statusLookup func(uri string, idx int) (int, error)
 	statusMod    time.Time
 	statusSize   int64
+	sessionsMu   sync.Mutex
+	sessions     map[string]string
 	httpClient   *http.Client
 	mu           sync.RWMutex
 	authToken    string
@@ -124,6 +129,7 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		ledger = &Ledger{}
 	}
 	wrapper := &MCPWrapper{config: config, metrics: config.Metrics, ledger: ledger,
+		sessions:   map[string]string{},
 		httpClient: &http.Client{CheckRedirect: SafeRedirect}}
 	if config.StatusFile != "" {
 		if info, err := os.Stat(config.StatusFile); err == nil {
@@ -384,16 +390,7 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		}
 		return success
 	}
-	var credential string
-	if w.config.Broker != nil {
-		if lease, berr := w.config.Broker.Issue(mapping.System, mapping.Action, mapping.CredentialEnv, time.Minute); berr == nil {
-			if secret, serr := w.config.Broker.Secret(lease.ID); serr == nil {
-				credential = secret
-			}
-		}
-	} else {
-		credential = os.Getenv(mapping.CredentialEnv)
-	}
+	credential := w.resolveCredential(mapping)
 	if credential == "" {
 		if aerr := w.appendDownstreamResult(receipt, "failed", "missing_credential", false, false); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
@@ -951,6 +948,60 @@ func (w *MCPWrapper) HasTool(name string) bool {
 
 // appendDownstreamResult (S2-03 second slice): append a signed result receipt
 // after downstream; authorization (allowed_pending) != execution; no exactly-once.
+const sessionLeaseTTL = 5 * time.Minute
+
+// resolveCredential returns the downstream credential for a call: via a
+// per-call broker lease, a reused session lease (session-scoped tools),
+// or the legacy env lookup when no broker is configured. Empty string
+// means resolution failed (caller fails closed as missing_credential).
+func (w *MCPWrapper) resolveCredential(mapping ToolMapping) string {
+	if w.config.Broker == nil {
+		return os.Getenv(mapping.CredentialEnv)
+	}
+	if mapping.SessionScoped {
+		w.sessionsMu.Lock()
+		leaseID := w.sessions[mapping.System]
+		w.sessionsMu.Unlock()
+		if leaseID != "" {
+			if secret, err := w.config.Broker.SecretFor(leaseID, mapping.Action); err == nil {
+				return secret
+			}
+		}
+		actions := []string{}
+		seen := map[string]bool{}
+		for _, tool := range w.config.Tools {
+			if tool.System == mapping.System && !seen[tool.Action] {
+				seen[tool.Action] = true
+				actions = append(actions, tool.Action)
+			}
+		}
+		lease, err := w.config.Broker.IssueSession(mapping.System, actions, mapping.CredentialEnv, sessionLeaseTTL)
+		if err != nil {
+			return ""
+		}
+		w.sessionsMu.Lock()
+		if w.sessions == nil {
+			w.sessions = map[string]string{}
+		}
+		w.sessions[mapping.System] = lease.ID
+		w.sessionsMu.Unlock()
+		secret, err := w.config.Broker.SecretFor(lease.ID, mapping.Action)
+		if err != nil {
+			return ""
+		}
+		return secret
+	}
+	lease, err := w.config.Broker.Issue(mapping.System, mapping.Action, mapping.CredentialEnv, time.Minute)
+	if err != nil {
+		return ""
+	}
+	secret, err := w.config.Broker.Secret(lease.ID)
+	if err != nil {
+		return ""
+	}
+	return secret
+}
+
 func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downstreamStatus string, executed bool, mismatch bool, downstreamRefs ...string) error {
 	if prev == nil {
 		return fmt.Errorf("no prior receipt")
