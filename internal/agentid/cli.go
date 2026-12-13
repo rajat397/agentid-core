@@ -31,7 +31,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|template|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -79,6 +79,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdVerifyTSA(args[1:], stdout, stderr)
 	case "pq":
 		return cmdPQ(args[1:], stdout, stderr)
+	case "template":
+		return cmdTemplate(args[1:], stdout, stderr)
 	case "flow-demo":
 		return cmdFlowDemo(args[1:], stdout, stderr)
 	case "wrap":
@@ -2098,6 +2100,141 @@ func cmdOTelDemo(args []string, stdout, stderr io.Writer) int {
 	})
 	fmt.Fprintln(stdout, string(data))
 	return 0
+}
+
+// cmdTemplate manages the signed template library: sign (create),
+// verify (trusted key required), use (verify then materialize
+// mandate.json + tools.json). Exit: 0 ok, 1 invalid, 2 usage.
+func cmdTemplate(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: agentid template <sign|verify|use>")
+		return 2
+	}
+	switch args[0] {
+	case "sign":
+		templatePath, signerPath, kid, outPath := "", "", "template_signer", ""
+		for i := 1; i < len(args); i++ {
+			switch args[i] {
+			case "--template", "--signer", "--kid", "--out":
+				if i+1 >= len(args) {
+					fmt.Fprintln(stderr, "usage: agentid template sign --template T.json --signer key.pem [--kid K] --out SIGNED.json")
+					return 2
+				}
+				switch args[i] {
+				case "--template":
+					templatePath = args[i+1]
+				case "--signer":
+					signerPath = args[i+1]
+				case "--kid":
+					kid = args[i+1]
+				case "--out":
+					outPath = args[i+1]
+				}
+				i++
+			default:
+				fmt.Fprintf(stderr, "template sign: unknown argument %q\n", args[i])
+				return 2
+			}
+		}
+		if templatePath == "" || signerPath == "" || outPath == "" {
+			fmt.Fprintln(stderr, "usage: agentid template sign --template T.json --signer key.pem [--kid K] --out SIGNED.json")
+			return 2
+		}
+		template, err := LoadTemplate(templatePath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		privData, err := os.ReadFile(signerPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		priv, err := ParsePrivatePEM(privData)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		pubPEM, err := PublicPEMFromPrivate(priv)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		signer, err := NewDevSigner(privData, pubPEM, kid)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := SignTemplate(&template, signer); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		data, err := json.MarshalIndent(template, "", "  ")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(outPath, append(data, '\n'), 0o644); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "signed template %s (kid %s) -> %s\n", template.Name, kid, outPath)
+		return 0
+	case "verify", "use":
+		templatePath, trustedPath, outDir := "", "", ""
+		for i := 1; i < len(args); i++ {
+			switch args[i] {
+			case "--file", "--trusted-signer", "--out":
+				if i+1 >= len(args) {
+					fmt.Fprintf(stderr, "usage: agentid template %s --file T.json --trusted-signer pub.pem%s\n", args[0], map[string]string{"verify": "", "use": " --out DIR"}[args[0]])
+					return 2
+				}
+				switch args[i] {
+				case "--file":
+					templatePath = args[i+1]
+				case "--trusted-signer":
+					trustedPath = args[i+1]
+				case "--out":
+					outDir = args[i+1]
+				}
+				i++
+			default:
+				fmt.Fprintf(stderr, "template %s: unknown argument %q\n", args[0], args[i])
+				return 2
+			}
+		}
+		if templatePath == "" || trustedPath == "" || (args[0] == "use" && outDir == "") {
+			fmt.Fprintf(stderr, "usage: agentid template %s --file T.json --trusted-signer pub.pem%s\n", args[0], map[string]string{"verify": "", "use": " --out DIR"}[args[0]])
+			return 2
+		}
+		template, err := LoadTemplate(templatePath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		trustedPEM, err := os.ReadFile(trustedPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if args[0] == "verify" {
+			if err := VerifyTemplate(template, string(trustedPEM)); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			fmt.Fprintf(stdout, "template %s: valid (kid %s)\n", template.Name, template.Signature.Kid)
+			return 0
+		}
+		if err := UseTemplate(template, string(trustedPEM), outDir); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "template %s applied -> %s (mandate.json, tools.json)\n", template.Name, outDir)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown template command %q\n", args[0])
+		return 2
+	}
 }
 
 // cmdPQ drains the async-PQ queue during signer-down recovery: attach the
