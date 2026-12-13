@@ -3,6 +3,7 @@ package agentid
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -22,11 +23,21 @@ type LeaseBroker struct {
 	leases    map[string]*leaseRecord
 	revoked   map[string]bool
 	revokedAt map[string]bool
+	// Dir, when set, persists lease *metadata* (never secrets) to
+	// <Dir>/leases.json so leases survive restart (§4.4 session leases).
+	Dir string
 }
 
 type leaseRecord struct {
-	lease  Lease
-	secret string
+	lease          Lease
+	secret         string
+	credentialEnv  string
+	secretResolved bool
+}
+
+type persistedLease struct {
+	Lease
+	CredentialEnv string `json:"credential_env"`
 }
 
 // Lease is a scoped, expiring credential grant. Single-action leases
@@ -68,6 +79,89 @@ func NewLeaseBroker(provider SecretProvider) *LeaseBroker {
 	}
 }
 
+// NewLeaseBrokerWithDir is NewLeaseBroker plus metadata persistence:
+// leases (without secrets) and system revocations survive restart;
+// secrets re-resolve through the provider on first use after reload.
+func NewLeaseBrokerWithDir(dir string, provider SecretProvider) *LeaseBroker {
+	b := NewLeaseBroker(provider)
+	b.Dir = dir
+	b.loadPersisted()
+	return b
+}
+
+func (b *LeaseBroker) leasesPath() string { return b.Dir + "/leases.json" }
+
+// persistLocked rewrites the metadata file. Caller holds mu. Errors are
+// non-fatal to the in-memory broker (best-effort mirroring).
+func (b *LeaseBroker) persistLocked() {
+	if b.Dir == "" {
+		return
+	}
+	doc := struct {
+		Leases  []persistedLease `json:"leases"`
+		Revoked []string         `json:"revoked_systems"`
+	}{}
+	for _, rec := range b.leases {
+		doc.Leases = append(doc.Leases, persistedLease{Lease: rec.lease, CredentialEnv: rec.credentialEnv})
+	}
+	for system := range b.revoked {
+		doc.Revoked = append(doc.Revoked, system)
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(b.Dir, 0o700); err != nil {
+		return
+	}
+	_ = os.WriteFile(b.leasesPath(), data, 0o600)
+}
+
+func (b *LeaseBroker) loadPersisted() {
+	if b.Dir == "" {
+		return
+	}
+	data, err := os.ReadFile(b.leasesPath())
+	if err != nil {
+		return
+	}
+	var doc struct {
+		Leases  []persistedLease `json:"leases"`
+		Revoked []string         `json:"revoked_systems"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return
+	}
+	for _, pl := range doc.Leases {
+		rec := &leaseRecord{lease: pl.Lease, credentialEnv: pl.CredentialEnv}
+		b.leases[pl.ID] = rec
+	}
+	for _, system := range doc.Revoked {
+		b.revoked[system] = true
+		b.revokedAt[system] = true
+	}
+}
+
+// resolveLocked returns the lease secret, resolving (and caching) via
+// the provider when this record was reloaded without one. Caller holds mu.
+func (b *LeaseBroker) resolveLocked(rec *leaseRecord) (string, error) {
+	if rec.lease.Revoked || b.revoked[rec.lease.System] {
+		return "", errors.New("lease revoked")
+	}
+	if !b.now().Before(rec.lease.ExpiresAt) {
+		return "", errors.New("lease expired")
+	}
+	if !rec.secretResolved {
+		secret, err := b.provider(rec.credentialEnv)
+		if err != nil {
+			return "", err
+		}
+		rec.secret = secret
+		rec.secretResolved = true
+	}
+	return rec.secret, nil
+}
+
 // issueLocked resolves the secret and records a lease. Caller holds mu
 // via the public wrappers below (Issue/IssueSession lock separately).
 func (b *LeaseBroker) issueLocked(system, action string, actions []string, credentialEnv string, ttl time.Duration) (Lease, error) {
@@ -98,7 +192,8 @@ func (b *LeaseBroker) issueLocked(system, action string, actions []string, crede
 		ID: id, System: system, Action: action, Actions: actions,
 		ExpiresAt: b.now().Add(ttl),
 	}
-	b.leases[id] = &leaseRecord{lease: lease, secret: secret}
+	b.leases[id] = &leaseRecord{lease: lease, secret: secret, credentialEnv: credentialEnv, secretResolved: true}
+	b.persistLocked()
 	return lease, nil
 }
 
@@ -156,7 +251,7 @@ func (b *LeaseBroker) SecretFor(leaseID, action string) (string, error) {
 	} else if rec.lease.Action != "" && rec.lease.Action != action {
 		return "", fmt.Errorf("lease does not cover action %s", action)
 	}
-	return rec.secret, nil
+	return b.resolveLocked(rec)
 }
 
 // Secret returns the credential bound to a live lease. Expired, revoked,
@@ -168,13 +263,7 @@ func (b *LeaseBroker) Secret(leaseID string) (string, error) {
 	if !ok {
 		return "", errors.New("unknown lease")
 	}
-	if rec.lease.Revoked || b.revoked[rec.lease.System] {
-		return "", errors.New("lease revoked")
-	}
-	if !b.now().Before(rec.lease.ExpiresAt) {
-		return "", errors.New("lease expired")
-	}
-	return rec.secret, nil
+	return b.resolveLocked(rec)
 }
 
 // Revoke kills one lease. Reports whether a live lease was revoked.
@@ -186,6 +275,7 @@ func (b *LeaseBroker) Revoke(leaseID string) bool {
 		return false
 	}
 	rec.lease.Revoked = true
+	b.persistLocked()
 	return true
 }
 
@@ -196,6 +286,7 @@ func (b *LeaseBroker) RevokeSystem(system string) {
 	defer b.mu.Unlock()
 	b.revoked[system] = true
 	b.revokedAt[system] = true
+	b.persistLocked()
 }
 
 // Leases returns snapshots of all leases ever issued (test/ops surface).

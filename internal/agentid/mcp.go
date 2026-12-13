@@ -643,6 +643,9 @@ type MCPConfigFile struct {
 	// ApprovalReviewerKey, when set, loads the reviewer signer (PEM
 	// private key) used by the approval HTTP review endpoint.
 	ApprovalReviewerKey string `json:"approval_reviewer_key,omitempty"`
+	// BrokerDir persists broker lease metadata (never secrets) so
+	// leases/revocations survive restart (secrets re-resolve lazily).
+	BrokerDir string `json:"broker_dir,omitempty"`
 	// ApprovalWebhookURL installs a Slack webhook notifier for new
 	// approval requests (best-effort; see approval_notify.go).
 	ApprovalWebhookURL string `json:"approval_webhook_url,omitempty"`
@@ -733,7 +736,11 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		if err != nil {
 			return nil, err
 		}
-		config.Broker = NewLeaseBroker(provider)
+		if file.BrokerDir != "" {
+			config.Broker = NewLeaseBrokerWithDir(file.BrokerDir, provider)
+		} else {
+			config.Broker = NewLeaseBroker(provider)
+		}
 	}
 	if file.ApprovalDir != "" {
 		config.ApprovalWorkflow = NewDurableApprovalWorkflow(file.ApprovalDir)
