@@ -92,7 +92,7 @@ The customer experience we are designing toward:
 
 - Replacing the gate's local decision authority with the control plane (it never decides).
 - Merging region chains (explicitly deferred by D4; §4.3 designs the alternative without adopting it).
-- A second-language PQ verifier, or any certification claim (SOC 2 etc. remain readiness mappings).
+- A second-language PQ verifier, or a certification claim: SOC 2 readiness evidence only, and no certification is claimed.
 - Vendor-specific harness changes.
 
 ---
@@ -425,9 +425,7 @@ set (head hash + count) so the operator approves what was measured.
   emitted per decision.
 - **Cost:** control plane is a small stateless service plus one managed DB; evidence storage is
   customer-owned; HSM is the customer's. No per-call vendor cost in the decision path.
-- **Compliance:** SOC 2 readiness mappings only (CC7.2/CC8.1 for evidence); no certification is
-  claimed. Multi-region evidence supports retention/residency requirements without merging
-  chains.
+- **Compliance:** SOC 2 readiness evidence only (CC7.2/CC8.1 mapping for evidence), and no certification is claimed. Multi-region evidence supports retention/residency requirements without merging chains.
 
 ---
 
