@@ -329,3 +329,29 @@ func TestObjectSinkTokenRequiresHTTPSForNonLoopback(t *testing.T) {
 		t.Fatalf("tokenless http object sink rejected: %v", err)
 	}
 }
+
+func TestObjectSinkTokenEnvEmptyFailsClosed(t *testing.T) {
+	t.Setenv("OBJ_TOKEN", "")
+	dir := t.TempDir()
+	if _, _, code := runCLI(t, "mint-dev", "--out", dir); code != 0 {
+		t.Fatalf("mint-dev exit %d", code)
+	}
+	configPath := dir + "/mcp.json"
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["evidence_object_url"] = "https://evidence.example.com/"
+	doc["evidence_object_token_env"] = "OBJ_TOKEN"
+	patched, _ := json.Marshal(doc)
+	if err := os.WriteFile(configPath, patched, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadMCPWrapper(configPath); err == nil {
+		t.Fatal("object sink configured with an empty token env loaded (would PUT unauthenticated)")
+	}
+}

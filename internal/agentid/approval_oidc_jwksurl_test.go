@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestOIDCVerifierJWKSURLFetchAndRotation(t *testing.T) {
@@ -160,5 +161,54 @@ func TestOIDCJWKSURLConfigLoads(t *testing.T) {
 	}
 	if err := load(cleartext); err == nil {
 		t.Fatal("plaintext non-loopback JWKS URL loaded")
+	}
+}
+
+func TestOIDCVerifierJWKSFailedFetchIsRateLimited(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fetches atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetches.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	verifier, err := NewOIDCVerifierWithJWKSURL("https://idp.example.com", "agentid-approvals", server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier.minRefetch = time.Hour
+	token := signRS256JWT(t, key, "rsa-unknown", baseClaims("https://idp.example.com", "agentid-approvals"))
+	for i := 0; i < 3; i++ {
+		if _, err := verifier.Verify(token); err == nil {
+			t.Fatal("unknown kid accepted")
+		}
+	}
+	if got := fetches.Load(); got != 1 {
+		t.Fatalf("failed fetches = %d, want 1 (attempts must be rate-limited, not just successes)", got)
+	}
+}
+
+func TestOIDCVerifierJWKSRefusesRedirects(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwksTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(rsaJWKS(t, &key.PublicKey, "rsa-1"))
+	}))
+	defer jwksTarget.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, jwksTarget.URL, http.StatusFound)
+	}))
+	defer redirector.Close()
+	verifier, err := NewOIDCVerifierWithJWKSURL("https://idp.example.com", "agentid-approvals", redirector.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifier.Verify(signRS256JWT(t, key, "rsa-1", baseClaims("https://idp.example.com", "agentid-approvals"))); err == nil {
+		t.Fatal("JWKS fetch followed a redirect (could downgrade to plaintext)")
 	}
 }

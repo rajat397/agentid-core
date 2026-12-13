@@ -455,7 +455,7 @@ func (l *Ledger) postToWebhook(receipt *Receipt) error {
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := noRedirectClient(5 * time.Second)
 	resp, err := client.Post(l.WebhookURL, "application/json", bytes.NewReader(line))
 	if err != nil {
 		return err
@@ -486,7 +486,7 @@ func (l *Ledger) postToSIEM(receipt *Receipt) error {
 	if l.SIEMToken != "" {
 		req.Header.Set("Authorization", "Splunk "+l.SIEMToken)
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := noRedirectClient(5 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -512,7 +512,7 @@ func (l *Ledger) putObject(receipt *Receipt) error {
 		return err
 	}
 	url := strings.TrimSuffix(l.ObjectSinkURL, "/") + "/" + receipt.ID + ".json"
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := noRedirectClient(10 * time.Second)
 	req, err := http.NewRequest(http.MethodPut, url, bytes.NewReader(line))
 	if err != nil {
 		return err
@@ -595,7 +595,7 @@ func (l *Ledger) putS3Object(receipt *Receipt) error {
 		_ = l.ObjectSinkToken
 	}
 	signS3Request(req, accessKey, secretKey, region, dateStamp, amzDate, payloadHashHex)
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := noRedirectClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

@@ -402,3 +402,37 @@ func TestParseYAMLDocumentMarkersAndIndentIndicator(t *testing.T) {
 		t.Fatal("|0 accepted")
 	}
 }
+
+func TestParseYAMLDocumentEndTerminates(t *testing.T) {
+	if _, err := parseMandateYAML([]byte("agent: a\n...\ndeny: [x]\n")); err == nil {
+		t.Fatal("content after the document-end marker was merged into the document")
+	}
+	if _, err := parseMandateYAML([]byte("agent: a\n...\n")); err != nil {
+		t.Fatalf("trailing document-end marker rejected: %v", err)
+	}
+}
+
+func TestParseYAMLDuplicateMergeRejected(t *testing.T) {
+	src := "base: &b {k: v}\nmerged:\n  <<: *b\n  <<: *b\n"
+	lines, err := preprocessYAML([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := 0
+	if _, err := (&yamlParser{anchors: map[string]any{}}).parseBlock(lines, &idx, 0); err == nil {
+		t.Fatal("duplicate merge key accepted")
+	}
+}
+
+func TestParseYAMLExplicitIndentRejectsUnderIndentedContent(t *testing.T) {
+	// |4 declares content at column 4; a column-2 line is under-indented.
+	if _, err := parseMandateYAML([]byte("desc: |4\n  two\n    four\n")); err == nil {
+		t.Fatal("under-indented content accepted for an explicit indicator")
+	}
+}
+
+func TestParseYAMLFlowStyleMergeRejected(t *testing.T) {
+	if _, err := parseMandateYAML([]byte("base: &b {k: v}\nmerged: {<<: *b}\n")); err == nil {
+		t.Fatal("flow-style merge silently accepted")
+	}
+}

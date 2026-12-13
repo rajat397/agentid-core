@@ -916,6 +916,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		if file.EvidenceObjectTokenEnv != "" {
 			ledger.ObjectSinkToken = os.Getenv(file.EvidenceObjectTokenEnv)
+			if ledger.ObjectSinkToken == "" {
+				return nil, errors.New("evidence_object_token_env names an unset or empty variable (refusing unauthenticated object sink PUTs)")
+			}
 		}
 		config.Ledger = ledger
 	}

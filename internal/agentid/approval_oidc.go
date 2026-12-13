@@ -30,11 +30,11 @@ type OIDCVerifier struct {
 	clockSkew time.Duration
 	// JWKS URL mode (optional): lazy fetch, refetch on unknown kid but no
 	// more often than minRefetch, and last-good keys survive fetch errors.
-	jwksURL    string
-	client     *http.Client
-	mu         sync.Mutex
-	fetchedAt  time.Time
-	minRefetch time.Duration
+	jwksURL     string
+	client      *http.Client
+	mu          sync.Mutex
+	lastAttempt time.Time
+	minRefetch  time.Duration
 }
 
 type oidcKey struct {
@@ -95,9 +95,12 @@ func parseOIDCKeys(jwks map[string]any) (map[string]oidcKey, error) {
 			if x == nil || y == nil {
 				continue
 			}
-			keys[kid] = oidcKey{alg: "ES256", ec: &ecdsa.PublicKey{
-				Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y),
-			}}
+			curve := elliptic.P256()
+			pointX, pointY := new(big.Int).SetBytes(x), new(big.Int).SetBytes(y)
+			if !curve.IsOnCurve(pointX, pointY) {
+				continue // invalid JWK point
+			}
+			keys[kid] = oidcKey{alg: "ES256", ec: &ecdsa.PublicKey{Curve: curve, X: pointX, Y: pointY}}
 		}
 	}
 	if len(keys) == 0 {
@@ -180,6 +183,10 @@ func (v *OIDCVerifier) Verify(token string) (map[string]any, error) {
 	if !audienceMatches(claims["aud"], v.Audience) {
 		return nil, fmt.Errorf("oidc: audience does not include %q", v.Audience)
 	}
+	// OIDC Core §3.1.3.7: when azp is present it must name this client.
+	if azp := stringField(claims, "azp"); azp != "" && azp != v.Audience {
+		return nil, fmt.Errorf("oidc: azp %q does not match the expected client %q", azp, v.Audience)
+	}
 	exp, hasExp := numericDate(claims["exp"])
 	if !hasExp || now.After(exp) {
 		return nil, errors.New("oidc: token expired or missing exp")
@@ -246,7 +253,7 @@ func NewOIDCVerifierWithJWKSURL(issuer, audience, jwksURL string) (*OIDCVerifier
 	return &OIDCVerifier{
 		Issuer: issuer, Audience: audience,
 		keys: map[string]oidcKey{}, clockSkew: 60 * time.Second,
-		jwksURL: jwksURL, client: &http.Client{Timeout: 10 * time.Second},
+		jwksURL: jwksURL, client: noRedirectClient(10 * time.Second),
 		minRefetch: 10 * time.Second,
 	}, nil
 }
@@ -277,30 +284,51 @@ func (v *OIDCVerifier) refreshJWKS() error {
 	if err != nil {
 		return err
 	}
+	v.mu.Lock()
 	v.keys = keys
-	v.fetchedAt = dateTimeNow()
+	v.mu.Unlock()
 	return nil
 }
 
 // ensureKey returns the key for kid, fetching the JWKS when it is not
 // cached and the rate limit permits.
 func (v *OIDCVerifier) ensureKey(kid string) (oidcKey, error) {
+	now := dateTimeNow()
+	v.mu.Lock()
+	if key, ok := v.keys[kid]; ok {
+		v.mu.Unlock()
+		return key, nil
+	}
+	if v.jwksURL == "" {
+		v.mu.Unlock()
+		return oidcKey{}, fmt.Errorf("oidc: unknown kid %q", kid)
+	}
+	if !v.lastAttempt.IsZero() && now.Sub(v.lastAttempt) < v.minRefetch {
+		v.mu.Unlock()
+		return oidcKey{}, fmt.Errorf("oidc: unknown kid %q (JWKS refetch rate-limited)", kid)
+	}
+	// Reserve the attempt before releasing the lock: failures count too,
+	// so a broken IdP cannot be hammered (or hold the lock for a timeout).
+	v.lastAttempt = now
+	v.mu.Unlock()
+	if err := v.refreshJWKS(); err != nil {
+		return oidcKey{}, err
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if key, ok := v.keys[kid]; ok {
 		return key, nil
 	}
-	if v.jwksURL == "" {
-		return oidcKey{}, fmt.Errorf("oidc: unknown kid %q", kid)
-	}
-	if !v.fetchedAt.IsZero() && dateTimeNow().Sub(v.fetchedAt) < v.minRefetch {
-		return oidcKey{}, fmt.Errorf("oidc: unknown kid %q (JWKS refetch rate-limited)", kid)
-	}
-	if err := v.refreshJWKS(); err != nil {
-		return oidcKey{}, err
-	}
-	if key, ok := v.keys[kid]; ok {
-		return key, nil
-	}
 	return oidcKey{}, fmt.Errorf("oidc: unknown kid %q after JWKS refresh", kid)
+}
+
+// noRedirectClient refuses redirects: a redirect could downgrade https to
+// plaintext and either substitute JWKS keys or leak a bearer token.
+func noRedirectClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }

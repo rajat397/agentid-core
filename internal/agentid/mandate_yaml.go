@@ -61,23 +61,29 @@ func parseMandateYAML(data []byte) (*Mandate, error) {
 
 func preprocessYAML(data []byte) ([]yamlLine, error) {
 	var out []yamlLine
-	documentSeen := false
+	documentSeen, documentEnded := false, false
 	for i, raw := range strings.Split(string(data), "\n") {
 		num := i + 1
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
 			continue
 		}
-		// Document markers: one document only (a mandate is one object).
-		if trimmed == "---" || strings.HasPrefix(trimmed, "--- ") {
-			if documentSeen {
+		leading := len(raw) - len(strings.TrimLeft(raw, " "))
+		// Document markers only at column 0 (indented --- inside block
+		// scalar content is content, not a marker).
+		if leading == 0 && trimmed == "---" {
+			if documentSeen || documentEnded {
 				return nil, fmt.Errorf("mandate YAML: line %d: multi-document YAML is not supported (one document per mandate)", num)
 			}
 			documentSeen = true
 			continue
 		}
-		if trimmed == "..." {
+		if leading == 0 && trimmed == "..." {
+			documentEnded = true
 			continue
+		}
+		if documentEnded {
+			return nil, fmt.Errorf("mandate YAML: line %d: content after the document-end marker (one document per mandate)", num)
 		}
 		indent := 0
 		for indent < len(raw) && raw[indent] == ' ' {
@@ -261,6 +267,7 @@ func (p *yamlParser) parseMap(lines []yamlLine, idx *int, indent int) (map[strin
 	// mergedKeys marks entries that came from a merge key: an explicit key
 	// may override them without being a duplicate (YAML merge semantics).
 	mergedKeys := map[string]bool{}
+	mergeSeen := false
 	for *idx < len(lines) && lines[*idx].indent == indent && !isYAMLSeqItem(lines[*idx].text) {
 		line := lines[*idx]
 		key, rest, ok := splitYAMLKey(line.text)
@@ -273,6 +280,10 @@ func (p *yamlParser) parseMap(lines []yamlLine, idx *int, indent int) (map[strin
 		mergedKeys[key] = false
 		*idx++
 		if key == "<<" {
+			if mergeSeen {
+				return nil, fmt.Errorf("mandate YAML: line %d: duplicate merge key \"<<\"", line.num)
+			}
+			mergeSeen = true
 			merged, err := p.resolveYAMLMerge(rest, line.num)
 			if err != nil {
 				return nil, err
@@ -645,6 +656,9 @@ func (p *yamlParser) parseBlockScalar(lines []yamlLine, idx *int, parentIndent i
 	}
 	for *idx < len(lines) && lines[*idx].indent > parentIndent {
 		line := lines[*idx]
+		if hdr.indent > 0 && line.indent < base {
+			return "", fmt.Errorf("mandate YAML: line %d: content is under-indented for the explicit indicator (%d < %d)", line.num, line.indent, base)
+		}
 		if base < 0 {
 			base = line.indent
 		}
