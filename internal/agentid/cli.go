@@ -114,6 +114,9 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "promote" {
 		return cmdReceiptsPromote(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "monitor" {
+		return cmdReceiptsMonitor(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "summary" {
 		fmt.Fprintln(stderr, "usage: agentid receipts summary --sink DIR | agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A")
 		return 2
@@ -318,6 +321,125 @@ func anchorLoop(ctx context.Context, interval time.Duration, once func() error, 
 			}
 		}
 	}
+}
+
+// cmdReceiptsMonitor evaluates a promoted mandate's canary window
+// against sink receipts (design §4.11): deny-rate during the window vs
+// the pre-promotion baseline. Exit codes: 0 pass (window elapsed, no
+// breach), 3 breach (deny-rate > baseline x multiple), 2 pending
+// (window still open, no breach yet) or usage/record errors. It never
+// mutates the mandate — rollback remains an operator compile action.
+func cmdReceiptsMonitor(args []string, stdout, stderr io.Writer) int {
+	sinkDir, mandatePath := "", ""
+	multiple := 2.0
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--sink", "--mandate", "--breach-multiple":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid receipts monitor --sink DIR --mandate PROMOTED.json [--breach-multiple 2.0]")
+				return 2
+			}
+			switch args[i] {
+			case "--sink":
+				sinkDir = args[i+1]
+			case "--mandate":
+				mandatePath = args[i+1]
+			case "--breach-multiple":
+				v, err := strconv.ParseFloat(args[i+1], 64)
+				if err != nil || v <= 0 {
+					fmt.Fprintln(stderr, "receipts monitor: --breach-multiple must be a positive number")
+					return 2
+				}
+				multiple = v
+			}
+			i++
+		default:
+			fmt.Fprintf(stderr, "receipts monitor: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if sinkDir == "" || mandatePath == "" {
+		fmt.Fprintln(stderr, "usage: agentid receipts monitor --sink DIR --mandate PROMOTED.json [--breach-multiple 2.0]")
+		return 2
+	}
+	mandateData, err := os.ReadFile(mandatePath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	mandate, _, err := readMandateFile(mandatePath, mandateData)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if mandate.Promoted == nil {
+		fmt.Fprintln(stderr, "receipts monitor: mandate has no promotion record")
+		return 2
+	}
+	promotedAt, err := time.Parse(timeLayout, mandate.Promoted.PromotedAt)
+	if err != nil {
+		fmt.Fprintf(stderr, "receipts monitor: promoted_at unparseable: %v\n", err)
+		return 2
+	}
+	var canaryUntil time.Time
+	hasCanary := mandate.Promoted.CanaryUntil != ""
+	if hasCanary {
+		canaryUntil, err = time.Parse(timeLayout, mandate.Promoted.CanaryUntil)
+		if err != nil {
+			fmt.Fprintf(stderr, "receipts monitor: canary_until unparseable: %v\n", err)
+			return 2
+		}
+	}
+	ledger, err := LoadLedgerFromSinkDir(sinkDir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if problems := ledger.VerifyHashes(); len(problems) > 0 {
+		fmt.Fprintf(stderr, "receipt chain invalid: %v\n", problems)
+		return 1
+	}
+	now := dateTimeNow()
+	var baseTotal, baseDenied, canaryTotal, canaryDenied int
+	for _, r := range ledger.Receipts {
+		issued, perr := time.Parse(timeLayout, r.IssuedAt)
+		if perr != nil {
+			continue
+		}
+		denied := stringField(r.Decision, "result") == "denied"
+		switch {
+		case issued.Before(promotedAt):
+			baseTotal++
+			if denied {
+				baseDenied++
+			}
+		case !hasCanary || !issued.After(canaryUntil):
+			canaryTotal++
+			if denied {
+				canaryDenied++
+			}
+		}
+	}
+	rate := func(denied, total int) float64 {
+		if total == 0 {
+			return 0
+		}
+		return float64(denied) / float64(total)
+	}
+	baseRate, canaryRate := rate(baseDenied, baseTotal), rate(canaryDenied, canaryTotal)
+	fmt.Fprintf(stdout, "receipts: %d (baseline %d, canary %d)\n", len(ledger.Receipts), baseTotal, canaryTotal)
+	fmt.Fprintf(stdout, "deny-rate: baseline %.1f%% (%d/%d) · canary %.1f%% (%d/%d)\n",
+		baseRate*100, baseDenied, baseTotal, canaryRate*100, canaryDenied, canaryTotal)
+	if canaryDenied > 0 && canaryRate > baseRate*multiple {
+		fmt.Fprintf(stdout, "canary: breach (deny-rate exceeds %.1fx baseline)\n", multiple)
+		return 3
+	}
+	if hasCanary && now.Before(canaryUntil) {
+		fmt.Fprintf(stdout, "canary: pending (until %s)\n", mandate.Promoted.CanaryUntil)
+		return 2
+	}
+	fmt.Fprintln(stdout, "canary: pass")
+	return 0
 }
 
 // cmdAnchor stamps the current sink chain head with a customer bucket

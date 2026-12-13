@@ -1,0 +1,100 @@
+package agentid
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func monitorSetup(t *testing.T, promotedOffset, canaryUntilOffset time.Duration, deny bool) (sinkDir, mandatePath string) {
+	t.Helper()
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	sinkDir = t.TempDir()
+	wrapper := sinkTestWrapper(t, downstream.URL, sinkDir)
+	if deny {
+		// Over-cap purchase (max_amount 2000 in fixture delegation).
+		wrapper.HandleRPC(context.Background(), map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "5000.00", "currency": "USD"}},
+		})
+	} else {
+		sinkCall(t, wrapper)
+	}
+	// Anchor the window to the receipts actually minted above: promotedAt
+	// is first-receipt + promotedOffset, canaryUntil is last-receipt +
+	// canaryUntilOffset (negative offsets end the window before now).
+	ledger, err := LoadLedgerFromSinkDir(sinkDir)
+	if err != nil || len(ledger.Receipts) == 0 {
+		t.Fatalf("load sink: %v", err)
+	}
+	first, _ := time.Parse(timeLayout, ledger.Receipts[0].IssuedAt)
+	last, _ := time.Parse(timeLayout, ledger.Receipts[len(ledger.Receipts)-1].IssuedAt)
+	mandate := Mandate{
+		AgentID:   "support-refund-agent",
+		Principal: map[string]any{"type": "human", "id": "acme-support"},
+		ExpiresAt: "2030-01-01T00:00:00Z",
+		Promoted: &PromotionRecord{
+			Stage:       "approved-writes",
+			Approver:    "alice@acme",
+			PromotedAt:  first.Add(promotedOffset).Format(timeLayout),
+			CanaryUntil: last.Add(canaryUntilOffset).Format(timeLayout),
+			Receipts:    2,
+		},
+	}
+	data, _ := json.Marshal(mandate)
+	mandatePath = filepath.Join(t.TempDir(), "promoted.json")
+	if err := os.WriteFile(mandatePath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return sinkDir, mandatePath
+}
+
+func TestCanaryMonitorPassAndBreach(t *testing.T) {
+	// Pass: window elapsed (canaryUntil = last receipt time), allowed.
+	sinkDir, mandatePath := monitorSetup(t, -2*time.Hour, 0, false)
+	stdout, errOut, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath)
+	if code != 0 {
+		t.Fatalf("pass case exit=%d stdout=%s stderr=%s", code, stdout, errOut)
+	}
+	if !strings.Contains(stdout, "canary: pass") {
+		t.Fatalf("missing pass verdict:\n%s", stdout)
+	}
+	// Breach: window elapsed, canary receipts all denied.
+	sinkDir2, mandatePath2 := monitorSetup(t, -2*time.Hour, 0, true)
+	stdout, errOut, code = runCLI(t, "receipts", "monitor", "--sink", sinkDir2, "--mandate", mandatePath2)
+	if code != 3 {
+		t.Fatalf("breach case exit=%d want 3 stdout=%s stderr=%s", code, stdout, errOut)
+	}
+	if !strings.Contains(stdout, "canary: breach") {
+		t.Fatalf("missing breach verdict:\n%s", stdout)
+	}
+}
+
+func TestCanaryMonitorPendingAndNoRecord(t *testing.T) {
+	// Pending: canary window still open.
+	sinkDir, mandatePath := monitorSetup(t, -1*time.Hour, 1*time.Hour, false)
+	stdout, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", mandatePath)
+	if code != 2 {
+		t.Fatalf("pending case exit=%d want 2 stdout=%s", code, stdout)
+	}
+	if !strings.Contains(stdout, "canary: pending") {
+		t.Fatalf("missing pending verdict:\n%s", stdout)
+	}
+	// No promotion record → usage-class refusal (2).
+	plain := filepath.Join(t.TempDir(), "plain.json")
+	if err := os.WriteFile(plain, []byte(`{"agent_id":"x","principal":{"type":"human","id":"u"},"allow":{"systems":["s"]},"expires_at":"2030-01-01T00:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, code := runCLI(t, "receipts", "monitor", "--sink", sinkDir, "--mandate", plain); code != 2 {
+		t.Fatalf("no-record exit=%d want 2", code)
+	}
+}
