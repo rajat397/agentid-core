@@ -858,6 +858,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		config.ApprovalReviewer = reviewer
 	}
+	if err := requireSecureSinkURL(file.EvidenceSIEMURL, "evidence_siem_url"); err != nil {
+		return nil, err
+	}
 	if file.EvidenceObjectLockMode != "" || file.EvidenceObjectLockRetainUntil != "" {
 		if err := validateObjectLock(file.EvidenceObjectLockMode, file.EvidenceObjectLockRetainUntil); err != nil {
 			return nil, err
@@ -1308,4 +1311,27 @@ func (w *MCPWrapper) drainAsyncPQ() {
 	_, _, _, _ = DrainPQQueue(w.config.PQQueueDir, w.config.PQSigner, func(r Receipt) error {
 		return AppendPQAttestation(attestPath, r)
 	})
+}
+
+// requireSecureSinkURL refuses plaintext http for non-loopback sink URLs
+// that carry a bearer credential (SIEM HEC token); loopback stays allowed
+// for local collectors and tests, mirroring the S2-10 downstream rule.
+func requireSecureSinkURL(raw, name string) error {
+	if raw == "" {
+		return nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return fmt.Errorf("%s: invalid URL %q", name, raw)
+	}
+	if parsed.Scheme == "https" {
+		return nil
+	}
+	if parsed.Scheme == "http" {
+		switch parsed.Hostname() {
+		case "127.0.0.1", "localhost", "::1":
+			return nil
+		}
+	}
+	return fmt.Errorf("%s must use https for non-loopback hosts (credential in transit): %q", name, raw)
 }

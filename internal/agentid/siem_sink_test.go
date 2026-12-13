@@ -121,3 +121,36 @@ func TestEvidenceSIEMConfigLoads(t *testing.T) {
 		t.Fatalf("siem config not loaded: %+v", wrapper.config.Ledger)
 	}
 }
+
+func TestEvidenceSIEMSinkRequiresHTTPSForNonLoopback(t *testing.T) {
+	t.Setenv("SIEM_TOKEN", "hec-token")
+	dir := t.TempDir()
+	if _, _, code := runCLI(t, "mint-dev", "--out", dir); code != 0 {
+		t.Fatalf("mint-dev exit %d", code)
+	}
+	configPath := dir + "/mcp.json"
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(siemURL string) error {
+		var doc map[string]any
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc["evidence_siem_url"] = siemURL
+		doc["evidence_siem_token_env"] = "SIEM_TOKEN"
+		patched, _ := json.Marshal(doc)
+		if err := os.WriteFile(configPath, patched, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadMCPWrapper(configPath)
+		return err
+	}
+	if err := load("http://siem.example.com/services/collector/event"); err == nil {
+		t.Fatal("plaintext http SIEM URL with a bearer token loaded")
+	}
+	if err := load("https://siem.example.com/services/collector/event"); err != nil {
+		t.Fatalf("https SIEM URL rejected: %v", err)
+	}
+}
