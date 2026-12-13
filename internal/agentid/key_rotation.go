@@ -33,6 +33,10 @@ func RotateLocalKeys(dir string, overlapSeconds int) error {
 // the ceremony: old/new kid, overlap boundary, operator, reason, and the
 // successor public key, signed by the successor key itself.
 func RotateLocalKeysWithRecord(dir string, overlapSeconds int, operator, reason string) error {
+	return rotateLocalKeys(dir, overlapSeconds, operator, reason, nil)
+}
+
+func rotateLocalKeys(dir string, overlapSeconds int, operator, reason string, dual *DualControlRecord) error {
 	if err := os.MkdirAll(filepath.Join(dir, "retired"), 0o755); err != nil {
 		return err
 	}
@@ -94,6 +98,7 @@ func RotateLocalKeysWithRecord(dir string, overlapSeconds int, operator, reason 
 		Operator:        operator,
 		Reason:          reason,
 		SuccessorPublic: string(newPub),
+		DualControl:     dual,
 	}
 	if overlapSeconds > 0 {
 		record.OverlapUntil = time.Now().Add(time.Duration(overlapSeconds) * time.Second).UTC().Format(time.RFC3339)
@@ -180,15 +185,16 @@ func LoadRotatingSigner(dir string) (*RotatingSigner, error) {
 // authored the transition; the retired key's public material is derivable
 // from its file.
 type RotationRecord struct {
-	SchemaVersion   int        `json:"schema_version"`
-	RetiredKid      string     `json:"retired_kid"`
-	SuccessorKid    string     `json:"successor_kid"`
-	RotatedAt       string     `json:"rotated_at"`
-	OverlapUntil    string     `json:"overlap_until,omitempty"`
-	Operator        string     `json:"operator,omitempty"`
-	Reason          string     `json:"reason,omitempty"`
-	SuccessorPublic string     `json:"successor_public"`
-	Signature       *Signature `json:"signature,omitempty"`
+	SchemaVersion   int                `json:"schema_version"`
+	RetiredKid      string             `json:"retired_kid"`
+	SuccessorKid    string             `json:"successor_kid"`
+	RotatedAt       string             `json:"rotated_at"`
+	OverlapUntil    string             `json:"overlap_until,omitempty"`
+	Operator        string             `json:"operator,omitempty"`
+	Reason          string             `json:"reason,omitempty"`
+	SuccessorPublic string             `json:"successor_public"`
+	DualControl     *DualControlRecord `json:"dual_control,omitempty"`
+	Signature       *Signature         `json:"signature,omitempty"`
 }
 
 // unsigned is the signed payload, normalized through JSON so on-disk and
@@ -209,6 +215,9 @@ func (r RotationRecord) unsigned() map[string]any {
 	}
 	if r.Reason != "" {
 		out["reason"] = r.Reason
+	}
+	if r.DualControl != nil {
+		out["dual_control"] = r.DualControl
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
@@ -237,6 +246,11 @@ func (r RotationRecord) verify() error {
 	}
 	if !VerifySignature(r.Signature.Alg, r.SuccessorPublic, r.unsigned(), r.Signature.Value) {
 		return errors.New("rotation record signature invalid")
+	}
+	if r.DualControl != nil {
+		if err := r.DualControl.verify(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -307,4 +321,226 @@ func RotationStatus(dir string) (RotationStatusReport, error) {
 		report.Retired = append(report.Retired, status)
 	}
 	return report, nil
+}
+
+// RotationRequest is a dual-control rotation proposal: one operator asks
+// for a rotation of the current key, signed by that operator's own key.
+// Nothing rotates until a distinct second operator approves.
+type RotationRequest struct {
+	SchemaVersion  int        `json:"schema_version"`
+	RetiredKid     string     `json:"retired_kid"`
+	OverlapSeconds int        `json:"overlap_seconds"`
+	Operator       string     `json:"operator"`
+	Reason         string     `json:"reason,omitempty"`
+	RequestedAt    string     `json:"requested_at"`
+	OperatorPublic string     `json:"operator_public"`
+	Signature      *Signature `json:"signature,omitempty"`
+}
+
+func normalizeSignedMap(in map[string]any) map[string]any {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return in
+	}
+	value, err := DecodeJSON(raw)
+	if err != nil {
+		return in
+	}
+	return AsMap(value)
+}
+
+// unsigned is the signed request payload (normalized through JSON).
+func (r RotationRequest) unsigned() map[string]any {
+	out := map[string]any{
+		"schema_version":  r.SchemaVersion,
+		"retired_kid":     r.RetiredKid,
+		"overlap_seconds": r.OverlapSeconds,
+		"operator":        r.Operator,
+		"requested_at":    r.RequestedAt,
+		"operator_public": r.OperatorPublic,
+	}
+	if r.Reason != "" {
+		out["reason"] = r.Reason
+	}
+	return normalizeSignedMap(out)
+}
+
+// approvalPayload binds the approver identity and key to the request.
+func (r RotationRequest) approvalPayload(approver, approverPublic, approvedAt string) map[string]any {
+	out := r.unsigned()
+	out["approver"] = approver
+	out["approver_public"] = approverPublic
+	out["approved_at"] = approvedAt
+	return normalizeSignedMap(out)
+}
+
+// verify checks the requester signature and key/kid consistency.
+func (r RotationRequest) verify() error {
+	if r.SchemaVersion != 1 {
+		return fmt.Errorf("unsupported rotation request version %d", r.SchemaVersion)
+	}
+	if r.Signature == nil {
+		return errors.New("rotation request is not signed")
+	}
+	if r.Operator == "" || r.OperatorPublic == "" {
+		return errors.New("rotation request lacks operator identity or key")
+	}
+	if r.Signature.Kid != KeyFingerprint([]byte(r.OperatorPublic)) {
+		return errors.New("rotation request signature kid does not match the operator key")
+	}
+	if !VerifySignature(r.Signature.Alg, r.OperatorPublic, r.unsigned(), r.Signature.Value) {
+		return errors.New("rotation request signature invalid")
+	}
+	return nil
+}
+
+// DualControlRecord captures both halves of a two-operator rotation.
+// The full signed request is retained so the ceremony can be verified
+// after the fact from the record alone.
+type DualControlRecord struct {
+	RequestedBy       string          `json:"requested_by"`
+	ApprovedBy        string          `json:"approved_by"`
+	Request           RotationRequest `json:"request"`
+	ApprovalPublic    string          `json:"approval_public"`
+	ApprovedAt        string          `json:"approved_at"`
+	ApprovalSignature Signature       `json:"approval_signature"`
+	ApprovalPayload   map[string]any  `json:"approval_payload"`
+}
+
+// verify requires two distinct operators with two distinct keys, a valid
+// requester signature, and an approver signature over the bound payload.
+func (d DualControlRecord) verify() error {
+	if err := d.Request.verify(); err != nil {
+		return fmt.Errorf("dual control request: %w", err)
+	}
+	if d.RequestedBy != d.Request.Operator {
+		return errors.New("dual control requested_by does not match the signed request")
+	}
+	if d.ApprovedBy == "" || d.ApprovedBy == d.RequestedBy {
+		return errors.New("dual control requires two distinct operators")
+	}
+	if d.ApprovalPublic == "" || d.ApprovalPublic == d.Request.OperatorPublic ||
+		KeyFingerprint([]byte(d.ApprovalPublic)) == KeyFingerprint([]byte(d.Request.OperatorPublic)) {
+		return errors.New("dual control requires two distinct operator keys")
+	}
+	want := d.Request.approvalPayload(d.ApprovedBy, d.ApprovalPublic, d.ApprovedAt)
+	wantJSON, err1 := CanonicalJSON(want)
+	gotJSON, err2 := CanonicalJSON(normalizeSignedMap(d.ApprovalPayload))
+	if err1 != nil || err2 != nil || string(wantJSON) != string(gotJSON) {
+		return errors.New("dual control approval payload does not match the request binding")
+	}
+	if !VerifySignature(d.ApprovalSignature.Alg, d.ApprovalPublic, want, d.ApprovalSignature.Value) {
+		return errors.New("dual control approval signature invalid")
+	}
+	return nil
+}
+
+// CreateRotationRequest writes a signed rotation proposal. Nothing
+// rotates: a distinct second operator must run ApproveRotationRequest.
+func CreateRotationRequest(keysDir, operatorKeyPath, operator, reason string, overlapSeconds int, outPath string) error {
+	if operator == "" {
+		return errors.New("rotate request: operator identity is required")
+	}
+	currentPub, err := os.ReadFile(filepath.Join(keysDir, "current.pub"))
+	if err != nil {
+		return fmt.Errorf("rotate request: no current key in %s: %w", keysDir, err)
+	}
+	privData, err := os.ReadFile(operatorKeyPath)
+	if err != nil {
+		return err
+	}
+	priv, err := ParsePrivatePEM(privData)
+	if err != nil {
+		return err
+	}
+	pubPEM, err := PublicPEMFromPrivate(priv)
+	if err != nil {
+		return err
+	}
+	signer, err := NewDevSigner(privData, pubPEM, KeyFingerprint(pubPEM))
+	if err != nil {
+		return err
+	}
+	request := RotationRequest{
+		SchemaVersion:  1,
+		RetiredKid:     KeyFingerprint(currentPub),
+		OverlapSeconds: overlapSeconds,
+		Operator:       operator,
+		Reason:         reason,
+		RequestedAt:    time.Now().UTC().Format(time.RFC3339),
+		OperatorPublic: string(pubPEM),
+	}
+	signature, err := signer.Sign(request.unsigned())
+	if err != nil {
+		return err
+	}
+	request.Signature = &signature
+	data, err := json.MarshalIndent(request, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(outPath, append(data, '\n'), 0o644)
+}
+
+// ApproveRotationRequest verifies a request, requires a distinct operator
+// and key, records the approval, and performs exactly one rotation. The
+// request is single-use: once the retired kid is no longer current it is
+// refused as stale.
+func ApproveRotationRequest(keysDir, requestPath, approverKeyPath, approver string) error {
+	data, err := os.ReadFile(requestPath)
+	if err != nil {
+		return err
+	}
+	var request RotationRequest
+	if err := json.Unmarshal(data, &request); err != nil {
+		return fmt.Errorf("rotate approve: %w", err)
+	}
+	if err := request.verify(); err != nil {
+		return fmt.Errorf("rotate approve: %w", err)
+	}
+	currentPub, err := os.ReadFile(filepath.Join(keysDir, "current.pub"))
+	if err != nil {
+		return err
+	}
+	if KeyFingerprint(currentPub) != request.RetiredKid {
+		return errors.New("rotate approve: request is stale (retired kid is no longer current)")
+	}
+	if approver == "" || approver == request.Operator {
+		return errors.New("rotate approve: a distinct second operator must approve")
+	}
+	approverData, err := os.ReadFile(approverKeyPath)
+	if err != nil {
+		return err
+	}
+	approverPriv, err := ParsePrivatePEM(approverData)
+	if err != nil {
+		return err
+	}
+	approverPub, err := PublicPEMFromPrivate(approverPriv)
+	if err != nil {
+		return err
+	}
+	if KeyFingerprint(approverPub) == KeyFingerprint([]byte(request.OperatorPublic)) {
+		return errors.New("rotate approve: approver key must differ from the requester key")
+	}
+	approvedAt := time.Now().UTC().Format(time.RFC3339)
+	payload := request.approvalPayload(approver, string(approverPub), approvedAt)
+	approverSigner, err := NewDevSigner(approverData, approverPub, KeyFingerprint(approverPub))
+	if err != nil {
+		return err
+	}
+	approvalSignature, err := approverSigner.Sign(payload)
+	if err != nil {
+		return err
+	}
+	dual := &DualControlRecord{
+		RequestedBy:       request.Operator,
+		ApprovedBy:        approver,
+		Request:           request,
+		ApprovalPublic:    string(approverPub),
+		ApprovedAt:        approvedAt,
+		ApprovalSignature: approvalSignature,
+		ApprovalPayload:   payload,
+	}
+	return rotateLocalKeys(keysDir, request.OverlapSeconds, request.Operator+"+"+approver, request.Reason, dual)
 }

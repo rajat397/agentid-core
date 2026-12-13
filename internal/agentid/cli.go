@@ -2665,6 +2665,58 @@ func cmdRotate(args []string, stdout, stderr io.Writer) int {
 	dir := "./keys"
 	overlap := 3600
 	operator, reason := "", ""
+	if len(args) > 0 && (args[0] == "request" || args[0] == "approve") {
+		sub := args[0]
+		flags := map[string]string{}
+		for i := 1; i < len(args); i++ {
+			switch args[i] {
+			case "--dir", "--key", "--operator", "--reason", "--overlap", "--out", "--request":
+				if i+1 >= len(args) {
+					fmt.Fprintf(stderr, "rotate %s: %s requires a value\n", sub, args[i])
+					return 2
+				}
+				flags[args[i]] = args[i+1]
+				i++
+			default:
+				fmt.Fprintf(stderr, "rotate %s: unknown argument %q\n", sub, args[i])
+				return 2
+			}
+		}
+		if flags["--dir"] != "" {
+			dir = flags["--dir"]
+		}
+		if sub == "request" {
+			if flags["--key"] == "" || flags["--operator"] == "" || flags["--out"] == "" {
+				fmt.Fprintln(stderr, "usage: agentid rotate request --dir KEYS --key operator.pem --operator ID [--reason TEXT] [--overlap S] --out REQ.json")
+				return 2
+			}
+			overlap := 3600
+			if raw, ok := flags["--overlap"]; ok {
+				var v int
+				if _, err := fmt.Sscanf(raw, "%d", &v); err != nil {
+					fmt.Fprintln(stderr, "overlap must be seconds (integer)")
+					return 2
+				}
+				overlap = v
+			}
+			if err := CreateRotationRequest(dir, flags["--key"], flags["--operator"], flags["--reason"], overlap, flags["--out"]); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			fmt.Fprintf(stdout, "rotation request written -> %s (no rotation performed; a distinct operator must approve)\n", flags["--out"])
+			return 0
+		}
+		if flags["--request"] == "" || flags["--key"] == "" || flags["--operator"] == "" {
+			fmt.Fprintln(stderr, "usage: agentid rotate approve --dir KEYS --request REQ.json --key approver.pem --operator ID")
+			return 2
+		}
+		if err := ApproveRotationRequest(dir, flags["--request"], flags["--key"], flags["--operator"]); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "rotation approved by %s -> %s\n", flags["--operator"], dir)
+		return 0
+	}
 	if len(args) > 0 && args[0] == "status" {
 		for i := 1; i < len(args); i++ {
 			if args[i] == "--dir" && i+1 < len(args) {
