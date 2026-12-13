@@ -1,11 +1,18 @@
 package agentid
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // ApprovalHandler exposes the approval workflow over HTTP (design §4.5):
@@ -22,6 +29,7 @@ import (
 // native transports (Slack/ticket integrations) call these endpoints.
 func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/approvals/slack/interactive", (&approvalSlack{wrapper: wrapper}).handle)
 	mux.HandleFunc("/v1/approvals", func(w http.ResponseWriter, r *http.Request) {
 		if !approvalAuth(wrapper, w, r) {
 			return
@@ -124,4 +132,96 @@ func writeApprovalError(w http.ResponseWriter, err error) {
 	default:
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": msg})
 	}
+}
+
+// slackInteractiveHandler handles Slack block_actions callbacks for
+// approval buttons. Slack signs requests with the app signing secret
+// (HMAC-SHA256 over "v0:<timestamp>:<body>"); stale (>5m) or badly
+// signed requests are rejected before any workflow mutation. The human
+// gesture is the Slack user; the artifact is signed server-side by the
+// configured ApprovalReviewer (approve requires it, reject does not).
+func (a *approvalSlack) handle(w http.ResponseWriter, r *http.Request) {
+	wrapper := a.wrapper
+	secret := wrapper.config.ApprovalSlackSecret
+	if secret == "" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "slack signing secret not configured"})
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "read error"})
+		return
+	}
+	timestamp := r.Header.Get("X-Slack-Request-Timestamp")
+	sig := r.Header.Get("X-Slack-Signature")
+	tsNum, terr := strconv.ParseInt(timestamp, 10, 64)
+	if terr != nil || abs64(time.Now().Unix()-tsNum) > 300 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("v0:" + timestamp + ":"))
+	mac.Write(body)
+	expected := "v0=" + hex.EncodeToString(mac.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(sig), []byte(expected)) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	form, _ := url.ParseQuery(string(body))
+	payloadRaw := form.Get("payload")
+	if payloadRaw == "" {
+		// Tests/clients may POST raw JSON instead of form encoding.
+		payloadRaw = string(body)
+	}
+	var payload struct {
+		Actions []struct {
+			ActionID string `json:"action_id"`
+		} `json:"actions"`
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal([]byte(payloadRaw), &payload); err != nil || len(payload.Actions) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid slack payload"})
+		return
+	}
+	parts := strings.SplitN(payload.Actions[0].ActionID, ":", 2)
+	if len(parts) != 2 || (parts[0] != "approve" && parts[0] != "reject") {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown action_id"})
+		return
+	}
+	approve := parts[0] == "approve"
+	reqID := parts[1]
+	wf := wrapper.config.ApprovalWorkflow
+	if wf == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "approval workflow not configured"})
+		return
+	}
+	if approve && wrapper.config.ApprovalReviewer == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "no approval reviewer signer configured"})
+		return
+	}
+	notes := "slack:" + payload.User.ID
+	updated, err := wf.Review(reqID, approve, wrapper.config.ApprovalReviewer, notes)
+	if err != nil {
+		writeApprovalError(w, err)
+		return
+	}
+	verb := "Rejected"
+	if approve {
+		verb = "Approved"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"response_type": "ephemeral",
+		"text":          fmt.Sprintf("%s %s", verb, updated.ID),
+	})
+}
+
+type approvalSlack struct{ wrapper *MCPWrapper }
+
+func abs64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }

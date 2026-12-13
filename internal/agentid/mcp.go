@@ -79,6 +79,9 @@ type MCPWrapperConfig struct {
 	// ApprovalNotifier, when set, is invoked best-effort after an
 	// approval request is created (§4.5 channel paging).
 	ApprovalNotifier ApprovalNotifier
+	// ApprovalSlackSecret verifies Slack interactive signatures
+	// (resolved from env at load; empty disables the endpoint).
+	ApprovalSlackSecret string
 	// StatusFile, when set, is re-read on change (mtime/size) at each
 	// HandleRPC call; a refreshed token replaces the lookup atomically.
 	// Malformed refreshes keep the last-good token.
@@ -649,6 +652,10 @@ type MCPConfigFile struct {
 	// ApprovalWebhookURL installs a Slack webhook notifier for new
 	// approval requests (best-effort; see approval_notify.go).
 	ApprovalWebhookURL string `json:"approval_webhook_url,omitempty"`
+	// ApprovalSlackSigningSecretEnv names the env var holding the Slack
+	// app signing secret for interactive approval callbacks.
+	ApprovalSlackSigningSecretEnv string `json:"approval_slack_signing_secret_env,omitempty"`
+	ApprovalSlackButtons          bool   `json:"approval_slack_buttons,omitempty"`
 	// EvidenceDir, when set, spools every receipt to
 	// <dir>/receipts.jsonl before in-memory append (§4.7).
 	EvidenceDir string `json:"evidence_dir,omitempty"`
@@ -746,7 +753,10 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		config.ApprovalWorkflow = NewDurableApprovalWorkflow(file.ApprovalDir)
 	}
 	if file.ApprovalWebhookURL != "" {
-		config.ApprovalNotifier = &SlackWebhookNotifier{URL: file.ApprovalWebhookURL}
+		config.ApprovalNotifier = &SlackWebhookNotifier{URL: file.ApprovalWebhookURL, Buttons: file.ApprovalSlackButtons}
+	}
+	if file.ApprovalSlackSigningSecretEnv != "" {
+		config.ApprovalSlackSecret = os.Getenv(file.ApprovalSlackSigningSecretEnv)
 	}
 	if file.ApprovalReviewerKey != "" {
 		keyData, err := os.ReadFile(file.ApprovalReviewerKey)

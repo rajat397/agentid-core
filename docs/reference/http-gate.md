@@ -99,7 +99,12 @@ bind to the envelope digest.
 Paging: set `"approval_webhook_url"` to a Slack incoming webhook and
 new requests POST a summary message (request id, action, system,
 reason — no action links, no payloads) to it, best-effort: notifier
-failure never blocks request creation. Native Slack button flows and
+failure never blocks request creation. With `"approval_slack_buttons":
+true` the message carries Approve/Reject buttons; point the Slack app's
+Interactivity Request URL at `POST /v1/approvals/slack/interactive`
+(signing secret via `"approval_slack_signing_secret_env"`; signatures
+and 5-minute freshness verified before any workflow mutation, and the
+Slack user id is recorded in the request notes). Native Slack button flows and
 ticket/IdP transports remain target; reviewers approve through these
 authenticated endpoints.
 

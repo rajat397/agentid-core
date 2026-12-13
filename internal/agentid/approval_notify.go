@@ -22,6 +22,10 @@ type ApprovalNotifier interface {
 type SlackWebhookNotifier struct {
 	URL    string
 	Client *http.Client
+	// Buttons adds Slack block_actions Approve/Reject buttons whose
+	// action_ids carry the request id (handled by the interactive
+	// endpoint in approval_http.go).
+	Buttons bool
 }
 
 func (n *SlackWebhookNotifier) Notify(req *ApprovalRequest) error {
@@ -30,7 +34,19 @@ func (n *SlackWebhookNotifier) Notify(req *ApprovalRequest) error {
 	}
 	text := fmt.Sprintf("Approval needed: %s on %s — %s (request %s). Review via your authenticated agentid approvals endpoint.",
 		req.Action, req.System, req.Reason, req.ID)
-	payload, err := json.Marshal(map[string]any{"text": text})
+	message := map[string]any{"text": text}
+	if n.Buttons {
+		message["blocks"] = []any{
+			map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": text}},
+			map[string]any{"type": "actions", "elements": []any{
+				map[string]any{"type": "button", "text": map[string]any{"type": "plain_text", "text": "Approve"},
+					"action_id": "approve:" + req.ID, "value": req.ID, "style": "primary"},
+				map[string]any{"type": "button", "text": map[string]any{"type": "plain_text", "text": "Reject"},
+					"action_id": "reject:" + req.ID, "value": req.ID, "style": "danger"},
+			}},
+		}
+	}
+	payload, err := json.Marshal(message)
 	if err != nil {
 		return err
 	}
