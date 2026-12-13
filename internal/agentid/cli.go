@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -74,6 +75,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdMockAds(args[1:], stdout, stderr)
 	case "verify-signed":
 		return cmdVerifySigned(args[1:], stdout, stderr)
+	case "verify-tsa":
+		return cmdVerifyTSA(args[1:], stdout, stderr)
 	case "flow-demo":
 		return cmdFlowDemo(args[1:], stdout, stderr)
 	case "wrap":
@@ -1891,6 +1894,66 @@ func cmdOTelDemo(args []string, stdout, stderr io.Writer) int {
 		"spans": spans, "reconciliation": result,
 	})
 	fmt.Fprintln(stdout, string(data))
+	return 0
+}
+
+// cmdVerifyTSA verifies an RFC 3161 TimeStampResp in-process against
+// pinned root certificates (never system roots): status, imprint vs
+// --head when given, messageDigest, CMS signature, signer chain.
+// Exit: 0 valid, 1 verification/file errors, 2 usage.
+func cmdVerifyTSA(args []string, stdout, stderr io.Writer) int {
+	respPath, cacertPath, head := "", "", ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--resp", "--cacert", "--head":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid verify-tsa --resp RESP.der --cacert ROOT.pem [--head HEXSHA256]")
+				return 2
+			}
+			switch args[i] {
+			case "--resp":
+				respPath = args[i+1]
+			case "--cacert":
+				cacertPath = args[i+1]
+			case "--head":
+				head = args[i+1]
+			}
+			i++
+		default:
+			fmt.Fprintf(stderr, "verify-tsa: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if respPath == "" || cacertPath == "" {
+		fmt.Fprintln(stderr, "usage: agentid verify-tsa --resp RESP.der --cacert ROOT.pem [--head HEXSHA256]")
+		return 2
+	}
+	der, err := os.ReadFile(respPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	pemData, err := os.ReadFile(cacertPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pemData) {
+		fmt.Fprintln(stderr, "verify-tsa: pinned roots contain no certificates")
+		return 1
+	}
+	if problems := VerifyTimestampRespCMS(der, roots, head); len(problems) > 0 {
+		for _, p := range problems {
+			fmt.Fprintln(stderr, p)
+		}
+		return 1
+	}
+	headNote := "head: not checked (--head omitted)"
+	if head != "" {
+		headNote = "head: imprint matched"
+	}
+	fmt.Fprintf(stdout, "tsa: valid (chain to pinned root; %s)\n", headNote)
 	return 0
 }
 
