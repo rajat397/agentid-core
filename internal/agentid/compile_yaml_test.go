@@ -272,8 +272,6 @@ func TestParseYAMLBlockFolded(t *testing.T) {
 		t.Fatalf("seq folded = %#v", seq["notes"])
 	}
 	for name, src := range map[string]string{
-		"keep folded":   "desc: >+\n  x\n",
-		"keep literal":  "desc: |+\n  x\n",
 		"bad indicator": "desc: >x\n  x\n",
 	} {
 		lines, _ := preprocessYAML([]byte(src))
@@ -434,5 +432,45 @@ func TestParseYAMLExplicitIndentRejectsUnderIndentedContent(t *testing.T) {
 func TestParseYAMLFlowStyleMergeRejected(t *testing.T) {
 	if _, err := parseMandateYAML([]byte("base: &b {k: v}\nmerged: {<<: *b}\n")); err == nil {
 		t.Fatal("flow-style merge silently accepted")
+	}
+}
+
+func TestParseYAMLBlockScalarChompingAndBlankLines(t *testing.T) {
+	parse := func(src string) map[string]any {
+		t.Helper()
+		lines, err := preprocessYAML([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx := 0
+		node, err := (&yamlParser{anchors: map[string]any{}}).parseBlock(lines, &idx, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return node.(map[string]any)
+	}
+	// Interior blank lines are content in literal blocks.
+	if got := parse("desc: |\n  a\n\n  b\n")["desc"]; got != "a\n\nb\n" {
+		t.Fatalf("literal interior blank = %q", got)
+	}
+	// Keep chomping preserves every trailing line break.
+	if got := parse("desc: |+\n  x\n\n\nnext: 1\n")["desc"]; got != "x\n\n\n" {
+		t.Fatalf("literal keep = %q", got)
+	}
+	// Clip (default) trims trailing blanks to one break.
+	if got := parse("desc: |\n  x\n\n\nnext: 1\n")["desc"]; got != "x\n" {
+		t.Fatalf("literal clip = %q", got)
+	}
+	// Folded: a blank line becomes a newline, not a fold.
+	if got := parse("desc: >\n  a\n\n  b\n")["desc"]; got != "a\nb\n" {
+		t.Fatalf("folded blank = %q", got)
+	}
+	// Folded keep.
+	if got := parse("desc: >+\n  a\n  b\n\n")["desc"]; got != "a b\n\n" {
+		t.Fatalf("folded keep = %q", got)
+	}
+	// Duplicate chomping indicators error.
+	if _, err := parseMandateYAML([]byte("x: |+-\n  y\n")); err == nil {
+		t.Fatal("duplicate chomping accepted")
 	}
 }

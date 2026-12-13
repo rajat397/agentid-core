@@ -62,13 +62,32 @@ func parseMandateYAML(data []byte) (*Mandate, error) {
 func preprocessYAML(data []byte) ([]yamlLine, error) {
 	var out []yamlLine
 	documentSeen, documentEnded := false, false
-	for i, raw := range strings.Split(string(data), "\n") {
+	// blockIndent is the parent indent of an open block scalar (-1 when
+	// none): blank lines inside it are content and must be preserved.
+	blockIndent := -1
+	source := string(data)
+	if strings.HasSuffix(source, "\n") {
+		// The final newline is a terminator, not an extra empty line;
+		// counting it would inflate keep-chomping content.
+		source = source[:len(source)-1]
+	}
+	for i, raw := range strings.Split(source, "\n") {
 		num := i + 1
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
+			if blockIndent >= 0 {
+				out = append(out, yamlLine{num: num, indent: blockIndent + 1, text: ""})
+			}
 			continue
 		}
 		leading := len(raw) - len(strings.TrimLeft(raw, " "))
+		if blockIndent >= 0 {
+			if leading > blockIndent {
+				out = append(out, yamlLine{num: num, indent: leading, text: stripYAMLComment(strings.TrimSpace(raw))})
+				continue
+			}
+			blockIndent = -1 // dedent closes the block scalar
+		}
 		// Document markers only at column 0 (indented --- inside block
 		// scalar content is content, not a marker).
 		if leading == 0 && trimmed == "---" {
@@ -97,8 +116,35 @@ func preprocessYAML(data []byte) ([]yamlLine, error) {
 			continue
 		}
 		out = append(out, yamlLine{num: num, indent: indent, text: text})
+		if rest := yamlBlockHeaderRest(text); rest != "" {
+			if _, isBlock, err := parseYAMLBlockHeader(rest); err == nil && isBlock {
+				blockIndent = indent
+			}
+		}
 	}
 	return out, nil
+}
+
+// yamlBlockHeaderRest returns the block-scalar header at the end of a
+// logical line ("key: |2-", "- >", "key: &a |"), or "" when the line does
+// not open a block scalar.
+func yamlBlockHeaderRest(text string) string {
+	candidate := text
+	if strings.HasPrefix(candidate, "- ") {
+		candidate = strings.TrimSpace(candidate[2:])
+	} else if _, rest, ok := splitYAMLKey(candidate); ok {
+		candidate = rest
+	} else {
+		return ""
+	}
+	if strings.HasPrefix(candidate, "&") {
+		_, candidate = splitYAMLAnchor(candidate)
+		candidate = strings.TrimSpace(candidate)
+	}
+	if strings.HasPrefix(candidate, "|") || strings.HasPrefix(candidate, ">") {
+		return candidate
+	}
+	return ""
 }
 
 func stripYAMLComment(s string) string {
@@ -603,6 +649,7 @@ func splitYAMLAnchor(s string) (string, string) {
 type yamlBlockHeader struct {
 	folded bool
 	strip  bool
+	keep   bool
 	// indent is the explicit indentation indicator (1-9), or 0 when the
 	// indentation is inferred from the first content line.
 	indent int
@@ -618,8 +665,13 @@ func parseYAMLBlockHeader(s string) (yamlBlockHeader, bool, error) {
 	// (YAML 1.2 §8.1.1.1): |2-, |-2, >-2, >2- are all one header.
 	for len(rest) > 0 {
 		switch c := rest[0]; {
+		case c == '+':
+			if header.keep || header.strip {
+				return yamlBlockHeader{}, false, fmt.Errorf("unsupported block scalar header %q (duplicate chomping indicator)", s)
+			}
+			header.keep = true
 		case c == '-':
-			if header.strip {
+			if header.strip || header.keep {
 				return yamlBlockHeader{}, false, fmt.Errorf("unsupported block scalar header %q (duplicate chomping indicator)", s)
 			}
 			header.strip = true
@@ -656,11 +708,11 @@ func (p *yamlParser) parseBlockScalar(lines []yamlLine, idx *int, parentIndent i
 	}
 	for *idx < len(lines) && lines[*idx].indent > parentIndent {
 		line := lines[*idx]
-		if hdr.indent > 0 && line.indent < base {
+		if hdr.indent > 0 && line.text != "" && line.indent < base {
 			return "", fmt.Errorf("mandate YAML: line %d: content is under-indented for the explicit indicator (%d < %d)", line.num, line.indent, base)
 		}
-		if base < 0 {
-			base = line.indent
+		if base < 0 && line.text != "" {
+			base = line.indent // blank lines never define the block indentation
 		}
 		pad := ""
 		if line.indent > base {
@@ -672,32 +724,62 @@ func (p *yamlParser) parseBlockScalar(lines []yamlLine, idx *int, parentIndent i
 	if len(parts) == 0 {
 		return "", nil
 	}
-	var out string
+	if base < 0 {
+		base = parentIndent + 1 // only blank lines
+	}
+	trailingBlanks := 0
+	for i := len(parts) - 1; i >= 0 && parts[i].text == ""; i-- {
+		trailingBlanks++
+	}
+	var text string
 	if !hdr.folded {
 		texts := make([]string, len(parts))
 		for i, part := range parts {
 			texts[i] = part.text
 		}
-		out = strings.Join(texts, "\n")
+		text = strings.Join(texts, "\n")
 	} else {
+		// YAML folding: adjacent base-indent lines fold to a space; blank
+		// lines become line breaks; more-indented lines keep their breaks.
 		var b strings.Builder
-		for i, part := range parts {
-			if i == 0 {
-				b.WriteString(part.text)
+		pendingBlanks := 0
+		prevMoreIndented := false
+		wrote := false
+		for _, part := range parts {
+			if part.text == "" {
+				pendingBlanks++
 				continue
 			}
-			if part.indent > base || parts[i-1].indent > base {
+			moreIndented := part.indent > base
+			switch {
+			case !wrote:
+				b.WriteString(part.text)
+			case pendingBlanks > 0:
+				b.WriteString(strings.Repeat("\n", pendingBlanks))
+				b.WriteString(part.text)
+			case moreIndented || prevMoreIndented:
 				b.WriteString("\n" + part.text)
-			} else {
+			default:
 				b.WriteString(" " + part.text)
 			}
+			wrote = true
+			prevMoreIndented = moreIndented
+			pendingBlanks = 0
 		}
-		out = b.String()
+		text = b.String()
 	}
-	if !hdr.strip {
-		out += "\n"
+	text = strings.TrimRight(text, "\n")
+	switch {
+	case hdr.strip:
+		return text, nil
+	case hdr.keep:
+		return text + strings.Repeat("\n", trailingBlanks+1), nil
+	default:
+		if text == "" {
+			return "", nil
+		}
+		return text + "\n", nil
 	}
-	return out, nil
 }
 
 // resolveYAMLMerge resolves a merge key value: an alias (*name) or a flow
