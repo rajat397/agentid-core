@@ -132,6 +132,9 @@ func signSigV4Request(req *http.Request, service, accessKey, secretKey, region, 
 	if v := req.Header.Get("X-Amz-Security-Token"); v != "" {
 		present = append(present, headerKV{"x-amz-security-token", v})
 	}
+	if v := req.Header.Get("X-Amz-Bucket-Object-Lock-Enabled"); v != "" {
+		present = append(present, headerKV{"x-amz-bucket-object-lock-enabled", v})
+	}
 	sort.Slice(present, func(i, j int) bool { return present[i].k < present[j].k })
 	var canonicalHeaders strings.Builder
 	signedNames := make([]string, 0, len(present))

@@ -1579,7 +1579,7 @@ func cmdVerifyAnchor(args []string, stdout io.Writer) int {
 
 func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid evidence <export|verify>")
+		fmt.Fprintln(stderr, "usage: agentid evidence <export|verify|provision-bucket>")
 		return 2
 	}
 	switch args[0] {
@@ -1715,6 +1715,43 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "wrote %s (digest %v, %d receipts)\n",
 			outPath, bundle.Manifest["digest"], len(bundle.Receipts))
+		return 0
+	case "provision-bucket":
+		bucket, region := "", ""
+		objectLock := false
+		for i := 1; i < len(args); i++ {
+			switch args[i] {
+			case "--bucket", "--region":
+				if i+1 >= len(args) {
+					fmt.Fprintln(stderr, "usage: agentid evidence provision-bucket --bucket NAME [--region R] [--object-lock]")
+					return 2
+				}
+				if args[i] == "--bucket" {
+					bucket = args[i+1]
+				} else {
+					region = args[i+1]
+				}
+				i++
+			case "--object-lock":
+				objectLock = true
+			default:
+				fmt.Fprintf(stderr, "evidence provision-bucket: unknown argument %q\n", args[i])
+				return 2
+			}
+		}
+		if bucket == "" {
+			fmt.Fprintln(stderr, "usage: agentid evidence provision-bucket --bucket NAME [--region R] [--object-lock]")
+			return 2
+		}
+		if err := ProvisionObjectLockBucket(os.Getenv("AGENTID_S3_ENDPOINT"), bucket, region, objectLock); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		lockNote := ""
+		if objectLock {
+			lockNote = " with Object Lock enabled"
+		}
+		fmt.Fprintf(stdout, "provisioned bucket %s%s\n", bucket, lockNote)
 		return 0
 	case "verify":
 		path := ""
