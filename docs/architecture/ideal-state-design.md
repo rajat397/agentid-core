@@ -951,7 +951,7 @@ Each benefit names the mechanism that delivers it. Status follows §9.
 - Secrets never reach the agent *for routed tools*: credentials brokered at the gate (§4.4; shipped as wrapper-held injection, leases target). Unmapped hook tools today run with the agent's own environment (§9 gap).
 - One wiring covers every *mapped* tool the harness exposes (§4.14; shipped mapped-only for MCP with unknown-tool rejection, unmapped hook tools allow today; automatic classification is target).
 - Overnight agent activity becomes inspectable receipts instead of terminal scrollback (§4.7; shipped).
-- Mandate changes are simulated against recent receipts before enforcing (§4.13; target).
+- Mandate changes are simulated against recent receipts before enforcing (§4.13; shipped as `receipts simulate`, exact-envelope reconstruction only).
 - Local-first: no account, no card, no server required for first value (§4.15; shipped via mint-dev/TRY-IT).
 
 ### Platform / security owner
@@ -959,7 +959,7 @@ Each benefit names the mechanism that delivers it. Status follows §9.
 - One signed mandate per agent, centrally enforced across harnesses (§4.13/§4.14; target compile, shipped decision core).
 - Blast radius bounded by expiry + attenuation + lease TTLs (§4.4/§4.10; shipped expiry/attenuation, leases target).
 - Approvals bound to envelope digests with expiry — stale or replayed approvals reject (§4.5/§4.6; shipped mechanics, channel integrations target).
-- Shadow-first rollout with would-deny diffs before enforcement (§4.2; target).
+- Shadow-first rollout with would-deny diffs before enforcement (§4.2; would-deny diff shipped via `receipts simulate`, shadow mode shipped; combined rollout workflow remains target).
 - Revocation with a stated combined staleness bound (§1.2; shipped expiry, producer wiring target).
 - Break-glass exists but is dual-controlled and post-hoc reviewed (§4.5; target).
 

@@ -124,8 +124,11 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "monitor" {
 		return cmdReceiptsMonitor(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "simulate" {
+		return cmdReceiptsSimulate(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "summary" {
-		fmt.Fprintln(stderr, "usage: agentid receipts summary --sink DIR | agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A | agentid receipts monitor --sink DIR --mandate PROMOTED.json")
+		fmt.Fprintln(stderr, "usage: agentid receipts summary --sink DIR | agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A | agentid receipts monitor --sink DIR --mandate PROMOTED.json | agentid receipts simulate --sink DIR --mandate DRAFT.json [--tools tools.json]")
 		return 2
 	}
 	sinkDir := ""
@@ -2235,6 +2238,74 @@ func cmdTemplate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "unknown template command %q\n", args[0])
 		return 2
 	}
+}
+
+// cmdReceiptsSimulate replays recent sink receipts against a draft
+// mandate (compiled in a temp dir) and reports would-deny diffs. Exit:
+// 0 no breaking diffs, 1 breaking diffs or errors, 2 usage.
+func cmdReceiptsSimulate(args []string, stdout, stderr io.Writer) int {
+	sinkDir, mandatePath, toolsPath := "", "", ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--sink", "--mandate", "--tools":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid receipts simulate --sink DIR --mandate DRAFT.json [--tools tools.json]")
+				return 2
+			}
+			switch args[i] {
+			case "--sink":
+				sinkDir = args[i+1]
+			case "--mandate":
+				mandatePath = args[i+1]
+			case "--tools":
+				toolsPath = args[i+1]
+			}
+			i++
+		default:
+			fmt.Fprintf(stderr, "receipts simulate: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if sinkDir == "" || mandatePath == "" {
+		fmt.Fprintln(stderr, "usage: agentid receipts simulate --sink DIR --mandate DRAFT.json [--tools tools.json]")
+		return 2
+	}
+	ledger, err := LoadLedgerFromSinkDir(sinkDir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if problems := ledger.VerifyHashes(); len(problems) > 0 {
+		fmt.Fprintf(stderr, "receipt chain invalid: %v\n", problems)
+		return 1
+	}
+	tmpDir, err := os.MkdirTemp("", "agentid-simulate-")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(tmpDir)
+	if _, _, err := CompileMandateWithOptions(mandatePath, toolsPath, tmpDir, CompileOptions{}); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	wrapper, err := LoadMCPWrapper(filepath.Join(tmpDir, "mcp.json"))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	summary := SimulateReceipts(ledger, wrapper.config.Chain, wrapper.config.Profile, wrapper.config.RootKeyPEM)
+	fmt.Fprintf(stdout, "replayed %d of %d receipts (%d skipped: envelope not reconstructible, %d result receipts excluded)\n",
+		summary.Replayed, summary.Receipts, summary.Skipped, summary.Excluded)
+	fmt.Fprintf(stdout, "matched %d · would-deny %d · would-allow %d · would-deny (approval-dependent) %d\n",
+		summary.Matched, summary.WouldDeny, summary.WouldAllow, summary.WouldDenyApproval)
+	for _, diff := range summary.Diffs {
+		fmt.Fprintln(stdout, "  "+diff)
+	}
+	if summary.WouldDeny > 0 {
+		return 1
+	}
+	return 0
 }
 
 // cmdPQ drains the async-PQ queue during signer-down recovery: attach the
