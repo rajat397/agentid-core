@@ -1,0 +1,58 @@
+{
+  "measured_at": "2026-12-13T18:08:34Z",
+  "base": "http://127.0.0.1:18134",
+  "path": "POST /v1/pre-tool (harness-wide suite)",
+  "n": 100,
+  "warmup": 5,
+  "concurrency": 8,
+  "scenarios": [
+    {
+      "name": "hook_deny_over_cap",
+      "payload": "{\"tool_name\":\"purchase_ads\",\"tool_input\":{\"account\":\"acme\",\"amount\":\"5000.00\",\"currency\":\"USD\"}}",
+      "expect": "deny",
+      "n": 100,
+      "matched": 100,
+      "failed": 0,
+      "all_matched": true,
+      "latency": {
+        "p50_ms": 14.530565,
+        "p95_ms": 19.951078,
+        "mean_ms": 13.927622309999999,
+        "max_ms": 24.314348
+      }
+    },
+    {
+      "name": "hook_approval_band",
+      "payload": "{\"tool_name\":\"purchase_ads\",\"tool_input\":{\"account\":\"acme\",\"amount\":\"700.00\",\"currency\":\"USD\"}}",
+      "expect": "deny",
+      "n": 100,
+      "matched": 100,
+      "failed": 0,
+      "all_matched": true,
+      "latency": {
+        "p50_ms": 15.525058,
+        "p95_ms": 25.51795,
+        "mean_ms": 15.874360929999993,
+        "max_ms": 28.074613
+      }
+    },
+    {
+      "name": "hook_allow_read_tool",
+      "payload": "{\"tool_name\":\"echo_via_child\",\"tool_input\":{\"ticket_id\":\"T-1\",\"text\":\"hello\"}}",
+      "expect": "allow",
+      "n": 100,
+      "matched": 100,
+      "failed": 0,
+      "all_matched": true,
+      "latency": {
+        "p50_ms": 16.373652,
+        "p95_ms": 22.872137,
+        "mean_ms": 16.610266659999997,
+        "max_ms": 25.545734
+      }
+    }
+  ],
+  "false_positives": 0,
+  "all_matched": true,
+  "percentile": "nearest-rank ceil(p*N)"
+}

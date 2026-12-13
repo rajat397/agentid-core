@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -119,6 +120,54 @@ func summarizeTimings(sorted []float64) latencySummary {
 	}
 }
 
+// runLoad executes n requests with the given concurrency (clamped to at
+// least 1) and returns raw elapsed times in ms, every decision, and every
+// error. Order is completion order: callers sort timings and classify
+// decisions; errors are never dropped.
+func runLoad(n, concurrency int, request func() (decision, time.Duration, error)) ([]float64, []decision, []error) {
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	type result struct {
+		d   decision
+		ms  float64
+		err error
+	}
+	results := make(chan result, n)
+	jobs := make(chan struct{}, concurrency)
+	var wg sync.WaitGroup
+	for i := 0; i < concurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range jobs {
+				d, elapsed, err := request()
+				results <- result{d: d, ms: float64(elapsed) / float64(time.Millisecond), err: err}
+			}
+		}()
+	}
+	go func() {
+		for i := 0; i < n; i++ {
+			jobs <- struct{}{}
+		}
+		close(jobs)
+		wg.Wait()
+		close(results)
+	}()
+	timings := make([]float64, 0, n)
+	decisions := make([]decision, 0, n)
+	var errs []error
+	for res := range results {
+		if res.err != nil {
+			errs = append(errs, res.err)
+			continue
+		}
+		timings = append(timings, res.ms)
+		decisions = append(decisions, res.d)
+	}
+	return timings, decisions, errs
+}
+
 type scenarioSummary struct {
 	Name       string         `json:"name"`
 	Payload    string         `json:"payload"`
@@ -136,6 +185,7 @@ type suiteSummary struct {
 	Path           string            `json:"path"`
 	N              int               `json:"n"`
 	Warmup         int               `json:"warmup"`
+	Concurrency    int               `json:"concurrency"`
 	Scenarios      []scenarioSummary `json:"scenarios"`
 	FalsePositives int               `json:"false_positives"`
 	AllMatched     bool              `json:"all_matched"`
@@ -163,13 +213,14 @@ func main() {
 	warmup := flag.Int("warmup", 10, "unrecorded warm-up requests")
 	out := flag.String("out", "", "write JSON summary to this file (also stdout)")
 	suite := flag.Bool("suite", false, "run the harness-wide suite (deny / approval / allow + false positives)")
+	concurrency := flag.Int("concurrency", 1, "parallel in-flight requests per suite scenario (suite mode)")
 	flag.Parse()
 	if *n <= 0 || *warmup < 0 {
 		fmt.Fprintln(os.Stderr, "benchgate: --n must be > 0 and --warmup >= 0")
 		os.Exit(2)
 	}
 	if *suite {
-		os.Exit(runSuite(*base, *n, *warmup, *out))
+		os.Exit(runSuite(*base, *n, *warmup, *concurrency, *out))
 	}
 	const payload = `{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}`
 	url := *base + "/v1/pre-tool"
@@ -253,7 +304,7 @@ func main() {
 
 // runSuite measures every scenario sequentially (each with its own warm-up)
 // and reports per-scenario nearest-rank latency plus false positives.
-func runSuite(base string, n, warmup int, outPath string) int {
+func runSuite(base string, n, warmup, concurrency int, outPath string) int {
 	url := base + "/v1/pre-tool"
 	client := &http.Client{Timeout: 15 * time.Second}
 	post := func(payload string) (decision, time.Duration, error) {
@@ -278,13 +329,14 @@ func runSuite(base string, n, warmup int, outPath string) int {
 		return d, elapsed, nil
 	}
 	suite := suiteSummary{
-		MeasuredAt: time.Now().UTC().Format(time.RFC3339),
-		Base:       base,
-		Path:       "POST /v1/pre-tool (harness-wide suite)",
-		N:          n,
-		Warmup:     warmup,
-		AllMatched: true,
-		Percentile: "nearest-rank ceil(p*N)",
+		MeasuredAt:  time.Now().UTC().Format(time.RFC3339),
+		Base:        base,
+		Path:        "POST /v1/pre-tool (harness-wide suite)",
+		N:           n,
+		Warmup:      warmup,
+		Concurrency: concurrency,
+		AllMatched:  true,
+		Percentile:  "nearest-rank ceil(p*N)",
 	}
 	for _, sc := range defaultScenarios() {
 		payload := sc.Payload
@@ -294,14 +346,15 @@ func runSuite(base string, n, warmup int, outPath string) int {
 				return 1
 			}
 		}
-		timings := make([]float64, 0, n)
+		timings, decisions, errs := runLoad(n, concurrency, func() (decision, time.Duration, error) {
+			return post(payload)
+		})
+		if len(errs) > 0 {
+			fmt.Fprintln(os.Stderr, "request:", errs[0])
+			return 1
+		}
 		matched, failed := 0, 0
-		for i := 0; i < n; i++ {
-			d, elapsed, err := post(payload)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "request:", err)
-				return 1
-			}
+		for _, d := range decisions {
 			if evaluateScenario(sc.Expect, d) == nil {
 				matched++
 			} else {
@@ -310,7 +363,6 @@ func runSuite(base string, n, warmup int, outPath string) int {
 					suite.FalsePositives++
 				}
 			}
-			timings = append(timings, float64(elapsed)/float64(time.Millisecond))
 		}
 		sort.Float64s(timings)
 		summary := scenarioSummary{

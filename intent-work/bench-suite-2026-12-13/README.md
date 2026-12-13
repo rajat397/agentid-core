@@ -14,3 +14,16 @@ read tool), false positives 0. Per-scenario p50/p95 are in suite.json.
 This supports local single-client latency and false-positive counting on the
 hook surface only. It is not a concurrent-load, MCP-surface, approval-HTTP, or
 production-signer measurement, and no production-wide denominator is claimed.
+
+## Concurrent run (same day)
+
+    benchgate -suite -base http://127.0.0.1:18135 -n 100 -warmup 5 -concurrency 8 -out suite-concurrent.json
+
+(against a freshly minted config; a stale dev delegation expires and denies
+everything, which is what an early run showed before re-minting.)
+
+Result: concurrency 8, all three scenarios matched 100/100, false positives 0.
+Per-scenario p50 ~13-16 ms / p95 ~20-26 ms on the same single laptop: contention
+on one core, reported as measured, not as a production denominator. The harness
+verifies decisions under parallel load; it does not verify sink chain integrity
+after load.
