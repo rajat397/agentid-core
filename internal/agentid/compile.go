@@ -82,22 +82,37 @@ var mandateEffects = map[string]bool{
 // inputs (mandate hash, constraints, profile, tools, expiry) — never
 // signatures, delegation ids, or timestamps (design D6).
 func CompileMandate(mandatePath, toolsPath, outDir string) (string, []string, error) {
+	return CompileMandateWithOptions(mandatePath, toolsPath, outDir, CompileOptions{})
+}
+
+func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts CompileOptions) (string, []string, error) {
 	mandateData, err := os.ReadFile(mandatePath)
 	if err != nil {
 		return "", nil, err
 	}
-	var mandate Mandate
-	if isYAMLMandate(mandatePath, mandateData) {
-		parsed, err := parseMandateYAML(mandateData)
-		if err != nil {
-			return "", nil, err
-		}
-		mandate = *parsed
-	} else if err := json.Unmarshal(mandateData, &mandate); err != nil {
-		return "", nil, fmt.Errorf("mandate: %w", err)
+	mandate, envelope, err := readMandateFile(mandatePath, mandateData)
+	if err != nil {
+		return "", nil, err
 	}
 	if err := validateMandate(&mandate); err != nil {
 		return "", nil, err
+	}
+	signedVerified := false
+	var signWarnings []string
+	if envelope != nil {
+		if opts.RequireSigned || opts.TrustedSignerPub != "" {
+			if opts.TrustedSignerPub == "" {
+				return "", nil, errors.New("mandate signing: --require-signed needs --trusted-signer <pub.pem>")
+			}
+			if err := verifyMandateEnvelope(envelope, opts.TrustedSignerPub); err != nil {
+				return "", nil, err
+			}
+			signedVerified = true
+		} else {
+			signWarnings = append(signWarnings, "signed mandate present but no --trusted-signer; signature NOT verified")
+		}
+	} else if opts.RequireSigned {
+		return "", nil, errors.New("unsigned mandate rejected (--require-signed)")
 	}
 	var tools []ToolMapping
 	if toolsPath != "" {
@@ -180,6 +195,7 @@ func CompileMandate(mandatePath, toolsPath, outDir string) (string, []string, er
 	}
 	digestSum := sha256.Sum256(digestData)
 	bundleDigest := hex.EncodeToString(digestSum[:])
+	warnings = append(signWarnings, warnings...)
 	bundle := map[string]any{
 		"compiler":        "v1",
 		"bundle_digest":   bundleDigest,
@@ -189,6 +205,7 @@ func CompileMandate(mandatePath, toolsPath, outDir string) (string, []string, er
 		"approvals":       mandate.RequireApproval,
 		"retention_years": mandate.RetentionYears,
 		"warnings":        warnings,
+		"mandate_signed":  signedVerified,
 		"generated_by":    "agentid compile",
 	}
 	bundleData, err := json.MarshalIndent(bundle, "", "  ")

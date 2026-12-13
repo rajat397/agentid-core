@@ -30,7 +30,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -50,6 +50,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdMintDev(args[1:], stdout, stderr)
 	case "compile":
 		return cmdCompile(args[1:], stdout, stderr)
+	case "sign":
+		return cmdSign(args[1:], stdout, stderr)
 	case "doctor":
 		return cmdDoctor(args[1:], stdout, stderr)
 	case "receipts":
@@ -824,8 +826,47 @@ func cmdConfig(args []string, stdout, stderr io.Writer) int {
 
 // cmdCompile compiles a mandate JSON + tools JSON into a loadable
 // wrapper bundle in --out (see CompileMandate).
+// cmdSign signs a mandate file with a PEM private key, writing a
+// signed envelope (mandate + signature + signer public key).
+func cmdSign(args []string, stdout, stderr io.Writer) int {
+	mandatePath, signerPath, outPath := "", "", ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--mandate", "--signer", "--out":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid sign --mandate MANDATE.json --signer signer.pem --out SIGNED.json")
+				return 2
+			}
+			switch args[i] {
+			case "--mandate":
+				mandatePath = args[i+1]
+			case "--signer":
+				signerPath = args[i+1]
+			case "--out":
+				outPath = args[i+1]
+			}
+			i++
+		default:
+			fmt.Fprintf(stderr, "sign: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if mandatePath == "" || signerPath == "" || outPath == "" {
+		fmt.Fprintln(stderr, "usage: agentid sign --mandate MANDATE.json --signer signer.pem --out SIGNED.json")
+		return 2
+	}
+	if err := SignMandateFile(mandatePath, signerPath, outPath); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "signed mandate -> %s\n", outPath)
+	return 0
+}
+
 func cmdCompile(args []string, stdout, stderr io.Writer) int {
 	mandatePath, toolsPath, outDir := "", "", ""
+	requireSigned := false
+	trustedSignerPath := ""
 	for i := 0; i < len(args); i++ {
 		next := func() (string, bool) {
 			if i+1 >= len(args) {
@@ -835,6 +876,15 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 			return args[i], true
 		}
 		switch args[i] {
+		case "--require-signed":
+			requireSigned = true
+		case "--trusted-signer":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--require-signed] [--trusted-signer pub.pem]")
+				return 2
+			}
+			trustedSignerPath = v
 		case "--mandate":
 			v, ok := next()
 			if !ok {
@@ -865,7 +915,16 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR")
 		return 2
 	}
-	digest, warnings, err := CompileMandate(mandatePath, toolsPath, outDir)
+	opts := CompileOptions{RequireSigned: requireSigned}
+	if trustedSignerPath != "" {
+		pubData, err := os.ReadFile(trustedSignerPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		opts.TrustedSignerPub = string(pubData)
+	}
+	digest, warnings, err := CompileMandateWithOptions(mandatePath, toolsPath, outDir, opts)
 	if err != nil {
 		fmt.Fprintln(stderr, "compile:", err)
 		return 1

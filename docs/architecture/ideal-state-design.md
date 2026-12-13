@@ -552,6 +552,12 @@ retention, break_glass, approver_registry, version, signature,
 prev_version_hash` (§2). Versions chain by hash, so
 mandate history itself is tamper-evident. (Change governance — widening
 classifier, dual signatures, compile errors — is defined above.)
+Signing shipped: `agentid sign` emits a signed envelope (canonical
+mandate map + ES256 signature, kid `mandate_signer`); `compile
+--require-signed --trusted-signer <pub.pem>` verifies before emitting
+a bundle (tampered/unsigned/wrong-key rejected, integration-tested).
+Unsigned mandates still compile without the flag (back-compat); signed
+without a trusted signer warns unverified.
 
 **Compilation (deterministic).** Parse → schema-validate → resolve
 references (approver registry, tool registrations) → emit delegation
