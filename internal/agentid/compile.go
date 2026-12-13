@@ -39,7 +39,9 @@ type Mandate struct {
 type PromotionRecord struct {
 	Stage           string `json:"stage"`
 	Approver        string `json:"approver"`
+	CoApprover      string `json:"co_approver,omitempty"`
 	PromotedAt      string `json:"promoted_at"`
+	CanaryUntil     string `json:"canary_until,omitempty"`
 	Receipts        int    `json:"receipts"`
 	SinkHead        string `json:"sink_head"`
 	ShadowReportSHA string `json:"shadow_report_sha256,omitempty"`

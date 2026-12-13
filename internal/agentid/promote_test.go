@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func promoteFixture(t *testing.T) (sinkDir, mandatePath, toolsPath string) {
@@ -142,5 +143,43 @@ func TestPromoteGatesMinReceiptsAndShadowReport(t *testing.T) {
 	wantSHA := fmt.Sprintf("%x", sha256.Sum256(report))
 	if promoted.Promoted == nil || promoted.Promoted.ShadowReportSHA != wantSHA {
 		t.Fatalf("shadow sha = %+v want %s", promoted.Promoted, wantSHA)
+	}
+}
+
+func TestPromoteDualSignoffAndCanary(t *testing.T) {
+	sinkDir, mandatePath, _ := promoteFixture(t)
+	out := filepath.Join(t.TempDir(), "promoted.json")
+	base := []string{"receipts", "promote", "--sink", sinkDir, "--mandate", mandatePath,
+		"--out", out, "--stage", "approved-writes", "--approver", "alice@acme"}
+	// Same-person dual signoff must refuse.
+	if _, _, code := runCLI(t, append(append([]string{}, base...), "--co-approver", "alice@acme")...); code == 0 {
+		t.Fatal("self-dual-signoff accepted")
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("refused promotion wrote output (stat err=%v)", err)
+	}
+	// Distinct co-approver + canary window records both.
+	args := append(append([]string{}, base...), "--co-approver", "bob@acme", "--canary-hours", "24")
+	if _, errOut, code := runCLI(t, args...); code != 0 {
+		t.Fatalf("dual-signoff promote exit %d stderr=%s", code, errOut)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var promoted Mandate
+	if err := json.Unmarshal(data, &promoted); err != nil {
+		t.Fatal(err)
+	}
+	if promoted.Promoted == nil || promoted.Promoted.CoApprover != "bob@acme" {
+		t.Fatalf("co-approver record = %+v", promoted.Promoted)
+	}
+	canaryUntil, err := time.Parse(timeLayout, promoted.Promoted.CanaryUntil)
+	if err != nil {
+		t.Fatalf("canary_until %q unparseable: %v", promoted.Promoted.CanaryUntil, err)
+	}
+	now := dateTimeNow()
+	if !canaryUntil.After(now) || canaryUntil.After(now.Add(25*time.Hour)) {
+		t.Fatalf("canary_until %s outside (now, now+25h]", canaryUntil)
 	}
 }

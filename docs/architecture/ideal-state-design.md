@@ -475,8 +475,9 @@ PromotionRecord. Evidence base shipped: `agentid receipts summary --sink DIR` ta
 per-action outcomes over a chain-verified sink ledger, and
 `agentid receipts promote` stamps a PromotionRecord (approver, stage,
 receipt count, sink head) onto a version-incremented mandate copy —
-chain-invalid or empty sinks refuse. Full workflow gates (canary
-periods, dual sign-off on widening per §4.13) remain target.
+chain-invalid or empty sinks refuse. Dual-signoff (distinct
+co-approver) and canary windows stamp into the record (slice F);
+canary automation (auto-rollback at window end) remains target.
 Quantified promotion bars (minimum receipt counts, max false-deny rate per
 rung) are TBD-with-owner (control-plane owner; needed before §8 step 6) —
 no numeric bar is claimed in this doc.

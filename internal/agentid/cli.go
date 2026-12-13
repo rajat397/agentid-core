@@ -162,11 +162,12 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 // stage + receipt count + sink head) onto a copy of the mandate with its
 // Version incremented. Promotion never happens from prompt text (§4.11).
 func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
-	sinkDir, mandatePath, outPath, stage, approver, shadowReport := "", "", "", "", "", ""
+	sinkDir, mandatePath, outPath, stage, approver, shadowReport, coApprover := "", "", "", "", "", "", ""
+	canaryHours := 0
 	minReceipts := 1
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case "--sink", "--mandate", "--out", "--stage", "--approver", "--shadow-report", "--min-receipts":
+		case "--sink", "--mandate", "--out", "--stage", "--approver", "--shadow-report", "--min-receipts", "--co-approver", "--canary-hours":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "usage: agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A")
 				return 2
@@ -184,6 +185,15 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 				approver = args[i+1]
 			case "--shadow-report":
 				shadowReport = args[i+1]
+			case "--co-approver":
+				coApprover = args[i+1]
+			case "--canary-hours":
+				n, err := strconv.Atoi(args[i+1])
+				if err != nil || n < 0 {
+					fmt.Fprintln(stderr, "receipts promote: --canary-hours must be a non-negative integer")
+					return 2
+				}
+				canaryHours = n
 			case "--min-receipts":
 				n, err := strconv.Atoi(args[i+1])
 				if err != nil || n < 1 {
@@ -200,6 +210,10 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 	}
 	if sinkDir == "" || mandatePath == "" || outPath == "" || stage == "" || approver == "" {
 		fmt.Fprintln(stderr, "usage: agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A")
+		return 2
+	}
+	if coApprover != "" && coApprover == approver {
+		fmt.Fprintln(stderr, "receipts promote: --co-approver must differ from --approver (dual sign-off)")
 		return 2
 	}
 	ledger, err := LoadLedgerFromSinkDir(sinkDir)
@@ -253,11 +267,15 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 	}
 	counts := summarizeLedger(ledger)
 	mandate.Version++
-	mandate.Promoted = &PromotionRecord{
-		Stage: stage, Approver: approver,
+	promotion := &PromotionRecord{
+		Stage: stage, Approver: approver, CoApprover: coApprover,
 		PromotedAt: dateTimeNow().Format(timeLayout),
 		Receipts:   len(ledger.Receipts), SinkHead: head, ShadowReportSHA: shadowSHA,
 	}
+	if canaryHours > 0 {
+		promotion.CanaryUntil = dateTimeNow().Add(time.Duration(canaryHours) * time.Hour).Format(timeLayout)
+	}
+	mandate.Promoted = promotion
 	outData, err := json.MarshalIndent(mandate, "", "  ")
 	if err != nil {
 		fmt.Fprintln(stderr, err)
