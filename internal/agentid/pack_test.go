@@ -123,7 +123,7 @@ func TestPackApply(t *testing.T) {
 		t.Fatalf("pack apply exit %d stdout=%s stderr=%s", code, stdout, errOut)
 	}
 	digest, _ := pack.Digest()
-	for _, name := range []string{"pack.json", "mandate.json", "tools.json", "harness.json", "PACK-DIGEST"} {
+	for _, name := range []string{"pack.signed.json", "mandate.json", "tools.json", "harness.json", "PACK-DIGEST"} {
 		if _, err := os.Stat(filepath.Join(outDir, name)); err != nil {
 			t.Fatalf("%s not written: %v", name, err)
 		}
@@ -249,5 +249,59 @@ func TestPackCeilingStageEnforced(t *testing.T) {
 	}
 	if err := pack.Validate(); err == nil {
 		t.Fatal("invalid ceiling stage accepted")
+	}
+}
+
+func TestPackProjectionResiduals(t *testing.T) {
+	pack := packFixture(t)
+	// Effects narrow like systems (and widen-checked).
+	pack.Projections = map[string]PackProjection{
+		"fx": {Entry: "hook", Effects: []string{"read"}},
+	}
+	if err := pack.Validate(); err != nil {
+		t.Fatalf("narrowing effects rejected: %v", err)
+	}
+	outDir := t.TempDir()
+	if _, err := ApplyMandatePack(pack, "fx", outDir); err != nil {
+		t.Fatal(err)
+	}
+	mandateData, err := os.ReadFile(filepath.Join(outDir, "mandate.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mandate map[string]any
+	if err := json.Unmarshal(mandateData, &mandate); err != nil {
+		t.Fatal(err)
+	}
+	effects := AsMap(mandate["allow"])["effects"].([]any)
+	if len(effects) != 1 || effects[0] != "read" {
+		t.Fatalf("projected effects = %v, want [read]", effects)
+	}
+	pack.Projections = map[string]PackProjection{
+		"fx": {Entry: "hook", Effects: []string{"admin"}},
+	}
+	if err := pack.Validate(); err == nil {
+		t.Fatal("widening effects accepted")
+	}
+	// A projection that selects no tool is a build error, not an empty gate.
+	pack.Projections = map[string]PackProjection{
+		"empty": {Entry: "hook", Systems: []string{"zendesk"}, ToolActions: []string{"ad.credit.purchase"}},
+	}
+	if err := pack.Validate(); err == nil {
+		t.Fatal("zero-tool projection accepted (would write an empty registry)")
+	}
+	// The signed pack in the applied dir is explicitly named as the authority
+	// source, not an ambiguous pack.json.
+	pack = packFixture(t)
+	pack.Projections = map[string]PackProjection{"ok": {Entry: "hook"}}
+	outDir = t.TempDir()
+	if _, err := ApplyMandatePack(pack, "ok", outDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "pack.signed.json")); err != nil {
+		t.Fatalf("pack.signed.json missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "pack.json")); !os.IsNotExist(err) {
+		t.Fatal("ambiguous pack.json still written")
 	}
 }

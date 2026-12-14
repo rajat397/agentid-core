@@ -33,6 +33,7 @@ type PackProjection struct {
 	Addr             string              `json:"addr,omitempty"`
 	SettingsFragment map[string]any      `json:"settings_fragment,omitempty"`
 	Systems          []string            `json:"systems,omitempty"`
+	Effects          []string            `json:"effects,omitempty"`
 	ToolActions      []string            `json:"tool_actions,omitempty"`
 	AllowedArgs      map[string][]string `json:"allowed_args,omitempty"`
 	// CeilingStage caps every projected tool's stage; a tool above it is a
@@ -188,6 +189,17 @@ func (p MandatePack) checkProjection(name string, projection PackProjection) err
 			return fmt.Errorf("pack projection %q: system %q is not granted by the mandate (projection would widen)", name, system)
 		}
 	}
+	effects := map[string]bool{}
+	if allow := AsMap(p.Mandate["allow"]); allow != nil {
+		for _, effect := range AsSlice(allow["effects"]) {
+			effects[stringValue(effect)] = true
+		}
+	}
+	for _, effect := range projection.Effects {
+		if !effects[effect] {
+			return fmt.Errorf("pack projection %q: effect %q is not granted by the mandate (projection would widen)", name, effect)
+		}
+	}
 	actions := map[string]bool{}
 	argsByTool := map[string]map[string]bool{}
 	for _, tool := range p.Tools {
@@ -202,6 +214,15 @@ func (p MandatePack) checkProjection(name string, projection PackProjection) err
 		if !actions[action] {
 			return fmt.Errorf("pack projection %q: action %q is not in the tools registry (projection would widen)", name, action)
 		}
+	}
+	selected := 0
+	for _, tool := range p.Tools {
+		if projection.selects(tool) {
+			selected++
+		}
+	}
+	if selected == 0 {
+		return fmt.Errorf("pack projection %q selects no tools (an empty gate is never valid)", name)
 	}
 	if projection.CeilingStage != "" {
 		if !StageIsValid(projection.CeilingStage) {
@@ -287,9 +308,14 @@ func ApplyMandatePack(pack MandatePack, harness, outDir string) ([]string, error
 		return nil, err
 	}
 	viewMandate := cloneStringMap(pack.Mandate)
-	if len(projection.Systems) > 0 {
+	if len(projection.Systems) > 0 || len(projection.Effects) > 0 {
 		allow := cloneStringMap(AsMap(viewMandate["allow"]))
-		allow["systems"] = projection.Systems
+		if len(projection.Systems) > 0 {
+			allow["systems"] = projection.Systems
+		}
+		if len(projection.Effects) > 0 {
+			allow["effects"] = projection.Effects
+		}
 		viewMandate["allow"] = allow
 	}
 	viewTools := make([]ToolMapping, 0, len(pack.Tools))
@@ -302,10 +328,15 @@ func ApplyMandatePack(pack MandatePack, harness, outDir string) ([]string, error
 		}
 		viewTools = append(viewTools, tool)
 	}
+	if len(viewTools) == 0 {
+		return nil, fmt.Errorf("pack projection %q selects no tools; refusing to write an empty gate", harness)
+	}
 	writes := map[string]any{
-		"pack.json":    pack,
-		"mandate.json": viewMandate,
-		"tools.json":   viewTools,
+		// The signed pack is named explicitly as the authority source; the
+		// mandate/tools files beside it are the narrowed harness view.
+		"pack.signed.json": pack,
+		"mandate.json":     viewMandate,
+		"tools.json":       viewTools,
 		"harness.json": map[string]any{
 			"harness": harness, "entry": projection.Entry, "addr": projection.Addr,
 			"ceiling_stage": projection.CeilingStage, "pack_digest": digest,
