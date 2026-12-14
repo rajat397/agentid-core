@@ -9,6 +9,22 @@ permissions:
   contents: read
 
 jobs:
+  optional-pkcs11:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: install SoftHSM
+        run: sudo apt-get update && sudo apt-get install -y softhsm2
+      - name: pkcs11 helper tests
+        run: |
+          cd optional/pkcs11
+          go vet ./...
+          go test ./... -count=1
+
   test:
     runs-on: ubuntu-latest
     steps:

@@ -475,7 +475,7 @@ induced fork exactly, multi-region stays deferred.
 | One signed pack | `compile` bundle per directory; each harness separate config | `pack build/verify/apply` with projections + attenuation check shipped (2026-12-13); receipt `pack_digest` binding remains target (open question 1) |
 | Central enforcement | Local gate; enterprise control plane separate | API contract + staleness/status/approval design (target; commercial implementation) |
 | Multi-region | Single region; D4 deferral recorded | Spec only; D4 still in force (decision not taken) |
-| Native HSM | `signer_command` seam + KMS signers | `optional/pkcs11` helper module (target) |
+| Native HSM | `signer_command` seam + KMS signers | `optional/pkcs11` helper shipped 2026-12-13 (separate cgo module; SoftHSM token test in CI); hardware-token validation remains operator-run |
 | Per-harness matrix | 4 shapes | 10 descriptors + conflict policy shipped 2026-12-13 (`doctor --import-matrix`); live per-harness smoke tests remain target |
 | Behavior classification | Annotation opt-in; default side_effect | Raise-only evidence classifier with signed lowering shipped 2026-12-13 (`classify propose/sign/apply`); shadow diffing and false-read metrics remain target |
 
