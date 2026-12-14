@@ -476,7 +476,7 @@ induced fork exactly, multi-region stays deferred.
 | Central enforcement | Local gate; enterprise control plane separate | API contract + staleness/status/approval design (target; commercial implementation) |
 | Multi-region | Single region; D4 deferral recorded | Spec only; D4 still in force (decision not taken) |
 | Native HSM | `signer_command` seam + KMS signers | `optional/pkcs11` helper module (target) |
-| Per-harness matrix | 4 shapes | 10 descriptors + conflict policy (target) |
+| Per-harness matrix | 4 shapes | 10 descriptors + conflict policy shipped 2026-12-13 (`doctor --import-matrix`); live per-harness smoke tests remain target |
 | Behavior classification | Annotation opt-in; default side_effect | Raise-only evidence classifier with signed lowering (target) |
 
 ---

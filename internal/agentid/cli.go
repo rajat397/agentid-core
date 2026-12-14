@@ -775,6 +775,45 @@ func cmdDoctorDiscoverLive(commandPath string, commandArgs []string, server, out
 	return writeDiscoveryDrafts(server, tools, outDir, stdout, stderr)
 }
 
+// cmdDoctorImportMatrix scans a project root for every supported harness,
+// strictly parses each, writes dry-run drafts, and fails on cross-harness
+// conflicts without discarding the drafts.
+func cmdDoctorImportMatrix(root, outDir string, stdout, stderr io.Writer) int {
+	found, conflicts, err := ImportHarnessMatrix(root)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if len(found) == 0 {
+		fmt.Fprintln(stderr, "doctor --import-matrix: no supported harness config found under "+root)
+		return 1
+	}
+	harnesses := make([]string, 0, len(found))
+	for harness := range found {
+		harnesses = append(harnesses, harness)
+	}
+	sort.Strings(harnesses)
+	for _, harness := range harnesses {
+		if err := WriteHarnessDraft(harness, found[harness], outDir); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	fmt.Fprintf(stdout, "imported %d harnesses from %s -> %s\n", len(harnesses), root, outDir)
+	for _, harness := range harnesses {
+		fmt.Fprintf(stdout, "  %s: %d servers\n", harness, len(found[harness]))
+	}
+	if len(conflicts) > 0 {
+		fmt.Fprintln(stderr, "conflicts (same server, different endpoint across harnesses; resolve explicitly):")
+		for _, conflict := range conflicts {
+			fmt.Fprintln(stderr, "  "+conflict)
+		}
+		return 1
+	}
+	fmt.Fprintln(stderr, "warning: drafts use placeholder tools (side_effect, untrusted) - map real tools via tools/list before compiling")
+	return 0
+}
+
 // cmdDoctorDiscoverLiveURL fetches tools/list from a streamable-HTTP MCP
 // endpoint and writes discovery drafts (dry-run).
 func cmdDoctorDiscoverLiveURL(endpoint, server, outDir string, stdout, stderr io.Writer) int {
@@ -1040,6 +1079,8 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	discoverServer := ""
 	discoverLive := false
 	discoverURL := ""
+	importMatrix := false
+	matrixRoot := ""
 	commandPath := ""
 	var commandArgs []string
 	importOut := ""
@@ -1075,6 +1116,15 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			i++
 		case "--discover-live":
 			discoverLive = true
+		case "--import-matrix":
+			importMatrix = true
+		case "--root":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor --import-matrix --root DIR --out DIR")
+				return 2
+			}
+			matrixRoot = args[i+1]
+			i++
 		case "--url":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "usage: agentid doctor --discover-live --url URL --server NAME --out DIR")
@@ -1113,6 +1163,13 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			}
 			path = args[i]
 		}
+	}
+	if importMatrix {
+		if matrixRoot == "" || importOut == "" || discoverPath != "" || path != "" || importPath != "" || importMCPPath != "" || discoverLive {
+			fmt.Fprintln(stderr, "usage: agentid doctor --import-matrix --root DIR --out DIR")
+			return 2
+		}
+		return cmdDoctorImportMatrix(matrixRoot, importOut, stdout, stderr)
 	}
 	if discoverLive {
 		if discoverServer == "" || importOut == "" || discoverPath != "" || path != "" || importPath != "" || importMCPPath != "" ||
