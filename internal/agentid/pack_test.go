@@ -182,3 +182,72 @@ func TestPackBuildCLI(t *testing.T) {
 		t.Fatalf("missing mandate exit=%d want 2", code)
 	}
 }
+
+func TestPackApplyNarrowsProjection(t *testing.T) {
+	pack := packFixture(t)
+	pack.Projections = map[string]PackProjection{
+		"narrow": {
+			Entry: "wrap", Systems: []string{"zendesk"},
+			ToolActions:  []string{"support.ticket.lookup"},
+			AllowedArgs:  map[string][]string{"lookup_ticket": {"ticket_id"}},
+			CeilingStage: StageSideEffect,
+		},
+	}
+	signer, pub := newSigner(t, "pack_signer")
+	if err := SignMandatePack(&pack, signer); err != nil {
+		t.Fatal(err)
+	}
+	outDir := t.TempDir()
+	if _, err := ApplyMandatePack(pack, "narrow", outDir); err != nil {
+		t.Fatal(err)
+	}
+	mandateData, err := os.ReadFile(filepath.Join(outDir, "mandate.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mandate map[string]any
+	if err := json.Unmarshal(mandateData, &mandate); err != nil {
+		t.Fatal(err)
+	}
+	systems := AsMap(mandate["allow"])["systems"].([]any)
+	if len(systems) != 1 || systems[0] != "zendesk" {
+		t.Fatalf("projected mandate systems = %v, want the projection's [zendesk]", systems)
+	}
+	toolsData, err := os.ReadFile(filepath.Join(outDir, "tools.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tools []ToolMapping
+	if err := json.Unmarshal(toolsData, &tools); err != nil {
+		t.Fatal(err)
+	}
+	if len(tools) != 1 || tools[0].Name != "lookup_ticket" {
+		t.Fatalf("projected tools = %+v, want only lookup_ticket", tools)
+	}
+	if len(tools[0].AllowedArgs) != 1 || tools[0].AllowedArgs[0] != "ticket_id" {
+		t.Fatalf("projected args = %v, want [ticket_id]", tools[0].AllowedArgs)
+	}
+	_ = pub
+}
+
+func TestPackCeilingStageEnforced(t *testing.T) {
+	pack := packFixture(t)
+	pack.Projections = map[string]PackProjection{
+		"too-low": {Entry: "hook", CeilingStage: StageRead},
+	}
+	if err := pack.Validate(); err == nil {
+		t.Fatal("ceiling below a tool's stage accepted (purchase_ads is side_effect)")
+	}
+	pack.Projections = map[string]PackProjection{
+		"ok": {Entry: "hook", CeilingStage: StageSideEffect},
+	}
+	if err := pack.Validate(); err != nil {
+		t.Fatalf("valid ceiling rejected: %v", err)
+	}
+	pack.Projections = map[string]PackProjection{
+		"bad": {Entry: "hook", CeilingStage: "magic"},
+	}
+	if err := pack.Validate(); err == nil {
+		t.Fatal("invalid ceiling stage accepted")
+	}
+}

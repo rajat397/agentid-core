@@ -117,8 +117,10 @@ The customer experience we are designing toward:
 }
 ```
 
-- **Pack digest** = `DigestSHA256(CanonicalJSON(unsigned body))`; recorded in every projection,
-  in `mcp.json`, and in receipt decisions (`decision.pack_digest`) so evidence ties to a pack version.
+- **Pack digest** = `DigestSHA256(CanonicalJSON(unsigned body))`; recorded today in the applied
+  harness descriptor and `PACK-DIGEST`. Recording it in `mcp.json` and in receipt decisions
+  (`decision.pack_digest`) is target (open question 1), so evidence ties to a pack version only
+  partially today.
 - **Projection attenuation check (compile time):** each projection's implied ceiling (tool stages,
   systems, effects) must be ⊆ the pack mandate. A projection that would widen is a compile error.
 

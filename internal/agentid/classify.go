@@ -150,6 +150,9 @@ func ApplyClassification(report ClassificationReport, trustedPublicPEM string, t
 		if !ok {
 			return nil, fmt.Errorf("classify: proposal names unknown tool %q", proposal.Tool)
 		}
+		if proposal.Action != "" && proposal.Action != updated[i].Action {
+			return nil, fmt.Errorf("classify: proposal for %q names action %q but the registry has %q", proposal.Tool, proposal.Action, updated[i].Action)
+		}
 		if !StageIsValid(proposal.ProposedStage) {
 			return nil, fmt.Errorf("classify: proposal for %q has invalid stage %q", proposal.Tool, proposal.ProposedStage)
 		}

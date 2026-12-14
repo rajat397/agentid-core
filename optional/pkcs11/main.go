@@ -61,9 +61,13 @@ func main() {
 		fmt.Print(publicPEM)
 		return
 	}
-	payload, err := io.ReadAll(io.LimitReader(os.Stdin, 8<<20))
+	const maxPayload = 8 << 20
+	payload, err := io.ReadAll(io.LimitReader(os.Stdin, maxPayload+1))
 	if err != nil {
 		fail(err)
+	}
+	if len(payload) > maxPayload {
+		fail(errors.New("stdin payload exceeds 8 MiB (refusing to sign a truncated payload)"))
 	}
 	signature, err := signDer(ctx, session, object, payload)
 	if err != nil {
@@ -175,8 +179,11 @@ func publicKeyPEM(ctx *pkcs11.Ctx, session pkcs11.SessionHandle, keyLabel, keyID
 	attrs, err := ctx.GetAttributeValue(session, publicObject, []*pkcs11.Attribute{
 		pkcs11.NewAttribute(pkcs11.CKA_EC_POINT, nil),
 	})
-	if err != nil || len(attrs) != 1 {
+	if err != nil {
 		return "", fmt.Errorf("read EC point: %w", err)
+	}
+	if len(attrs) != 1 {
+		return "", errors.New("read EC point: unexpected attribute response")
 	}
 	x, y, err := decodeECPoint(attrs[0].Value)
 	if err != nil {
@@ -221,6 +228,9 @@ func signDer(ctx *pkcs11.Ctx, session pkcs11.SessionHandle, object pkcs11.Object
 	raw, err := ctx.Sign(session, digest[:])
 	if err != nil {
 		return nil, fmt.Errorf("sign: %w", err)
+	}
+	if len(raw) != 2*32 {
+		return nil, fmt.Errorf("raw signature length %d, want 64 for P-256", len(raw))
 	}
 	return rawSignatureToDER(raw)
 }

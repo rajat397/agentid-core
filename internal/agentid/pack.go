@@ -12,8 +12,10 @@ import (
 // MandatePack is the single distribution unit (design
 // target-completion-design.md §4.1): one signed artifact carrying the
 // mandate, tool registry, validation profile and per-harness projections.
-// Its digest is stamped into every applied artifact and into receipts, so
-// "which authority was in force" is answerable from evidence alone.
+// Its digest is stamped into the applied harness descriptor and the
+// PACK-DIGEST file; binding it into mcp.json and receipts is target (design
+// open question 1), so "which authority was in force" is only partially
+// answerable from evidence today.
 type MandatePack struct {
 	SchemaVersion int                       `json:"schema_version"`
 	Mandate       map[string]any            `json:"mandate"`
@@ -33,6 +35,9 @@ type PackProjection struct {
 	Systems          []string            `json:"systems,omitempty"`
 	ToolActions      []string            `json:"tool_actions,omitempty"`
 	AllowedArgs      map[string][]string `json:"allowed_args,omitempty"`
+	// CeilingStage caps every projected tool's stage; a tool above it is a
+	// build error (the harness could not fully enforce the pack).
+	CeilingStage string `json:"ceiling_stage,omitempty"`
 }
 
 var packEntries = map[string]bool{"hook": true, "wrap": true, "mcp-serve": true, "hook-serve": true}
@@ -198,6 +203,19 @@ func (p MandatePack) checkProjection(name string, projection PackProjection) err
 			return fmt.Errorf("pack projection %q: action %q is not in the tools registry (projection would widen)", name, action)
 		}
 	}
+	if projection.CeilingStage != "" {
+		if !StageIsValid(projection.CeilingStage) {
+			return fmt.Errorf("pack projection %q: invalid ceiling_stage %q", name, projection.CeilingStage)
+		}
+		for _, tool := range p.Tools {
+			if !projection.selects(tool) {
+				continue
+			}
+			if stageRank[tool.Stage] > stageRank[projection.CeilingStage] {
+				return fmt.Errorf("pack projection %q: tool %q stage %q exceeds ceiling_stage %q", name, tool.Name, tool.Stage, projection.CeilingStage)
+			}
+		}
+	}
 	for toolName, args := range projection.AllowedArgs {
 		allowed, ok := argsByTool[toolName]
 		if !ok {
@@ -268,12 +286,29 @@ func ApplyMandatePack(pack MandatePack, harness, outDir string) ([]string, error
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return nil, err
 	}
+	viewMandate := cloneStringMap(pack.Mandate)
+	if len(projection.Systems) > 0 {
+		allow := cloneStringMap(AsMap(viewMandate["allow"]))
+		allow["systems"] = projection.Systems
+		viewMandate["allow"] = allow
+	}
+	viewTools := make([]ToolMapping, 0, len(pack.Tools))
+	for _, tool := range pack.Tools {
+		if !projection.selects(tool) {
+			continue
+		}
+		if args, ok := projection.AllowedArgs[tool.Name]; ok {
+			tool.AllowedArgs = args
+		}
+		viewTools = append(viewTools, tool)
+	}
 	writes := map[string]any{
 		"pack.json":    pack,
-		"mandate.json": pack.Mandate,
-		"tools.json":   pack.Tools,
+		"mandate.json": viewMandate,
+		"tools.json":   viewTools,
 		"harness.json": map[string]any{
-			"harness": harness, "entry": projection.Entry, "addr": projection.Addr, "pack_digest": digest,
+			"harness": harness, "entry": projection.Entry, "addr": projection.Addr,
+			"ceiling_stage": projection.CeilingStage, "pack_digest": digest,
 		},
 	}
 	if projection.SettingsFragment != nil {
@@ -295,4 +330,25 @@ func ApplyMandatePack(pack MandatePack, harness, outDir string) ([]string, error
 	}
 	written = append(written, "PACK-DIGEST")
 	return written, nil
+}
+
+// selects reports whether the projection includes a tool: no filters means
+// everything; otherwise the tool must match the system and action filters.
+func (projection PackProjection) selects(tool ToolMapping) bool {
+	if len(projection.Systems) > 0 && !containsString(projection.Systems, tool.System) {
+		return false
+	}
+	if len(projection.ToolActions) > 0 && !containsString(projection.ToolActions, tool.Action) {
+		return false
+	}
+	return true
+}
+
+func containsString(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }

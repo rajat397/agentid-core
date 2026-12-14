@@ -30,6 +30,7 @@ func harnessMatrixRoot(t *testing.T) string {
 	writeHarnessFile(t, root, ".cursor/mcp.json", `{"mcpServers":{"cursor_tool":{"command":"npx","args":["cursor-server"]}}}`)
 	writeHarnessFile(t, root, ".config/opencode/opencode.json", `{"mcp":{"oc_local":{"type":"local","command":["/tmp/oc","serve"]},"oc_remote":{"type":"remote","url":"https://mcp.example.com"}}}`)
 	writeHarnessFile(t, root, ".config/zed/settings.json", `{"context_servers":{"zed_tool":{"command":{"path":"/tmp/zed","args":["ctx"]}}}}`)
+	writeHarnessFile(t, root, ".claude/settings.json", `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"agentid claude-hook"}]}]}}`)
 	return root
 }
 
@@ -63,12 +64,13 @@ func TestImportHarnessMatrixShapes(t *testing.T) {
 		t.Fatalf("unexpected conflicts: %v", conflicts)
 	}
 	want := map[string][]string{
-		"claude-mcp": {"filesystem"},
-		"vscode":     {"echo"},
-		"codex":      {"codex_tool"},
-		"cursor":     {"cursor_tool"},
-		"opencode":   {"oc_local", "oc_remote"},
-		"zed":        {"zed_tool"},
+		"claude-mcp":  {"filesystem"},
+		"vscode":      {"echo"},
+		"codex":       {"codex_tool"},
+		"cursor":      {"cursor_tool"},
+		"opencode":    {"oc_local", "oc_remote"},
+		"zed":         {"zed_tool"},
+		"claude-code": {"PreToolUse[0.0]"},
 	}
 	for harness, servers := range want {
 		got, ok := found[harness]

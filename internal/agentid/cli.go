@@ -2315,6 +2315,11 @@ func cmdClassify(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
+		// Classification evidence must be an intact chain, not just rows.
+		if problems := ledger.VerifyHashes(); len(problems) > 0 {
+			fmt.Fprintf(stderr, "receipt chain invalid: %v\n", problems)
+			return 1
+		}
 		tools, err := readTools()
 		if err != nil {
 			fmt.Fprintln(stderr, err)
@@ -2575,7 +2580,7 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		var pack MandatePack
-		if err := json.Unmarshal(data, &pack); err != nil {
+		if err := decodeStrictJSON(data, &pack); err != nil {
 			fmt.Fprintf(stderr, "pack: %v\n", err)
 			return 1
 		}

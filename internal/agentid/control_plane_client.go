@@ -26,12 +26,21 @@ type ControlPlaneClient struct {
 	HTTPClient           *http.Client
 	MaxAge               time.Duration
 
-	mu          sync.Mutex
-	lastGood    *MandatePack
-	lastFetched time.Time
-	etag        string
-	now         func() time.Time
+	mu    sync.Mutex
+	cache map[string]cachedPack
+	now   func() time.Time
 }
+
+// cachedPack is one agent's verified pack plus its cache metadata.
+type cachedPack struct {
+	pack        MandatePack
+	fetchedAt   time.Time
+	etag        string
+	lastFailure time.Time
+}
+
+// minRefetchAfterFailure keeps a failing control plane from being hammered.
+const minRefetchAfterFailure = 10 * time.Second
 
 // NewControlPlaneClient validates the endpoint (https unless loopback) and
 // the pinned trust anchor.
@@ -50,42 +59,76 @@ func NewControlPlaneClient(baseURL, trustedPackSignerPEM string) (*ControlPlaneC
 		TrustedPackSignerPEM: trustedPackSignerPEM,
 		HTTPClient:           noRedirectClient(10 * time.Second),
 		MaxAge:               15 * time.Minute,
-		now:                  dateTimeNow,
+		cache:                map[string]cachedPack{},
+		now:                  time.Now, // monotonic where available
 	}, nil
 }
 
-// Pack returns the current signed pack for agentID, refreshing when the
-// cached copy is older than MaxAge. Errors (never a stale pack) past MaxAge.
+// Pack returns the current signed pack for agentID, refreshing when that
+// agent's cached copy is older than MaxAge. Errors (never a stale pack)
+// past MaxAge. Cache and failure backoff are per agent.
 func (c *ControlPlaneClient) Pack(ctx context.Context, agentID string) (MandatePack, error) {
 	if agentID == "" {
 		return MandatePack{}, errors.New("control plane: agent id is required")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := c.now()
-	if c.lastGood != nil && now.Sub(c.lastFetched) <= c.MaxAge {
-		return *c.lastGood, nil
+	if c.cache == nil {
+		c.cache = map[string]cachedPack{}
 	}
-	pack, err := c.fetch(ctx, agentID)
+	entry := c.cache[agentID]
+	now := c.now()
+	if entry.pack.SchemaVersion != 0 && c.fresh(entry.fetchedAt, now) {
+		return clonePack(entry.pack), nil
+	}
+	if !entry.lastFailure.IsZero() && now.Sub(entry.lastFailure) < minRefetchAfterFailure {
+		return MandatePack{}, errors.New("control plane: policy unavailable: recent fetch failure (retry backoff)")
+	}
+	pack, etag, notModified, err := c.fetch(ctx, agentID, entry.etag)
 	if err != nil {
-		if c.lastGood != nil && now.Sub(c.lastFetched) <= c.MaxAge {
-			return *c.lastGood, nil // last-good inside the contract
+		entry.lastFailure = now
+		c.cache[agentID] = entry
+		if entry.pack.SchemaVersion != 0 && c.fresh(entry.fetchedAt, now) {
+			return clonePack(entry.pack), nil // last-good inside the contract
 		}
 		return MandatePack{}, fmt.Errorf("control plane: policy unavailable: %w", err)
 	}
-	return pack, nil
+	if notModified {
+		if entry.pack.SchemaVersion == 0 {
+			return MandatePack{}, errors.New("control plane: 304 without a cached pack")
+		}
+		entry.fetchedAt = c.now()
+		entry.lastFailure = time.Time{}
+		c.cache[agentID] = entry
+		return clonePack(entry.pack), nil
+	}
+	c.cache[agentID] = cachedPack{pack: pack, fetchedAt: c.now(), etag: etag}
+	return clonePack(pack), nil
 }
 
-// fetch does one conditional GET, verifies the signature, and updates the
-// cache only on a valid pack (a bad pack never replaces last-good).
-func (c *ControlPlaneClient) fetch(ctx context.Context, agentID string) (MandatePack, error) {
+// clonePack deep-copies a verified pack so callers cannot mutate the cache.
+func clonePack(pack MandatePack) MandatePack {
+	data, err := json.Marshal(pack)
+	if err != nil {
+		return pack
+	}
+	var out MandatePack
+	if err := decodeStrictJSON(data, &out); err != nil {
+		return pack
+	}
+	return out
+}
+
+// fetch does one conditional GET, verifies the signature and the agent
+// binding, and reports whether the server answered 304.
+func (c *ControlPlaneClient) fetch(ctx context.Context, agentID, etag string) (MandatePack, string, bool, error) {
 	endpoint := trimTrailingSlash(c.BaseURL) + "/v1/packs/" + url.PathEscape(agentID) + "/latest"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return MandatePack{}, err
+		return MandatePack{}, "", false, err
 	}
-	if c.etag != "" {
-		req.Header.Set("If-None-Match", c.etag)
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
 	}
 	client := c.HTTPClient
 	if client == nil {
@@ -93,43 +136,44 @@ func (c *ControlPlaneClient) fetch(ctx context.Context, agentID string) (Mandate
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return MandatePack{}, err
+		return MandatePack{}, "", false, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotModified {
-		if c.lastGood == nil {
-			return MandatePack{}, errors.New("control plane: 304 without a cached pack")
-		}
-		c.lastFetched = c.now()
-		return *c.lastGood, nil
+		return MandatePack{}, "", true, nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return MandatePack{}, fmt.Errorf("control plane: HTTP %d", resp.StatusCode)
+		return MandatePack{}, "", false, fmt.Errorf("control plane: HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil {
-		return MandatePack{}, err
+		return MandatePack{}, "", false, err
 	}
 	if len(data) > 1<<20 {
-		return MandatePack{}, errors.New("control plane: pack response exceeds 1 MiB")
+		return MandatePack{}, "", false, errors.New("control plane: pack response exceeds 1 MiB")
 	}
 	var pack MandatePack
 	if err := decodeStrictJSON(data, &pack); err != nil {
-		return MandatePack{}, fmt.Errorf("control plane: %w", err)
+		return MandatePack{}, "", false, fmt.Errorf("control plane: %w", err)
 	}
 	if err := VerifyMandatePack(pack, c.TrustedPackSignerPEM); err != nil {
-		return MandatePack{}, fmt.Errorf("control plane: %w", err)
+		return MandatePack{}, "", false, fmt.Errorf("control plane: %w", err)
 	}
-	c.lastGood = &pack
-	c.lastFetched = c.now()
-	c.etag = resp.Header.Get("ETag")
-	return pack, nil
+	// The pack must be the requested agent's: a valid signature on
+	// another agent's pack is not authority for this one.
+	if bound := stringField(pack.Mandate, "agent_id"); bound != agentID {
+		return MandatePack{}, "", false, fmt.Errorf("control plane: pack is bound to agent %q, not %q", bound, agentID)
+	}
+	return pack, resp.Header.Get("ETag"), false, nil
 }
 
 // decodeStrictJSON rejects unknown fields: a control-plane pack is
 // trust-bearing, so a misspelled or future field fails loudly.
 func decodeStrictJSON(data []byte, value any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
+	// UseNumber preserves integer tokens: canonical signing rejects
+	// float64, so a pack must never round-trip through it.
+	decoder.UseNumber()
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(value)
 }
@@ -139,4 +183,10 @@ func trimTrailingSlash(s string) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// fresh reports whether a cached pack may still be served. MaxAge=0
+// disables caching (every call refreshes).
+func (c *ControlPlaneClient) fresh(fetchedAt, now time.Time) bool {
+	return c.MaxAge > 0 && now.Sub(fetchedAt) <= c.MaxAge
 }
