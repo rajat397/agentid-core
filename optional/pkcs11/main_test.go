@@ -169,7 +169,7 @@ func TestSoftHSMSignAndPublicKey(t *testing.T) {
 		ctx2.Finalize()
 		ctx2.Destroy()
 	}()
-	pubPEM, err := publicKeyPEM(ctx2, session2, object)
+	pubPEM, err := publicKeyPEM(ctx2, session2, "gate", "")
 	if err != nil {
 		t.Fatal(err)
 	}

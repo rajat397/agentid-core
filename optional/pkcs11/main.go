@@ -54,7 +54,7 @@ func main() {
 		ctx.Destroy()
 	}()
 	if *printPublic {
-		publicPEM, err := publicKeyPEM(ctx, session, object)
+		publicPEM, err := publicKeyPEM(ctx, session, *keyLabel, *keyIDHex)
 		if err != nil {
 			fail(err)
 		}
@@ -124,43 +124,55 @@ func openSession(module, tokenLabel, pin, keyLabel, keyIDHex string) (*pkcs11.Ct
 		ctx.Destroy()
 		return nil, 0, 0, fmt.Errorf("login: %w", err)
 	}
-	template := []*pkcs11.Attribute{pkcs11.NewAttribute(pkcs11.CKA_CLASS, pkcs11.CKO_PRIVATE_KEY)}
-	if keyLabel != "" {
-		template = append(template, pkcs11.NewAttribute(pkcs11.CKA_LABEL, keyLabel))
-	}
-	if keyIDHex != "" {
-		keyID, decodeErr := hex.DecodeString(keyIDHex)
-		if decodeErr != nil {
-			return nil, 0, 0, fmt.Errorf("--key-id is not hex: %w", decodeErr)
-		}
-		template = append(template, pkcs11.NewAttribute(pkcs11.CKA_ID, keyID))
-	}
 	cleanup := func() {
 		_ = ctx.Logout(session)
 		_ = ctx.CloseSession(session)
 		_ = ctx.Finalize()
 		ctx.Destroy()
 	}
-	if err := ctx.FindObjectsInit(session, template); err != nil {
+	object, err := findKey(ctx, session, pkcs11.CKO_PRIVATE_KEY, keyLabel, keyIDHex)
+	if err != nil {
 		cleanup()
-		return nil, 0, 0, fmt.Errorf("find keys: %w", err)
+		return nil, 0, 0, err
+	}
+	return ctx, session, object, nil
+}
+
+// findKey locates exactly one object of the given class by label/id.
+func findKey(ctx *pkcs11.Ctx, session pkcs11.SessionHandle, class uint, keyLabel, keyIDHex string) (pkcs11.ObjectHandle, error) {
+	template := []*pkcs11.Attribute{pkcs11.NewAttribute(pkcs11.CKA_CLASS, class)}
+	if keyLabel != "" {
+		template = append(template, pkcs11.NewAttribute(pkcs11.CKA_LABEL, keyLabel))
+	}
+	if keyIDHex != "" {
+		keyID, err := hex.DecodeString(keyIDHex)
+		if err != nil {
+			return 0, fmt.Errorf("--key-id is not hex: %w", err)
+		}
+		template = append(template, pkcs11.NewAttribute(pkcs11.CKA_ID, keyID))
+	}
+	if err := ctx.FindObjectsInit(session, template); err != nil {
+		return 0, fmt.Errorf("find keys: %w", err)
 	}
 	objects, _, findErr := ctx.FindObjects(session, 2)
 	_ = ctx.FindObjectsFinal(session)
 	if findErr != nil {
-		cleanup()
-		return nil, 0, 0, fmt.Errorf("find keys: %w", findErr)
+		return 0, fmt.Errorf("find keys: %w", findErr)
 	}
 	if len(objects) != 1 {
-		cleanup()
-		return nil, 0, 0, fmt.Errorf("expected exactly one private key, found %d", len(objects))
+		return 0, fmt.Errorf("expected exactly one key object, found %d", len(objects))
 	}
-	return ctx, session, objects[0], nil
+	return objects[0], nil
 }
 
-// publicKeyPEM reads CKA_EC_POINT and returns the PKIX PEM.
-func publicKeyPEM(ctx *pkcs11.Ctx, session pkcs11.SessionHandle, object pkcs11.ObjectHandle) (string, error) {
-	attrs, err := ctx.GetAttributeValue(session, object, []*pkcs11.Attribute{
+// publicKeyPEM reads CKA_EC_POINT from the matching public key object and
+// returns the PKIX PEM.
+func publicKeyPEM(ctx *pkcs11.Ctx, session pkcs11.SessionHandle, keyLabel, keyIDHex string) (string, error) {
+	publicObject, err := findKey(ctx, session, pkcs11.CKO_PUBLIC_KEY, keyLabel, keyIDHex)
+	if err != nil {
+		return "", err
+	}
+	attrs, err := ctx.GetAttributeValue(session, publicObject, []*pkcs11.Attribute{
 		pkcs11.NewAttribute(pkcs11.CKA_EC_POINT, nil),
 	})
 	if err != nil || len(attrs) != 1 {
