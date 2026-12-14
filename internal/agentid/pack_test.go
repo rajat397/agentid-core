@@ -1,0 +1,184 @@
+package agentid
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func packFixture(t *testing.T) MandatePack {
+	t.Helper()
+	mandatePath, toolsPath := compileFixtures(t, "http://127.0.0.1:19999/")
+	pack, err := BuildMandatePack(mandatePath, toolsPath, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pack
+}
+
+func TestPackBuildSignVerify(t *testing.T) {
+	pack := packFixture(t)
+	if pack.SchemaVersion != 1 || len(pack.Tools) != 3 {
+		t.Fatalf("pack = %+v", pack)
+	}
+	digest, err := pack.Digest()
+	if err != nil || digest == "" {
+		t.Fatalf("digest = %q, %v", digest, err)
+	}
+	again, err := pack.Digest()
+	if err != nil || again != digest {
+		t.Fatal("pack digest is not deterministic")
+	}
+	signer, pub := newSigner(t, "pack_signer")
+	if err := VerifyMandatePack(pack, string(pub)); err == nil {
+		t.Fatal("unsigned pack verified")
+	}
+	if err := SignMandatePack(&pack, signer); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyMandatePack(pack, string(pub)); err != nil {
+		t.Fatalf("signed pack rejected: %v", err)
+	}
+	// Tampering with the mandate changes the signed payload.
+	tampered := pack
+	tampered.Mandate = map[string]any{}
+	for k, v := range pack.Mandate {
+		tampered.Mandate[k] = v
+	}
+	tampered.Mandate["agent_id"] = "swapped-agent"
+	if err := VerifyMandatePack(tampered, string(pub)); err == nil {
+		t.Fatal("tampered pack verified")
+	}
+	_, otherPub := newSigner(t, "other")
+	if err := VerifyMandatePack(pack, string(otherPub)); err == nil {
+		t.Fatal("pack verified against an untrusted key")
+	}
+	// Content change changes the digest.
+	changed := pack
+	changed.Mandate = map[string]any{}
+	for k, v := range pack.Mandate {
+		changed.Mandate[k] = v
+	}
+	changed.Mandate["agent_id"] = "another-agent"
+	changedDigest, _ := changed.Digest()
+	if changedDigest == digest {
+		t.Fatal("digest did not change with content")
+	}
+}
+
+func TestPackProjectionAttenuation(t *testing.T) {
+	pack := packFixture(t)
+	withProjection := func(proj PackProjection) MandatePack {
+		out := pack
+		out.Projections = map[string]PackProjection{"test": proj}
+		return out
+	}
+	// Narrowing projection is fine.
+	if err := withProjection(PackProjection{
+		Entry: "hook", Systems: []string{"zendesk"},
+		ToolActions: []string{"support.ticket.lookup"},
+		AllowedArgs: map[string][]string{"lookup_ticket": {"ticket_id"}},
+	}).Validate(); err != nil {
+		t.Fatalf("narrowing projection rejected: %v", err)
+	}
+	cases := map[string]PackProjection{
+		"widening system": {Entry: "hook", Systems: []string{"zendesk", "stripe"}},
+		"widening action": {Entry: "hook", ToolActions: []string{"support.ticket.lookup", "admin.grant"}},
+		"widening arg":    {Entry: "hook", AllowedArgs: map[string][]string{"lookup_ticket": {"ticket_id", "admin"}}},
+		"unknown tool":    {Entry: "hook", AllowedArgs: map[string][]string{"ghost_tool": {"x"}}},
+		"unknown entry":   {Entry: "magic"},
+	}
+	for name, proj := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := withProjection(proj).Validate(); err == nil {
+				t.Fatalf("widening projection %q accepted", name)
+			}
+		})
+	}
+}
+
+func TestPackApply(t *testing.T) {
+	pack := packFixture(t)
+	pack.Projections = map[string]PackProjection{
+		"claude-code": {Entry: "hook", SettingsFragment: map[string]any{"hooks": map[string]any{"PreToolUse": []any{}}}},
+	}
+	signer, pub := newSigner(t, "pack_signer")
+	if err := SignMandatePack(&pack, signer); err != nil {
+		t.Fatal(err)
+	}
+	pubPath := filepath.Join(t.TempDir(), "pack.pub.pem")
+	if err := os.WriteFile(pubPath, pub, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	packPath := filepath.Join(t.TempDir(), "pack.json")
+	data, _ := json.Marshal(pack)
+	if err := os.WriteFile(packPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(t.TempDir(), "claude")
+	stdout, errOut, code := runCLI(t, "pack", "apply", "--file", packPath, "--harness", "claude-code", "--trusted-signer", pubPath, "--out", outDir)
+	if code != 0 {
+		t.Fatalf("pack apply exit %d stdout=%s stderr=%s", code, stdout, errOut)
+	}
+	digest, _ := pack.Digest()
+	for _, name := range []string{"pack.json", "mandate.json", "tools.json", "harness.json", "PACK-DIGEST"} {
+		if _, err := os.Stat(filepath.Join(outDir, name)); err != nil {
+			t.Fatalf("%s not written: %v", name, err)
+		}
+	}
+	stamp, err := os.ReadFile(filepath.Join(outDir, "PACK-DIGEST"))
+	if err != nil || strings.TrimSpace(string(stamp)) != digest {
+		t.Fatalf("PACK-DIGEST = %q want %q", stamp, digest)
+	}
+	harnessData, err := os.ReadFile(filepath.Join(outDir, "harness.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var harness map[string]any
+	if err := json.Unmarshal(harnessData, &harness); err != nil {
+		t.Fatal(err)
+	}
+	if stringField(harness, "harness") != "claude-code" || stringField(harness, "pack_digest") != digest {
+		t.Fatalf("harness.json = %v", harness)
+	}
+	// Unknown harness and untrusted pack are refused.
+	if _, _, code := runCLI(t, "pack", "apply", "--file", packPath, "--harness", "nope", "--trusted-signer", pubPath, "--out", t.TempDir()); code != 1 {
+		t.Fatalf("unknown harness exit=%d want 1", code)
+	}
+	_, otherPub := newSigner(t, "other")
+	otherPath := filepath.Join(t.TempDir(), "other.pem")
+	os.WriteFile(otherPath, otherPub, 0o644)
+	if _, _, code := runCLI(t, "pack", "apply", "--file", packPath, "--harness", "claude-code", "--trusted-signer", otherPath, "--out", t.TempDir()); code != 1 {
+		t.Fatalf("untrusted pack exit=%d want 1", code)
+	}
+	// verify subcommand
+	if _, _, code := runCLI(t, "pack", "verify", "--file", packPath, "--trusted-signer", pubPath); code != 0 {
+		t.Fatalf("pack verify exit %d", code)
+	}
+}
+
+func TestPackBuildCLI(t *testing.T) {
+	mandatePath, toolsPath := compileFixtures(t, "http://127.0.0.1:19999/")
+	dir := t.TempDir()
+	priv, pub, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signerPath := filepath.Join(dir, "signer.pem")
+	pubPath := filepath.Join(dir, "signer.pub.pem")
+	os.WriteFile(signerPath, priv, 0o600)
+	os.WriteFile(pubPath, pub, 0o644)
+	packPath := filepath.Join(dir, "pack.json")
+	stdout, errOut, code := runCLI(t, "pack", "build", "--mandate", mandatePath, "--tools", toolsPath, "--signer", signerPath, "--kid", "pack_signer", "--out", packPath)
+	if code != 0 {
+		t.Fatalf("pack build exit %d stdout=%s stderr=%s", code, stdout, errOut)
+	}
+	if _, _, code := runCLI(t, "pack", "verify", "--file", packPath, "--trusted-signer", pubPath); code != 0 {
+		t.Fatalf("built pack does not verify")
+	}
+	if _, _, code := runCLI(t, "pack", "build", "--tools", toolsPath); code != 2 {
+		t.Fatalf("missing mandate exit=%d want 2", code)
+	}
+}

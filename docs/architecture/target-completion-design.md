@@ -175,9 +175,9 @@ type HarnessDescriptor struct {
 
 ### 4.1 One signed pack distributed across every harness
 
-**Flow.** `agentid compile --pack` reads a mandate (JSON/YAML subset) + tools registry + profile,
-validates, checks projections for attenuation, signs the pack with a mandate signer, and writes
-`pack.json` (plus the legacy bundle files for compatibility). `agentid pack apply --pack pack.json
+**Flow.** `agentid pack build` reads a mandate (JSON/YAML subset) + tools registry + profile (and an
+optional projections file), validates, checks projections for attenuation, signs the pack, and
+writes `pack.json`; `agentid pack verify` checks a pack against an explicitly trusted key. `agentid pack apply --pack pack.json
 --harness claude-code --out DIR` verifies the signature against `--trusted-signer`, projects the
 pack, writes the harness artifacts, and stamps `pack_digest` into each. `agentid pack verify
 --pack pack.json --trusted-signer pub.pem` is the check-only form.
@@ -472,7 +472,7 @@ induced fork exactly, multi-region stays deferred.
 
 | Item | Today | This design |
 |---|---|---|
-| One signed pack | `compile` bundle per directory; each harness separate config | Pack with projections + attenuation check (target) |
+| One signed pack | `compile` bundle per directory; each harness separate config | `pack build/verify/apply` with projections + attenuation check shipped (2026-12-13); receipt `pack_digest` binding remains target (open question 1) |
 | Central enforcement | Local gate; enterprise control plane separate | API contract + staleness/status/approval design (target; commercial implementation) |
 | Multi-region | Single region; D4 deferral recorded | Spec only; D4 still in force (decision not taken) |
 | Native HSM | `signer_command` seam + KMS signers | `optional/pkcs11` helper module (target) |

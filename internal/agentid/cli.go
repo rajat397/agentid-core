@@ -31,7 +31,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|template|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|template|pack|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -81,6 +81,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdPQ(args[1:], stdout, stderr)
 	case "template":
 		return cmdTemplate(args[1:], stdout, stderr)
+	case "pack":
+		return cmdPack(args[1:], stdout, stderr)
 	case "flow-demo":
 		return cmdFlowDemo(args[1:], stdout, stderr)
 	case "wrap":
@@ -2199,6 +2201,137 @@ func cmdOTelDemo(args []string, stdout, stderr io.Writer) int {
 	})
 	fmt.Fprintln(stdout, string(data))
 	return 0
+}
+
+// cmdPack builds, verifies and applies the single signed mandate pack
+// (target-completion-design.md §4.1). Exit: 0 ok, 1 invalid, 2 usage.
+func cmdPack(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: agentid pack <build|verify|apply>")
+		return 2
+	}
+	flags := map[string]string{}
+	var rest []string
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--mandate", "--tools", "--profile", "--projections", "--signer", "--kid", "--out", "--file", "--trusted-signer", "--harness":
+			if i+1 >= len(args) {
+				fmt.Fprintf(stderr, "pack %s: %s requires a value\n", args[0], args[i])
+				return 2
+			}
+			flags[args[i]] = args[i+1]
+			i++
+		default:
+			rest = append(rest, args[i])
+		}
+	}
+	require := func(keys ...string) bool {
+		for _, key := range keys {
+			if flags[key] == "" {
+				return false
+			}
+		}
+		return true
+	}
+	switch args[0] {
+	case "build":
+		if !require("--mandate", "--tools", "--signer", "--out") {
+			fmt.Fprintln(stderr, "usage: agentid pack build --mandate M --tools T [--profile P] [--projections J] --signer key.pem [--kid K] --out PACK.json")
+			return 2
+		}
+		pack, err := BuildMandatePack(flags["--mandate"], flags["--tools"], flags["--profile"], flags["--projections"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		privData, err := os.ReadFile(flags["--signer"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		priv, err := ParsePrivatePEM(privData)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		pubPEM, err := PublicPEMFromPrivate(priv)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		kid := flags["--kid"]
+		if kid == "" {
+			kid = KeyFingerprint(pubPEM)
+		}
+		signer, err := NewDevSigner(privData, pubPEM, kid)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := SignMandatePack(&pack, signer); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		digest, err := pack.Digest()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		data, err := json.MarshalIndent(pack, "", "  ")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(flags["--out"], append(data, '\n'), 0o644); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "pack %s signed (kid %s, digest %s) -> %s\n", pack.Mandate["agent_id"], kid, digest, flags["--out"])
+		return 0
+	case "verify", "apply":
+		if !require("--file", "--trusted-signer") {
+			fmt.Fprintf(stderr, "usage: agentid pack %s --file PACK.json --trusted-signer pub.pem", args[0])
+			return 2
+		}
+		data, err := os.ReadFile(flags["--file"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		var pack MandatePack
+		if err := json.Unmarshal(data, &pack); err != nil {
+			fmt.Fprintf(stderr, "pack: %v\n", err)
+			return 1
+		}
+		trustedPEM, err := os.ReadFile(flags["--trusted-signer"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := VerifyMandatePack(pack, string(trustedPEM)); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		digest, _ := pack.Digest()
+		if args[0] == "verify" {
+			fmt.Fprintf(stdout, "pack %s: valid (kid %s, digest %s)\n", pack.Mandate["agent_id"], pack.Signature.Kid, digest)
+			return 0
+		}
+		if flags["--out"] == "" || flags["--harness"] == "" {
+			fmt.Fprintln(stderr, "usage: agentid pack apply --file PACK.json --harness NAME --trusted-signer pub.pem --out DIR")
+			return 2
+		}
+		written, err := ApplyMandatePack(pack, flags["--harness"], flags["--out"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "applied pack %s to %s -> %s (%s)\n", digest, flags["--harness"], flags["--out"], strings.Join(written, ", "))
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown pack command %q\n", args[0])
+		return 2
+	}
 }
 
 // cmdTemplate manages the signed template library: sign (create),
