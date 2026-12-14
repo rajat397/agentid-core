@@ -477,7 +477,7 @@ induced fork exactly, multi-region stays deferred.
 | Multi-region | Single region; D4 deferral recorded | Spec only; D4 still in force (decision not taken) |
 | Native HSM | `signer_command` seam + KMS signers | `optional/pkcs11` helper module (target) |
 | Per-harness matrix | 4 shapes | 10 descriptors + conflict policy shipped 2026-12-13 (`doctor --import-matrix`); live per-harness smoke tests remain target |
-| Behavior classification | Annotation opt-in; default side_effect | Raise-only evidence classifier with signed lowering (target) |
+| Behavior classification | Annotation opt-in; default side_effect | Raise-only evidence classifier with signed lowering shipped 2026-12-13 (`classify propose/sign/apply`); shadow diffing and false-read metrics remain target |
 
 ---
 

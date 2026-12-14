@@ -31,7 +31,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|template|pack|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|template|pack|classify|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -83,6 +83,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdTemplate(args[1:], stdout, stderr)
 	case "pack":
 		return cmdPack(args[1:], stdout, stderr)
+	case "classify":
+		return cmdClassify(args[1:], stdout, stderr)
 	case "flow-demo":
 		return cmdFlowDemo(args[1:], stdout, stderr)
 	case "wrap":
@@ -2258,6 +2260,187 @@ func cmdOTelDemo(args []string, stdout, stderr io.Writer) int {
 	})
 	fmt.Fprintln(stdout, string(data))
 	return 0
+}
+
+// cmdClassify derives effect-stage proposals from receipt evidence
+// (propose), signs them (sign), and applies a signed report to a tools
+// registry (apply). Lowering a stage needs an explicit --confirm-lower.
+func cmdClassify(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: agentid classify <propose|sign|apply>")
+		return 2
+	}
+	values := map[string]string{}
+	var confirmLower []string
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--sink", "--tools", "--out", "--file", "--key", "--kid", "--trusted-signer":
+			if i+1 >= len(args) {
+				fmt.Fprintf(stderr, "classify %s: %s requires a value\n", args[0], args[i])
+				return 2
+			}
+			values[args[i]] = args[i+1]
+			i++
+		case "--confirm-lower":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "classify apply: --confirm-lower requires a tool name")
+				return 2
+			}
+			confirmLower = append(confirmLower, args[i+1])
+			i++
+		default:
+			fmt.Fprintf(stderr, "classify %s: unknown argument %q\n", args[0], args[i])
+			return 2
+		}
+	}
+	readTools := func() ([]ToolMapping, error) {
+		data, err := os.ReadFile(values["--tools"])
+		if err != nil {
+			return nil, err
+		}
+		var tools []ToolMapping
+		if err := json.Unmarshal(data, &tools); err != nil {
+			return nil, fmt.Errorf("tools: %w", err)
+		}
+		return tools, nil
+	}
+	switch args[0] {
+	case "propose":
+		if values["--sink"] == "" || values["--tools"] == "" || values["--out"] == "" {
+			fmt.Fprintln(stderr, "usage: agentid classify propose --sink DIR --tools tools.json --out proposals.json")
+			return 2
+		}
+		ledger, err := LoadLedgerFromSinkDir(values["--sink"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		tools, err := readTools()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		report := ClassifyProposals(ledger, tools)
+		data, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(values["--out"], append(data, '\n'), 0o644); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		raised := 0
+		for _, proposal := range report.Proposals {
+			if proposal.ProposedStage != proposal.DeclaredStage {
+				raised++
+			}
+		}
+		fmt.Fprintf(stdout, "classified %d tools from %d receipts (%d stage changes proposed) -> %s\n", len(report.Proposals), report.Receipts, raised, values["--out"])
+		return 0
+	case "sign":
+		if values["--file"] == "" || values["--key"] == "" || values["--out"] == "" {
+			fmt.Fprintln(stderr, "usage: agentid classify sign --file proposals.json --key signer.pem [--kid K] --out signed.json")
+			return 2
+		}
+		data, err := os.ReadFile(values["--file"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		var report ClassificationReport
+		if err := json.Unmarshal(data, &report); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		privData, err := os.ReadFile(values["--key"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		priv, err := ParsePrivatePEM(privData)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		pubPEM, err := PublicPEMFromPrivate(priv)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		kid := values["--kid"]
+		if kid == "" {
+			kid = KeyFingerprint(pubPEM)
+		}
+		signer, err := NewDevSigner(privData, pubPEM, kid)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := SignClassification(&report, signer); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		signed, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(values["--out"], append(signed, '\n'), 0o644); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "signed classification report (kid %s) -> %s\n", kid, values["--out"])
+		return 0
+	case "apply":
+		if values["--file"] == "" || values["--trusted-signer"] == "" || values["--tools"] == "" || values["--out"] == "" {
+			fmt.Fprintln(stderr, "usage: agentid classify apply --file signed.json --trusted-signer pub.pem --tools tools.json --out tools.new.json [--confirm-lower TOOL]")
+			return 2
+		}
+		data, err := os.ReadFile(values["--file"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		var report ClassificationReport
+		if err := json.Unmarshal(data, &report); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		trustedPEM, err := os.ReadFile(values["--trusted-signer"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		tools, err := readTools()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		confirm := map[string]bool{}
+		for _, name := range confirmLower {
+			confirm[name] = true
+		}
+		updated, err := ApplyClassification(report, string(trustedPEM), tools, confirm)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		updatedData, err := json.MarshalIndent(updated, "", "  ")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(values["--out"], append(updatedData, '\n'), 0o644); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "applied %d proposals -> %s\n", len(report.Proposals), values["--out"])
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown classify command %q\n", args[0])
+		return 2
+	}
 }
 
 // cmdPack builds, verifies and applies the single signed mandate pack

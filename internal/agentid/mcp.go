@@ -1307,6 +1307,22 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 	out["status"] = status
 	out["downstream_status"] = downstreamStatus
 	out["executed"] = executed
+	// Record the downstream HTTP method as observed evidence for
+	// behavior-derived classification (design §4.6). Only an unambiguous
+	// method across tools sharing the action is recorded.
+	method, ambiguous := "", false
+	for _, tool := range w.toolSnapshot() {
+		if tool.Action != prev.Action || tool.DownstreamMethod == "" {
+			continue
+		}
+		if method != "" && tool.DownstreamMethod != method {
+			ambiguous = true
+		}
+		method = tool.DownstreamMethod
+	}
+	if method != "" && !ambiguous {
+		out["downstream_method"] = method
+	}
 	out["completed_at"] = time.Now().UTC().Format(timeLayout)
 	if len(downstreamRefs) > 0 {
 		out["downstream_ref"] = downstreamRefs[0]
