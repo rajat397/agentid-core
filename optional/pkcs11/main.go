@@ -116,7 +116,9 @@ func openSession(module, tokenLabel, pin, keyLabel, keyIDHex string) (*pkcs11.Ct
 		ctx.Destroy()
 		return nil, 0, 0, fmt.Errorf("open session: %w", err)
 	}
-	if err := ctx.Login(session, pkcs11.CKU_USER, pin); err != nil {
+	// SoftHSM and some HSMs keep login state per token, so a second session
+	// (or a prior test session) may already be logged in: that is fine.
+	if err := ctx.Login(session, pkcs11.CKU_USER, pin); err != nil && err != pkcs11.Error(pkcs11.CKR_USER_ALREADY_LOGGED_IN) {
 		ctx.CloseSession(session)
 		ctx.Finalize()
 		ctx.Destroy()
