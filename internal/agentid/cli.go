@@ -2454,7 +2454,7 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 	var rest []string
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
-		case "--mandate", "--tools", "--profile", "--projections", "--signer", "--kid", "--out", "--file", "--trusted-signer", "--harness":
+		case "--mandate", "--tools", "--profile", "--projections", "--signer", "--kid", "--out", "--file", "--trusted-signer", "--harness", "--control-plane", "--agent":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "pack %s: %s requires a value\n", args[0], args[i])
 				return 2
@@ -2527,6 +2527,42 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		fmt.Fprintf(stdout, "pack %s signed (kid %s, digest %s) -> %s\n", pack.Mandate["agent_id"], kid, digest, flags["--out"])
+		return 0
+	case "fetch":
+		if !require("--control-plane", "--agent", "--trusted-signer", "--out") {
+			fmt.Fprintln(stderr, "usage: agentid pack fetch --control-plane URL --agent ID --trusted-signer pub.pem --out PACK.json")
+			return 2
+		}
+		trustedPEM, err := os.ReadFile(flags["--trusted-signer"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		client, err := NewControlPlaneClient(flags["--control-plane"], string(trustedPEM))
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		pack, err := client.Pack(context.Background(), flags["--agent"])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		digest, err := pack.Digest()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		data, err := json.MarshalIndent(pack, "", "  ")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(flags["--out"], append(data, '\n'), 0o644); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "fetched pack for %s (digest %s) -> %s\n", flags["--agent"], digest, flags["--out"])
 		return 0
 	case "verify", "apply":
 		if !require("--file", "--trusted-signer") {

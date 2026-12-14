@@ -473,7 +473,7 @@ induced fork exactly, multi-region stays deferred.
 | Item | Today | This design |
 |---|---|---|
 | One signed pack | `compile` bundle per directory; each harness separate config | `pack build/verify/apply` with projections + attenuation check shipped (2026-12-13); receipt `pack_digest` binding remains target (open question 1) |
-| Central enforcement | Local gate; enterprise control plane separate | API contract + staleness/status/approval design (target; commercial implementation) |
+| Central enforcement | Local gate; enterprise control plane separate | API contract + staleness/status/approval design; gate-side pack client with max-age contract shipped 2026-12-13 (`ControlPlaneClient`, `pack fetch`); the service remains the commercial layer, live hot-reload target |
 | Multi-region | Single region; D4 deferral recorded | Spec only; D4 still in force (decision not taken) |
 | Native HSM | `signer_command` seam + KMS signers | `optional/pkcs11` helper shipped 2026-12-13 (separate cgo module; SoftHSM token test in CI); hardware-token validation remains operator-run |
 | Per-harness matrix | 4 shapes | 10 descriptors + conflict policy shipped 2026-12-13 (`doctor --import-matrix`); live per-harness smoke tests remain target |
