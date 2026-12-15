@@ -8,6 +8,7 @@
 |---|---|---|---|
 | v0.x | legacy JSON | v0.x | Config without `version` and `mode` is normalized to `v1` and `enforce`. |
 | v0.3.0 | v1 | v0.3.0 | Hook surfaces default to **mapped-or-deny** (breaking behavior; `allow_unmapped` is the explicit legacy opt-in). New optional config fields (broker providers, evidence sinks, approvals, OIDC, KMS/command signers) default to the previous behavior when unset. |
+| v0.4.0 | v1 | v0.4.0 | Additive: pack build/verify/apply, control-plane pack client, classify propose/sign/apply, 10-harness import matrix, optional PKCS#11 helper. No changed defaults; existing configs load unchanged. |
 | v1.x | v1 | v1.x | Stable operator config and signed release artifacts. |
 | future minor | v1 | compatible | Config migrations must be added here before release. |
 
