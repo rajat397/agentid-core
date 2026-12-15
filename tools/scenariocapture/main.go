@@ -146,8 +146,8 @@ Reproduce:
 
 Honesty: this is a rendered replay of the real recorded terminal session, not a
 literal desktop screen capture (no GUI window can be created in this
-environment). It shows what the run printed; it is not a certification or a
-guarantee.
+environment). It shows what the run printed; no certification is claimed and
+no guarantee is made.
 `, name, dateTimeNow().Format("2006-01-02T15:04:05Z"), frames, fps, width, height, name, scriptPath)
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(readme), 0o644); err != nil {
 		return err

@@ -18,7 +18,7 @@ For each scenario we set up and run:
   build a small purpose-built helper agent/tool for this job.
 
 Honesty: a recording is evidence of what was shown in one run, not of general correctness.
-It is never called a certification or a guarantee.
+No certification is claimed, and no guarantee is made.
 
 ## Rule 2 - Every scenario issue is customer-grade feedback, fixed by TDD
 
