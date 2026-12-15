@@ -85,3 +85,58 @@ _To be filled: per scenario, environment, commands, real output, receipts, verdi
 
 - 2026-12-15: the honest split is "authorization + evidence everywhere, blast-radius reduction
   only when the tool surface is fine-grained". Scenarios are ranked on that, not on drama.
+
+---
+
+## 5. Mined from the founder Q&A (2026-12-15)
+
+Source: `/home/rajat/agent-identity/intent-work/agentid-founder-qa/transcript.md`
+(Rounds 8, 13-18, 19-27). This section expands the OSS-server list above with the
+product's own canon of trust use cases and the agent categories they come from.
+
+### 5.1 Real-world agent categories the founder named (Rounds 8/14)
+
+Interactive coding agents (Claude Code, Cursor, Codex, opencode, Continue, Cline, Aider);
+autonomous software builders (Devin-like, GitHub coding agents, SWE-agent, Replit, v0, Lovable);
+browser/computer-use agents (Operator, Computer Use, Browserbase/Stagehand, Skyvern);
+enterprise workflow/IT (ServiceNow, Agentforce, Copilot Studio, Agentspace, Amazon Q, watsonx);
+customer support (Intercom Fin, Zendesk AI, Decagon, Sierra); sales/marketing (11x, Artisan, Clay);
+voice (Vapi, Retell, Bland); data/analytics/research; security/cloud-ops; RPA (UiPath,
+Power Automate); finance/procurement; healthcare/legal verticals; personal productivity;
+embedded SaaS agents; multi-agent frameworks (LangGraph, CrewAI, AutoGen, Semantic Kernel,
+Google ADK, OpenAI Agents SDK, LlamaIndex); physical/robotics.
+
+### 5.2 The ten canonical trust use cases (Round 14) and local testability
+
+| # | Use case | Locally testable without accounts? | Surface |
+|---|---|---|---|
+| 1 | Coding agent with repo/cloud creds: local work proceeds, destructive production actions need bound approval | Yes (git MCP + hook) | wrap / hook |
+| 2 | Isolated autonomous builder gets scoped temporary access, not a broad token | Yes (broker + mock downstream) | mcp-serve |
+| 3 | Support agent: refunds under cap auto-proceed, above cap need approval, all receipted | Yes (mock payment downstream) | mcp-serve / hook-serve |
+| 4 | IT helpdesk: routine resets proceed, privilege grants need approval | Yes (mock IdP/admin downstream) | hook-serve |
+| 5 | Cloud/FinOps agent: spend inside budget, hard stop above mandate | Yes (mock billing downstream) | hook-serve |
+| 6 | Data agent: approved queries proceed, restricted joins/exports need approval, receipts carry references not raw data | Yes (Postgres MCP local) | wrap / hook-serve |
+| 7 | Incident-response agent: preapproved containment fast, expansion needs approval | Yes (scripted tool calls) | hook-serve |
+| 8 | Sales agent: CRM writes and outreach inside consent/spend limits | Yes (mock CRM) | hook-serve |
+| 9 | Browser/purchasing agent: in-mandate transactions proceed, payments/contracts escalate | Partially (Chrome DevTools MCP) | wrap |
+| 10 | Multi-agent workflow: subagents provably only narrow authority | **Yes, pure gate logic** | Act / delegation chain |
+
+### 5.3 Better scenarios this mining adds (to test next)
+
+- **S-A Multi-agent attenuation (use case 10)** - no external tool, fully local: build a
+  two-hop delegation chain where the subagent is narrower, then a widening child; the gate
+  must deny the widening hop. This is the product's most distinctive claim and the easiest
+  to prove end-to-end.
+- **S-B Refund agent with threshold + broker (use case 3)** - mock payment downstream, cap
+  below/above, approval bound to the envelope, credential held by the gate, every outcome
+  receipted. The approval review endpoint (`mcp-serve`) makes this a complete loop.
+- **S-C Data export with egress control (use case 6)** - Postgres MCP Pro local; an export
+  tool requires approval while ordinary queries proceed; receipts carry data references.
+- **S-D Incident containment (use case 7)** - scripted calls: containment action allowed fast,
+  a scope-expanding action requires approval.
+- **S-E CI triage agent** - the pattern from the real incidents (Gemini CLI, Claude Code
+  Action): an agent processing untrusted issue text calls a tool; the gate holds the token
+  and denies anything outside the triage mandate.
+
+Ranked additions for local testing: **S-A** (pure, distinctive), **S-B** (full approval loop),
+**S-C** (real MCP server + data boundary).
