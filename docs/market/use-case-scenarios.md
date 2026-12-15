@@ -73,7 +73,7 @@ therefore **signed per-action authorization + portable evidence**, not isolation
    around `pods_exec`/delete is a real control.
 3. **Docker MCP** - root-equivalent socket, highest severity.
 
-**Next step (not done yet):** local setup of the demo shortlist with real output and receipts.
+**Scenario 01 executed:** Git MCP under a mandate, validated end-to-end - see `docs/market/scenarios/01-git-mcp.md` (real run, real findings).
 
 ---
 
