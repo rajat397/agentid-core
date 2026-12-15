@@ -79,7 +79,18 @@ therefore **signed per-action authorization + portable evidence**, not isolation
 
 ## 3. Local setup logs
 
-_To be filled: per scenario, environment, commands, real output, receipts, verdict on value._
+### 02-browser-workflow - real recorded screen (2026-12-15)
+
+- Surface: a real Chrome window on Xvfb (:99) executing `workflow.html` against
+  a real `agentid mcp-serve`, via `tools/scenariobridge` (same-origin proxy).
+- Recorded with `ffmpeg -f x11grab` (920x620, 15 fps, 20 s) into
+  `intent-work/scenario-media/02-browser-workflow/workflow.mp4` plus extracted
+  screenshots.
+- Verified content by DOM dump (independent of pixels): read tool ALLOWED with
+  receipt, $5000 purchase DENIED, unknown tool DENIED.
+- Why this and not a literal desktop capture: no terminal emulator window can
+  be created in this environment; Xvfb + headed Chrome does work, so the video
+  is a genuine recording of a real browser window, not the user's desktop.
 
 ## 4. Lessons and updates
 

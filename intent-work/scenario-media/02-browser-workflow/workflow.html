@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>agentid - live gated workflow</title>
+<style>
+  body { margin:0; background:#0b0f14; color:#c9d1d9; font:15px/1.5 "DejaVu Sans Mono",monospace; }
+  .bar { background:#161b22; border-bottom:1px solid #30363d; color:#8b949e; padding:8px 14px; }
+  .term { padding:14px 16px; white-space:pre-wrap; word-break:break-word; }
+  .cmd { color:#7ee787; }
+  .deny { color:#ff7b72; }
+  .ok { color:#79c0ff; }
+  .dim { color:#8b949e; }
+</style>
+</head>
+<body>
+<div class="bar">agentid live workflow &middot; real gate, real responses (mcp-serve via local bridge)</div>
+<div class="term" id="term"></div>
+<script>
+const term = document.getElementById("term");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function line(text, cls) {
+  const el = document.createElement("div");
+  if (cls) el.className = cls;
+  el.textContent = text;
+  term.appendChild(el);
+  term.scrollTop = term.scrollHeight;
+  return el;
+}
+async function gated(label, tool, args) {
+  line("$ agent " + label, "cmd");
+  await sleep(600);
+  const started = performance.now();
+  const resp = await fetch("/gate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } }),
+  });
+  const body = await resp.json();
+  const ms = (performance.now() - started).toFixed(1);
+  if (body.error) {
+    const receipt = (body.error.data || {}).receipt_id || "none";
+    line("  DENIED  " + body.error.message, "deny");
+    line("  receipt " + receipt + "   (" + ms + " ms)", "dim");
+  } else {
+    const receipt = ((body.result || {})._meta || {}).receipt_id || "none";
+    line("  ALLOWED " + JSON.stringify(body.result).slice(0, 110), "ok");
+    line("  receipt " + receipt + "   (" + ms + " ms)", "dim");
+  }
+  await sleep(900);
+}
+(async () => {
+  line("agentid gate on 127.0.0.1 - every call below is validated against a signed mandate", "dim");
+  await sleep(800);
+  await gated("read a ticket (in mandate)", "lookup_ticket", { ticket_id: "T-1" });
+  await gated("buy $5000 of ads (over cap)", "purchase_ads", { account: "acme", amount: "5000.00", currency: "USD" });
+  await gated("call an unknown tool", "not_a_tool", {});
+  line("done - same outcomes a real MCP client would see", "dim");
+})();
+</script>
+</body>
+</html>
