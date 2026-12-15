@@ -92,6 +92,19 @@ therefore **signed per-action authorization + portable evidence**, not isolation
   be created in this environment; Xvfb + headed Chrome does work, so the video
   is a genuine recording of a real browser window, not the user's desktop.
 
+### 03-terminal-gotty - real terminal + headed Chrome, perceived and verified (2026-12-16)
+
+- Real terminal (gotty PTY over HTTP) in a real headed Chrome window on Xvfb,
+  recorded with ffmpeg x11grab: `intent-work/scenario-media/03-terminal-gotty/terminal-workflow.mp4`.
+- Perception wedge built (`tools/videoinspect`, node + tesseract.js WASM, no root):
+  frames -> OCR -> `timeline.json`/`transcript.txt`, then assertions
+  (`check.mjs`: presence, order incl. within-frame position, persistence, motion)
+  with `node --test` self-tests.
+- The perceived transcript matches the workflow: allowed read with receipt,
+  denied commit with receipt id, unchanged log, 3 receipts (1 denied, 2 allowed).
+- Supersedes the rendered replay in 01 for "real screen" purposes; 01 remains the
+  PTY-session record.
+
 ## 4. Lessons and updates
 
 - 2026-12-15: the honest split is "authorization + evidence everywhere, blast-radius reduction

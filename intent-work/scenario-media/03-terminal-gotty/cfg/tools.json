@@ -1,0 +1,111 @@
+[
+ {
+  "name": "git_status",
+  "action": "git.repo.status",
+  "system": "git",
+  "resource_type": "git_repository",
+  "resource_id_field": "repo_path",
+  "allowed_args": [
+   "repo_path"
+  ],
+  "stage": "read",
+  "provenance": "trusted",
+  "credential_env": "GIT_DEMO_TOKEN"
+ },
+ {
+  "name": "git_diff",
+  "action": "git.repo.diff",
+  "system": "git",
+  "resource_type": "git_repository",
+  "resource_id_field": "repo_path",
+  "allowed_args": [
+   "repo_path"
+  ],
+  "stage": "read",
+  "provenance": "trusted",
+  "credential_env": "GIT_DEMO_TOKEN"
+ },
+ {
+  "name": "git_log",
+  "action": "git.repo.log",
+  "system": "git",
+  "resource_type": "git_repository",
+  "resource_id_field": "repo_path",
+  "allowed_args": [
+   "repo_path"
+  ],
+  "stage": "read",
+  "provenance": "trusted",
+  "credential_env": "GIT_DEMO_TOKEN"
+ },
+ {
+  "name": "git_add",
+  "action": "git.repo.add",
+  "system": "git",
+  "resource_type": "git_repository",
+  "resource_id_field": "repo_path",
+  "allowed_args": [
+   "repo_path",
+   "files"
+  ],
+  "stage": "write",
+  "provenance": "trusted",
+  "credential_env": "GIT_DEMO_TOKEN"
+ },
+ {
+  "name": "git_commit",
+  "action": "git.repo.commit",
+  "system": "git",
+  "resource_type": "git_repository",
+  "resource_id_field": "repo_path",
+  "allowed_args": [
+   "repo_path",
+   "message"
+  ],
+  "stage": "write",
+  "provenance": "trusted",
+  "credential_env": "GIT_DEMO_TOKEN"
+ },
+ {
+  "name": "git_reset",
+  "action": "git.repo.reset",
+  "system": "git",
+  "resource_type": "git_repository",
+  "resource_id_field": "repo_path",
+  "stage": "write",
+  "provenance": "trusted",
+  "credential_env": "GIT_DEMO_TOKEN",
+  "allowed_args": [
+   "repo_path",
+   "mode"
+  ]
+ },
+ {
+  "name": "git_checkout",
+  "action": "git.repo.checkout",
+  "system": "git",
+  "resource_type": "git_repository",
+  "resource_id_field": "repo_path",
+  "stage": "write",
+  "provenance": "trusted",
+  "credential_env": "GIT_DEMO_TOKEN",
+  "allowed_args": [
+   "repo_path",
+   "branch"
+  ]
+ },
+ {
+  "name": "git_merge",
+  "action": "git.repo.merge",
+  "system": "git",
+  "resource_type": "git_repository",
+  "resource_id_field": "repo_path",
+  "stage": "write",
+  "provenance": "trusted",
+  "credential_env": "GIT_DEMO_TOKEN",
+  "allowed_args": [
+   "repo_path",
+   "branch"
+  ]
+ }
+]

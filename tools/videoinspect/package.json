@@ -1,0 +1,13 @@
+{
+  "name": "agentid-videoinspect",
+  "private": true,
+  "type": "module",
+  "description": "Perceive a recorded workflow video as a timestamped text timeline (frames -> OCR) and assert on it.",
+  "scripts": {
+    "ocr": "node ocr.mjs",
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "tesseract.js": "^7.0.0"
+  }
+}

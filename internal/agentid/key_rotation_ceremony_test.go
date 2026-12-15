@@ -91,10 +91,10 @@ func TestRotationRecordTamperDetected(t *testing.T) {
 
 func TestRotationOverlapExpiry(t *testing.T) {
 	dir := t.TempDir()
-	if err := RotateLocalKeys(dir, 1); err != nil {
+	if err := RotateLocalKeys(dir, 3600); err != nil {
 		t.Fatal(err)
 	}
-	if err := RotateLocalKeysWithRecord(dir, 1, "alice@acme", "short"); err != nil {
+	if err := RotateLocalKeysWithRecord(dir, 3600, "alice@acme", "scheduled"); err != nil {
 		t.Fatal(err)
 	}
 	report, err := RotationStatus(dir)
@@ -104,7 +104,13 @@ func TestRotationOverlapExpiry(t *testing.T) {
 	if !report.Retired[0].OverlapActive {
 		t.Fatal("overlap must be active before expiry")
 	}
-	time.Sleep(1100 * time.Millisecond)
+	// Deterministic expiry: rewrite the recorded boundary into the past
+	// instead of sleeping (the old 1s-overlap version flaked under load).
+	expiryPath := filepath.Join(dir, "retired", report.Retired[0].Kid+".expires_at")
+	past := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	if err := os.WriteFile(expiryPath, []byte(past), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	report, err = RotationStatus(dir)
 	if err != nil {
 		t.Fatal(err)
