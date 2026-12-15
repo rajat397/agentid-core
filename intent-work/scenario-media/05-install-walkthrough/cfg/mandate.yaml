@@ -1,0 +1,7 @@
+agent_id: repo-researcher
+principal: {type: human, id: operator}
+environment: production
+allow:
+  systems: [git]
+deny: [git.repo.commit, git.repo.reset, git.repo.checkout, git.repo.merge]
+expires_at: 2027-01-31T00:00:00Z
