@@ -212,6 +212,7 @@ The commercial operator layer lives in the private `agentid-enterprise` module a
 | [architecture/overview.md](docs/architecture/overview.md) | Understand components, constraints, flows and open questions |
 | [architecture/ideal-state-design.md](docs/architecture/ideal-state-design.md) | Read the exhaustive design, decision records and the §9 today/target ledger |
 | [architecture/target-completion-design.md](docs/architecture/target-completion-design.md) | Read the design for the remaining target items (pack, control plane, regions, HSM, import matrix, classification) |
+| [market/ecosystem-fit-research.md](docs/market/ecosystem-fit-research.md) | See the sourced evidence of the problem, the ecosystem we integrate with, and where agentid does not fit |
 | [TRY-IT.md](docs/TRY-IT.md) | Follow the executed Go-only getting-started guide |
 | [ops/anchoring.md](docs/ops/anchoring.md) | Schedule the anchoring loop (systemd/cron) |
 | [ops/otel-collector.md](docs/ops/otel-collector.md) | Wire OTLP spans into a collector |
