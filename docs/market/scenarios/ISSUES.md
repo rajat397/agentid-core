@@ -7,6 +7,7 @@ S3 friction. Status: OPEN / IN PROGRESS / FIXED (test) / ENVIRONMENT.
 |---|---|---|---|---|
 | 1 | 01-git-mcp | Evidence sink chains are per gate process: a second run appends a new chain at the zero head into the same `evidence_dir`, so `receipts summary`/`LoadLedgerFromSinkDir` fail with `prev_hash does not match the current chain head`. Expected: the gate resumes the prior chain head (or the sink is clearly per-run). | S1 | OPEN |
 | 2 | 01-git-mcp | `evidence export --ledger ... --delegations ... --profile ...` writes a bundle without the receipt signer public key, so `evidence verify` fails with `receipt[2] signature not verified: no public keys supplied`. Expected: an exported bundle verifies offline. | S1 | OPEN |
+| 4 | 04-desktop-vnc | Inside the desktop container the read-only `echo_via_child` call is denied with a downstream reason (`downstream call failed` / earlier `downstream credential is not configured`) while the identical call succeeds on the host against `mcp-serve`; the in-container gate log shows only the mount line. Expected: the read tool is allowed (no downstream). | S2 | OPEN |
 | 3 | 01-git-mcp | `config check` requires `credential_env` and non-empty `allowed_args` even for stdio tools with no downstream URL and no credential need. Expected: a stdio-only tool may omit `credential_env`. | S3 | OPEN |
 
 ## Issue details
@@ -28,6 +29,16 @@ S3 friction. Status: OPEN / IN PROGRESS / FIXED (test) / ENVIRONMENT.
 - **Actual:** `FAILED: receipt[2] signature not verified: no public keys supplied` and `FAILED: receipt[2] additional signature[0] not verified: key unknown` (the chain itself is valid per `receipts summary`).
 - **Expected:** the exported bundle carries the keys needed to verify its receipts offline, or export requires a key source and says so.
 - **Repro target:** export from a real sink and verify, expecting success.
+- **Fix:** TBD (TDD).
+
+### Issue 4 - in-container read call denied with a downstream reason
+
+- **Scenario:** 04-desktop-vnc
+- **Command:** `xterm` running `curl` (and the Chromium page) against `agentid mcp-serve --config dev/mcp.json --addr 127.0.0.1:8090` inside the container; the same call on the host succeeds with a result + receipt.
+- **Actual:** `DENIED downstream call failed` (first run: `downstream credential is not configured`), with a receipt id.
+- **Expected:** allowed with a receipt (tool has no downstream).
+- **Evidence:** `/work/dev/mcp.json` shows `echo_via_child` with an empty downstream; the in-container gate log has no error lines; host repro returns `{"result":{"_meta":{"receipt_id":"rcp_0c31..."}}}`.
+- **Repro target:** a test that starts the gate with the mint-dev config and calls `echo_via_child`, asserting allow (host), then reproduce the container difference (env, cwd, session, or binary mismatch) and fix.
 - **Fix:** TBD (TDD).
 
 ### Issue 3 - config check requires credential_env for stdio-only tools
