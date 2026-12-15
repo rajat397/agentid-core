@@ -28,7 +28,7 @@ evidence_retention: 7 years
 
 |  | Today (proven) | Target (labeled) |
 |---|---|---|
-| Mandate | `agentid compile` (mandate + tools registry → bundle), signed versions via `agentid sign` | One signed pack for every harness |
+| Mandate | `agentid compile` (mandate + tools registry → bundle), signed versions via `agentid sign`; `agentid pack build` produces one signed pack with attenuation-checked per-harness projections | One pack enforced across every harness |
 | Credentials | Wrapper-held on routed paths; opt-in lease broker (env/file/command/chain/Vault/AWS Secrets Manager/GCP Secret Manager); gate keys via file, AWS/GCP KMS, or an external signing command | JIT scoped virtual credentials |
 | Approvals | Durable workflow, authenticated HTTP review, Slack paging + interactive buttons, HMAC-signed callbacks, OIDC operator identity (JWKS file or URL) | Channel-native ticket/IdP transports, envelope-bound |
 | Revocation | Expiry structural; status-list partial; `status_file` live refresh | Instant revoke + recertification on schedule (periodic mandate review; not certification of the product) |
@@ -57,8 +57,12 @@ Install a verified release (requires `cosign`; Homebrew and the container image 
 brew install rajat397/tap/agentid        # Homebrew tap
 # or, with cosign installed:
 AGENTID_VERSION=<release> bash <(curl -fsSL "https://github.com/rajat397/agentid-core/releases/download/${AGENTID_VERSION}/install.sh")
+# or run the signed container:
+docker run --rm ghcr.io/rajat397/agentid-core:<release> version
 agentid quickstart --out ./quickstart
 ```
+
+The npm launcher (`npx @agentid/cli`) is prepared in `packages/npm/agentid` but not published yet.
 
 Or from source (Go 1.27):
 
@@ -68,7 +72,7 @@ agentid quickstart --out ./quickstart
 ```
 
 Expected shape: `blocked calls: 1`, `downstream executed: 1 call(s)`, `verify: offline VERIFIED`.
-No release has been published yet from this tree, so `go install`/checkout is the working path until a tag is cut.
+Current release: [v0.4.0](https://github.com/rajat397/agentid-core/releases/tag/v0.4.0) (signed binaries, checksums, Homebrew formula, container image).
 
 ## Why not just a hook?
 
@@ -77,7 +81,7 @@ Managed hooks can block local commands; hooks are decision-only for mapped tools
 |  | Managed hook | Agentid on routed MCP/PEP paths |
 |---|---|---|
 | Credentials | Agent/user environment | Broker holds real credentials at the gate |
-| Scope | One harness | Target: one mandate pack across routed harnesses |
+| Scope | One harness | One signed pack per agent (per-harness projections ship); central enforcement across harnesses is the target |
 | Evidence | Local logs/prompts | Signed, portable receipts |
 | Audit | Vendor/harness-dependent | Verify offline without our service |
 
@@ -165,12 +169,14 @@ go run ./cmd/agentid mint-dev --out ./dev
 go run ./cmd/agentid compile --mandate mandate.yaml --tools tools.json --out ./bundle
 go run ./cmd/agentid sign --mandate mandate.json --signer signer.pem --out signed.json
 go run ./cmd/agentid template sign|verify|use|fetch ...
+go run ./cmd/agentid pack build|verify|apply|fetch ...
+go run ./cmd/agentid classify propose|sign|apply ...
 
 # Operate
-go run ./cmd/agentid doctor [--config mcp.json | --import settings.json | --import-mcp client.json | --discover tools.json | --discover-live --command CMD|--url URL] --out DIR
+go run ./cmd/agentid doctor [--config mcp.json | --import settings.json | --import-mcp client.json | --import-matrix --root DIR | --discover tools.json | --discover-live --command CMD|--url URL] --out DIR
 go run ./cmd/agentid receipts summary|promote|monitor|simulate ...
 go run ./cmd/agentid anchor --sink DIR --signer signer.pem --out anchors.jsonl [--interval 1h]
-go run ./cmd/agentid rotate [status|request|approve] ...
+go run ./cmd/agentid rotate [status|request|approve] ...   # dual-control request/approve
 go run ./cmd/agentid pq drain --queue DIR --key SEEDFILE
 
 # Lifecycle and public verification
@@ -202,6 +208,7 @@ The commercial operator layer lives in the private `agentid-enterprise` module a
 | Guide | Read it to... |
 |---|---|
 | [reference/quickstart.md](docs/reference/quickstart.md) | Get from cold clone to an offline-verified receipt |
+| [reference/install.md](docs/reference/install.md) | Install a verified release (Homebrew tap, installer, container, go install) |
 | [architecture/overview.md](docs/architecture/overview.md) | Understand components, constraints, flows and open questions |
 | [architecture/ideal-state-design.md](docs/architecture/ideal-state-design.md) | Read the exhaustive design, decision records and the §9 today/target ledger |
 | [architecture/target-completion-design.md](docs/architecture/target-completion-design.md) | Read the design for the remaining target items (pack, control plane, regions, HSM, import matrix, classification) |

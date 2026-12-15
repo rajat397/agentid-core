@@ -80,7 +80,7 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("An authority broker for your agents");
     expect(sourceHtml).toContain("Your agent gets a signed mandate with scoped, expiring authority");
     expect(sourceHtml).toContain("Platform teams shipping agents that spend or change prod");
-    expect(sourceHtml).toContain("builds the bundle from a mandate plus tools registry");
+    expect(sourceHtml).toContain("produces one signed mandate with per-harness projections");
     expect(sourceHtml).toContain("Autonomy you can hand over");
     expect(sourceHtml).toContain("Every verdict leaves a signed receipt your auditor verifies offline");
     expect(sourceHtml).toContain("Only gated paths are covered");
@@ -112,7 +112,7 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("sandbox → read-only → local writes");
     expect(sourceHtml).toContain("Intercom Fin");
     expect(sourceHtml).toContain("On routed MCP/PEP paths, Agentid adds brokered credentials");
-    expect(sourceHtml).toContain("one mandate pack across harnesses is the target");
+    expect(sourceHtml).toContain("central enforcement across harnesses is the target");
     expect(sourceHtml).toContain("If hooks plus PR review plus SIEM already suffice, hooks may be enough");
   });
 

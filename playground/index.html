@@ -97,7 +97,7 @@
       <article class="value-card">
         <span class="mono">01 · DEFINE ONCE</span>
         <h3>One mandate per agent</h3>
-        <p>Systems, effects, caps, approvers, expiry — one signed file in Git. Today <code>agentid compile</code> turns it into a loadable bundle; one signed pack across harnesses is the target.</p>
+        <p>Systems, effects, caps, approvers, expiry — one signed file in Git. Today <code>agentid pack build</code> signs one mandate and projects it per harness (attenuation-checked); central enforcement is the target.</p>
       </article>
       <article class="value-card">
         <span class="mono">02 · BROKER</span>
@@ -122,7 +122,7 @@ deny: [delete_production_data, export_customer_database, grant_admin_access]
 expires: 2026-12-31
 session_scope: ticket-batch
 evidence_retention: 7 years</pre>
-    <p class="value-note mono">Today <code>agentid compile</code> turns this mandate plus a tools registry into a loadable bundle (and <code>agentid sign</code> signs it). One pack distributed across every harness is the target; the loop above is the final state, labeled as such.</p>
+    <p class="value-note mono">Today <code>agentid compile</code> and <code>agentid pack build</code> turn this mandate plus a tools registry into a loadable bundle and per-harness projections. One pack enforced centrally across every harness is the target; the loop above is the final state, labeled as such.</p>
     <p class="value-note mono">Trust ladder: sandbox → read-only → local writes → external reads → approved consequential writes → narrowly autonomous production operations.</p>
   </div>
 </section>
@@ -178,7 +178,9 @@ evidence_retention: 7 years</pre>
   <div class="wrap">
     <div class="sec-head"><h2>Start here. Six answers, each under thirty words.</h2></div>
     <div class="quickstart-bar mono"><span>bash</span><button type="button" class="copy-btn" data-copy-source="start-code" aria-label="Copy start commands">copy</button></div>
-    <pre class="quickstart mono" id="start-code"># install a verified release (cosign required)
+    <pre class="quickstart mono" id="start-code"># Homebrew tap
+brew install rajat397/tap/agentid
+# or install a verified release (cosign required)
 AGENTID_VERSION=&lt;release&gt; bash &lt;(curl -fsSL "https://github.com/rajat397/agentid-core/releases/download/${AGENTID_VERSION}/install.sh")
 agentid quickstart --out ./quickstart</pre>
     <div class="value-grid">
@@ -195,7 +197,7 @@ agentid quickstart --out ./quickstart</pre>
       <article class="value-card">
         <span class="mono">03 · HOW DOES IT WORK</span>
                 <h3>Define the mandate once</h3>
-                <p>One signed mandate per agent defines systems, effects, caps, and approvers; enforcement is central. Today <code>agentid compile</code> builds the bundle from a mandate plus tools registry; cross-harness distribution is the labeled target.</p>
+                <p>One signed mandate per agent defines systems, effects, caps, and approvers; enforcement is central. Today <code>agentid pack build</code> produces one signed mandate with per-harness projections; a central control plane distributing them is the labeled target.</p>
       </article>
       <article class="value-card">
         <span class="mono">04 · WHAT DO YOU GET</span>
@@ -213,7 +215,7 @@ agentid quickstart --out ./quickstart</pre>
                 <p>Run the local demo — no account, no card. Then gate one harness or gateway in shadow for a week, and enforce when verdicts match intent. Consequential calls still block in shadow.</p>
       </article>
     </div>
-    <p class="value-note mono">Why not hooks alone? Managed hooks can block local commands; hooks are decision-only for mapped tools. On routed MCP/PEP paths, Agentid adds brokered credentials and portable offline evidence; one mandate pack across harnesses is the target. If hooks plus PR review plus SIEM already suffice, hooks may be enough.</p>
+    <p class="value-note mono">Why not hooks alone? Managed hooks can block local commands; hooks are decision-only for mapped tools. On routed MCP/PEP paths, Agentid adds brokered credentials and portable offline evidence; one signed pack per agent ships with per-harness projections, and central enforcement across harnesses is the target. If hooks plus PR review plus SIEM already suffice, hooks may be enough.</p>
   </div>
 </section>
 
@@ -256,7 +258,7 @@ agentid quickstart --out ./quickstart</pre>
     <div class="sec-head"><h2>Every agent has an identity. None has authority by default.</h2></div>
     <p class="lead">agentid separates the agent that reasons from the boundary that decides. The decision is deterministic, the credentials stay at the boundary, and the evidence survives the agent. On paths routed through the gate — unwired paths stay uncovered.</p>
     <div class="map-grid">
-      <article class="map-card"><div class="cap-top"><span class="cap-pill blue">Identity</span></div><h3>Distinct agent identity</h3><p>A signed delegation chain names the actor, audience, exact permissions, expiry and attestation. Each hop can only narrow the parent grant. Today compiled by <code>agentid compile</code> from a mandate; cross-harness distribution is the target.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/key-chain.md">key chain →</a></article>
+      <article class="map-card"><div class="cap-top"><span class="cap-pill blue">Identity</span></div><h3>Distinct agent identity</h3><p>A signed delegation chain names the actor, audience, exact permissions, expiry and attestation. Each hop can only narrow the parent grant. Today compiled from a mandate; per-harness projections ship with <code>pack build</code>; central distribution is the target.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/key-chain.md">key chain →</a></article>
       <article class="map-card"><div class="cap-top"><span class="cap-pill amber">No credentials</span></div><h3>Credential-holding PEP</h3><p>On routed paths the MCP wrapper holds downstream secrets. The agent sees tools and arguments, never the credential that executes them.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/mcp-wrapper.md">wrapper →</a></article>
       <article class="map-card"><div class="cap-top"><span class="cap-pill pink">No widening</span></div><h3>Deterministic decision</h3><p>Deny-overrides across profiles, implicit deny, typed predicates, budgets, stage ceilings and provenance taint. Computed from policy — never predicted.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/policy-combining.md">decision →</a></article>
       <article class="map-card"><div class="cap-top"><span class="cap-pill green">No re-trust</span></div><h3>Offline-verifiable evidence</h3><p>Receipts, status lists, anchors and signer keys travel in one bundle. (OTel spans are a separate static demo — see Proof.) The auditor checks the math, not our service.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">bundle →</a></article>
@@ -322,7 +324,7 @@ PII: subject refs pseudonymous by default
       <article class="moat-item"><span class="mono">HARNESS SURFACE</span><h3>Already in your stack</h3><p>Paste-in gates for the harnesses teams already run. A follower must rebuild that surface harness by harness.</p></article>
       <article class="moat-item"><span class="mono">PORTABLE EVIDENCE</span><h3>Your receipts outlive us</h3><p>Signed bundles verify offline with your keys, and corrections stay public. Evidence portability compounds as fleets grow.</p></article>
     </div>
-    <p class="value-note mono">TARGET · FINAL STATE — the one-pack compile ships; distributing one pack across every harness is the remaining moat step (Stage-1 roadmap). Dual signatures and offline verification are table stakes, not the moat.</p>
+    <p class="value-note mono">TARGET · FINAL STATE — one signed pack with per-harness projections ships; central control-plane distribution is the remaining moat step (Stage-1 roadmap). Dual signatures and offline verification are table stakes, not the moat.</p>
     <div class="thesis-links">
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-log.md">Verification log →</a>
       <a href="#flow">Follow one action →</a>
@@ -413,13 +415,13 @@ agentid — the full lifecycle, running against real Go code
     <p class="lead">Binaries, checksums, a Homebrew formula and a signed container. The installer verifies the Sigstore signature and the checksum before anything lands on disk. Commands below are regenerated on every deploy with the current release tag.</p>
     <div class="quickstart-bar mono"><span>bash</span><button type="button" class="copy-btn" data-copy-source="download-code" aria-label="Copy download commands">copy</button></div>
     <pre class="quickstart mono" id="download-code"><!-- DOWNLOAD_CAPTURE_START -->
-export AGENTID_VERSION=v0.2.0 INSTALL_DIR="$HOME/.agentid/bin"
+export AGENTID_VERSION=v0.4.0 INSTALL_DIR="$HOME/.agentid/bin"
 curl -fsSL https://raw.githubusercontent.com/rajat397/agentid-core/main/scripts/install.sh -o /tmp/agentid-install.sh
 AGENTID_VERSION="$AGENTID_VERSION" INSTALL_DIR="$INSTALL_DIR" bash /tmp/agentid-install.sh
 # direct binaries, Homebrew and container for the same tag:
-https://github.com/rajat397/agentid-core/releases/tag/v0.2.0
-brew install https://github.com/rajat397/agentid-core/releases/download/v0.2.0/agentid.rb
-docker pull ghcr.io/rajat397/agentid-core:v0.2.0
+https://github.com/rajat397/agentid-core/releases/tag/v0.4.0
+brew install rajat397/tap/agentid
+docker pull ghcr.io/rajat397/agentid-core:v0.4.0
 <!-- DOWNLOAD_CAPTURE_END --></pre>
   </div>
 </section>
