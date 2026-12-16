@@ -1,0 +1,6 @@
+{"version": 2, "width": 104, "height": 30, "timestamp": 1797450918, "env": {"SHELL": "/bin/bash", "TERM": "tmux-256color"}}
+[0.010936, "o", "hello from a recorded terminal\r\n"]
+[0.013712, "o", "step 1\r\n"]
+[0.422268, "o", "step 2\r\n"]
+[0.825144, "o", "step 3\r\n"]
+[1.228167, "o", "API_KEY=demo\r\n"]

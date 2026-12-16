@@ -44,6 +44,26 @@ Verified:
    fell outside the recording. Lesson: wait for visible terminal text (`tmux capture-pane`),
    and stop recording when the driver finishes rather than at a fixed length.
 
+## Expansion 2026-12-17 - a real recorder driven from the live terminal
+
+Done through the bridge (tmux send-keys into the window, not from the TUI):
+
+- `asciinema` (via `uvx`) recorded a scripted session to `session.cast`.
+- `agg` (GitHub release) rendered the cast to a 4-frame GIF (1021x694);
+  OCR of the GIF reads the recorded content ("hello from a recorded terminal",
+  "step 1", "step 2"). Artifacts: `intent-work/scenario-media/07-recorder-tool/`.
+
+Failures hit while doing it:
+
+- `agg` GNU/Linux build requires `GLIBC_2.38`, which this host does not have
+  (`/lib/x86_64-linux-gnu/libc.so.6: version GLIBC_2.38 not found`). The static
+  `agg-x86_64-unknown-linux-musl` build works.
+- `gh release download` has no `--clobber` flag (an earlier version accepted
+  it); use `--dir` and rename afterwards.
+- A "wait until the output appears" loop matched the *typed command* itself
+  (`session.gif` in the command line) before agg had produced anything, so a
+  check can race: poll the artifact file, not the pane text.
+
 ## Limitations
 
 - The window is a Chrome (XWayland) window, not a native Wayland terminal; capture is of the
