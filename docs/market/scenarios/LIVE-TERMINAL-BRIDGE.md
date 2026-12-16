@@ -72,6 +72,13 @@ A second demo cast (mandate display, a capped refund, a blocked line, a receipt 
 was recorded through the bridge and produced `session2.cast/.gif/.mp4`
 (7 s, 7 frames, 1288x1484); OCR of the MP4 reads the terminal text.
 
+A third cast (`session3.*`, 21.7 s, 509 frames) fixes two readability issues:
+commands are **typed character by character** (the demo prints each byte with a
+40 ms delay into the recorded PTY, so they appear in real time instead of
+pre-existing on screen), and there is **2 s of quiet at the start and end**
+(`sleep 2` around the demo; `agg --idle-time-limit 2` keeps it). The commands are
+typed by a script, not a human - a synthetic typist, stated as such.
+
 ## Limitations
 
 - The window is a Chrome (XWayland) window, not a native Wayland terminal; capture is of the
