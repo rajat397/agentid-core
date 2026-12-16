@@ -1,0 +1,9 @@
+{"version": 2, "width": 105, "height": 52, "timestamp": 1797452163, "env": {"SHELL": "/bin/bash", "TERM": "tmux-256color"}}
+[0.005201, "o", "agentid demo terminal\r\n---------------------\r\n"]
+[0.007317, "o", "$ cat mandate.yaml\r\n"]
+[0.008493, "o", "agent: support-refund-agent\r\nallow: {systems: [stripe, zendesk], max_amount: 500}\r\n"]
+[1.010848, "o", "$ jq -c . <<< '{action: refund, amount: 1500}'\r\n"]
+[1.052685, "o", "\u001b[1;39m{\u001b[0m\u001b[34;1m\"action\"\u001b[0m\u001b[1;39m:\u001b[0m\u001b[0;32m\"refund\"\u001b[0m\u001b[1;39m,\u001b[0m\u001b[34;1m\"amount\"\u001b[0m\u001b[1;39m:\u001b[0m\u001b[0;39m1500\u001b[0m\u001b[1;39m\u001b[1;39m}\u001b[0m\r\n"]
+[2.056333, "o", "\u001b[31mblocked: amount 1500 exceeds cap 500\u001b[0m\r\n"]
+[3.059385, "o", "\u001b[32mreceipt: rcp_demo_1234  (signed, offline-verifiable)\u001b[0m\r\n"]
+[4.063275, "o", "done\r\n"]

@@ -64,6 +64,14 @@ Failures hit while doing it:
   (`session.gif` in the command line) before agg had produced anything, so a
   check can race: poll the artifact file, not the pane text.
 
+## MP4 output
+
+`agg` only emits GIF (it is an asciinema GIF generator), so MP4 is a transcode:
+`agg --font-size 20 session.cast session.gif && ffmpeg -i session.gif -pix_fmt yuv420p session.mp4`.
+A second demo cast (mandate display, a capped refund, a blocked line, a receipt line)
+was recorded through the bridge and produced `session2.cast/.gif/.mp4`
+(7 s, 7 frames, 1288x1484); OCR of the MP4 reads the terminal text.
+
 ## Limitations
 
 - The window is a Chrome (XWayland) window, not a native Wayland terminal; capture is of the
