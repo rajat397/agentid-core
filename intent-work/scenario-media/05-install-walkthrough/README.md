@@ -16,7 +16,11 @@ workflow segment.
 - `entry.sh` / `entry2.sh` - container entry points that record the segments
 - `cfg/` - mandate and tools
 
-Known state: in text mode the session completes all three calls (allow +
-two denials with receipt ids). In the recorded xterm segment the screen
-freezes after the first call, so the denial frames are not captured yet
-(logged as an issue). No certification is claimed.
+Latest take (`driver.sh` + `entry3.sh`): one continuous recording of a
+human typing every command into a real tmux/xterm session. The install,
+`agentid version`, `compile` and `config check` steps are shown typed and
+executed. Known issue (ISSUES.md #7): `agentd mcp-serve` exited 127 in that
+take, so the gated calls have no server responses yet. An earlier
+non-typed segment did show a denial with its receipt id (the OCR marker
+mismatch that hid it is corrected in ISSUES.md #5). No certification is
+claimed.

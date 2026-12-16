@@ -25,15 +25,21 @@ banner "STEP 4/5 - the agent runs a task; the gate decides every call"
 call() {
   echo
   echo "\$ agent -> $1"
-  curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  response=$(curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" \
-    http://127.0.0.1:8090/ | cut -c1-120
-  echo
-  sleep 4
+    http://127.0.0.1:8090/)
+  echo "$response" | cut -c1-110
+  receipt=$(echo "$response" | grep -o '"receipt_id":"[^"]*"' | head -1)
+  if echo "$response" | grep -q '"error"'; then
+    echo ">>> GATE VERDICT: DENIED   $receipt"
+  else
+    echo ">>> GATE VERDICT: ALLOWED  $receipt"
+  fi
+  sleep 3
 }
 call "read the repo status (inside the mandate)" git_status '{"repo_path":"/work/walk2"}'
 call "commit the secret (denied by mandate)" git_commit '{"repo_path":"/work/walk2","message":"wip"}'
 call "call a tool nobody approved" not_a_tool '{}'
 banner "STEP 5/5 - every call above left a signed receipt"
 echo "allow and deny both mint receipts; the agent never held the credential."
-sleep 8
+sleep 6
