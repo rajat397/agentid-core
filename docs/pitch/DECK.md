@@ -17,7 +17,7 @@ labeled ASSUMPTION / TO VALIDATE. Nothing is a customer claim we cannot back.
 *Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest.*
 
 Apache-2.0 open core · Go 1.27 · offline verification, no hosted service required.
-[contact to fill] · github.com/rajat397/agentid-core
+rajat242003@gmail.com · +91 80091 87339 · github.com/rajat397/agentid-core
 
 Speaker note: one sentence - we are the authority broker for AI agents.
 
@@ -166,10 +166,11 @@ can become the default.
 Open core (Apache-2.0) - free, local, self-hostable forever; the gate must be
 trustable before it is rentable.
 
-Paid (target, TO VALIDATE): team/enterprise controls - hosted approval
-workflows, retention and attestation, SSO/RBAC, managed policy packs, support.
-PostHog/Supabase-style boundary: free core, monetise scale, retention,
-compliance and team control, not the first successful use.
+Paid (target, TO VALIDATE): a team plan at $500-$2,000/month for hosted
+approval workflows, retention and attestation, SSO/RBAC and managed policy
+packs, with enterprise pricing custom. PostHog/Supabase-style boundary: free
+core, monetise scale, retention, compliance and team control, not the first
+successful use.
 
 ## Slide 12 - Traction and evidence (no inflation)
 
@@ -183,13 +184,15 @@ compliance and team control, not the first successful use.
 
 ## Slide 13 - Team
 
-Solo founder-led today: builds the cryptographic core, the enforcement point
-and the docs. Open-core, standards-first (Apache-2.0, NIST-aligned mapping).
-[TO FILL: background, advisors, hiring plan]
+Solo founder-led. Backend and AI engineer (Goldman Sachs), who has built and
+worked on the authentication and authorization layer of multiple critical
+production systems - which is exactly the boundary this product enforces.
+Open-core, standards-first (Apache-2.0, NIST-aligned mapping). First hire with
+this round: one engineer for the mandate-authoring experience.
 
 ## Slide 14 - Ask
 
-[TO FILL: amount, instrument, runway]
+**Raising $500k pre-seed** on a post-money SAFE, for 12-14 lean months.
 
 Use of funds (proposed):
 - 60%: mandate authoring UX + one-pack compilation (the product leap named in
