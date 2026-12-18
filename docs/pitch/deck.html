@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>agentid - pitch deck</title>
+<style>
+  :root { --bg: #0A0E14; --ink: #E6EDF3; --muted: #8B98A5; --line: #1F2937; --accent: #5EEAD4; --warn: #F59E0B; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: "Inter", "Helvetica Neue", Arial, sans-serif; }
+  .slide { width: 1280px; height: 720px; padding: 64px 80px; page-break-after: always; position: relative; display: flex; flex-direction: column; justify-content: center; }
+  .slide:last-child { page-break-after: auto; }
+  .kicker { font: 600 14px/1 "JetBrains Mono", monospace; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); margin-bottom: 18px; }
+  h1 { font-size: 62px; line-height: 1.05; margin: 0 0 20px; letter-spacing: -0.02em; }
+  h2 { font-size: 46px; line-height: 1.1; margin: 0 0 24px; letter-spacing: -0.015em; }
+  h3 { font-size: 26px; margin: 0 0 10px; }
+  p, li { font-size: 21px; line-height: 1.45; color: var(--ink); }
+  .muted { color: var(--muted); }
+  .mono { font-family: "JetBrains Mono", monospace; }
+  .accent { color: var(--accent); }
+  ul { margin: 0; padding-left: 26px; }
+  li { margin: 6px 0; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 18px 22px; background: rgba(255,255,255,.02); }
+  .card h3 { font-size: 19px; color: var(--accent); }
+  .card p { font-size: 17px; margin: 4px 0 0; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); font-size: 16px; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; }
+  .big { font-size: 30px; line-height: 1.3; }
+  .stat { display: flex; gap: 34px; margin-top: 10px; }
+  .stat b { display: block; font-size: 42px; color: var(--accent); font-family: "JetBrains Mono", monospace; }
+  .stat span { font-size: 15px; color: var(--muted); }
+  .tag { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; color: var(--muted); margin-right: 8px; }
+  .warn { color: var(--warn); }
+  .foot { position: absolute; bottom: 30px; left: 80px; right: 80px; display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); font-family: "JetBrains Mono", monospace; }
+  .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0 6px; }
+  .flow div { border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-size: 16px; }
+  .flow b { color: var(--accent); display: block; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 4px; }
+  blockquote { margin: 18px 0 0; padding-left: 20px; border-left: 3px solid var(--accent); font-size: 23px; }
+</style>
+</head>
+<body>
+
+<section class="slide">
+  <div class="kicker">agentid · pre-seed</div>
+  <h1>agentid</h1>
+  <p class="big">Give agents scoped authority, not your credentials.<br/><span class="accent">Deny what exceeds it; prove the rest.</span></p>
+  <p class="muted" style="margin-top:44px">rajat242003@gmail.com · +91 80091 87339 · github.com/rajat397/agentid-core</p>
+  <p class="muted" style="font-size:16px;margin-top:6px">Apache-2.0 open core · Go · offline verification, no hosted service required</p>
+  <div class="foot"><span>agentid</span><span>1 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">One line</div>
+  <h2>agentid makes every consequential agent action <span class="accent">provably authorised</span> - or blocks it <span class="accent">before it executes</span>.</h2>
+  <p class="muted">Consequential: the agent touched money, production, non-public data, or acted as the principal - no human reviewed it, and it is not trivially undoable.</p>
+  <div class="foot"><span>agentid</span><span>2 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Problem</div>
+  <h2>Your agent already carries production credentials.</h2>
+  <p>Possession of the token is permission, so every action it can reach is pre-authorised before anyone is asked. That is the gap an auditor finds at 3am: <b>the token was valid, the action was never intended</b> - and nobody can independently prove who authorised it.</p>
+  <ul style="margin-top:16px">
+    <li>Replit's AI agent deleted a production database (July 2025).</li>
+    <li>Air Canada was held liable for its chatbot's unauthorised fare promise (2024).</li>
+    <li>CSA survey (Jan 2026, 418 IT/security professionals): <b>65%</b> reported an agent-related incident in 12 months.</li>
+  </ul>
+  <div class="foot"><span>agentid</span><span>3 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">The earned secret</div>
+  <div class="cols">
+    <div class="card"><h3>What everyone agrees on</h3><p>Agents need guardrails - hooks, prompts, a review step.</p></div>
+    <div class="card"><h3>What we believe</h3><p>Hooks run <b>as the agent</b>, under its own authority. A compromised or injected agent can disable or rewrite them.</p></div>
+  </div>
+  <blockquote>The only trustworthy control sits outside the agent at the credential boundary - and it must emit evidence that stays checkable after the agent, the vendor and the cloud are gone.</blockquote>
+  <p class="muted" style="margin-top:18px">Earned by building the enforcement point itself: operator-owned fields override agent input, credentials never enter the agent process, every verdict is signed and hash-chained.</p>
+  <div class="foot"><span>agentid</span><span>4 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Why now</div>
+  <h2>Agents are in production. The proof layer is not.</h2>
+  <ul>
+    <li><b>57%</b> of B2B decision makers run agents in production (G2, Aug 2025, n=1,035); <b>56%</b> of enterprise leaders (Wing VC, Dec 2025, n=181); <b>33%</b> of CXOs, <b>+48%</b> planning within a year (Battery Ventures, late 2025, n=100).</li>
+    <li>Fully autonomous production action is still rare (Jellyfish: under 0.2% of ~20M merged PRs) - that is the trust gap.</li>
+    <li>MCP (Nov 2024) standardised tool-using agents - and gave one place to interpose.</li>
+    <li>EU AI Act Articles 12/19 require automatic logging; SOC 2 CC8.1 expects authorised-change evidence; NIST NCCoE's Feb 2026 draft asks how agents prove authority per action (no endorsement claimed).</li>
+  </ul>
+  <div class="foot"><span>agentid</span><span>5 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Solution</div>
+  <h2>Three layers, like a corporate expense policy.</h2>
+  <div class="cols" style="grid-template-columns:1fr 1fr 1fr">
+    <div class="card"><h3>1 · Mandate</h3><p>Systems, effect classes, caps, expiry, approvers, prohibitions - signed once.</p></div>
+    <div class="card"><h3>2 · Bound approval</h3><p>At thresholds the agent stops with context; the approval binds to the exact action digest.</p></div>
+    <div class="card"><h3>3 · Receipt</h3><p>Every verdict signed and hash-chained, verifiable offline without calling us.</p></div>
+  </div>
+  <p style="margin-top:24px">The gate validates the mandate chain - signatures, attenuation, audience, expiry, revocation, typed predicates, provenance, budgets - <b>before</b> any downstream call, and it holds the real credential. Only an allow reaches the tool. A deny writes a receipt too.</p>
+  <p class="accent mono" style="font-size:18px;margin-top:14px">Authorise the agent once at its authority boundary; enforce centrally wherever its capabilities are exercised.</p>
+  <div class="foot"><span>agentid</span><span>6 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Product today</div>
+  <div class="flow">
+    <div><b>01</b>Principal signs a mandate</div>
+    <div><b>02</b>Issuer mints a delegation</div>
+    <div><b>03</b>Agent gets authority, not secrets</div>
+    <div><b>04</b>Gate builds the canonical action</div>
+    <div><b>05</b>Local deterministic decision</div>
+    <div><b>06</b>Downstream runs only on allow</div>
+    <div><b>07</b>Signed receipt is minted</div>
+    <div><b>08</b>Auditor verifies offline</div>
+  </div>
+  <p style="margin-top:18px"><b>Shipped:</b> mandate compile + signed bundles, the credential-holding MCP gate, approval workflows (HTTP review, Slack), signed receipts, offline evidence export/verify, and the narrated <span class="mono">#flow</span> walkthrough on the site.</p>
+  <p class="warn" style="margin-top:10px"><b>Partial, stated plainly:</b> revocation is expiry plus partial status lists; anchoring is operator-scheduled; unwired paths are not covered; mandate authoring is still fragmented across delegation, profile and tool-mapping files.</p>
+  <div class="foot"><span>agentid</span><span>7 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Market</div>
+  <h2>A new layer inside IAM and AI governance.</h2>
+  <p><b>Top-down (ambition):</b> the control plane every company needs before agents touch money, data or production.</p>
+  <p style="margin-top:10px"><b>Bottom-up (credibility - assumption, to validate):</b></p>
+  <p class="mono" style="font-size:17px;border:1px solid var(--line);border-radius:8px;padding:16px 20px">
+    ~50,000 companies running production-capable agents in 5 years<br/>
+    × $500-$5,000 per company per month for authority infrastructure<br/>
+    = $0.3B-$3B annual pool</p>
+  <p class="muted">We do not have a validated TAM and we say so. The assumption to test: teams pay for <i>prevention + portable evidence</i> out of existing IAM/security budgets.</p>
+  <div class="foot"><span>agentid</span><span>8 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Competition</div>
+  <table>
+    <tr><th>Alternative</th><th>What it does</th><th>Where it stops</th></tr>
+    <tr><td>Harness permissions / hooks</td><td>Block local tool calls</td><td>Run under the agent's own authority; no signed portable evidence</td></tr>
+    <tr><td>CI/CD approvals, bot accounts</td><td>Human merge gates</td><td>Silent on mid-pipeline agent discretion; shared accounts have no principal</td></tr>
+    <tr><td>OAuth scopes / OIDC</td><td>Token rights</td><td>No intent, constraints, approver or chain to prove</td></tr>
+    <tr><td>Policy engines</td><td>Decide policy</td><td>No credential custody, approval binding or receipts</td></tr>
+    <tr><td>Observability / traces</td><td>Record what happened</td><td>Mutable, vendor-held, after the fact</td></tr>
+    <tr><td>Gateways / proxies</td><td>Route and log</td><td>Not an authorisation decision point with offline evidence</td></tr>
+    <tr><td>Workload identity (SPIFFE et al.)</td><td>Who the workload is</td><td>Not what it may do, or who approved it</td></tr>
+  </table>
+  <p class="muted" style="margin-top:12px;font-size:17px">The claim is the intersection: credential custody + local deterministic decision + bound approvals + offline verifiable receipts, across harnesses.</p>
+  <div class="foot"><span>agentid</span><span>9 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Moat</div>
+  <h2>A follower can copy the idea in a weekend.</h2>
+  <p>What it cannot shortcut is the boring accumulation: mandate packs per harness, integrations that already work, and evidence customers keep because it verifies without us.</p>
+  <p style="margin-top:12px">Standards-based on purpose - OAuth 2.1, RFC 8693, SPIFFE-style identities, NIST mapping - so adoption is not a proprietary cul-de-sac. Open core so the format can become the default.</p>
+  <div class="foot"><span>agentid</span><span>10 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Business model</div>
+  <h2>Open core, then team and enterprise control.</h2>
+  <div class="cols">
+    <div class="card"><h3>Free forever</h3><p>Apache-2.0 core: local, self-hostable, no account. The gate must be trustable before it is rentable.</p></div>
+    <div class="card"><h3>Paid (target, to validate)</h3><p>Team plan $500-$2,000/month: hosted approvals, retention and attestation, SSO/RBAC, managed policy packs. Enterprise custom.</p></div>
+  </div>
+  <p class="muted" style="margin-top:16px">PostHog/Supabase-style boundary: monetise scale, retention, compliance and team control - not the first successful use.</p>
+  <div class="foot"><span>agentid</span><span>11 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Traction and evidence - no inflation</div>
+  <div class="stat">
+    <div><b>p50 4.0ms</b><span>deny path incl. receipt signing, n=200</span></div>
+    <div><b>p95 8.4ms</b><span>local, 2026-12-12</span></div>
+    <div><b>9</b><span>harness integrations</span></div>
+    <div><b>0</b><span>hosted services required</span></div>
+  </div>
+  <ul style="margin-top:20px">
+    <li>Offline evidence verification works: <span class="mono">evidence export → verify</span>.</li>
+    <li>Open-source enforcement point, Apache-2.0, with a claim-by-claim standards matrix.</li>
+    <li class="warn"><b>No paying customers yet. No design partners announced.</b> That is the gap this round closes - we will not dress it up.</li>
+  </ul>
+  <div class="foot"><span>agentid</span><span>12 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">Team</div>
+  <h2>Solo founder-led.</h2>
+  <p>Backend and AI engineer at Goldman Sachs, who has built and worked on the authentication and authorization layer of multiple critical production systems - exactly the boundary this product enforces.</p>
+  <p class="muted" style="margin-top:12px">First hire with this round: one engineer for the mandate-authoring experience.</p>
+  <div class="foot"><span>agentid</span><span>13 / 14</span></div>
+</section>
+
+<section class="slide">
+  <div class="kicker">The ask</div>
+  <h1 style="font-size:52px">$500k pre-seed</h1>
+  <p class="big" style="margin-top:0">Post-money SAFE · 12-14 lean months.</p>
+  <table style="margin-top:20px">
+    <tr><td style="width:70px"><b>60%</b></td><td>Mandate authoring UX and one-pack compilation - the product leap - plus harness integrations</td></tr>
+    <tr><td><b>25%</b></td><td>Design-partner motion: 10 teams, one guarded path each, shadow mode first; success = 3 of 10 repeat unprompted</td></tr>
+    <tr><td><b>15%</b></td><td>Evidence packaging (hash chain, retention, attestation) for audit</td></tr>
+  </table>
+  <p style="margin-top:20px">Milestones this capital must buy: <b>3 paying design partners</b>, <b>10 unprompted repeat runs</b>, and <b>one auditor accepting an offline bundle as supporting evidence</b>.</p>
+  <div class="foot"><span>agentid</span><span>14 / 14</span></div>
+</section>
+
+</body>
+</html>
