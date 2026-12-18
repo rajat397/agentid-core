@@ -53,7 +53,7 @@
       <span class="hline"><span class="grad">Deny what exceeds it; prove the rest.</span></span>
     </h1>
     <p class="sr-only">Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest.</p>
-    <p class="sub">Target: one mandate per agent — define it once at the agent's authority boundary, broker scoped authority centrally, deny what exceeds it, prove the rest offline. Today: a compiled mandate bundle, a credential-holding gate and signed receipts cover routed calls. Unwired paths stay uncovered. Verification does not call a vendor service.</p>
+    <p class="sub">An agent holding a production token can do anything that token allows, and afterwards nobody can prove who authorized it. Target: one mandate per agent, defined once at the authority boundary, brokered centrally, denying what exceeds it and proving the rest offline. Today a compiled mandate bundle, a credential-holding gate and signed receipts cover routed calls; Unwired paths stay uncovered. Verification does not call a vendor service.</p>
     <div class="hero-ctas">
       <a class="btn primary" href="#run">Wire one path <span aria-hidden="true">→</span></a>
       <a class="btn ghost" id="denial-cta" href="#flow">See the denial</a>
@@ -237,7 +237,7 @@ agentid quickstart --out ./quickstart</pre>
 <section id="value" class="value-section">
   <div class="wrap">
     <div class="sec-head"><h2>The 3am question.</h2></div>
-    <p class="lead">Your agent already carries production credentials, so every reachable action is pre-authorized before anyone asks. Agentid replaces that ambient authority with a signed mandate: inside it, the agent acts freely; outside it, the call stops before downstream — and the receipt proves who authorized what.</p>
+    <p class="lead">Your agent already carries production credentials, so every action it can reach is pre-authorized before anyone asks. That is the gap an auditor finds at 3am: the token was valid, the action was never intended. agentid replaces ambient authority with a signed mandate. Inside it the agent acts freely. Outside it, the call stops before anything downstream, and the receipt proves who authorized what.</p>
     <div class="value-grid">
       <article class="value-card">
         <span class="mono">01 · THE INCIDENT</span>
@@ -263,7 +263,7 @@ agentid quickstart --out ./quickstart</pre>
 <section id="system">
   <div class="wrap">
     <div class="sec-head"><h2>Every agent has an identity. None has authority by default.</h2></div>
-    <p class="lead">agentid separates the agent that reasons from the boundary that decides. The decision is deterministic, the credentials stay at the boundary, and the evidence survives the agent. On paths routed through the gate — unwired paths stay uncovered.</p>
+    <p class="lead">The agent reasons. A separate boundary decides. Credentials stay at that boundary, the decision is deterministic, and the evidence outlives the agent's session. Paths routed through the gate are covered. Unwired paths are not, and the page does not pretend otherwise.</p>
     <div class="map-grid">
       <article class="map-card"><div class="cap-top"><span class="cap-pill blue">Identity</span></div><h3>Distinct agent identity</h3><p>A signed delegation chain names the actor, audience, exact permissions, expiry and attestation. Each hop can only narrow the parent grant. Today compiled from a mandate; per-harness projections ship with <code>pack build</code>; central distribution is the target.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/key-chain.md">key chain →</a></article>
       <article class="map-card"><div class="cap-top"><span class="cap-pill amber">No credentials</span></div><h3>Credential-holding PEP</h3><p>On routed paths the MCP wrapper holds downstream secrets. The agent sees tools and arguments, never the credential that executes them.</p><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/mcp-wrapper.md">wrapper →</a></article>
@@ -324,7 +324,7 @@ PII: subject refs pseudonymous by default
 <section id="moat" class="moat-section">
   <div class="wrap">
     <div class="sec-head"><h2>What would make this hard to copy.</h2></div>
-    <p class="lead">If the final state lands, the advantage compounds from assets a follower cannot shortcut: mandate packs, harness integrations, and evidence customers keep.</p>
+    <p class="lead">A follower can copy the idea in a weekend. What it cannot shortcut is the boring accumulation: mandate packs for each harness, integrations that already work, and evidence customers keep because it verifies without us.</p>
     <div class="moat-grid">
       <article class="moat-item"><span class="mono">NO VENDOR CALLS</span><h3>Nothing to call</h3><p>Verification needs the bundle and a verifier, not our service. Third parties can mount <code>/receipts/verify</code> themselves.</p></article>
       <article class="moat-item"><span class="mono">MANDATE PACKS</span><h3>Defined once, enforced everywhere</h3><p>One signed mandate per agent in Git, compiled to a bundle today (<code>agentid compile</code>). Cross-harness distribution is the target.</p></article>
