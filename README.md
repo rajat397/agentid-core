@@ -35,6 +35,13 @@ evidence_retention: 7 years
 
 *Expiry is structural today; binding and revocation remain partial, and anchoring is operator-scheduled. The pilot proves what is real; `docs/architecture/ideal-state-design.md` §9 is the per-component today/target ledger.*
 
+## See it
+
+The narrated walkthrough follows one purchase end to end and explains each
+step as it happens: on the [flow page](https://rajat397.github.io/agentid-core/#flow),
+or in the repo as [flow-demo.mp4](playground/public/flow-demo.mp4) (recorded
+with [agenttape](https://github.com/rajat397/agenttape)).
+
 ## The problem
 
 Agents inherit broad standing credentials. Possessing the token becomes permission to act, so an irreversible production action can execute outside the intended mandate — and afterward nobody can independently prove who authorized it.
