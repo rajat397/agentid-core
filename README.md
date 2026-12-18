@@ -38,9 +38,12 @@ evidence_retention: 7 years
 ## See it
 
 The narrated walkthrough follows one purchase end to end and explains each
-step as it happens: on the [flow page](https://rajat397.github.io/agentid-core/#flow),
-or in the repo as [flow-demo.mp4](playground/public/flow-demo.mp4) (recorded
-with [agenttape](https://github.com/rajat397/agenttape)).
+step as it happens. The preview below is one frame every three seconds;
+[watch the full video](playground/public/flow-demo.mp4), or see it live on the
+[flow page](https://rajat397.github.io/agentid-core/#flow). Recorded with
+[agenttape](https://github.com/rajat397/agenttape).
+
+[![The narrated flow walkthrough](playground/public/flow-preview.gif)](playground/public/flow-demo.mp4)
 
 ## The problem
 
