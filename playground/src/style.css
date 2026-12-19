@@ -16,7 +16,13 @@
   --code-bg: #0D1219;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html { scroll-behavior: smooth; }
+/* Initial fragment navigation (a shared #video link) must land exactly; smooth
+   scrolling is only for in-page navigation after the reader starts interacting,
+   where a late layout shift cannot strand the target off-screen. */
+html { scroll-behavior: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  html:focus-within { scroll-behavior: smooth; }
+}
 body {
   background: var(--bg);
   color: var(--ink);
@@ -623,7 +629,7 @@ input, textarea { caret-color: var(--accent); }
 .value-card h3 { margin: .9rem 0 .6rem; }
 .value-card p { color: var(--muted); }
 .value-note { margin-top: 1.4rem; color: var(--muted); font-size: .85rem; }
-.flow-demo { margin: 1.6rem 0 0; }
+.flow-demo { margin: 1.6rem 0 0; scroll-margin-top: 5rem; }
 .flow-demo video { display: block; width: 100%; height: auto; border: 1px solid var(--line-2); border-radius: 8px; background: #000; }
 .flow-demo .value-note { margin-top: .8rem; }
 @media (max-width: 980px) { .value-grid { grid-template-columns: 1fr; } }

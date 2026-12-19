@@ -586,3 +586,9 @@ adapterTabs.forEach((button, i) => {
   });
 });
 selectAdapter("mcp");
+
+/* ── mobile menu closes after choosing a destination ───────────── */
+const mobileNav = document.querySelector<HTMLDetailsElement>(".mobile-nav");
+mobileNav?.querySelectorAll("a").forEach((link) => {
+  link.addEventListener("click", () => { mobileNav.open = false; });
+});

@@ -116,6 +116,14 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("If hooks plus PR review plus SIEM already suffice, hooks may be enough");
   });
 
+  it("keeps the walkthrough video addressable by its own section link", () => {
+    const videoFigure = sourceHtml.match(/<figure[^>]*id="video"[^>]*>([\s\S]*?)<\/figure>/);
+    expect(videoFigure).not.toBeNull();
+    expect(videoFigure?.[1]).toContain('src="flow-demo.mp4"');
+    // The #video anchor is reachable from both the desktop and mobile navigation.
+    expect((sourceHtml.match(/href="#video"/g) ?? []).length).toBeGreaterThanOrEqual(2);
+  });
+
   it("keeps the signed-release download section present", () => {
     expect(sourceHtml).toContain('id="download"');
     expect(sourceHtml).toContain("DOWNLOAD_CAPTURE_START");

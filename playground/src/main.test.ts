@@ -169,3 +169,17 @@ describe("adapter tabs", () => {
     expect(document.querySelector('[data-adapter="claude"]')?.getAttribute("aria-selected")).toBe("true");
   });
 });
+
+describe("mobile navigation", () => {
+  it("closes the menu after a section link is chosen", async () => {
+    await loadApp();
+    const menu = document.querySelector<HTMLDetailsElement>(".mobile-nav");
+    expect(menu).not.toBeNull();
+    if (!menu) return;
+    menu.open = true;
+    const link = menu.querySelector<HTMLAnchorElement>('a[href="#video"]');
+    expect(link).not.toBeNull();
+    link?.click();
+    expect(menu.open).toBe(false);
+  });
+});
