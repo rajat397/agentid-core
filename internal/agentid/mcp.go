@@ -299,9 +299,6 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	if err != nil {
 		return rpcError(id, -32602, "invalid arguments: "+err.Error(), w.appendDenialReceipt(mapping.Action, mapping.System, "invalid arguments: "+err.Error()))
 	}
-	if response, decided := w.gateUnknownEffect(id, mapping, action, AsMap(params["arguments"])); decided {
-		return response
-	}
 	if w.config.BundleTTL > 0 && !w.config.BundleIssuedAt.IsZero() {
 		age := time.Since(w.config.BundleIssuedAt)
 		if w.metrics != nil {
@@ -329,6 +326,11 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		policy.RequireSignedApprovals = true
 		policy.RequireTrustedProvenance = true
 		// policy.RequireTrustedApprover is set from w.config for production.
+	}
+	// The unknown-effect catch-all is decided on a fresh bundle with an
+	// available policy: a stale bundle must not route requests to review.
+	if response, decided := w.gateUnknownEffect(id, mapping, action, AsMap(params["arguments"])); decided {
+		return response
 	}
 	var approval map[string]any
 	schemaDrift := false
