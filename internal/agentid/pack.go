@@ -172,27 +172,43 @@ func (p MandatePack) Validate() error {
 	return nil
 }
 
+// mandateSystemsAndEffects collects a mandate's granted systems and effects
+// from both the legacy allow.systems/effects lists and the v1
+// allow.permissions tuples.
+func mandateSystemsAndEffects(mandate map[string]any) (systems, effects map[string]bool) {
+	systems, effects = map[string]bool{}, map[string]bool{}
+	allow := AsMap(mandate["allow"])
+	if allow == nil {
+		return systems, effects
+	}
+	for _, system := range AsSlice(allow["systems"]) {
+		systems[stringValue(system)] = true
+	}
+	for _, effect := range AsSlice(allow["effects"]) {
+		effects[stringValue(effect)] = true
+	}
+	for _, raw := range AsSlice(allow["permissions"]) {
+		grant := AsMap(raw)
+		if system := stringField(grant, "system"); system != "" {
+			systems[system] = true
+		}
+		if effect := stringField(grant, "effect"); effect != "" {
+			effects[effect] = true
+		}
+	}
+	return systems, effects
+}
+
 // checkProjection enforces projection ⊆ pack: systems, tool actions and
 // per-tool allowed args must all be subsets of what the pack grants.
 func (p MandatePack) checkProjection(name string, projection PackProjection) error {
 	if !packEntries[projection.Entry] {
 		return fmt.Errorf("pack projection %q: unknown entry %q", name, projection.Entry)
 	}
-	systems := map[string]bool{}
-	if allow := AsMap(p.Mandate["allow"]); allow != nil {
-		for _, system := range AsSlice(allow["systems"]) {
-			systems[stringValue(system)] = true
-		}
-	}
+	systems, effects := mandateSystemsAndEffects(p.Mandate)
 	for _, system := range projection.Systems {
 		if !systems[system] {
 			return fmt.Errorf("pack projection %q: system %q is not granted by the mandate (projection would widen)", name, system)
-		}
-	}
-	effects := map[string]bool{}
-	if allow := AsMap(p.Mandate["allow"]); allow != nil {
-		for _, effect := range AsSlice(allow["effects"]) {
-			effects[stringValue(effect)] = true
 		}
 	}
 	for _, effect := range projection.Effects {
@@ -310,11 +326,32 @@ func ApplyMandatePack(pack MandatePack, harness, outDir string) ([]string, error
 	viewMandate := cloneStringMap(pack.Mandate)
 	if len(projection.Systems) > 0 || len(projection.Effects) > 0 {
 		allow := cloneStringMap(AsMap(viewMandate["allow"]))
-		if len(projection.Systems) > 0 {
-			allow["systems"] = projection.Systems
-		}
-		if len(projection.Effects) > 0 {
-			allow["effects"] = projection.Effects
+		if permissions, ok := allow["permissions"].([]any); ok {
+			// v1 mandate: narrowing means keeping only the exact grants
+			// inside the projection, never writing legacy systems/effects
+			// beside permissions (the validator forbids the mix).
+			kept := make([]any, 0, len(permissions))
+			for _, raw := range permissions {
+				grant := AsMap(raw)
+				if len(projection.Systems) > 0 && !containsString(projection.Systems, stringField(grant, "system")) {
+					continue
+				}
+				if len(projection.Effects) > 0 && !containsString(projection.Effects, stringField(grant, "effect")) {
+					continue
+				}
+				kept = append(kept, raw)
+			}
+			if len(kept) == 0 {
+				return nil, fmt.Errorf("pack projection %q narrows away every granted permission; refusing to write an empty mandate", harness)
+			}
+			allow["permissions"] = kept
+		} else {
+			if len(projection.Systems) > 0 {
+				allow["systems"] = projection.Systems
+			}
+			if len(projection.Effects) > 0 {
+				allow["effects"] = projection.Effects
+			}
 		}
 		viewMandate["allow"] = allow
 	}

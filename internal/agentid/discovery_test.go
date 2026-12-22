@@ -154,5 +154,5 @@ func TestDoctorDiscoverCLI(t *testing.T) {
 	if len(tools) != 4 {
 		t.Fatalf("written tools = %d", len(tools))
 	}
-	compileAndLoad(t, filepath.Join(outDir, "mandate.draft.json"), filepath.Join(outDir, "tools.json"), filepath.Join(dir, "compiled"))
+	compileAndLoad(t, legacyDraftAsV1(t, filepath.Join(outDir, "mandate.draft.json"), filepath.Join(outDir, "tools.json")), filepath.Join(outDir, "tools.json"), filepath.Join(dir, "compiled"))
 }

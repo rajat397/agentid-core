@@ -557,6 +557,12 @@ func splitYAMLTopLevel(s string, lineNum int) ([]string, error) {
 // "7 years"→retention_years, scalar principal→{type:human,id},
 // allow.refund_usd→caps.max_amount, allow.monthly_spend_usd→caps.
 func normalizeMandateMap(m map[string]any) (map[string]any, error) {
+	if _, isV1 := m["schema_version"]; isV1 {
+		// v1 documents use the v1 field names; the legacy renames below
+		// (agent, expires, evidence_retention -> retention_years) would
+		// corrupt them.
+		return normalizeV1YAMLScalars(m)
+	}
 	out := map[string]any{}
 	for k, v := range m {
 		out[k] = v
@@ -607,6 +613,61 @@ func normalizeMandateMap(m map[string]any) (map[string]any, error) {
 		}
 		if len(caps) > 0 {
 			allow["caps"] = caps
+		}
+	}
+	return out, nil
+}
+
+// normalizeV1YAMLScalars types the numeric scalars of a v1 YAML document:
+// the subset parser yields strings for every scalar, but v1 fields such as
+// version, approver_registry.version and cap amounts are integers.
+func normalizeV1YAMLScalars(m map[string]any) (map[string]any, error) {
+	out := map[string]any{}
+	for k, v := range m {
+		out[k] = v
+	}
+	toInt := func(where string, value any) (any, error) {
+		s, ok := value.(string)
+		if !ok {
+			return value, nil
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return nil, fmt.Errorf("mandate YAML: %s must be an integer, got %q", where, s)
+		}
+		return n, nil
+	}
+	if v, ok := out["version"]; ok {
+		n, err := toInt("version", v)
+		if err != nil {
+			return nil, err
+		}
+		out["version"] = n
+	}
+	if reg, ok := out["approver_registry"].(map[string]any); ok {
+		if v, ok := reg["version"]; ok {
+			n, err := toInt("approver_registry.version", v)
+			if err != nil {
+				return nil, err
+			}
+			reg["version"] = n
+		}
+	}
+	if allow, ok := out["allow"].(map[string]any); ok {
+		if caps, ok := allow["caps"].([]any); ok {
+			for i, raw := range caps {
+				entry, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				if v, ok := entry["amount"]; ok {
+					n, err := toInt(fmt.Sprintf("allow.caps[%d].amount", i), v)
+					if err != nil {
+						return nil, err
+					}
+					entry["amount"] = n
+				}
+			}
 		}
 	}
 	return out, nil

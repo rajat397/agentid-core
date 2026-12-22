@@ -91,14 +91,26 @@ func TestTemplateInvalidContents(t *testing.T) {
 		}
 		return p
 	}
+	// Mandate-bearing cases use a valid v1 mandate so each case still fails
+	// for the defect it names, not for the schema hard cut.
+	v1JSON := func() string {
+		data, err := json.Marshal(v1Mandate(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	templateJSON := func(tools, extra string) string {
+		return `{"schema_version":1,"name":"x","mandate":` + v1JSON() + `,"tools":` + tools + extra + `}`
+	}
 	cases := map[string]string{
 		"not json":       `{`,
 		"no name":        `{"schema_version":1,"mandate":{},"tools":[]}`,
 		"bad version":    `{"schema_version":9,"name":"x","mandate":{},"tools":[]}`,
-		"empty tools":    `{"schema_version":1,"name":"x","mandate":{"agent_id":"a","principal":{"type":"human","id":"u"},"allow":{"systems":["s"]},"expires_at":"2030-01-01T00:00:00Z"},"tools":[]}`,
-		"dup tool names": `{"schema_version":1,"name":"x","mandate":{"agent_id":"a","principal":{"type":"human","id":"u"},"allow":{"systems":["s"]},"expires_at":"2030-01-01T00:00:00Z"},"tools":[{"name":"t","action":"s.a","system":"s","stage":"read"},{"name":"t","action":"s.b","system":"s","stage":"read"}]}`,
-		"bad stage":      `{"schema_version":1,"name":"x","mandate":{"agent_id":"a","principal":{"type":"human","id":"u"},"allow":{"systems":["s"]},"expires_at":"2030-01-01T00:00:00Z"},"tools":[{"name":"t","action":"s.a","system":"s","stage":"magic"}]}`,
-		"unknown field":  `{"schema_version":1,"name":"x","mandate":{"agent_id":"a","principal":{"type":"human","id":"u"},"allow":{"systems":["s"]},"expires_at":"2030-01-01T00:00:00Z"},"tools":[{"name":"t","action":"s.a","system":"s","stage":"read"}],"signer_public":"future-field"}`,
+		"empty tools":    templateJSON(`[]`, ""),
+		"dup tool names": templateJSON(`[{"name":"t","action":"s.a","system":"s","stage":"read"},{"name":"t","action":"s.b","system":"s","stage":"read"}]`, ""),
+		"bad stage":      templateJSON(`[{"name":"t","action":"s.a","system":"s","stage":"magic"}]`, ""),
+		"unknown field":  templateJSON(`[{"name":"t","action":"s.a","system":"s","stage":"read"}]`, `,"signer_public":"future-field"`),
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {

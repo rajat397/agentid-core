@@ -30,16 +30,14 @@ func TestDenyListParsesLegacyStringsAndV1Clauses(t *testing.T) {
 }
 
 func TestDenyClauseNarrowsBySystem(t *testing.T) {
-	m := &Mandate{
-		AgentID:   "a",
-		Principal: map[string]any{"id": "op"},
-		ExpiresAt: "2030-01-01T00:00:00Z",
-		Allow: MandateAllow{Permissions: []Grant{
-			{Effect: "read", Action: "get", System: "prod-db"},
-			{Effect: "read", Action: "get", System: "staging-db"},
+	m := v1MandateStruct(t, map[string]any{
+		"agent_id": "a",
+		"allow": map[string]any{"permissions": []any{
+			map[string]any{"effect": "read", "action": "get", "system": "prod-db"},
+			map[string]any{"effect": "read", "action": "get", "system": "staging-db"},
 		}},
-		Deny: DenyList{{Action: "get", System: "prod-db"}},
-	}
+		"deny": []any{map[string]any{"action": "get", "system": "prod-db"}},
+	})
 	tools := []ToolMapping{
 		{Name: "p", Action: "get", System: "prod-db"},
 		{Name: "s", Action: "get", System: "staging-db"},
@@ -65,13 +63,13 @@ func TestDenyClauseNarrowsBySystem(t *testing.T) {
 
 func TestValidateMandateRejectsUnenforceableDenyClause(t *testing.T) {
 	base := func(c Clause) *Mandate {
-		return &Mandate{
-			AgentID:   "a",
-			Principal: map[string]any{"id": "op"},
-			ExpiresAt: "2030-01-01T00:00:00Z",
-			Allow:     MandateAllow{Permissions: []Grant{{Effect: "read", Action: "get", System: "db"}}},
-			Deny:      DenyList{c},
-		}
+		return v1MandateStruct(t, map[string]any{
+			"agent_id": "a",
+			"allow": map[string]any{"permissions": []any{
+				map[string]any{"effect": "read", "action": "get", "system": "db"},
+			}},
+			"deny": []any{c},
+		})
 	}
 	for name, clause := range map[string]Clause{
 		"no selector": {},

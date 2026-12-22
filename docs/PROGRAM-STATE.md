@@ -99,3 +99,10 @@ TDD: `internal/agentid/s2_04_remaining_test.go` RED→GREEN; `go test ./... -cou
 ## Current task — S2-05 schema-v2 + full production approval evidence
 - accepted `docs/DECISIONS.md` D-S2-05-schema-v2; no repeat. 
 - implement `schema_version=2`, full S2-05 approval + evidence + durable + replay + ordering + trusted keys + downstream reconciliation; v1 separate; no overclaim. 
+
+## P1-L checkpoint (2026-12-22)
+- Current task: ideal-state P1 slice P1-L - hard cut compile/validate to `agentid-mandate/v1` and rewrite the legacy test fixtures (TDD, smallest complete change).
+- Decisions: a mandate without `schema_version` is rejected as import-only (P1-R14); one shared `v1Mandate(overrides)` test builder; pack systems/effects projections derive from `allow.permissions`; v1 YAML keeps v1 field names and types its integer scalars; promoted mandates chain `prev_version_hash`.
+- Completed: hard cut (RED `TestCompileRejectsLegacyMandateAsImportOnly`), fixture conversion across compile/sign/pack/template/promote/simulate/doctor/discovery tests, `go test ./...` green, vet/gofmt clean, docs updated (`docs/ideal-state/IMPLEMENTATION.md`, `docs/LIMITATIONS.md`).
+- Pending: commit.
+- Resume pointers: `docs/ideal-state/IMPLEMENTATION.md` P1-L slice log; helper in `internal/agentid/mandate_v1_test.go`; draft upgrade helper in `internal/agentid/v1_draft_test.go`.

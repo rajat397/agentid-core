@@ -3,18 +3,16 @@ package agentid
 import "testing"
 
 func TestApprovalRuleAmountAboveAndSystemScope(t *testing.T) {
-	m := &Mandate{
-		AgentID:   "a",
-		Principal: map[string]any{"id": "op"},
-		ExpiresAt: "2030-01-01T00:00:00Z",
-		Allow: MandateAllow{Permissions: []Grant{
-			{Effect: "write", Action: "refund", System: "zendesk"},
-			{Effect: "write", Action: "credit", System: "stripe"},
+	m := v1MandateStruct(t, map[string]any{
+		"agent_id": "a",
+		"allow": map[string]any{"permissions": []any{
+			map[string]any{"effect": "write", "action": "refund", "system": "zendesk"},
+			map[string]any{"effect": "write", "action": "credit", "system": "stripe"},
 		}},
-		RequireApproval: []MandateApproval{
-			{System: "zendesk", AmountAbove: &MandateAmount{Value: "500.00", Currency: "USD"}, ApproverRole: "finance-lead", Dual: true},
+		"require_approval": []any{
+			map[string]any{"system": "zendesk", "amount_above": map[string]any{"value": "500.00", "currency": "USD"}, "approver_role": "finance-lead", "dual": true},
 		},
-	}
+	})
 	tools := []ToolMapping{
 		{Name: "r", Action: "refund", System: "zendesk", AllowedArgs: []string{"amount"}},
 		{Name: "c", Action: "credit", System: "stripe", AllowedArgs: []string{"amount"}},
@@ -39,13 +37,13 @@ func TestApprovalRuleAmountAboveAndSystemScope(t *testing.T) {
 
 func TestApprovalRuleValidation(t *testing.T) {
 	base := func(a MandateApproval) *Mandate {
-		return &Mandate{
-			AgentID:         "a",
-			Principal:       map[string]any{"id": "op"},
-			ExpiresAt:       "2030-01-01T00:00:00Z",
-			Allow:           MandateAllow{Permissions: []Grant{{Effect: "write", Action: "refund", System: "zendesk"}}},
-			RequireApproval: []MandateApproval{a},
-		}
+		return v1MandateStruct(t, map[string]any{
+			"agent_id": "a",
+			"allow": map[string]any{"permissions": []any{
+				map[string]any{"effect": "write", "action": "refund", "system": "zendesk"},
+			}},
+			"require_approval": []any{a},
+		})
 	}
 	for name, rule := range map[string]MandateApproval{
 		"no selector":                {ApproverRole: "finance"},

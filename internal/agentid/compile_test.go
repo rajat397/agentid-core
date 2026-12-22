@@ -7,31 +7,34 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func compileFixtures(t *testing.T, downstreamURL string) (mandatePath, toolsPath string) {
 	t.Helper()
 	dir := t.TempDir()
-	mandate := map[string]any{
+	mandate := v1Mandate(map[string]any{
 		"agent_id":    "support-refund-agent",
 		"principal":   map[string]any{"type": "human", "id": "acme-support"},
 		"environment": "production",
+		"purpose":     "support refunds and ad credits within bounds",
 		"allow": map[string]any{
-			"systems": []string{"zendesk", "meta-ads"},
-			"effects": []string{"read", "write"},
+			"permissions": []any{
+				map[string]any{"effect": "read", "action": "support.ticket.lookup", "system": "zendesk"},
+				map[string]any{"effect": "spend", "action": "ad.credit.purchase", "system": "meta-ads"},
+				map[string]any{"effect": "read", "action": "support.export_customers", "system": "zendesk"},
+			},
 			"caps": map[string]any{
 				"max_amount":        map[string]any{"value": "500.00", "currency": "USD"},
 				"monthly_spend_usd": "1000.00",
 			},
 		},
 		"require_approval": []any{
-			map[string]any{"action": "ad.credit.purchase", "above_usd": "500.00", "approver": "finance-lead"},
+			map[string]any{"system": "meta-ads", "amount_above": map[string]any{"value": "500.00", "currency": "USD"}, "approver_role": "finance-lead"},
 		},
-		"deny":            []string{"support.export_customers"},
-		"expires_at":      "2030-01-01T00:00:00Z",
-		"retention_years": 7,
-	}
+		"deny": []any{map[string]any{"action": "support.export_customers", "system": "zendesk"}},
+	})
 	tools := []any{
 		map[string]any{"name": "lookup_ticket", "action": "support.ticket.lookup", "system": "zendesk",
 			"resource_type": "ticket", "resource_id_field": "ticket_id",
@@ -154,21 +157,9 @@ func TestCompileDeterministicDigestAndSignerReuse(t *testing.T) {
 func TestCompileRejectsInvalidMandates(t *testing.T) {
 	_, toolsPath := compileFixtures(t, "http://127.0.0.1:19998/")
 	cases := map[string]map[string]any{
-		"missing agent_id": {
-			"principal":  map[string]any{"type": "human", "id": "x"},
-			"allow":      map[string]any{"systems": []string{"zendesk"}},
-			"expires_at": "2030-01-01T00:00:00Z",
-		},
-		"past expiry": {
-			"agent_id": "a", "principal": map[string]any{"type": "human", "id": "x"},
-			"allow":      map[string]any{"systems": []string{"zendesk"}},
-			"expires_at": "2020-01-01T00:00:00Z",
-		},
-		"empty systems": {
-			"agent_id": "a", "principal": map[string]any{"type": "human", "id": "x"},
-			"allow":      map[string]any{"systems": []string{}},
-			"expires_at": "2030-01-01T00:00:00Z",
-		},
+		"missing required expires_at": v1Mandate(map[string]any{"expires_at": nil}),
+		"past expiry":                 v1Mandate(map[string]any{"expires_at": "2020-01-01T00:00:00Z"}),
+		"empty permissions":           v1Mandate(map[string]any{"allow": map[string]any{"permissions": []any{}}}),
 	}
 	for name, mandate := range cases {
 		dir := t.TempDir()
@@ -183,6 +174,36 @@ func TestCompileRejectsInvalidMandates(t *testing.T) {
 	}
 }
 
+// The hard cut (P1-L): compile accepts only agentid-mandate/v1. A legacy
+// mandate without schema_version is an import input, never a compile input
+// (P1-R14), and the error must say so instead of silently validating it.
+func TestCompileRejectsLegacyMandateAsImportOnly(t *testing.T) {
+	dir := t.TempDir()
+	legacy := map[string]any{
+		"agent_id":   "legacy-agent",
+		"principal":  map[string]any{"type": "human", "id": "acme"},
+		"allow":      map[string]any{"systems": []string{"zendesk"}},
+		"expires_at": "2030-01-01T00:00:00Z",
+	}
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mandatePath := filepath.Join(dir, "mandate.json")
+	if err := os.WriteFile(mandatePath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--out", filepath.Join(dir, "out"))
+	if code == 0 {
+		t.Fatal("legacy mandate without schema_version compiled; it must be import-only")
+	}
+	for _, want := range []string{"schema_version", "import-only"} {
+		if !strings.Contains(errOut, want) {
+			t.Fatalf("compile error %q does not mention %q", errOut, want)
+		}
+	}
+}
+
 func TestCompileBudgetPredicateCompiledAndEnforced(t *testing.T) {
 	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"ok":true}`))
@@ -190,17 +211,19 @@ func TestCompileBudgetPredicateCompiledAndEnforced(t *testing.T) {
 	defer downstream.Close()
 	t.Setenv("TEST_TOKEN", "test-secret")
 	dir := t.TempDir()
-	mandate := map[string]any{
-		"agent_id": "spender", "principal": map[string]any{"type": "human", "id": "op"},
+	mandate := v1Mandate(map[string]any{
+		"agent_id":  "spender",
+		"principal": map[string]any{"type": "human", "id": "op"},
 		"allow": map[string]any{
-			"systems": []string{"meta-ads"},
+			"permissions": []any{
+				map[string]any{"effect": "spend", "action": "ad.credit.purchase", "system": "meta-ads"},
+			},
 			"caps": map[string]any{
 				"max_amount":        map[string]any{"value": "500.00", "currency": "USD"},
 				"monthly_spend_usd": "1000.00",
 			},
 		},
-		"expires_at": "2030-01-01T00:00:00Z",
-	}
+	})
 	tools := []any{
 		map[string]any{"name": "spend", "action": "ad.credit.purchase", "system": "meta-ads",
 			"resource_type": "ad_credit_account", "resource_id_field": "account",

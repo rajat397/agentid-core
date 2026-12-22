@@ -285,6 +285,14 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	counts := summarizeLedger(ledger)
+	// A promoted version is a new mandate version: chain it to the version
+	// it was promoted from (P1-R08).
+	_, prevHash, err := canonicalMandateDigest(&mandate)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	mandate.PrevVersionHash = prevHash
 	mandate.Version++
 	promotion := &PromotionRecord{
 		Stage: stage, Approver: approver, CoApprover: coApprover,

@@ -34,6 +34,46 @@ session_scope: ticket-batch
 evidence_retention: 7 years
 `
 
+// v1MiniatureYAML is the v1 compile fixture. memoMiniatureYAML above stays
+// legacy on purpose: it exercises the parser's legacy spellings, not mandate
+// semantics.
+const v1MiniatureYAML = `schema_version: agentid-mandate/v1
+id: mnd_yaml
+version: 1
+principal:
+  type: human
+  id: acme-support
+agent_id: support-refund-agent
+environment: production
+purpose: YAML v1 compile proof
+allow:
+  permissions:
+    - effect: read
+      action: support.ticket.lookup
+      system: zendesk
+    - effect: write
+      action: support.refund
+      system: stripe
+deny: []
+require_approval:
+  - system: stripe
+    amount_above:
+      value: "500"
+      currency: USD
+    approver_role: finance-lead
+stage_ceiling: side_effect
+data_classes: []
+session_scope: task
+approver_registry:
+  id: reg1
+  version: 1
+  digest: sha256:abc
+expires_at: 2030-01-01T00:00:00Z
+recertify_every: 720h
+evidence_retention: 8760h
+provenance: authored
+`
+
 func TestParseMandateYAMLSubset(t *testing.T) {
 	m, err := parseMandateYAML([]byte(memoMiniatureYAML))
 	if err != nil {
@@ -116,10 +156,9 @@ func TestCompileYAMLLoadsAndGates(t *testing.T) {
 	t.Setenv("TEST_TOKEN", "test-secret")
 	dir := t.TempDir()
 	mandatePath := filepath.Join(dir, "mandate.yaml")
-	if err := os.WriteFile(mandatePath, []byte(memoMiniatureYAML), 0o644); err != nil {
+	if err := os.WriteFile(mandatePath, []byte(v1MiniatureYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Far-future expiry in the miniature is 2026-12-31; ensure it's live.
 	wrapper := compileAndLoad(t, mandatePath, yamlCompileTools(t, downstream.URL), filepath.Join(dir, "out"))
 	ctx := context.Background()
 	call := func(name string, args map[string]any) map[string]any {
@@ -138,16 +177,18 @@ func TestCompileYAMLLoadsAndGates(t *testing.T) {
 
 func TestCompileYAMLJSONSameDigest(t *testing.T) {
 	mandatePathYAML := filepath.Join(t.TempDir(), "mandate.yaml")
-	if err := os.WriteFile(mandatePathYAML, []byte(memoMiniatureYAML), 0o644); err != nil {
+	if err := os.WriteFile(mandatePathYAML, []byte(v1MiniatureYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	jsonMandate := `{"agent_id":"support-refund-agent","principal":{"type":"human","id":"acme-support"},` +
-		`"environment":"production","allow":{"systems":["stripe","zendesk"],"effects":["read","write"],` +
-		`"caps":{"max_amount":{"value":"500","currency":"USD"},"monthly_spend_usd":"10000"}},` +
-		`"require_approval":[{"action":"refund","above_usd":"500","approver":"finance-lead"},` +
-		`{"effect":"production_write","approver":"on-call-platform"}],` +
-		`"deny":["delete_production_data","export_customer_database","grant_admin_access"],` +
-		`"expires_at":"2026-12-31T00:00:00Z","session_scope":"ticket-batch","retention_years":7}`
+	jsonMandate := `{"schema_version":"agentid-mandate/v1","id":"mnd_yaml","version":1,` +
+		`"principal":{"type":"human","id":"acme-support"},"agent_id":"support-refund-agent",` +
+		`"environment":"production","purpose":"YAML v1 compile proof",` +
+		`"allow":{"permissions":[{"effect":"read","action":"support.ticket.lookup","system":"zendesk"},` +
+		`{"effect":"write","action":"support.refund","system":"stripe"}]},` +
+		`"deny":[],"require_approval":[{"system":"stripe","amount_above":{"value":"500","currency":"USD"},"approver_role":"finance-lead"}],` +
+		`"stage_ceiling":"side_effect","data_classes":[],"session_scope":"task",` +
+		`"approver_registry":{"id":"reg1","version":1,"digest":"sha256:abc"},` +
+		`"expires_at":"2030-01-01T00:00:00Z","recertify_every":"720h","evidence_retention":"8760h","provenance":"authored"}`
 	mandatePathJSON := filepath.Join(t.TempDir(), "mandate.json")
 	if err := os.WriteFile(mandatePathJSON, []byte(jsonMandate), 0o644); err != nil {
 		t.Fatal(err)

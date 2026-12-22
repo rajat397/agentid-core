@@ -66,7 +66,7 @@ func TestDoctorImportCodexTOMLConfig(t *testing.T) {
 	if len(tools) != 2 || tools[0].Name != "filesystem" || tools[1].Name != "remote-echo" {
 		t.Fatalf("tools=%+v", tools)
 	}
-	compileAndLoad(t, filepath.Join(outDir, "mandate.draft.json"), filepath.Join(outDir, "tools.json"), filepath.Join(dir, "compiled"))
+	compileAndLoad(t, legacyDraftAsV1(t, filepath.Join(outDir, "mandate.draft.json"), filepath.Join(outDir, "tools.json")), filepath.Join(outDir, "tools.json"), filepath.Join(dir, "compiled"))
 }
 
 func TestDoctorImportCodexRejectsBadShapes(t *testing.T) {

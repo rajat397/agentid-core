@@ -60,7 +60,7 @@ func TestDoctorImportClaudeSettings(t *testing.T) {
 	if _, err := os.Stat(toolsPath); err != nil {
 		t.Fatalf("imported tools.json missing: %v", err)
 	}
-	compileAndLoad(t, draftPath, toolsPath, filepath.Join(dir, "compiled"))
+	compileAndLoad(t, legacyDraftAsV1(t, draftPath, toolsPath), toolsPath, filepath.Join(dir, "compiled"))
 }
 
 func TestDoctorImportRejectsWithoutAgentidHook(t *testing.T) {

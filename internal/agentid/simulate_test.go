@@ -82,10 +82,18 @@ func TestReceiptsSimulateMatchesSameMandate(t *testing.T) {
 func TestReceiptsSimulateTightenedMandateFlagsBreaking(t *testing.T) {
 	sinkDir, mandatePath, toolsPath := simulateSink(t)
 	// Side-effect tools are approval-gated in the compiled profile, so the
-	// only recorded-allowed traffic is reads: dropping the read system makes
+	// only recorded-allowed traffic is reads: dropping the lookup grant makes
 	// the previously allowed lookup a breaking would-deny.
 	tightened := patchedMandate(t, mandatePath, func(doc map[string]any) {
-		AsMap(doc["allow"])["systems"] = []string{"meta-ads"}
+		allow := AsMap(doc["allow"])
+		var kept []any
+		for _, raw := range AsSlice(allow["permissions"]) {
+			if stringField(AsMap(raw), "action") == "support.ticket.lookup" {
+				continue
+			}
+			kept = append(kept, raw)
+		}
+		allow["permissions"] = kept
 	})
 	stdout, _, code := runCLI(t, "receipts", "simulate", "--sink", sinkDir, "--mandate", tightened, "--tools", toolsPath)
 	if code != 1 {

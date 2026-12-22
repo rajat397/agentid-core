@@ -31,18 +31,16 @@ func TestCapsListParsesAndLegacyRoundTrips(t *testing.T) {
 }
 
 func TestCapsListCompilesToBudgetPredicate(t *testing.T) {
-	m := &Mandate{
-		AgentID:   "a",
-		Principal: map[string]any{"id": "op"},
-		ExpiresAt: "2030-01-01T00:00:00Z",
-		Allow: MandateAllow{
-			Permissions: []Grant{
-				{Effect: "spend", Action: "buy", System: "ads"},
-				{Effect: "spend", Action: "scale", System: "cloud"},
+	m := v1MandateStruct(t, map[string]any{
+		"agent_id": "a",
+		"allow": map[string]any{
+			"permissions": []any{
+				map[string]any{"effect": "spend", "action": "buy", "system": "ads"},
+				map[string]any{"effect": "spend", "action": "scale", "system": "cloud"},
 			},
-			Caps: MandateCaps{List: []Cap{{Key: "ads-budget", Amount: 50000, Unit: "USD"}}},
+			"caps": []any{map[string]any{"key": "ads-budget", "amount": 50000, "unit": "USD"}},
 		},
-	}
+	})
 	tools := []ToolMapping{
 		{Name: "b", Action: "buy", System: "ads", BudgetKey: "ads-budget", AllowedArgs: []string{"amount"}},
 		{Name: "s", Action: "scale", System: "cloud", BudgetKey: "cloud-budget", AllowedArgs: []string{"amount"}},
@@ -66,25 +64,35 @@ func TestCapsListCompilesToBudgetPredicate(t *testing.T) {
 }
 
 func TestCapsListValidation(t *testing.T) {
-	base := func(caps MandateCaps) *Mandate {
-		return &Mandate{
-			AgentID:   "a",
-			Principal: map[string]any{"id": "op"},
-			ExpiresAt: "2030-01-01T00:00:00Z",
-			Allow:     MandateAllow{Permissions: []Grant{{Effect: "spend", Action: "buy", System: "ads"}}, Caps: caps},
-		}
+	base := func(caps any) *Mandate {
+		return v1MandateStruct(t, map[string]any{
+			"agent_id": "a",
+			"allow": map[string]any{
+				"permissions": []any{map[string]any{"effect": "spend", "action": "buy", "system": "ads"}},
+				"caps":        caps,
+			},
+		})
 	}
-	for name, caps := range map[string]MandateCaps{
-		"duplicate key": {List: []Cap{{Key: "k", Amount: 1, Unit: "USD"}, {Key: "k", Amount: 2, Unit: "USD"}}},
-		"negative":      {List: []Cap{{Key: "k", Amount: -1, Unit: "USD"}}},
-		"empty unit":    {List: []Cap{{Key: "k", Amount: 1}}},
-		"mixed shapes":  {List: []Cap{{Key: "k", Amount: 1, Unit: "USD"}}, MonthlySpendUSD: "10.00"},
+	for name, caps := range map[string]any{
+		"duplicate key": []any{
+			map[string]any{"key": "k", "amount": 1, "unit": "USD"},
+			map[string]any{"key": "k", "amount": 2, "unit": "USD"},
+		},
+		"negative":   []any{map[string]any{"key": "k", "amount": -1, "unit": "USD"}},
+		"empty unit": []any{map[string]any{"key": "k", "amount": 1}},
 	} {
 		if err := validateMandate(base(caps)); err == nil {
 			t.Errorf("%s: validateMandate accepted, want error", name)
 		}
 	}
-	unknownUnit := base(MandateCaps{List: []Cap{{Key: "k", Amount: 1, Unit: "XYZ"}}})
+	// The mixed object/list shape cannot be expressed in JSON, so it is set
+	// in memory on a parsed v1 mandate.
+	mixed := base([]any{map[string]any{"key": "k", "amount": 1, "unit": "USD"}})
+	mixed.Allow.Caps.MonthlySpendUSD = "10.00"
+	if err := validateMandate(mixed); err == nil {
+		t.Error("mixed shapes: validateMandate accepted, want error")
+	}
+	unknownUnit := base([]any{map[string]any{"key": "k", "amount": 1, "unit": "XYZ"}})
 	if _, _, err := mandateConstraints(unknownUnit, []ToolMapping{{Name: "t", Action: "buy", System: "ads", BudgetKey: "k", AllowedArgs: []string{"amount"}}}); err == nil {
 		t.Error("unknown cap unit accepted, want error")
 	}

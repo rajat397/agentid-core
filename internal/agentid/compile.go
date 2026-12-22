@@ -24,8 +24,8 @@ type Mandate struct {
 	Principal       map[string]any    `json:"principal"`
 	Environment     string            `json:"environment,omitempty"`
 	Allow           MandateAllow      `json:"allow"`
-	RequireApproval []MandateApproval `json:"require_approval,omitempty"`
-	Deny            DenyList          `json:"deny,omitempty"`
+	RequireApproval []MandateApproval `json:"require_approval"`
+	Deny            DenyList          `json:"deny"`
 	ExpiresAt       string            `json:"expires_at"`
 	SessionScope    string            `json:"session_scope,omitempty"`
 	Version         int               `json:"version,omitempty"`
@@ -39,7 +39,7 @@ type Mandate struct {
 	Purpose           string             `json:"purpose,omitempty"`
 	PrevVersionHash   string             `json:"prev_version_hash,omitempty"`
 	StageCeiling      string             `json:"stage_ceiling,omitempty"`
-	DataClasses       []string           `json:"data_classes,omitempty"`
+	DataClasses       []string           `json:"data_classes"`
 	ApproverRegistry  *RegistryRef       `json:"approver_registry,omitempty"`
 	RecertifyEvery    string             `json:"recertify_every,omitempty"`
 	EvidenceRetention string             `json:"evidence_retention,omitempty"`
@@ -297,17 +297,12 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		BundleIssuedAt: time.Now().UTC().Format(time.RFC3339),
 		BundleTTL:      DefaultBundleTTL.String(),
 	}
-	mandateCanonical, err := canonicalMandateMap(&mandate)
+	mandateCanonical, mandateHash, err := canonicalMandateDigest(&mandate)
 	if err != nil {
 		return "", nil, err
 	}
-	mandateCanonJSON, err := CanonicalJSON(mandateCanonical)
-	if err != nil {
-		return "", nil, err
-	}
-	mandateHash := sha256.Sum256(mandateCanonJSON)
 	config.MandateVersion = mandate.Version
-	config.MandateDigest = hex.EncodeToString(mandateHash[:])
+	config.MandateDigest = mandateHash
 	configData, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return "", nil, err
@@ -331,7 +326,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	bundle := map[string]any{
 		"compiler":        "v1",
 		"bundle_digest":   bundleDigest,
-		"mandate_sha256":  hex.EncodeToString(mandateHash[:]),
+		"mandate_sha256":  mandateHash,
 		"agent_id":        mandate.AgentID,
 		"tools":           len(tools),
 		"approvals":       mandate.RequireApproval,
@@ -581,6 +576,9 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 }
 
 func validateMandate(m *Mandate) error {
+	if m.SchemaVersion == "" {
+		return errors.New("mandate: schema_version is required (agentid-mandate/v1); legacy mandates are import-only (P1-R14)")
+	}
 	if strings.TrimSpace(m.AgentID) == "" {
 		return errors.New("mandate: agent_id is required")
 	}
@@ -897,4 +895,20 @@ func canonicalMandateMap(m *Mandate) (map[string]any, error) {
 		return nil, err
 	}
 	return AsMap(value), nil
+}
+
+// canonicalMandateDigest returns the canonical mandate map and its SHA-256
+// hex digest: the identity used by the bundle digest and the version chain
+// (P1-R08 prev_version_hash).
+func canonicalMandateDigest(m *Mandate) (map[string]any, string, error) {
+	canonical, err := canonicalMandateMap(m)
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := CanonicalJSON(canonical)
+	if err != nil {
+		return nil, "", err
+	}
+	sum := sha256.Sum256(data)
+	return canonical, hex.EncodeToString(sum[:]), nil
 }

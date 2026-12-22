@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-K | P1-L: signing/dual-sign, legacy import |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-L | P1-M: `PrincipalRef` |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -133,12 +133,23 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
 - **Not done:** the floor denial is a startup refusal, not a per-call deny with a receipt naming the floor and presented digests (`MD-E005`); signing/dual-sign and legacy import remain.
 
+### P1-L - v1 is the source of truth for compile; fixtures rewritten (2026-12-22)
+
+- **Spec:** `P1-R01` (v1 required, strict decoding) and `P1-R14` (legacy three-artifact config is import-only), per the direction change below.
+- **RED:** `TestCompileRejectsLegacyMandateAsImportOnly` failed before the change: a legacy mandate with `allow.systems` and no `schema_version` compiled. After the change the compile error names `schema_version` and says legacy mandates are import-only.
+- **GREEN:** `validateMandate` rejects a mandate without `schema_version` first, so `compile`, `sign`, `pack build/verify/apply` and `template sign/use` all refuse legacy mandates. `Mandate.Deny`, `RequireApproval` and `DataClasses` no longer use `omitempty`, so a signed/canonicalized v1 mandate keeps its required empty arrays instead of losing them.
+- **Fixtures:** one shared `v1Mandate(overrides)` builder (plus `v1MandateStruct`) in `mandate_v1_test.go`; `compileFixtures` and every test that compiles or validates a mandate now uses it. `allow.systems/effects` became exact `allow.permissions` grants. The pure YAML-subset parser tests are unchanged; the YAML compile tests use a separate v1 fixture.
+- **Pack projections:** `pack` now derives granted systems/effects from `allow.permissions` too, and a systems/effects projection narrows the permission list (never writes legacy `systems`/`effects` beside v1 permissions).
+- **Promotion:** `receipts promote` stamps `prev_version_hash` from the pre-promotion mandate before incrementing the version, so the promoted v1 mandate keeps a valid version chain (P1-R08).
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean on changed files.
+- **Not done:** `P1-R14` import itself (legacy drafts from doctor/discovery stay legacy; the tests upgrade them to v1 before compiling), `PrincipalMap` typing (P1-M), dual-sign/projections/provenance index (P1-N/P1-O), and full `prev_version_hash` verification against the predecessor.
+
 ## Direction change (2026-12-22): no back-compatibility constraint
 
 Founder decision: the product is still in development with no users, so legacy tests and legacy code may change. The goal is the exhaustive implementation of the first-principles design, not preservation of the legacy three-file shapes.
 
 Consequence for the P1 tail, in order:
-1. **P1-L (next):** make `agentid-mandate/v1` the source of truth for compile. Legacy delegation/profile/tool-mapping input becomes import-only (P1-R14). This requires rewriting the shared test fixtures as v1 mandates (helper first, then the fixtures).
+1. **P1-L (done 2026-12-22):** `agentid-mandate/v1` is the source of truth for compile; a mandate without `schema_version` is rejected as import-only (P1-R14). Shared test fixtures were rewritten as v1 mandates (helper first, then the fixtures).
 2. **P1-M:** `PrincipalRef` as a typed field (P5 §3), replacing the free-form principal map.
 3. **P1-N:** multi-signature mandate envelope + widening dual-sign (P1-R07).
 4. **P1-O:** per-harness projections and the provenance index (P1-R04/R09).

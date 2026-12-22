@@ -209,9 +209,17 @@ func TestPackApplyNarrowsProjection(t *testing.T) {
 	if err := json.Unmarshal(mandateData, &mandate); err != nil {
 		t.Fatal(err)
 	}
-	systems := AsMap(mandate["allow"])["systems"].([]any)
-	if len(systems) != 1 || systems[0] != "zendesk" {
-		t.Fatalf("projected mandate systems = %v, want the projection's [zendesk]", systems)
+	var systems []string
+	for _, raw := range AsSlice(AsMap(mandate["allow"])["permissions"]) {
+		systems = append(systems, stringField(AsMap(raw), "system"))
+	}
+	if len(systems) == 0 {
+		t.Fatal("projected mandate has no permissions")
+	}
+	for _, system := range systems {
+		if system != "zendesk" {
+			t.Fatalf("projected mandate systems = %v, want only zendesk", systems)
+		}
 	}
 	toolsData, err := os.ReadFile(filepath.Join(outDir, "tools.json"))
 	if err != nil {
@@ -273,9 +281,17 @@ func TestPackProjectionResiduals(t *testing.T) {
 	if err := json.Unmarshal(mandateData, &mandate); err != nil {
 		t.Fatal(err)
 	}
-	effects := AsMap(mandate["allow"])["effects"].([]any)
-	if len(effects) != 1 || effects[0] != "read" {
-		t.Fatalf("projected effects = %v, want [read]", effects)
+	var effects []string
+	for _, raw := range AsSlice(AsMap(mandate["allow"])["permissions"]) {
+		effects = append(effects, stringField(AsMap(raw), "effect"))
+	}
+	if len(effects) == 0 {
+		t.Fatal("projected mandate has no permissions")
+	}
+	for _, effect := range effects {
+		if effect != "read" {
+			t.Fatalf("projected effects = %v, want only read", effects)
+		}
 	}
 	pack.Projections = map[string]PackProjection{
 		"fx": {Entry: "hook", Effects: []string{"admin"}},

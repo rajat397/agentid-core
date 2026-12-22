@@ -57,7 +57,7 @@ func TestDoctorImportMCPClientConfig(t *testing.T) {
 		t.Fatalf("import must warn to verify tool names via tools/list:\n%s\n%s", stdout, errOut)
 	}
 	// Draft compiles and loads (placeholders are explicit, not enforced-truth).
-	compileAndLoad(t, filepath.Join(outDir, "mandate.draft.json"), toolsPath, filepath.Join(dir, "compiled"))
+	compileAndLoad(t, legacyDraftAsV1(t, filepath.Join(outDir, "mandate.draft.json"), toolsPath), toolsPath, filepath.Join(dir, "compiled"))
 }
 
 func TestDoctorImportMCPRejectsEmpty(t *testing.T) {

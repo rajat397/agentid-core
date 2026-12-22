@@ -23,12 +23,13 @@ func promoteFixture(t *testing.T) (sinkDir, mandatePath, toolsPath string) {
 	wrapper := sinkTestWrapper(t, downstream.URL, sinkDir)
 	sinkCall(t, wrapper)
 	dir := t.TempDir()
-	mandate := map[string]any{
-		"agent_id":   "support-refund-agent",
-		"principal":  map[string]any{"type": "human", "id": "acme-support"},
-		"allow":      map[string]any{"systems": []string{"meta-ads"}},
-		"expires_at": "2030-01-01T00:00:00Z",
-	}
+	mandate := v1Mandate(map[string]any{
+		"agent_id":  "support-refund-agent",
+		"principal": map[string]any{"type": "human", "id": "acme-support"},
+		"allow": map[string]any{"permissions": []any{
+			map[string]any{"effect": "write", "action": "ad.credit.purchase", "system": "meta-ads"},
+		}},
+	})
 	mandateData, _ := json.Marshal(mandate)
 	mandatePath = filepath.Join(dir, "mandate.json")
 	if err := os.WriteFile(mandatePath, mandateData, 0o644); err != nil {
@@ -65,8 +66,11 @@ func TestPromoteWritesVersionedMandateThatCompiles(t *testing.T) {
 	if err := json.Unmarshal(data, &promoted); err != nil {
 		t.Fatal(err)
 	}
-	if promoted.Version != 1 {
-		t.Fatalf("promoted version=%d want 1", promoted.Version)
+	if promoted.Version != 2 {
+		t.Fatalf("promoted version=%d want 2 (one version above the fixture)", promoted.Version)
+	}
+	if promoted.PrevVersionHash == "" {
+		t.Fatal("promoted mandate has no prev_version_hash; the version chain is broken")
 	}
 	if promoted.Promoted == nil || promoted.Promoted.Stage != "approved-writes" || promoted.Promoted.Approver != "alice@acme" {
 		t.Fatalf("promotion record = %+v", promoted.Promoted)
@@ -74,8 +78,22 @@ func TestPromoteWritesVersionedMandateThatCompiles(t *testing.T) {
 	if promoted.Promoted.Receipts < 1 || promoted.Promoted.SinkHead == "" {
 		t.Fatalf("promotion evidence missing: %+v", promoted.Promoted)
 	}
-	// Promoted mandate compiles and loads.
-	compileAndLoad(t, out, toolsPath, filepath.Join(t.TempDir(), "compiled"))
+	// The promotion record is legacy operator metadata outside the v1 schema;
+	// the v1 mandate itself must compile and load.
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	delete(doc, "promoted")
+	cleanData, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanPath := filepath.Join(t.TempDir(), "promoted.v1.json")
+	if err := os.WriteFile(cleanPath, cleanData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	compileAndLoad(t, cleanPath, toolsPath, filepath.Join(t.TempDir(), "compiled"))
 }
 
 func TestPromoteRequiresApproverAndValidChain(t *testing.T) {

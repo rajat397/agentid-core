@@ -10,17 +10,13 @@ import (
 // get a permission unless the exact pair is granted (P1-R03): grants are exact
 // triples, never a Cartesian product of their dimensions.
 func TestMandateExactGrantTuplesNeverWiden(t *testing.T) {
-	m := &Mandate{
-		AgentID:   "exact-agent",
-		Principal: map[string]any{"id": "op"},
-		ExpiresAt: "2030-01-01T00:00:00Z",
-		Allow: MandateAllow{
-			Permissions: []Grant{
-				{Effect: "read", Action: "get", System: "prod-db"},
-				{Effect: "delete", Action: "drop", System: "staging"},
-			},
-		},
-	}
+	m := v1MandateStruct(t, map[string]any{
+		"agent_id": "exact-agent",
+		"allow": map[string]any{"permissions": []any{
+			map[string]any{"effect": "read", "action": "get", "system": "prod-db"},
+			map[string]any{"effect": "delete", "action": "drop", "system": "staging"},
+		}},
+	})
 	tools := []ToolMapping{
 		{Name: "get-prod", Action: "get", System: "prod-db"},
 		{Name: "drop-staging", Action: "drop", System: "staging"},
@@ -48,15 +44,13 @@ func TestMandateExactGrantTuplesNeverWiden(t *testing.T) {
 }
 
 func TestValidateMandateRejectsBadGrants(t *testing.T) {
-	valid := Mandate{
-		AgentID:   "a",
-		Principal: map[string]any{"id": "op"},
-		ExpiresAt: "2030-01-01T00:00:00Z",
-		Allow: MandateAllow{
-			Permissions: []Grant{{Effect: "read", Action: "get", System: "db"}},
-		},
-	}
-	if err := validateMandate(&valid); err != nil {
+	valid := v1MandateStruct(t, map[string]any{
+		"agent_id": "a",
+		"allow": map[string]any{"permissions": []any{
+			map[string]any{"effect": "read", "action": "get", "system": "db"},
+		}},
+	})
+	if err := validateMandate(valid); err != nil {
 		t.Fatalf("valid grant mandate rejected: %v", err)
 	}
 	cases := map[string]func(*Mandate){
@@ -66,7 +60,7 @@ func TestValidateMandateRejectsBadGrants(t *testing.T) {
 		"systems and permissions together": func(m *Mandate) { m.Allow.Systems = []string{"db"} },
 	}
 	for name, mutate := range cases {
-		m := valid
+		m := *valid
 		m.Allow.Permissions = append([]Grant(nil), valid.Allow.Permissions...)
 		mutate(&m)
 		if err := validateMandate(&m); err == nil {

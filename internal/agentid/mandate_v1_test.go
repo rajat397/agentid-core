@@ -30,6 +30,36 @@ func validV1Mandate() map[string]any {
 	}
 }
 
+// v1Mandate is the one shared fixture builder: a complete valid v1 mandate
+// with optional top-level overrides (a nil value deletes the key). Tests never
+// copy the 15+ required fields by hand.
+func v1Mandate(overrides map[string]any) map[string]any {
+	m := validV1Mandate()
+	for k, v := range overrides {
+		if v == nil {
+			delete(m, k)
+			continue
+		}
+		m[k] = v
+	}
+	return m
+}
+
+// v1MandateStruct parses v1Mandate into the Mandate type for tests that
+// exercise validateMandate or mandateConstraints directly.
+func v1MandateStruct(t *testing.T, overrides map[string]any) *Mandate {
+	t.Helper()
+	raw, err := json.Marshal(v1Mandate(overrides))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m Mandate
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	return &m
+}
+
 // v1Err parses and validates a v1 mandate map, returning the first error.
 func v1Err(t *testing.T, m map[string]any) error {
 	t.Helper()
