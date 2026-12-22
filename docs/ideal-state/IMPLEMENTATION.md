@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-R2 | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial (allowed_args order), R06 partial, R07 partial, R08 partial, R09 partial, R10 target, R11 partial, R12 partial, R14 target |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-R3 | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial (opaque tool_schema arrays; authored mandate lists), R06 partial, R07 partial, R08 partial, R09 partial, R10 target, R11 partial, R12 partial, R14 target |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -210,9 +210,9 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Golden vector:** `internal/agentid/testdata/p1r05/{mandate.json,tools.json,golden.json}` pins `bundle_digest=ba380377…` and `mandate_digest=60b78003…`. Regenerate after an intended change with `UPDATE_GOLDEN=1 go test ./internal/agentid -run TestP1R05`.
 - **Tests:** `internal/agentid/p1r05_determinism_test.go`: (a) two compiles agree on the digest, the canonical policy bytes (rebuilt from the artifacts as the gate does, cross-checked against the stored digest) and the bundle bytes minus `issued_at`/`signatures` (excluded by P1-R06); (b) reversed JSON object key order in both input files keeps the digest; (c) a one-digit cap change changes it; plus a direct provenance-index insertion-order test.
 - **Mutation control:** with the map-key sort removed from `CanonicalJSON`, the insertion-order test fails (10/10 runs); restored, all pass.
-- **Residual (honest):** the tools registry was consumed as an ordered list: reversing the tools array yielded `89ac88…` instead of the golden `ba3803…`. Fixed by P1-R2 below (registry array order); `allowed_args` order remains.
+- **Residual (honest):** the tools registry was consumed as an ordered list: reversing the tools array yielded `89ac88…` instead of the golden `ba3803…`. Fixed by P1-R2 below (registry array order) and P1-R3 below (`allowed_args` order).
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
-- **Today label:** `P1-R05` stays `partial` (map-order determinism is pinned by golden vectors; registry array order is fixed by P1-R2; `allowed_args` order and non-compile artifacts remain).
+- **Today label:** `P1-R05` stays `partial` (map-order determinism is pinned by golden vectors; registry array order is fixed by P1-R2 and `allowed_args` order by P1-R3; opaque tool_schema arrays and authored mandate lists remain).
 
 ### P1-R2 - canonical tools registry (2026-12-23)
 
@@ -222,9 +222,20 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Fix:** `canonicalTools` (`internal/agentid/compile.go`) sorts the registry by name after unmarshal and rejects duplicate names (`tools: duplicate tool name %q`). Duplicates are rejected rather than resolved first-match: one tool name is one mapping, so two mappings for it is ambiguous authority, not an ordered preference. `checkToolMappings` already rejects duplicate names for wrapper configs, so compile now follows the loader's existing rule.
 - **Golden vector:** canonical order is sorted order, so the pinned digest moved from `ba3803…` to `83e1bc…` (mandate digest unchanged at `60b78003…`). Regenerated with `UPDATE_GOLDEN=1`: an intended change (the old vector pinned a non-canonical input order), not a regression.
 - **Order audit:** permissions are deduped and sorted; predicate action lists are sorted; budget-key stamping is per tool; provenance-index keys are mandate-derived and canonicalised by `CanonicalJSON`. The only first-match lookups (`MCPWrapper.tool`, `HasTool`) are unambiguous once duplicate names are rejected at compile.
-- **Residual (honest):** `allowed_args` order inside one mapping still reaches the digest (reversing it yields `de6e41…`), although it is a set at runtime, so `P1-R05` stays `partial`.
+- **Residual (honest):** `allowed_args` order inside one mapping still reaches the digest (reversing it yields `de6e41…`), although it is a set at runtime, so `P1-R05` stays `partial`. Fixed by P1-R3 below.
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
-- **Today label:** `P1-R05` stays `partial` (map order and registry array order are canonical; `allowed_args` order remains).
+- **Today label:** `P1-R05` stays `partial` (map order, registry array order and `allowed_args` order are canonical; opaque tool_schema arrays and authored mandate lists remain).
+
+### P1-R3 - canonical allowed_args (2026-12-23)
+
+- **Spec:** `P1-R05` (the same mandate plus the same registry version set produces the identical bundle digest).
+- **Defect:** reversing `allowed_args` inside one tool mapping changed the bundle digest (`de6e41…` vs golden `83e1bc…`). `allowed_args` is a set of argument names (the runtime only tests membership), but the slice reached `BundlePolicy.Tools`, `mcp.json`, the downstream argument projection and the session-lease action list in input order.
+- **RED:** `TestP1R05ReversedAllowedArgsKeepsDigest` failed with `de6e41…` vs `83e1bc…`; `TestP1R05DuplicateAllowedArgsRejected` failed because compile accepted a repeated argument name.
+- **Fix:** `canonicalTools` (`internal/agentid/compile.go`) sorts each mapping's `allowed_args` and rejects duplicates (`tools: tool %q has duplicate allowed_args entry %q`), consistent with duplicate tool names, grants and cap keys. The set of allowed argument names is unchanged; only its spelling is canonical.
+- **Golden vector:** sorted order differs from the fixture's authored order, so the pinned digest moved from `83e1bc…` to `e83e05…` (mandate digest unchanged at `60b78003…`). Regenerated with `UPDATE_GOLDEN=1`: an intended change (the old vector pinned a non-canonical order), not a regression.
+- **Order audit (recorded, not fixed):** the remaining order-sensitive inputs are (a) arrays inside the opaque `tool_schema` - downstream JSON Schema content where array order can be semantic (`prefixItems`, `oneOf`), so it is committed verbatim rather than guessed; and (b) authored mandate lists (`data_classes`, `allow.permissions`, `deny`, `require_approval`, `caps`, `windows`) - the mandate is the signed document and its digest commits to what the author wrote, so reordering it is a different signed mandate. Every map reaches the digest through `CanonicalJSON`.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Today label:** `P1-R05` stays `partial` (compile-side registry canonicalisation is golden-pinned; opaque tool_schema arrays and authored mandate order remain as recorded).
 
 ## Direction change (2026-12-22): no back-compatibility constraint
 

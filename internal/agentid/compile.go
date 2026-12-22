@@ -438,17 +438,28 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	return bundleDigest, warnings, nil
 }
 
-// canonicalTools puts a tools registry in its canonical order (by name) and
-// rejects duplicate names. A registry is a set of tool mappings: array order is
-// not authority, so it must not reach the bundle digest, the runtime first-match
-// lookup, the downstream selection or the provenance index. Duplicate names are
-// rejected rather than resolved by position - two mappings for one tool name is
-// ambiguous authority, not an ordered preference.
+// canonicalTools puts a tools registry in its canonical order (by name), sorts
+// each mapping's allowed_args, and rejects duplicate names or argument names.
+// A registry is a set of tool mappings and allowed_args is a set of argument
+// names: array order is not authority, so it must not reach the bundle digest,
+// the runtime first-match lookup, the downstream selection or the provenance
+// index. Duplicates are rejected rather than resolved by position - two
+// mappings for one tool name is ambiguous authority, and a repeated argument
+// name is at best a typo - not an ordered preference.
 func canonicalTools(tools []ToolMapping) ([]ToolMapping, error) {
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	for i := 1; i < len(tools); i++ {
 		if tools[i].Name == tools[i-1].Name {
 			return nil, fmt.Errorf("tools: duplicate tool name %q", tools[i].Name)
+		}
+	}
+	for i := range tools {
+		args := tools[i].AllowedArgs
+		sort.Strings(args)
+		for j := 1; j < len(args); j++ {
+			if args[j] == args[j-1] {
+				return nil, fmt.Errorf("tools: tool %q has duplicate allowed_args entry %q", tools[i].Name, args[j])
+			}
 		}
 	}
 	return tools, nil

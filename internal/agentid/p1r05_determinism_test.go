@@ -356,6 +356,67 @@ func TestP1R05ReversedToolsRegistryKeepsDigest(t *testing.T) {
 	}
 }
 
+// TestP1R05ReversedAllowedArgsKeepsDigest: allowed_args is a set of argument
+// names (the runtime only tests membership), so its order inside one tool
+// mapping is not authority. Reversing it must compile to the same policy
+// (same digest) as the golden vector.
+func TestP1R05ReversedAllowedArgsKeepsDigest(t *testing.T) {
+	golden := p1r05GoldenVector(t)
+	var tools []any
+	if err := json.Unmarshal(p1r05Read(t, "tools.json"), &tools); err != nil {
+		t.Fatalf("parse tools.json: %v", err)
+	}
+	reversed := 0
+	for _, entry := range tools {
+		args, ok := AsMap(entry)["allowed_args"].([]any)
+		if !ok || len(args) < 2 {
+			continue
+		}
+		for i, j := 0, len(args)-1; i < j; i, j = i+1, j-1 {
+			args[i], args[j] = args[j], args[i]
+		}
+		reversed++
+	}
+	if reversed == 0 {
+		t.Fatal("fixture has no multi-entry allowed_args to reverse: the test would be vacuous")
+	}
+	raw, err := json.Marshal(tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolsPath := p1r05Write(t, "tools-reversed-args.json", raw)
+	_, digest := p1r05Compile(t, p1r05Path("mandate.json"), toolsPath)
+	if digest != golden.BundleDigest {
+		t.Fatalf("reversing allowed_args changed the digest: %s vs golden %s", digest, golden.BundleDigest)
+	}
+}
+
+// TestP1R05DuplicateAllowedArgsRejected: allowed_args is a set, so a repeated
+// argument name adds nothing at runtime. Like a duplicate tool name, grant or
+// cap key it is rejected as ambiguous registry input rather than silently
+// deduped.
+func TestP1R05DuplicateAllowedArgsRejected(t *testing.T) {
+	var tools []any
+	if err := json.Unmarshal(p1r05Read(t, "tools.json"), &tools); err != nil {
+		t.Fatalf("parse tools.json: %v", err)
+	}
+	mapping := AsMap(tools[0])
+	args := mapping["allowed_args"].([]any)
+	mapping["allowed_args"] = append(args, args[0])
+	raw, err := json.Marshal(tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolsPath := p1r05Write(t, "tools-duplicate-args.json", raw)
+	out, errOut, code := runCLI(t, "compile", "--mandate", p1r05Path("mandate.json"), "--tools", toolsPath, "--out", t.TempDir())
+	if code == 0 {
+		t.Fatalf("compile accepted a tool with a duplicate allowed_args entry:\n%s", out)
+	}
+	if !strings.Contains(errOut, "duplicate allowed_args") {
+		t.Fatalf("compile error does not name the duplicate allowed_args entry: %q", errOut)
+	}
+}
+
 // TestP1R05DuplicateToolNamesRejected: one tool name maps to exactly one
 // mapping. Two mappings for the same name are ambiguous authority (which one
 // does first-match lookup return?), so compilation rejects them instead of
