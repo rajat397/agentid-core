@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-Q | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial, R06 partial, R07 partial, R08 partial, R09 partial, R10 target, R11 partial, R12 partial, R14 target |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-R | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial (registry array order), R06 partial, R07 partial, R08 partial, R09 partial, R10 target, R11 partial, R12 partial, R14 target |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -201,6 +201,18 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
 - **Not done:** verification applies when `bundle` is configured - compiled configs always are, but `mint-dev` and hand-written configs still load without a bundle; bundle signing reuses the dev-file signer (KMS/HSM-backed bundle signing is target); the floor refusal is still startup-only, not a receipted per-call deny naming the floor and the presented digests (`MD-E005`); there is no runtime approver-registry source to compare against (`MD-E012`).
 - **Today label:** `P1-R06` stays `partial`.
+
+### P1-R - golden-vector determinism (2026-12-23)
+
+- **Spec:** `P1-R05` (the same mandate plus the same registry version set produces the identical bundle digest, independent of map iteration order; a semantically different mandate produces a different digest).
+- **RED:** the new `TestP1R05*` tests failed because no fixed reference existed yet (`testdata/p1r05/golden.json` missing). No implementation change was needed: the first compiled digest became the pinned vector.
+- **Characterisation test, not new behaviour:** the compiler is already independent of map iteration order because every map that reaches the bundle digest goes through `CanonicalJSON` (sorted keys) - the map-based provenance index included. The golden test pins that against a committed reference instead of a recompile compared with itself.
+- **Golden vector:** `internal/agentid/testdata/p1r05/{mandate.json,tools.json,golden.json}` pins `bundle_digest=ba380377…` and `mandate_digest=60b78003…`. Regenerate after an intended change with `UPDATE_GOLDEN=1 go test ./internal/agentid -run TestP1R05`.
+- **Tests:** `internal/agentid/p1r05_determinism_test.go`: (a) two compiles agree on the digest, the canonical policy bytes (rebuilt from the artifacts as the gate does, cross-checked against the stored digest) and the bundle bytes minus `issued_at`/`signatures` (excluded by P1-R06); (b) reversed JSON object key order in both input files keeps the digest; (c) a one-digit cap change changes it; plus a direct provenance-index insertion-order test.
+- **Mutation control:** with the map-key sort removed from `CanonicalJSON`, the insertion-order test fails (10/10 runs); restored, all pass.
+- **Residual (honest):** the tools registry is consumed as an ordered list: reversing the tools array yields `89ac88…` instead of the golden `ba3803…`. That is input array order, not map iteration; canonicalising registry order would also change runtime tool order and needs its own slice.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Today label:** `P1-R05` stays `partial` (map-order determinism is now pinned by golden vectors; registry array order and non-compile artifacts remain).
 
 ## Direction change (2026-12-22): no back-compatibility constraint
 

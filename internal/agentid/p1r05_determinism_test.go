@@ -1,0 +1,367 @@
+package agentid
+
+// P1-R05 golden vectors: compilation is deterministic. The same mandate plus
+// the same tools registry compiles to the identical bundle digest no matter
+// how the input JSON object keys are ordered (the map-iteration trap - the
+// provenance index is map-based), and a one-character semantic change yields
+// a different digest. The fixtures and the expected digest live in
+// testdata/p1r05 so determinism is checked against a fixed reference, never
+// against a recompile of the same code compared with itself.
+//
+// Regenerate the pinned digest after an intended change with:
+//   UPDATE_GOLDEN=1 go test ./internal/agentid -run TestP1R05
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+type p1r05Golden struct {
+	BundleDigest  string `json:"bundle_digest"`
+	MandateDigest string `json:"mandate_digest"`
+}
+
+func p1r05Path(name string) string { return filepath.Join("testdata", "p1r05", name) }
+
+func p1r05Read(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(p1r05Path(name))
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return data
+}
+
+func p1r05GoldenVector(t *testing.T) p1r05Golden {
+	t.Helper()
+	data, err := os.ReadFile(p1r05Path("golden.json"))
+	if err != nil {
+		if os.Getenv("UPDATE_GOLDEN") == "1" {
+			return p1r05Golden{}
+		}
+		t.Fatalf("read golden vector: %v (generate it with UPDATE_GOLDEN=1 go test ./internal/agentid -run TestP1R05)", err)
+	}
+	var golden p1r05Golden
+	if err := json.Unmarshal(data, &golden); err != nil {
+		t.Fatalf("parse golden vector: %v", err)
+	}
+	if golden.BundleDigest == "" {
+		t.Fatal("golden vector has no bundle_digest")
+	}
+	return golden
+}
+
+// p1r05Compile compiles one mandate/tools pair into a fresh directory and
+// returns the output dir with the recorded bundle digest.
+func p1r05Compile(t *testing.T, mandatePath, toolsPath string) (string, string) {
+	t.Helper()
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath, "--out", out); code != 0 {
+		t.Fatalf("compile exit %d: %s", code, errOut)
+	}
+	return out, p1r05BundleDigest(t, out)
+}
+
+func p1r05BundleDigest(t *testing.T, dir string) string {
+	t.Helper()
+	doc := AsMap(p1r05Decode(t, filepath.Join(dir, "bundle.json")))
+	digest := stringField(doc, "bundle_digest")
+	if digest == "" {
+		t.Fatalf("%s/bundle.json records no bundle_digest", dir)
+	}
+	return digest
+}
+
+func p1r05Decode(t *testing.T, path string) any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	return value
+}
+
+// p1r05PolicyBody rebuilds the canonical unsigned policy body from the
+// artifacts on disk exactly as the gate does at load (bundle_sign.go) and
+// checks the reconstruction against the stored digest. Two compiles agree on
+// this byte string iff they agree on everything the bundle digest covers.
+func p1r05PolicyBody(t *testing.T, dir string) []byte {
+	t.Helper()
+	bundleDoc := AsMap(p1r05Decode(t, filepath.Join(dir, "bundle.json")))
+
+	var config MCPConfigFile
+	if err := json.Unmarshal(func() []byte {
+		data, err := os.ReadFile(filepath.Join(dir, "mcp.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}(), &config); err != nil {
+		t.Fatal(err)
+	}
+
+	delegationData, err := os.ReadFile(filepath.Join(dir, "delegations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.SplitN(string(delegationData), "\n", 2)[0]
+	delegationValue, err := DecodeJSON([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := DelegationFromMap(AsMap(delegationValue))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	profile := AsMap(p1r05Decode(t, filepath.Join(dir, "profile.json")))
+	policy := BundlePolicy{
+		MandateDigest:   config.MandateDigest,
+		Subject:         leaf.Subject,
+		ActorID:         stringField(leaf.Actor, "id"),
+		ExpiresAt:       leaf.ExpiresAt,
+		Constraints:     leaf.Constraints,
+		Profile:         profile,
+		Tools:           config.Tools,
+		ProvenanceIndex: AsMap(bundleDoc["provenance_index"]),
+	}
+	digest, err := policy.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored := stringField(bundleDoc, "bundle_digest"); digest != stored {
+		t.Fatalf("rebuilt policy digest %s != stored bundle digest %s: the test is not comparing the signed policy", digest, stored)
+	}
+	body, err := CanonicalJSON(policy.Body())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// p1r05BundleWithoutMetadata canonicalizes bundle.json without the two members
+// P1-R06 deliberately excludes from the digest: issued_at (a timestamp) and
+// signatures (randomized ECDSA bytes). Everything else must be byte-identical.
+func p1r05BundleWithoutMetadata(t *testing.T, dir string) []byte {
+	t.Helper()
+	doc := AsMap(p1r05Decode(t, filepath.Join(dir, "bundle.json")))
+	delete(doc, "issued_at")
+	delete(doc, "signatures")
+	data, err := CanonicalJSON(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// p1r05ShuffleObjectKeys re-encodes a decoded JSON document with every object's
+// keys in reverse-sorted order. The bytes differ, the semantic value does not.
+func p1r05ShuffleObjectKeys(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	value, err := DecodeJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	var write func(v any)
+	write = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			sort.Sort(sort.Reverse(sort.StringSlice(keys)))
+			buf.WriteByte('{')
+			for i, k := range keys {
+				if i > 0 {
+					buf.WriteByte(',')
+				}
+				key, err := json.Marshal(k)
+				if err != nil {
+					t.Fatal(err)
+				}
+				buf.Write(key)
+				buf.WriteByte(':')
+				write(x[k])
+			}
+			buf.WriteByte('}')
+		case []any:
+			buf.WriteByte('[')
+			for i, item := range x {
+				if i > 0 {
+					buf.WriteByte(',')
+				}
+				write(item)
+			}
+			buf.WriteByte(']')
+		case json.Number:
+			buf.WriteString(x.String())
+		default:
+			data, err := json.Marshal(x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			buf.Write(data)
+		}
+	}
+	write(value)
+	return buf.Bytes()
+}
+
+func p1r05Write(t *testing.T, name string, data []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestP1R05GoldenVectorDeterministicCompilation proves (a): the same mandate
+// compiled twice yields the identical digest and the identical policy bytes,
+// and both match the committed golden vector.
+func TestP1R05GoldenVectorDeterministicCompilation(t *testing.T) {
+	golden := p1r05GoldenVector(t)
+	mandatePath, toolsPath := p1r05Path("mandate.json"), p1r05Path("tools.json")
+
+	out1, digest1 := p1r05Compile(t, mandatePath, toolsPath)
+	out2, digest2 := p1r05Compile(t, mandatePath, toolsPath)
+
+	if digest1 != digest2 {
+		t.Fatalf("same mandate compiled twice gave different digests: %s vs %s", digest1, digest2)
+	}
+	if !bytes.Equal(p1r05PolicyBody(t, out1), p1r05PolicyBody(t, out2)) {
+		t.Fatal("same mandate compiled twice gave different canonical policy bytes")
+	}
+	if !bytes.Equal(p1r05BundleWithoutMetadata(t, out1), p1r05BundleWithoutMetadata(t, out2)) {
+		t.Fatal("same mandate compiled twice gave different bundle bytes (excluding issued_at and signatures)")
+	}
+
+	if os.Getenv("UPDATE_GOLDEN") == "1" {
+		golden.BundleDigest = digest1
+		var config MCPConfigFile
+		configData, err := os.ReadFile(filepath.Join(out1, "mcp.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(configData, &config); err != nil {
+			t.Fatal(err)
+		}
+		golden.MandateDigest = config.MandateDigest
+		data, err := json.MarshalIndent(golden, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p1r05Path("golden.json"), append(data, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("rewrote golden vector: %+v", golden)
+		return
+	}
+	if digest1 != golden.BundleDigest {
+		t.Fatalf("bundle digest %s does not match the golden vector %s: compilation changed (if intended, regenerate with UPDATE_GOLDEN=1 and say why)", digest1, golden.BundleDigest)
+	}
+}
+
+// TestP1R05ShuffledInputKeepsDigest proves (b): a byte-different but
+// semantically identical input (object keys in reverse order) compiles to the
+// same digest as the golden vector.
+func TestP1R05ShuffledInputKeepsDigest(t *testing.T) {
+	golden := p1r05GoldenVector(t)
+	mandateRaw := p1r05Read(t, "mandate.json")
+	toolsRaw := p1r05Read(t, "tools.json")
+	shuffledMandate := p1r05ShuffleObjectKeys(t, mandateRaw)
+	shuffledTools := p1r05ShuffleObjectKeys(t, toolsRaw)
+	if bytes.Equal(shuffledMandate, mandateRaw) || bytes.Equal(shuffledTools, toolsRaw) {
+		t.Fatal("shuffle produced identical bytes: the test would be vacuous")
+	}
+	mandatePath := p1r05Write(t, "mandate.json", shuffledMandate)
+	toolsPath := p1r05Write(t, "tools.json", shuffledTools)
+	_, digest := p1r05Compile(t, mandatePath, toolsPath)
+	if digest != golden.BundleDigest {
+		t.Fatalf("shuffled key order changed the digest: %s vs golden %s", digest, golden.BundleDigest)
+	}
+}
+
+// TestP1R05ProvenanceIndexInsertionOrderDoesNotChangeDigest targets the
+// map-iteration trap directly: the provenance index is a map, and its
+// insertion order must never reach the digest (CanonicalJSON sorts keys).
+func TestP1R05ProvenanceIndexInsertionOrderDoesNotChangeDigest(t *testing.T) {
+	entries := [][2]string{
+		{"delegations.jsonl#/0/constraints/permissions", "/allow/permissions"},
+		{"delegations.jsonl#/0/constraints/predicates/0", "/allow/caps/0"},
+		{"delegations.jsonl#/0/constraints/predicates/1", "/require_approval/0"},
+		{"delegations.jsonl#/0/expires_at", "/expires_at"},
+		{"bundle.json#/approvals/0", "/require_approval/0"},
+		{"bundle.json#/approver_registry", "/approver_registry"},
+	}
+	index := func(order []int) map[string]any {
+		out := map[string]any{}
+		for _, i := range order {
+			out[entries[i][0]] = entries[i][1]
+		}
+		return out
+	}
+	forward := make([]int, len(entries))
+	reverse := make([]int, len(entries))
+	for i := range entries {
+		forward[i] = i
+		reverse[i] = len(entries) - 1 - i
+	}
+	forwardDigest, err := BundlePolicy{ProvenanceIndex: index(forward)}.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reverseDigest, err := BundlePolicy{ProvenanceIndex: index(reverse)}.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forwardDigest != reverseDigest {
+		t.Fatalf("provenance insertion order reached the digest: %s vs %s", forwardDigest, reverseDigest)
+	}
+}
+
+// TestP1R05OneCharacterSemanticChangeChangesDigest proves (c): a single digit
+// change in a cap amount is a different mandate and a different digest.
+func TestP1R05OneCharacterSemanticChangeChangesDigest(t *testing.T) {
+	golden := p1r05GoldenVector(t)
+	mandate := AsMap(p1r05Decode(t, p1r05Path("mandate.json")))
+	caps := AsSlice(AsMap(mandate["allow"])["caps"])
+	if len(caps) == 0 {
+		t.Fatal("fixture has no caps list")
+	}
+	first := AsMap(caps[0])
+	amount, ok := first["amount"].(json.Number)
+	if !ok {
+		t.Fatalf("cap amount is %T, want json.Number", first["amount"])
+	}
+	changed := amount.String()
+	if strings.HasSuffix(changed, "0") {
+		changed = changed[:len(changed)-1] + "1"
+	} else {
+		changed = changed[:len(changed)-1] + "0"
+	}
+	if changed == amount.String() {
+		t.Fatal("one-character change was a no-op")
+	}
+	first["amount"] = json.Number(changed)
+	raw, err := json.Marshal(mandate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mandatePath := p1r05Write(t, "mandate.json", raw)
+	_, digest := p1r05Compile(t, mandatePath, p1r05Path("tools.json"))
+	if digest == golden.BundleDigest {
+		t.Fatalf("one-character change to cap amount %s -> %s kept the digest %s", amount, changed, digest)
+	}
+}

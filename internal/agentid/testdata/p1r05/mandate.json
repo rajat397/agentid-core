@@ -1,0 +1,44 @@
+{
+  "schema_version": "agentid-mandate/v1",
+  "id": "mnd_p1r05_golden",
+  "version": 1,
+  "principal": {
+    "kind": "human",
+    "issuer": "https://accounts.example.com",
+    "subject": "oidc|acme|ops_42"
+  },
+  "agent_id": "golden-agent",
+  "environment": "production",
+  "purpose": "golden-vector determinism fixture",
+  "allow": {
+    "permissions": [
+      {"effect": "read", "action": "support.ticket.lookup", "system": "zendesk"},
+      {"effect": "spend", "action": "ad.credit.purchase", "system": "meta-ads"},
+      {"effect": "write", "action": "invoice.create", "system": "stripe"}
+    ],
+    "caps": [
+      {"key": "ads-budget", "amount": 250000, "unit": "USD"},
+      {"key": "billing-budget", "amount": 90000, "unit": "USD"}
+    ],
+    "windows": [
+      {"from": "2099-01-01T00:00:00Z", "until": "2099-12-31T00:00:00Z", "tz": "UTC"}
+    ]
+  },
+  "deny": [
+    {"action": "support.export_customers", "system": "zendesk"}
+  ],
+  "require_approval": [
+    {"system": "meta-ads", "amount_above": {"value": "500.00", "currency": "USD"}, "approver_role": "finance-lead"},
+    {"system": "stripe", "amount_above": {"value": "100.00", "currency": "USD"}, "approver_role": "billing-lead", "dual": true}
+  ],
+  "unknown_effect_rule": {"approver_role": "security-review", "dual": true},
+  "data_classes": ["pii", "financial"],
+  "session_scope": "task",
+  "stage_ceiling": "side_effect",
+  "break_glass": {"role": "incident-commander", "dual": true, "review_required": true},
+  "approver_registry": {"id": "approvers-main", "version": 3, "digest": "sha256:9f2c4d7a1b"},
+  "expires_at": "2099-01-01T00:00:00Z",
+  "recertify_every": "720h",
+  "evidence_retention": "8760h",
+  "provenance": "authored"
+}

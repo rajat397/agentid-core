@@ -1,0 +1,82 @@
+[
+  {
+    "name": "lookup_ticket",
+    "action": "support.ticket.lookup",
+    "system": "zendesk",
+    "resource_type": "ticket",
+    "resource_id_field": "ticket_id",
+    "allowed_args": ["ticket_id"],
+    "stage": "read",
+    "provenance": "trusted",
+    "credential_env": "TEST_TOKEN",
+    "downstream_url": "http://127.0.0.1:19998/",
+    "downstream_method": "POST"
+  },
+  {
+    "name": "purchase_ads",
+    "action": "ad.credit.purchase",
+    "system": "meta-ads",
+    "resource_type": "ad_credit_account",
+    "resource_id_field": "account",
+    "allowed_args": ["account", "amount", "currency"],
+    "stage": "side_effect",
+    "provenance": "trusted",
+    "budget_key": "ads-budget",
+    "credential_env": "TEST_TOKEN",
+    "downstream_url": "http://127.0.0.1:19998/",
+    "downstream_method": "POST"
+  },
+  {
+    "name": "create_invoice",
+    "action": "invoice.create",
+    "system": "stripe",
+    "resource_type": "invoice",
+    "resource_id_field": "invoice_id",
+    "allowed_args": ["invoice_id", "amount", "currency"],
+    "stage": "side_effect",
+    "provenance": "trusted",
+    "budget_key": "billing-budget",
+    "credential_env": "TEST_TOKEN",
+    "downstream_url": "http://127.0.0.1:19998/",
+    "downstream_method": "POST"
+  },
+  {
+    "name": "export_customers",
+    "action": "support.export_customers",
+    "system": "zendesk",
+    "resource_type": "ticket",
+    "resource_id_field": "ticket_id",
+    "allowed_args": ["ticket_id"],
+    "stage": "read",
+    "provenance": "trusted",
+    "credential_env": "TEST_TOKEN",
+    "downstream_url": "http://127.0.0.1:19998/",
+    "downstream_method": "POST"
+  },
+  {
+    "name": "refund_ticket",
+    "action": "support.ticket.refund",
+    "system": "zendesk",
+    "resource_type": "ticket",
+    "resource_id_field": "ticket_id",
+    "allowed_args": ["ticket_id", "amount", "currency"],
+    "stage": "side_effect",
+    "provenance": "trusted",
+    "credential_env": "TEST_TOKEN",
+    "downstream_url": "http://127.0.0.1:19998/",
+    "downstream_method": "POST"
+  },
+  {
+    "name": "search_docs",
+    "action": "docs.search",
+    "system": "confluence",
+    "resource_type": "page",
+    "resource_id_field": "page_id",
+    "allowed_args": ["page_id"],
+    "stage": "read",
+    "provenance": "trusted",
+    "credential_env": "TEST_TOKEN",
+    "downstream_url": "http://127.0.0.1:19998/",
+    "downstream_method": "POST"
+  }
+]
