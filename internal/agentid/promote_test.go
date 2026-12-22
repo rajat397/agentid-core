@@ -25,7 +25,7 @@ func promoteFixture(t *testing.T) (sinkDir, mandatePath, toolsPath string) {
 	dir := t.TempDir()
 	mandate := v1Mandate(map[string]any{
 		"agent_id":  "support-refund-agent",
-		"principal": map[string]any{"type": "human", "id": "acme-support"},
+		"principal": map[string]any{"kind": "human", "issuer": "https://accounts.example.com", "subject": "acme-support"},
 		"allow": map[string]any{"permissions": []any{
 			map[string]any{"effect": "write", "action": "ad.credit.purchase", "system": "meta-ads"},
 		}},

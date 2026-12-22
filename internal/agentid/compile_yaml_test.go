@@ -41,8 +41,9 @@ const v1MiniatureYAML = `schema_version: agentid-mandate/v1
 id: mnd_yaml
 version: 1
 principal:
-  type: human
-  id: acme-support
+  kind: human
+  issuer: https://accounts.example.com
+  subject: acme-support
 agent_id: support-refund-agent
 environment: production
 purpose: YAML v1 compile proof
@@ -82,8 +83,8 @@ func TestParseMandateYAMLSubset(t *testing.T) {
 	if m.AgentID != "support-refund-agent" {
 		t.Fatalf("agent_id = %q", m.AgentID)
 	}
-	if stringField(m.Principal, "id") != "acme-support" {
-		t.Fatalf("principal = %v", m.Principal)
+	if m.Principal.Subject != "acme-support" {
+		t.Fatalf("principal = %+v", m.Principal)
 	}
 	if len(m.Allow.Systems) != 2 || m.Allow.Systems[0] != "stripe" {
 		t.Fatalf("systems = %v", m.Allow.Systems)
@@ -181,7 +182,7 @@ func TestCompileYAMLJSONSameDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	jsonMandate := `{"schema_version":"agentid-mandate/v1","id":"mnd_yaml","version":1,` +
-		`"principal":{"type":"human","id":"acme-support"},"agent_id":"support-refund-agent",` +
+		`"principal":{"kind":"human","issuer":"https://accounts.example.com","subject":"acme-support"},"agent_id":"support-refund-agent",` +
 		`"environment":"production","purpose":"YAML v1 compile proof",` +
 		`"allow":{"permissions":[{"effect":"read","action":"support.ticket.lookup","system":"zendesk"},` +
 		`{"effect":"write","action":"support.refund","system":"stripe"}]},` +

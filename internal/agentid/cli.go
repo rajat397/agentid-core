@@ -845,7 +845,7 @@ func cmdDoctorDiscoverLiveURL(endpoint, server, outDir string, stdout, stderr io
 func writeDiscoveryDrafts(server string, tools []ToolMapping, outDir string, stdout, stderr io.Writer) int {
 	draft := Mandate{
 		AgentID:   "imported-agent",
-		Principal: map[string]any{"type": "human", "id": "operator"},
+		Principal: PrincipalRef{Kind: "human", Subject: "operator"},
 		Allow:     MandateAllow{Systems: []string{server}},
 		ExpiresAt: dateTimeNow().Add(90 * 24 * time.Hour).Format(timeLayout),
 	}
@@ -928,7 +928,7 @@ func cmdDoctorImportMCP(clientPath, outDir string, stdout, stderr io.Writer) int
 	}
 	draft := Mandate{
 		AgentID:   "imported-agent",
-		Principal: map[string]any{"type": "human", "id": "operator"},
+		Principal: PrincipalRef{Kind: "human", Subject: "operator"},
 		Allow:     MandateAllow{Systems: names},
 		ExpiresAt: dateTimeNow().Add(90 * 24 * time.Hour).Format(timeLayout),
 	}
@@ -988,7 +988,7 @@ func cmdDoctorImport(settingsPath, outDir string, stdout, stderr io.Writer) int 
 	leaf := cfg.Chain[len(cfg.Chain)-1]
 	draft := Mandate{
 		AgentID:   stringField(leaf.Actor, "id"),
-		Principal: leaf.Subject,
+		Principal: legacyPrincipalRef(leaf.Subject), // import-only (P1-R14)
 		ExpiresAt: leaf.ExpiresAt,
 	}
 	var warnings []string
@@ -1681,7 +1681,7 @@ func cmdDemo(stdout, stderr io.Writer) int {
 		bundle.allowedResult.Outcome, bundle.allowed.ID)
 	fmt.Fprintf(stdout, "4. Four questions: agent=%s, subject=%s, credential=%s, approval=%s\n",
 		stringField(bundle.allowed.Actor, "spiffe_id"),
-		stringField(bundle.delegation.Subject, "id"),
+		principalSubject(bundle.delegation.Subject),
 		stringField(bundle.allowed.Actor, "credential_kid"),
 		stringField(bundle.approval, "id"))
 	bundle.ledger.Receipts[0].Action = "social.post.publish"

@@ -93,7 +93,7 @@ func AuthorityHash(action, delegationID, receiptID string) string {
 // Subject references are pseudonymous unless rawPII is explicitly enabled.
 func BuildEvidenceSpans(receipt *Receipt, delegation Delegation,
 	trace TraceContext, rawPII bool) []map[string]any {
-	subject := stringField(delegation.Subject, "id")
+	subject := principalSubject(delegation.Subject)
 	if subject != "" && !rawPII {
 		subject = PseudonymousID(subject)
 	}

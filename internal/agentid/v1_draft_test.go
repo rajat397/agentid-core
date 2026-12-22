@@ -59,9 +59,25 @@ func legacyDraftAsV1(t *testing.T, draftPath, toolsPath string) string {
 		// The v1 validator still accepts the legacy caps object (P1-E).
 		allow["caps"] = caps
 	}
+	// The draft's principal carries no issuer on purpose (a generated draft
+	// never proposes a trust anchor, P1-R10); completing it is the operator
+	// step this helper models.
+	principal := AsMap(draft["principal"])
+	if principal == nil {
+		principal = map[string]any{}
+	}
+	if stringField(principal, "kind") == "" {
+		principal["kind"] = "human"
+	}
+	if stringField(principal, "issuer") == "" {
+		principal["issuer"] = "https://accounts.example.com"
+	}
+	if stringField(principal, "subject") == "" {
+		principal["subject"] = "operator"
+	}
 	overrides := map[string]any{
 		"agent_id":   stringField(draft, "agent_id"),
-		"principal":  draft["principal"],
+		"principal":  principal,
 		"expires_at": stringField(draft, "expires_at"),
 		"allow":      allow,
 	}

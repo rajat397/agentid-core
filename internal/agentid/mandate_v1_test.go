@@ -10,7 +10,7 @@ func validV1Mandate() map[string]any {
 		"schema_version":   "agentid-mandate/v1",
 		"id":               "mnd_test",
 		"version":          1,
-		"principal":        map[string]any{"id": "oidc|acme|usr_1"},
+		"principal":        map[string]any{"kind": "human", "issuer": "https://accounts.example.com", "subject": "oidc|acme|usr_1"},
 		"agent_id":         "support-agent",
 		"environment":      "production",
 		"purpose":          "refund support tickets",

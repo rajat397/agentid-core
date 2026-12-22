@@ -16,7 +16,7 @@ func compileFixtures(t *testing.T, downstreamURL string) (mandatePath, toolsPath
 	dir := t.TempDir()
 	mandate := v1Mandate(map[string]any{
 		"agent_id":    "support-refund-agent",
-		"principal":   map[string]any{"type": "human", "id": "acme-support"},
+		"principal":   map[string]any{"kind": "human", "issuer": "https://accounts.example.com", "subject": "acme-support"},
 		"environment": "production",
 		"purpose":     "support refunds and ad credits within bounds",
 		"allow": map[string]any{
@@ -213,7 +213,7 @@ func TestCompileBudgetPredicateCompiledAndEnforced(t *testing.T) {
 	dir := t.TempDir()
 	mandate := v1Mandate(map[string]any{
 		"agent_id":  "spender",
-		"principal": map[string]any{"type": "human", "id": "op"},
+		"principal": map[string]any{"kind": "human", "issuer": "https://accounts.example.com", "subject": "op"},
 		"allow": map[string]any{
 			"permissions": []any{
 				map[string]any{"effect": "spend", "action": "ad.credit.purchase", "system": "meta-ads"},

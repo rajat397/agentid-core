@@ -67,7 +67,7 @@ func CreateDelegation(privatePEM []byte, subject map[string]any, actorID string,
 		parentID = opts.Parent.ID
 	}
 	idMaterial, err := CanonicalJSON([]any{
-		stringValue(AsMap(subject)["id"]), spiffe, issued, parentID,
+		principalSubject(subject), spiffe, issued, parentID,
 	})
 	if err != nil {
 		return Delegation{}, err
@@ -82,7 +82,7 @@ func CreateDelegation(privatePEM []byte, subject map[string]any, actorID string,
 		if opts.Parent != nil {
 			issuerID = stringField(opts.Parent.Actor, "id")
 		} else {
-			issuerID = stringValue(AsMap(subject)["id"])
+			issuerID = principalSubject(subject)
 		}
 	}
 	issuer := map[string]any{"id": issuerID, "kid": KeyFingerprint(signerPublic)}
@@ -183,6 +183,15 @@ func CreateDelegation(privatePEM []byte, subject map[string]any, actorID string,
 
 func nowISO() string {
 	return dateTimeNow().Format(timeLayout)
+}
+
+// principalSubject is the identity inside a delegation subject map: the v1
+// projection's "subject", or the legacy import spelling "id" (P1-R14).
+func principalSubject(subject map[string]any) string {
+	if s := stringField(subject, "subject"); s != "" {
+		return s
+	}
+	return stringField(subject, "id")
 }
 
 // VerifyDelegation checks one hop's signature against a pinned public key.

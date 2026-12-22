@@ -31,7 +31,7 @@ func TestV1MandateCompilesExactGrantsEndToEnd(t *testing.T) {
 		"schema_version": "agentid-mandate/v1",
 		"id":             "mnd_e2e",
 		"version":        1,
-		"principal":      map[string]any{"type": "human", "id": "acme-support"},
+		"principal":      map[string]any{"kind": "human", "issuer": "https://accounts.example.com", "subject": "acme-support"},
 		"agent_id":       "support-refund-agent",
 		"environment":    "production",
 		"purpose":        "handle support refunds within bounds",

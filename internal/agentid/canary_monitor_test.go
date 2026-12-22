@@ -40,7 +40,7 @@ func monitorSetup(t *testing.T, promotedOffset, canaryUntilOffset time.Duration,
 	last, _ := time.Parse(timeLayout, ledger.Receipts[len(ledger.Receipts)-1].IssuedAt)
 	mandate := Mandate{
 		AgentID:   "support-refund-agent",
-		Principal: map[string]any{"type": "human", "id": "acme-support"},
+		Principal: PrincipalRef{Kind: "human", Subject: "acme-support"},
 		ExpiresAt: "2030-01-01T00:00:00Z",
 		Promoted: &PromotionRecord{
 			Stage:       "approved-writes",

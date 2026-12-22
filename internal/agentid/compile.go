@@ -21,7 +21,7 @@ import (
 // input (ToolMappings as they appear in mcp.json).
 type Mandate struct {
 	AgentID         string            `json:"agent_id"`
-	Principal       map[string]any    `json:"principal"`
+	Principal       PrincipalRef      `json:"principal"`
 	Environment     string            `json:"environment,omitempty"`
 	Allow           MandateAllow      `json:"allow"`
 	RequireApproval []MandateApproval `json:"require_approval"`
@@ -267,7 +267,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	if err != nil {
 		return "", nil, err
 	}
-	delegation, err := CreateDelegation(nil, mandate.Principal, mandate.AgentID, constraints,
+	delegation, err := CreateDelegation(nil, mandate.Principal.ToMap(), mandate.AgentID, constraints,
 		mandate.ExpiresAt, DelegationOptions{
 			Signer: signer,
 			Attestor: attest.DevAttestor{
@@ -309,7 +309,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	}
 	digestInput := map[string]any{
 		"mandate":     mandateCanonical,
-		"subject":     mandate.Principal,
+		"subject":     mandate.Principal.ToMap(),
 		"actor_id":    mandate.AgentID,
 		"expires_at":  mandate.ExpiresAt,
 		"constraints": constraints,
@@ -582,9 +582,6 @@ func validateMandate(m *Mandate) error {
 	if strings.TrimSpace(m.AgentID) == "" {
 		return errors.New("mandate: agent_id is required")
 	}
-	if stringField(m.Principal, "id") == "" {
-		return errors.New("mandate: principal.id is required")
-	}
 	for i, c := range m.Deny {
 		if c.Action == "" && c.System == "" {
 			return fmt.Errorf("mandate: deny[%d] needs an action or system selector", i)
@@ -729,6 +726,9 @@ func rejectUnknownV1MandateKeys(raw map[string]any) error {
 	if err := checkKeys("allow", raw["allow"], map[string]bool{"permissions": true, "caps": true, "windows": true}); err != nil {
 		return err
 	}
+	if err := checkKeys("principal", raw["principal"], map[string]bool{"kind": true, "issuer": true, "subject": true, "claims_digest": true}); err != nil {
+		return err
+	}
 	allow, _ := raw["allow"].(map[string]any)
 	if err := checkKeys("allow.caps", allow["caps"], map[string]bool{"max_amount": true, "monthly_spend_usd": true}); err != nil {
 		return err
@@ -760,6 +760,9 @@ func rejectUnknownV1MandateKeys(raw map[string]any) error {
 func validateMandateV1(m *Mandate) error {
 	if m.SchemaVersion != mandateSchemaV1 {
 		return fmt.Errorf("mandate: unknown schema_version %q (want %q)", m.SchemaVersion, mandateSchemaV1)
+	}
+	if err := m.Principal.validate(); err != nil {
+		return err
 	}
 	required := []struct {
 		name string

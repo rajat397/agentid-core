@@ -310,7 +310,7 @@ func WriteHarnessDraft(harness string, names []string, outDir string) error {
 	}
 	draft := Mandate{
 		AgentID:   "imported-agent",
-		Principal: map[string]any{"type": "human", "id": "operator"},
+		Principal: PrincipalRef{Kind: "human", Subject: "operator"},
 		Allow:     MandateAllow{Systems: names},
 		ExpiresAt: dateTimeNow().Add(90 * 24 * time.Hour).Format(timeLayout),
 	}

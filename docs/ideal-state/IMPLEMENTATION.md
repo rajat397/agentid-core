@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-L | P1-M: `PrincipalRef` |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-M | P1-N: multi-signature envelope + widening dual-sign |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -144,13 +144,22 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean on changed files.
 - **Not done:** `P1-R14` import itself (legacy drafts from doctor/discovery stay legacy; the tests upgrade them to v1 before compiling), `PrincipalMap` typing (P1-M), dual-sign/projections/provenance index (P1-N/P1-O), and full `prev_version_hash` verification against the predecessor.
 
+### P1-M - typed `PrincipalRef` (2026-12-22)
+
+- **Spec:** `P5 §3` (`PrincipalRef {kind enum(org|human), issuer, subject, claims_digest?}`) and `P1-R01` (`principal PrincipalRef REQUIRED`, never a raw email).
+- **RED:** `TestMandateV1PrincipalRef` failed: a valid typed principal was rejected with `mandate: principal.id is required` (the field was still the free-form map).
+- **GREEN:** `principal.go` defines `PrincipalRef` and replaces `Mandate.Principal map[string]any`. `validateMandateV1` requires kind `human|org`, issuer and subject, and rejects any raw email in issuer or subject. Strict v1 decoding now also rejects unknown `principal` keys. `PrincipalRef.ToMap()` is the explicit projection into the delegation subject; `principalSubject` reads it back (v1 `subject`, legacy import `id`). `UnmarshalJSON` accepts the legacy `{type,id}` map as IMPORT ONLY (`legacyPrincipalRef`): it carries no issuer, so it can never validate as v1. The doctor import path uses the same conversion explicitly.
+- **Tests rewritten (all kept):** `mandate_v1_test.go` (`validV1Mandate` is typed); `compile_test.go` (`compileFixtures`, the budget fixture); `mandate_v1_integration_test.go`; `promote_test.go`; `compile_yaml_test.go` (`TestParseMandateYAMLSubset` now asserts `m.Principal.Subject`, `v1MiniatureYAML` and the JSON twin in `TestCompileYAMLJSONSameDigest` use kind/issuer/subject - the legacy `memoMiniatureYAML` parser test stays legacy on purpose); `canary_monitor_test.go` (`monitorSetup` struct literal); `v1_draft_test.go` (`legacyDraftAsV1` now completes the draft's issuer, the operator step it already models). The raw legacy mandate JSON files in `canary_monitor_test.go` are unchanged: they exercise the import-only decode.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Not done:** the OIDC assertion itself is not verified (issuer+subject are carried, not checked against a JWKS: P5-R06 stays `partial`); `claims_digest` is carried without a digest-shape check; `Delegation.Subject` remains an untyped map (the projection is explicit, the delegation type is not); a legacy principal never gains an issuer automatically.
+
 ## Direction change (2026-12-22): no back-compatibility constraint
 
 Founder decision: the product is still in development with no users, so legacy tests and legacy code may change. The goal is the exhaustive implementation of the first-principles design, not preservation of the legacy three-file shapes.
 
 Consequence for the P1 tail, in order:
 1. **P1-L (done 2026-12-22):** `agentid-mandate/v1` is the source of truth for compile; a mandate without `schema_version` is rejected as import-only (P1-R14). Shared test fixtures were rewritten as v1 mandates (helper first, then the fixtures).
-2. **P1-M:** `PrincipalRef` as a typed field (P5 §3), replacing the free-form principal map.
+2. **P1-M (done 2026-12-22):** `PrincipalRef` as a typed field (P5 §3), replacing the free-form principal map.
 3. **P1-N:** multi-signature mandate envelope + widening dual-sign (P1-R07).
 4. **P1-O:** per-harness projections and the provenance index (P1-R04/R09).
 
