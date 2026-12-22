@@ -32,6 +32,9 @@ type Atom struct {
 	Start         string
 	End           string
 	Legacy        string
+	// Unit tags a numeric bound (a currency, for example) so attenuation can
+	// refuse to compare different units. Empty is dimensionless.
+	Unit string
 	// Actions optionally scopes the atom to named envelope actions.
 	// Empty means unconditional (legacy behavior). A scoped-out atom is
 	// skipped by the validator and recorded as satisfied/scoped_out.
@@ -97,7 +100,7 @@ func parseAtom(raw map[string]any) (Atom, error) {
 	if !predicateTypes[kind] {
 		return Atom{}, fmt.Errorf("unknown predicate type: %q", kind)
 	}
-	atom := Atom{Type: kind, Path: stringField(raw, "path")}
+	atom := Atom{Type: kind, Path: stringField(raw, "path"), Unit: stringField(raw, "unit")}
 	if rawActions, ok := raw["actions"]; ok {
 		list, ok := rawActions.([]any)
 		if !ok || len(list) == 0 {
@@ -257,90 +260,29 @@ func toDecimal(value any) (*big.Rat, error) {
 }
 
 // AttenuationViolation returns a message if child widens parent, else "".
+// It is the string facade over Attenuate: there is no second lattice.
 func AttenuationViolation(child, parent map[string]any) string {
-	childPerms, childAtoms, err := Normalize(child)
+	childView, err := ParseConstraints(child)
 	if err != nil {
-		return "attenuation violated: malformed constraints"
+		if IsIndeterminate(err) {
+			return "indeterminate: " + err.Error()
+		}
+		return "attenuation violated: " + err.Error()
 	}
-	parentPerms, parentAtoms, err := Normalize(parent)
+	parentView, err := ParseConstraints(parent)
 	if err != nil {
-		return "attenuation violated: malformed constraints"
-	}
-	parentSet := make(map[Permission]bool)
-	for _, p := range parentPerms {
-		parentSet[p] = true
-	}
-	for _, p := range childPerms {
-		if !parentSet[p] {
-			return "attenuation violated: child permissions exceed parent"
+		if IsIndeterminate(err) {
+			return "indeterminate: " + err.Error()
 		}
+		return "attenuation violated: " + err.Error()
 	}
-	parentAudience := stringField(parent, "aud")
-	childAudience := stringField(child, "aud")
-	if parentAudience != "" && childAudience != parentAudience {
-		return "attenuation violated: child audience differs from parent"
-	}
-	parentStage := stringField(parent, "stage")
-	childStage := stringField(child, "stage")
-	if parentStage != "" && !StageWithin(parentStage, childStage) {
-		return "attenuation violated: child stage exceeds parent stage ceiling"
-	}
-	for _, pa := range parentAtoms {
-		found := false
-		for _, ca := range childAtoms {
-			if ca.Type == pa.Type && ca.Path == pa.Path && !looser(ca, pa) {
-				found = true
-				break
-			}
+	if _, err := Attenuate(parentView, childView); err != nil {
+		if IsIndeterminate(err) {
+			return "indeterminate: " + err.Error()
 		}
-		if !found {
-			return fmt.Sprintf("attenuation violated: child %s on %s is looser than parent",
-				pa.Type, pa.Path)
-		}
+		return "attenuation violated: " + err.Error()
 	}
 	return ""
-}
-
-func looser(child, parent Atom) bool {
-	switch parent.Type {
-	case "eq":
-		return child.Value != parent.Value
-	case "in":
-		set := make(map[string]bool)
-		for _, value := range parent.Values {
-			set[fmt.Sprint(value)] = true
-		}
-		for _, value := range child.Values {
-			if !set[fmt.Sprint(value)] {
-				return true
-			}
-		}
-		return false
-	case "max", "min", "sum_max", "cosign_above":
-		leftBound := parent.Value
-		if parent.Type == "sum_max" {
-			leftBound = parent.Max
-		}
-		rightBound := child.Value
-		if child.Type == "sum_max" {
-			rightBound = child.Max
-		}
-		if parent.Type == "sum_max" && parent.Key != child.Key {
-			return true
-		}
-		left, err1 := toDecimal(rightBound)
-		right, err2 := toDecimal(leftBound)
-		if err1 != nil || err2 != nil {
-			return true
-		}
-		if parent.Type == "min" {
-			return left.Cmp(right) < 0
-		}
-		return left.Cmp(right) > 0
-	case "window":
-		return child.Start < parent.Start || child.End > parent.End
-	}
-	return true
 }
 
 // Helpers for decoded JSON values.

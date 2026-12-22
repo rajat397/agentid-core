@@ -47,10 +47,29 @@ func CreateDelegation(privatePEM []byte, subject map[string]any, actorID string,
 			return Delegation{}, err
 		}
 	}
+	// The child constraints are constructed only by the lattice meet
+	// (P2-R01): every dimension is checked against the parent, including the
+	// hop dimensions (expiry, depth) that live beside constraints on the wire.
+	childView, err := ParseConstraints(constraints)
+	if err != nil {
+		return Delegation{}, err
+	}
+	depth := 1
 	if opts.Parent != nil {
-		if violation := AttenuationViolation(constraints, opts.Parent.Constraints); violation != "" {
-			return Delegation{}, errors.New(violation)
+		depth = opts.Parent.ChainDepth + 1
+		parentView, err := ParseConstraints(opts.Parent.Constraints)
+		if err != nil {
+			return Delegation{}, err
 		}
+		parentView.ExpiresAt = opts.Parent.ExpiresAt
+		parentView.Depth = opts.Parent.ChainDepth
+		childView.ExpiresAt = expiresAt
+		childView.Depth = depth
+		meet, err := Attenuate(parentView, childView)
+		if err != nil {
+			return Delegation{}, err
+		}
+		constraints = meet.Document
 		pinned := stringField(opts.Parent.Actor, "verification_key")
 		if pinned != "" {
 			if pinned != string(signerPublic) {
@@ -73,10 +92,6 @@ func CreateDelegation(privatePEM []byte, subject map[string]any, actorID string,
 		return Delegation{}, err
 	}
 	id := "dlg_" + DigestSHA256(idMaterial)[:16]
-	depth := 1
-	if opts.Parent != nil {
-		depth = opts.Parent.ChainDepth + 1
-	}
 	issuerID := opts.IssuerID
 	if issuerID == "" {
 		if opts.Parent != nil {

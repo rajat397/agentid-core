@@ -114,3 +114,10 @@ TDD: `internal/agentid/s2_04_remaining_test.go` RED→GREEN; `go test ./... -cou
 - Completed: RED first (`bundle_widening_gate_test.go`, `deployment_lineage_test.go`), then the smallest implementation (`BundlePolicy.Widening` + gate dual-sign re-check, `--bundle-signer`, mcp.json lineage + `checkLineagePresent`/`checkLineageAgainstBundle`); `go test ./...` green, `go vet ./internal/agentid` clean, `gofmt -l` empty on changed files; LIMITATIONS/IMPLEMENTATION/P01 spec updated.
 - Pending: commit on `p1-c`.
 - Resume pointers: `docs/ideal-state/IMPLEMENTATION.md` slice P1-Y; gate check in `internal/agentid/bundle_sign.go`; lineage in `internal/agentid/deployment_lineage.go` and `mcp.go`.
+
+## P2-A checkpoint (2026-12-23)
+- Current task: ideal-state P2 slice P2-A - one attenuation lattice (`Attenuate`) as the only constructor of child constraints, with every R03 dimension, pair semantics, an unknown-dimension abort, indeterminate blocking and the R11 property/mutation suite (TDD, smallest complete change).
+- Decisions: `Constraints` is the typed lattice view over the existing wire map (the document is kept so the meet returns exactly what was requested); hop dimensions expiry and depth travel in the view because they are delegation fields on the wire; a widening is an error rather than a silent narrowing; obligations use the whole `(role, dual, reason)` tuple as identity; the sum_max period rule treats an all-time cap as narrowest.
+- Completed: RED first (`attenuation_test.go`, `attenuation_property_test.go`), then `attenuation.go` plus the issuance/validation/facade routing; `go test ./... -count=1` green, `go vet ./internal/agentid` clean, `gofmt -l` empty on changed files; docs updated (`docs/ideal-state/IMPLEMENTATION.md`, `docs/LIMITATIONS.md`).
+- Pending: commit.
+- Resume pointers: `docs/ideal-state/IMPLEMENTATION.md` slice P2-A; the lattice in `internal/agentid/attenuation.go`; the rule table `predicateAttenuation`; issuance wiring in `internal/agentid/delegation.go`; use-time wiring in `internal/agentid/validator.go`.

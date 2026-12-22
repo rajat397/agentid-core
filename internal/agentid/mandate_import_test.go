@@ -183,9 +183,16 @@ func constraintWidenings(t *testing.T, legacy, compiled map[string]any) []string
 		}
 	}
 	for _, la := range legacyAtoms {
+		rule, registered := predicateAttenuation[la.Type]
 		enforced := false
 		for _, ca := range compiledAtoms {
-			if ca.Type == la.Type && ca.Path == la.Path && !looser(ca, la) {
+			if ca.Type != la.Type || ca.Path != la.Path {
+				continue
+			}
+			// Action scoping is deliberately not compared here (scoping an
+			// atom can only narrow it); the per-kind lattice rule is the
+			// real comparison.
+			if registered && rule(la, ca) == nil {
 				enforced = true
 				break
 			}

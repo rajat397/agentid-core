@@ -132,13 +132,18 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 				"status": "noted",
 			})
 		}
-		if violation := AttenuationViolation(child.Constraints, parent.Constraints); violation != "" {
-			return fail(violation)
+		parentView, err := ParseConstraints(parent.Constraints)
+		if err != nil {
+			return attenuationValidationResult(err)
 		}
-		parentExpiry, err1 := time.Parse(timeLayout, parent.ExpiresAt)
-		childExpiry, err2 := time.Parse(timeLayout, child.ExpiresAt)
-		if err1 == nil && err2 == nil && childExpiry.After(parentExpiry) {
-			return fail("attenuation violated: child expiry exceeds parent")
+		childView, err := ParseConstraints(child.Constraints)
+		if err != nil {
+			return attenuationValidationResult(err)
+		}
+		parentView.ExpiresAt = parent.ExpiresAt
+		childView.ExpiresAt = child.ExpiresAt
+		if _, err := Attenuate(parentView, childView); err != nil {
+			return attenuationValidationResult(err)
 		}
 	}
 	if len(versionDrift) > 0 {
