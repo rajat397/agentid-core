@@ -34,6 +34,10 @@ type BundlePolicy struct {
 	Tools []ToolMapping
 	// ProvenanceIndex is the compiled artifact-pointer -> mandate-pointer map.
 	ProvenanceIndex map[string]any
+	// ProvenanceExemptions is the documented account of enforced elements that
+	// are not mandate-derived (artifact pointer -> reason). It is signed with
+	// the index so an exemption cannot be added or removed after signing.
+	ProvenanceExemptions map[string]any
 	// Installable records whether the mandate carried trust the operator can
 	// enforce (P1-R01). A draft compiled without trust is policy-valid but
 	// not installable, and the gate refuses it.
@@ -43,14 +47,15 @@ type BundlePolicy struct {
 // Body is the canonical unsigned policy document.
 func (p BundlePolicy) Body() map[string]any {
 	body := map[string]any{
-		"mandate":          p.MandateDigest,
-		"subject":          p.Subject,
-		"actor_id":         p.ActorID,
-		"expires_at":       p.ExpiresAt,
-		"constraints":      p.Constraints,
-		"profile":          p.Profile,
-		"tools":            p.Tools,
-		"provenance_index": p.ProvenanceIndex,
+		"mandate":               p.MandateDigest,
+		"subject":               p.Subject,
+		"actor_id":              p.ActorID,
+		"expires_at":            p.ExpiresAt,
+		"constraints":           p.Constraints,
+		"profile":               p.Profile,
+		"tools":                 p.Tools,
+		"provenance_index":      p.ProvenanceIndex,
+		"provenance_exemptions": p.ProvenanceExemptions,
 	}
 	// Installability is the default state, so only the exception is
 	// committed: an installable bundle keeps the body it had before the
@@ -75,21 +80,22 @@ func (p BundlePolicy) Digest() (string, error) {
 // bundlePolicyForDeployment rebuilds the signed policy body from a loaded
 // deployment. Every input is something the gate will enforce, so the rebuilt
 // body is not a copy of a stored document: it is the policy itself.
-func bundlePolicyForDeployment(mandateDigest string, chain []Delegation, profile map[string]any, tools []ToolMapping, provenanceIndex map[string]any, installable bool) (BundlePolicy, error) {
+func bundlePolicyForDeployment(mandateDigest string, chain []Delegation, profile map[string]any, tools []ToolMapping, provenanceIndex, provenanceExemptions map[string]any, installable bool) (BundlePolicy, error) {
 	if len(chain) == 0 {
 		return BundlePolicy{}, errors.New("bundle policy: no delegation loaded")
 	}
 	leaf := chain[len(chain)-1]
 	return BundlePolicy{
-		MandateDigest:   mandateDigest,
-		Subject:         leaf.Subject,
-		ActorID:         stringField(leaf.Actor, "id"),
-		ExpiresAt:       leaf.ExpiresAt,
-		Constraints:     leaf.Constraints,
-		Profile:         profile,
-		Tools:           tools,
-		ProvenanceIndex: provenanceIndex,
-		Installable:     installable,
+		MandateDigest:        mandateDigest,
+		Subject:              leaf.Subject,
+		ActorID:              stringField(leaf.Actor, "id"),
+		ExpiresAt:            leaf.ExpiresAt,
+		Constraints:          leaf.Constraints,
+		Profile:              profile,
+		Tools:                tools,
+		ProvenanceIndex:      provenanceIndex,
+		ProvenanceExemptions: provenanceExemptions,
+		Installable:          installable,
 	}, nil
 }
 
@@ -137,7 +143,7 @@ func verifyBundleSignature(bundlePath string, trustedKeyPaths []string, mandateD
 	if err != nil {
 		return nil, fmt.Errorf("bundle %s: %w", bundlePath, err)
 	}
-	policy, err := bundlePolicyForDeployment(mandateDigest, chain, profile, tools, AsMap(doc["provenance_index"]), installable)
+	policy, err := bundlePolicyForDeployment(mandateDigest, chain, profile, tools, AsMap(doc["provenance_index"]), AsMap(doc["provenance_exemptions"]), installable)
 	if err != nil {
 		return nil, err
 	}

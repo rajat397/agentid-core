@@ -388,8 +388,12 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	if err != nil {
 		return "", nil, err
 	}
-	provDocs := normalizeProvenanceArtifacts(compiledProvenanceDocs(delegation.ToMap(), profileDoc, mandate.RequireApproval, mandate.ApproverRegistry))
-	if err := checkProvenanceIndex(provIndex, requiredProvenance(provDocs), provDocs, mandateCanonical); err != nil {
+	provDocs := normalizeProvenanceArtifacts(compiledProvenanceDocs(delegation.ToMap(), profileDoc, mandate.RequireApproval, mandate.ApproverRegistry, config))
+	// Elements that are enforced but not mandate-derived are exempted
+	// explicitly (with a reason), never mapped to a clause that did not
+	// produce them; anything neither indexed nor exempted fails compile.
+	provExemptions := provenanceExemptions(provDocs)
+	if err := checkProvenance(provIndex, provExemptions, provDocs, mandateCanonical); err != nil {
 		return "", nil, err
 	}
 	config.MandateVersion = mandate.Version
@@ -410,20 +414,25 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	for pointer, mandatePointer := range provIndex {
 		provAny[pointer] = mandatePointer
 	}
+	exemptAny := make(map[string]any, len(provExemptions))
+	for pointer, reason := range provExemptions {
+		exemptAny[pointer] = reason
+	}
 	// P1-R06: the signed body is exactly the policy the gate will enforce,
 	// built from the artifacts just written (the leaf delegation, the profile,
 	// the narrowed tools, the provenance index) and the mandate identity. It
 	// never contains signatures or issued_at.
 	policy := BundlePolicy{
-		MandateDigest:   mandateHash,
-		Subject:         delegation.Subject,
-		ActorID:         stringField(delegation.Actor, "id"),
-		ExpiresAt:       delegation.ExpiresAt,
-		Constraints:     delegation.Constraints,
-		Profile:         profileDoc,
-		Tools:           tools,
-		ProvenanceIndex: provAny,
-		Installable:     installable,
+		MandateDigest:        mandateHash,
+		Subject:              delegation.Subject,
+		ActorID:              stringField(delegation.Actor, "id"),
+		ExpiresAt:            delegation.ExpiresAt,
+		Constraints:          delegation.Constraints,
+		Profile:              profileDoc,
+		Tools:                tools,
+		ProvenanceIndex:      provAny,
+		ProvenanceExemptions: exemptAny,
+		Installable:          installable,
 	}
 	bundleDigest, err := policy.Digest()
 	if err != nil {
@@ -448,6 +457,10 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		"issued_at":        time.Now().UTC().Format(time.RFC3339),
 		"signatures":       []Signature{bundleSignature},
 		"provenance_index": provIndex,
+		// The other half of the P1-R04 ledger: enforced elements that are not
+		// mandate-derived, each with its documented reason. Signed with the
+		// index, so an exemption cannot be added or removed after signing.
+		"provenance_exemptions": provExemptions,
 	}
 	if mandate.ApproverRegistry != nil {
 		// Pinned by digest inside the signed mandate, so a registry change
@@ -1024,6 +1037,34 @@ func validateMandateV1(m *Mandate) error {
 	case "per_call", "session", "task":
 	default:
 		return fmt.Errorf("mandate: unknown session_scope %q", m.SessionScope)
+	}
+	// Durations are typed values, not free strings: a recertification period
+	// must be positive and an evidence retention period non-negative (P1 §3).
+	recertify, err := time.ParseDuration(m.RecertifyEvery)
+	if err != nil {
+		return fmt.Errorf("mandate: recertify_every must be a Go duration: %w", err)
+	}
+	if recertify <= 0 {
+		return fmt.Errorf("mandate: recertify_every must be positive, got %q", m.RecertifyEvery)
+	}
+	retention, err := time.ParseDuration(m.EvidenceRetention)
+	if err != nil {
+		return fmt.Errorf("mandate: evidence_retention must be a Go duration: %w", err)
+	}
+	if retention < 0 {
+		return fmt.Errorf("mandate: evidence_retention must be non-negative, got %q", m.EvidenceRetention)
+	}
+	// The deployment data-class registry does not exist yet, so membership
+	// cannot be checked; each entry must still be a non-empty, unique name.
+	seenClass := map[string]bool{}
+	for i, class := range m.DataClasses {
+		if strings.TrimSpace(class) == "" {
+			return fmt.Errorf("mandate: data_classes[%d] is empty", i)
+		}
+		if seenClass[class] {
+			return fmt.Errorf("mandate: duplicate data class %q", class)
+		}
+		seenClass[class] = true
 	}
 	// An approver registry, when present, must be complete whichever
 	// provenance/trust combination it came through; its presence is an

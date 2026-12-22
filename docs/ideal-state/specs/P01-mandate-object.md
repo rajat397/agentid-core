@@ -201,11 +201,11 @@ Every negative control is run against a deliberately mutated implementation (e.g
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P1-R01 | `partial` | v1 required fields, strict decoding, version chain and the policy/installability split are enforced at compile (P1-A..P1-U: `compile --draft` emits a marked non-installable preview and the gate refuses it; LIMITATIONS P1-U); the full v1 field set is not yet consumed end to end (opaque tool schemas, authored mandate lists). |
+| P1-R01 | `partial` | v1 required fields, strict decoding, version chain, the policy/installability split and the typed duration/data-class checks are enforced at compile (P1-A..P1-W: `compile --draft` emits a marked non-installable preview and the gate refuses it; LIMITATIONS P1-U/P1-W); the full v1 field set is not yet consumed end to end (opaque tool schemas, authored mandate lists). |
 | P1-R02 | `target` | Missing expiry as a compile error is not recorded as shipped. |
 | P1-R03 | `partial` | Deny-listed/out-of-scope tools compile with warnings and deny at runtime (LIMITATIONS "Mandate compiler MVP"); unknown-class-as-compile-error is target. |
-| P1-R04 | `target` | No provenance index today (LIMITATIONS "Mandate pack": receipts do not yet carry the pack digest; no index recorded). |
-| P1-R05 | `partial` | A deterministic bundle digest exists (LIMITATIONS "Mandate compiler MVP"); golden-vector determinism across all inputs is not evidenced. |
+| P1-R04 | `partial` | The compiler emits a provenance index (artifact pointer -> mandate pointer) for mandate-derived enforced elements plus a signed `provenance_exemptions` ledger for enforced elements that are not mandate-derived (the canned profile, the tools registry), and an element with neither fails compile (P1-O/P1-W; LIMITATIONS P1-O/P1-W). No gate independently re-derives provenance, and lease/lifecycle members are not emitted yet. |
+| P1-R05 | `partial` | A deterministic bundle digest is golden-pinned (map key order, tools registry order, `allowed_args`; LIMITATIONS "Mandate compiler MVP", P1-R/P1-R2/P1-R3). Authored mandate lists are signed content: reordering is a different mandate and a different digest by ruling (P1-W, pinned by tests). The residual is the array inside an opaque `tool_schema`, committed verbatim because JSON Schema array order can be semantic. |
 | P1-R06 | `partial` | `compile --require-signed --trusted-signer` verifies kid+signature (LIMITATIONS "Mandate signing"); a configured floor at the gate is target. KMS-backed signing is target. |
 | P1-R07 | `target` | Widening dual-sign is designed but not enforced end to end (point file §9). |
 | P1-R08 | `target` | Version chaining `prev_version_hash` is not recorded as shipped. |

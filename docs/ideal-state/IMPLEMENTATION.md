@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-V | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial (opaque tool_schema arrays; authored mandate lists), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R12 partial, R14 partial (import path exists; tool mappings are still a direct compile input) |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-W | - ; remaining MUSTs: R01 partial (full v1 field set not consumed end to end), R03 partial, R04 partial (no gate-side re-derivation), R05 partial (opaque tool_schema arrays), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R12 partial, R14 partial (import path exists; tool mappings are still a direct compile input) |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -324,6 +324,21 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Verification:** `go test ./...` passes from a clean run; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
 - **Not done:** tool mappings are still a direct compile input (`--tools`) and `mcp.json` is still editable as a source, so the "artifacts are generated outputs, never sources" half of R14 waits on P16 discovery; `stage_ceiling` is not projected into the delegation (the legacy stage bounds the grants at import, but the compile does not enforce the mandate field); the effect component is validated but not projected (hop permissions stay `(action, system)`); the import writes no runtime `mcp.json` around the new mandate; profile semantics are reported, not carried (the compiled bundle uses the stock profile, and its stage allowlist was applied only to grant derivation).
 - **Today label:** `P1-R14` moves from `target` to `partial` (an import path exists; the artifacts remain sources until P16).
+
+### P1-W - R01 field semantics, the R04 coverage ledger and the R05 authored-order ruling (2026-12-23)
+
+- **Spec:** `P1-R01` (typed durations, data classes), `P1-R04` (a provenance pointer for every enforced element; an orphan fails compile), `P1-R05` (a semantically different mandate produces a different digest).
+- **RED:** `TestMandateV1Durations` and `TestMandateV1DataClasses` failed: recertify `0s`, `-1h` and `not-a-duration`, a negative/non-duration retention, and duplicate/empty/blank data classes were all accepted. `TestProvenanceRejectsEnforcedElementWithoutPointerOrExemption` and `TestProvenanceExemptsNonMandateDerivedArtifacts` failed to build (`checkProvenance`/`provenanceExemptions` undefined).
+- **GREEN:**
+  - `validateMandateV1` parses `recertify_every` as a positive Go duration and `evidence_retention` as a non-negative one, and rejects empty (including blank) or duplicate `data_classes` entries; an empty list stays valid. The deployment class registry does not exist, so membership cannot be checked (code comment + LIMITATIONS).
+  - The P1-R04 ledger now accounts for everything the compiler emits: `requiredProvenance` enumerates every profile field (except `stage_allowlist`, mandate-derived when emitted), every tool mapping, every approval route, the approver registry, and `lease_policies`/`lifecycle_rules` whenever a bundle emits them. `provenanceExemptions` documents the elements that are enforced but not mandate-derived (the canned `ExampleProfile` fields, the tools registry mappings) with their reason instead of faking a pointer. `checkProvenance` requires exactly one account per enforced element: an element both indexed and exempt, an element with neither, a stale exemption and a reasonless exemption are all errors.
+  - The ledger is signed: `bundle.json` carries `provenance_exemptions` and `BundlePolicy` commits it in the body the gate rebuilds, so an exemption cannot be added or removed after signing.
+- **Tests:** `mandate_v1_test.go` (`TestMandateV1Durations`, `TestMandateV1DataClasses`); `provenance_index_test.go` (`TestCompiledBundleCarriesCompleteProvenance` extended to assert profile and tool coverage, the two call sites renamed to `checkProvenance`, new `TestProvenanceRejectsEnforcedElementWithoutPointerOrExemption`, `TestProvenanceExemptsNonMandateDerivedArtifacts`, `TestProvenanceExemptionRules`); `p1r05_determinism_test.go` (`p1r05PolicyBody` reads the exemptions as the gate does; new `TestP1R05ReorderedAuthoredListsChangeMandateDigest` over all six authored lists and `TestP1R05ReorderedGrantChangesBundleDigest` proving the mandate digest propagates into the bundle digest).
+- **Golden vector:** `84e8d1…` -> `c92b25…` (mandate digest unchanged at `a5c920d1…`): an intended change, the signed policy body now commits the exemption ledger. Regenerated with `UPDATE_GOLDEN=1`.
+- **R05 ruling:** authored mandate lists are signed content, so reordering one is a semantically different mandate and MUST produce a different digest - current behavior is correct, not a determinism gap. The residual order-sensitive input is the array inside an opaque `tool_schema`, committed verbatim because JSON Schema array order can be semantic.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Not done:** the gate does not independently re-derive the provenance ledger (it verifies the signed body only); lease policies and lifecycle rules are not emitted by this compiler yet; no deployment data-class registry exists.
+- **Today label:** `P1-R01` stays `partial`; `P1-R04` stays `partial`; `P1-R05` stays `partial` (only the opaque `tool_schema` residual remains).
 
 ## Direction change (2026-12-22): no back-compatibility constraint
 

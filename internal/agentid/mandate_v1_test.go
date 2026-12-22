@@ -112,6 +112,55 @@ func TestMandateV1RequiresEveryField(t *testing.T) {
 	}
 }
 
+// TestMandateV1Durations: recertify_every is a Go duration that must be
+// positive, evidence_retention one that must be non-negative (P1 §3, P1-R01).
+func TestMandateV1Durations(t *testing.T) {
+	for name, overrides := range map[string]map[string]any{
+		"recertify 720h":     {"recertify_every": "720h"},
+		"retention zero":     {"evidence_retention": "0s"},
+		"retention positive": {"evidence_retention": "8760h"},
+		"recertify hour-and": {"recertify_every": "1h30m"},
+	} {
+		if err := v1Err(t, v1Mandate(overrides)); err != nil {
+			t.Errorf("%s: rejected: %v", name, err)
+		}
+	}
+	for name, overrides := range map[string]map[string]any{
+		"recertify zero":           {"recertify_every": "0s"},
+		"recertify negative":       {"recertify_every": "-1h"},
+		"recertify not a duration": {"recertify_every": "not-a-duration"},
+		"retention negative":       {"evidence_retention": "-1h"},
+		"retention not a duration": {"evidence_retention": "not-a-duration"},
+	} {
+		if err := v1Err(t, v1Mandate(overrides)); err == nil {
+			t.Errorf("%s: accepted, want error", name)
+		}
+	}
+}
+
+// TestMandateV1DataClasses: data_classes may be empty, but each entry is a
+// non-empty, unique class name. The deployment class registry does not exist
+// yet, so membership in it cannot be checked (P1-R01).
+func TestMandateV1DataClasses(t *testing.T) {
+	for name, classes := range map[string][]any{
+		"empty list":    {},
+		"distinct pair": {"pii", "financial"},
+	} {
+		if err := v1Err(t, v1Mandate(map[string]any{"data_classes": classes})); err != nil {
+			t.Errorf("%s: rejected: %v", name, err)
+		}
+	}
+	for name, classes := range map[string][]any{
+		"duplicate":  {"pii", "pii"},
+		"empty name": {"pii", ""},
+		"blank name": {"  "},
+	} {
+		if err := v1Err(t, v1Mandate(map[string]any{"data_classes": classes})); err == nil {
+			t.Errorf("%s: accepted, want error", name)
+		}
+	}
+}
+
 func TestMandateV1StrictRejectsUnknownFieldAndVersion(t *testing.T) {
 	m := validV1Mandate()
 	m["allow_all"] = true

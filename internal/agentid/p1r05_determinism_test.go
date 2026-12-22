@@ -133,15 +133,16 @@ func p1r05PolicyBody(t *testing.T, dir string) []byte {
 		t.Fatal(err)
 	}
 	policy := BundlePolicy{
-		MandateDigest:   config.MandateDigest,
-		Subject:         leaf.Subject,
-		ActorID:         stringField(leaf.Actor, "id"),
-		ExpiresAt:       leaf.ExpiresAt,
-		Constraints:     leaf.Constraints,
-		Profile:         profile,
-		Tools:           config.Tools,
-		ProvenanceIndex: AsMap(bundleDoc["provenance_index"]),
-		Installable:     installable,
+		MandateDigest:        config.MandateDigest,
+		Subject:              leaf.Subject,
+		ActorID:              stringField(leaf.Actor, "id"),
+		ExpiresAt:            leaf.ExpiresAt,
+		Constraints:          leaf.Constraints,
+		Profile:              profile,
+		Tools:                config.Tools,
+		ProvenanceIndex:      AsMap(bundleDoc["provenance_index"]),
+		ProvenanceExemptions: AsMap(bundleDoc["provenance_exemptions"]),
+		Installable:          installable,
 	}
 	digest, err := policy.Digest()
 	if err != nil {
@@ -480,5 +481,113 @@ func TestP1R05OneCharacterSemanticChangeChangesDigest(t *testing.T) {
 	_, digest := p1r05Compile(t, mandatePath, p1r05Path("tools.json"))
 	if digest == golden.BundleDigest {
 		t.Fatalf("one-character change to cap amount %s -> %s kept the digest %s", amount, changed, digest)
+	}
+}
+
+// reverseList reverses a slice in place (the authored order is the point).
+func reverseList[T any](s []T) {
+	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
+		s[i], s[j] = s[j], s[i]
+	}
+}
+
+// TestP1R05ReorderedAuthoredListsChangeMandateDigest pins the authored-order
+// ruling (characterisation, not new behaviour): every mandate list is signed
+// content, so reordering one is a semantically different mandate and MUST
+// produce a different digest. All six authored lists are exercised on one
+// fully populated mandate.
+func TestP1R05ReorderedAuthoredListsChangeMandateDigest(t *testing.T) {
+	full := map[string]any{
+		"allow": map[string]any{
+			"permissions": []any{
+				map[string]any{"effect": "read", "action": "a.get", "system": "s1"},
+				map[string]any{"effect": "write", "action": "b.put", "system": "s2"},
+			},
+			"caps": []any{
+				map[string]any{"key": "k1", "amount": 100, "unit": "USD"},
+				map[string]any{"key": "k2", "amount": 200, "unit": "USD"},
+			},
+			"windows": []any{
+				map[string]any{"from": "2030-01-01T00:00:00Z", "until": "2030-02-01T00:00:00Z", "tz": "UTC"},
+				map[string]any{"from": "2030-03-01T00:00:00Z", "until": "2030-04-01T00:00:00Z", "tz": "UTC"},
+			},
+		},
+		"deny": []any{
+			map[string]any{"action": "a.get", "system": "s1"},
+			map[string]any{"action": "b.put", "system": "s2"},
+		},
+		"require_approval": []any{
+			map[string]any{"system": "s1", "approver_role": "r1"},
+			map[string]any{"system": "s2", "approver_role": "r2"},
+		},
+		"data_classes": []any{"pii", "financial"},
+	}
+	lists := []struct {
+		name string
+		len  func(*Mandate) int
+		flip func(*Mandate)
+	}{
+		{"allow.permissions", func(m *Mandate) int { return len(m.Allow.Permissions) }, func(m *Mandate) { reverseList(m.Allow.Permissions) }},
+		{"allow.caps", func(m *Mandate) int { return len(m.Allow.Caps.List) }, func(m *Mandate) { reverseList(m.Allow.Caps.List) }},
+		{"allow.windows", func(m *Mandate) int { return len(m.Allow.Windows) }, func(m *Mandate) { reverseList(m.Allow.Windows) }},
+		{"deny", func(m *Mandate) int { return len(m.Deny) }, func(m *Mandate) { reverseList(m.Deny) }},
+		{"require_approval", func(m *Mandate) int { return len(m.RequireApproval) }, func(m *Mandate) { reverseList(m.RequireApproval) }},
+		{"data_classes", func(m *Mandate) int { return len(m.DataClasses) }, func(m *Mandate) { reverseList(m.DataClasses) }},
+	}
+	for _, list := range lists {
+		m := v1MandateStruct(t, full)
+		if err := validateMandate(m); err != nil {
+			t.Fatalf("%s: fixture mandate invalid: %v", list.name, err)
+		}
+		if list.len(m) < 2 {
+			t.Fatalf("%s: fixture has fewer than two entries, the reorder would be a no-op", list.name)
+		}
+		_, before, err := canonicalMandateDigest(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list.flip(m)
+		_, after, err := canonicalMandateDigest(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if before == after {
+			t.Errorf("%s: reordering kept the mandate digest %s, want a different one", list.name, before)
+		}
+	}
+}
+
+// TestP1R05ReorderedGrantChangesBundleDigest proves the mandate digest
+// propagates: reversing allow.permissions in the golden fixture changes the
+// compiled bundle digest even though the projected delegation constraints stay
+// identical (permissions are sorted when projected).
+func TestP1R05ReorderedGrantChangesBundleDigest(t *testing.T) {
+	golden := p1r05GoldenVector(t)
+	mandate := AsMap(p1r05Decode(t, p1r05Path("mandate.json")))
+	perms := AsSlice(AsMap(mandate["allow"])["permissions"])
+	if len(perms) < 2 {
+		t.Fatal("fixture has fewer than two grants, the reorder would be a no-op")
+	}
+	reverseList(perms)
+	raw, err := json.Marshal(mandate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mandatePath := p1r05Write(t, "mandate-reordered.json", raw)
+	out, digest := p1r05Compile(t, mandatePath, p1r05Path("tools.json"))
+	if digest == golden.BundleDigest {
+		t.Fatalf("reordering allow.permissions kept the bundle digest %s, want a different one", digest)
+	}
+	t.Logf("reordered allow.permissions: bundle digest %s (golden %s)", digest, golden.BundleDigest)
+	var config MCPConfigFile
+	configData, err := os.ReadFile(filepath.Join(out, "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(configData, &config); err != nil {
+		t.Fatal(err)
+	}
+	if config.MandateDigest == golden.MandateDigest {
+		t.Fatalf("reordering allow.permissions kept the mandate digest %s", config.MandateDigest)
 	}
 }

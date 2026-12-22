@@ -36,6 +36,7 @@ func provenanceDocsFromCompile(t *testing.T, dir string) provenanceArtifacts {
 	return provenanceArtifacts{
 		"delegations.jsonl": []any{delegation},
 		"profile.json":      read("profile.json"),
+		"mcp.json":          read("mcp.json"),
 		"bundle.json":       read("bundle.json"),
 	}
 }
@@ -67,8 +68,37 @@ func TestCompiledBundleCarriesCompleteProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkProvenanceIndex(index, requiredProvenance(docs), docs, canonical); err != nil {
+	exemptions := provenanceExemptions(docs)
+	if err := checkProvenance(index, exemptions, docs, canonical); err != nil {
 		t.Fatalf("compiled provenance incomplete: %v", err)
+	}
+	// The profile is the canned ExampleProfile and the tools registry is an
+	// operator input: every emitted element there is exempt (with a reason),
+	// never indexed against a mandate clause it did not come from.
+	for key := range AsMap(docs["profile.json"]) {
+		if key == "stage_allowlist" {
+			continue // mandate-derived when emitted
+		}
+		pointer := artifactPointer("profile.json", "/"+key)
+		if exemptions[pointer] == "" {
+			t.Errorf("profile element %s has no documented exemption", pointer)
+		}
+		if clause, ok := index[pointer]; ok {
+			t.Errorf("profile element %s is indexed to %q but the profile is not mandate-derived", pointer, clause)
+		}
+	}
+	tools := AsSlice(AsMap(docs["mcp.json"])["tools"])
+	if len(tools) == 0 {
+		t.Fatal("compiled mcp.json has no tools: the tool coverage check would be vacuous")
+	}
+	for i := range tools {
+		pointer := artifactPointer("mcp.json", "/tools/"+strconv.Itoa(i))
+		if exemptions[pointer] == "" {
+			t.Errorf("tool mapping %s has no documented exemption", pointer)
+		}
+		if clause, ok := index[pointer]; ok {
+			t.Errorf("tool mapping %s is indexed to %q but the registry is not mandate text", pointer, clause)
+		}
 	}
 	// The fixture emits max, monthly sum_max and one cosign predicate; each
 	// must name the clause that produced it.
@@ -119,8 +149,39 @@ func TestProvenanceRejectsOrphanedEnforcedElement(t *testing.T) {
 		// predicate 1 is deliberately orphaned
 		"delegations.jsonl#/0/expires_at": "/expires_at",
 	}
-	if err := checkProvenanceIndex(index, requiredProvenance(docs), docs, mandate); err == nil {
+	if err := checkProvenance(index, nil, docs, mandate); err == nil {
 		t.Fatal("orphaned enforced artifact element accepted")
+	}
+}
+
+// TestProvenanceRejectsEnforcedElementWithoutPointerOrExemption covers every
+// enforced category the bundle emits beyond the delegation: an emitted element
+// with neither a mandate pointer nor a documented exemption fails compilation
+// (MD-E008). Lease policies and lifecycle rules are not emitted by today's
+// compiler, which is exactly why the check reads the documents: the first one
+// emitted without an account fails instead of shipping orphaned.
+func TestProvenanceRejectsEnforcedElementWithoutPointerOrExemption(t *testing.T) {
+	cases := map[string]provenanceArtifacts{
+		"lease policy": {
+			"bundle.json": map[string]any{"lease_policies": []any{map[string]any{"ttl": "5m"}}},
+		},
+		"lifecycle rule": {
+			"bundle.json": map[string]any{"lifecycle_rules": []any{map[string]any{"recertify_every": "720h"}}},
+		},
+		"approval route": {
+			"bundle.json": map[string]any{"approvals": []any{map[string]any{"system": "zendesk"}}},
+		},
+		"profile element": {
+			"profile.json": map[string]any{"iss": "example-rp"},
+		},
+		"tool mapping": {
+			"mcp.json": map[string]any{"tools": []any{map[string]any{"name": "lookup"}}},
+		},
+	}
+	for name, docs := range cases {
+		if err := checkProvenance(ProvenanceIndex{}, nil, docs, map[string]any{}); err == nil {
+			t.Errorf("%s: enforced element with no pointer or exemption accepted", name)
+		}
 	}
 }
 
@@ -141,7 +202,7 @@ func TestProvenanceRejectsNonExistentMandateClause(t *testing.T) {
 		"delegations.jsonl#/0/constraints/permissions": "/allow/nope",
 		"delegations.jsonl#/0/expires_at":              "/expires_at",
 	}
-	if err := checkProvenanceIndex(index, requiredProvenance(docs), docs, mandate); err == nil {
+	if err := checkProvenance(index, nil, docs, mandate); err == nil {
 		t.Fatal("pointer to a non-existent mandate clause accepted")
 	}
 }
@@ -183,6 +244,58 @@ func TestProvenanceAttributesCapListAndEveryApproval(t *testing.T) {
 		key := artifactPointer("delegations.jsonl", "/0/constraints/predicates/"+strconv.Itoa(i))
 		if got := index[key]; got != clause {
 			t.Errorf("predicate %d provenance = %q, want %q", i, got, clause)
+		}
+	}
+}
+
+// TestProvenanceExemptsNonMandateDerivedArtifacts: profile and tool elements
+// are enforced but not mandate-derived, so they are accounted for by an
+// exemption carrying a reason, never by a fabricated pointer.
+func TestProvenanceExemptsNonMandateDerivedArtifacts(t *testing.T) {
+	docs := provenanceArtifacts{
+		"profile.json": map[string]any{"iss": "example-rp", "max_chain_length": 3},
+		"mcp.json": map[string]any{"tools": []any{
+			map[string]any{"name": "lookup", "stage": "read"},
+			map[string]any{"name": "buy", "stage": "side_effect"},
+		}},
+	}
+	exemptions := provenanceExemptions(docs)
+	if err := checkProvenance(ProvenanceIndex{}, exemptions, docs, map[string]any{}); err != nil {
+		t.Fatalf("exempted elements rejected: %v", err)
+	}
+	for _, pointer := range requiredProvenance(docs) {
+		if exemptions[pointer] == "" {
+			t.Errorf("required element %s is not exempt", pointer)
+		}
+	}
+}
+
+// TestProvenanceExemptionRules: an exemption is exactly one account for one
+// enforced element - it cannot be stale, doubled with a pointer, or reasonless.
+func TestProvenanceExemptionRules(t *testing.T) {
+	profile := provenanceArtifacts{"profile.json": map[string]any{"iss": "example-rp"}}
+	cases := map[string]struct {
+		docs       provenanceArtifacts
+		index      ProvenanceIndex
+		exemptions map[string]string
+	}{
+		"stale exemption": {
+			docs:       provenanceArtifacts{},
+			exemptions: map[string]string{"profile.json#/iss": "reason"},
+		},
+		"pointer and exemption": {
+			docs:       profile,
+			index:      ProvenanceIndex{"profile.json#/iss": "/purpose"},
+			exemptions: map[string]string{"profile.json#/iss": "reason"},
+		},
+		"empty reason": {
+			docs:       profile,
+			exemptions: map[string]string{"profile.json#/iss": ""},
+		},
+	}
+	for name, tc := range cases {
+		if err := checkProvenance(tc.index, tc.exemptions, tc.docs, map[string]any{"purpose": "p"}); err == nil {
+			t.Errorf("%s: accepted, want error", name)
 		}
 	}
 }
