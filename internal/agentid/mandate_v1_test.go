@@ -27,6 +27,7 @@ func validV1Mandate() map[string]any {
 		"recertify_every":    "720h",
 		"evidence_retention": "8760h",
 		"provenance":         "authored",
+		"trust_source":       "authored",
 	}
 }
 
@@ -85,7 +86,7 @@ func TestMandateV1RequiresEveryField(t *testing.T) {
 		"id", "version", "principal", "agent_id", "environment", "purpose",
 		"allow", "deny", "require_approval", "data_classes", "session_scope",
 		"stage_ceiling", "approver_registry", "expires_at", "recertify_every",
-		"evidence_retention", "provenance",
+		"evidence_retention", "provenance", "trust_source",
 	}
 	for _, key := range required {
 		m := validV1Mandate()

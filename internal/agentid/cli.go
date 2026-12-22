@@ -1361,9 +1361,10 @@ func cmdSign(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdCompile(args []string, stdout, stderr io.Writer) int {
-	const usage = "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--require-signed] [--trusted-signer pub.pem]... [--predecessor PREV.json]"
+	const usage = "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--require-signed] [--trusted-signer pub.pem]... [--predecessor PREV.json] [--trust-baseline BASELINE.json]"
 	mandatePath, toolsPath, outDir := "", "", ""
 	predecessorPath := ""
+	trustBaselinePath := ""
 	requireSigned := false
 	var trustedSignerPaths []string
 	for i := 0; i < len(args); i++ {
@@ -1391,6 +1392,13 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			predecessorPath = v
+		case "--trust-baseline":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			trustBaselinePath = v
 		case "--mandate":
 			v, ok := next()
 			if !ok {
@@ -1422,6 +1430,19 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	opts := CompileOptions{RequireSigned: requireSigned, PredecessorPath: predecessorPath}
+	if trustBaselinePath != "" {
+		data, err := os.ReadFile(trustBaselinePath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		var baseline TrustBaseline
+		if err := json.Unmarshal(data, &baseline); err != nil {
+			fmt.Fprintf(stderr, "compile: trust baseline: %v\n", err)
+			return 1
+		}
+		opts.TrustBaseline = &baseline
+	}
 	for _, signerPath := range trustedSignerPaths {
 		pubData, err := os.ReadFile(signerPath)
 		if err != nil {

@@ -8,6 +8,8 @@
 
 **Rev 2026-12-22 (round 3):** R03 folds the unknown-effect catch-all into the routing clause and states that approval never substitutes for a grant; R01 lists `prev_version_hash` and `stage_ceiling`, the schema gains `stage_ceiling`, bundle member types are named, and the digest floor is defined as a version/digest pair (pass-3 P2-1, P2-2, P2-4, P3-9, P3-16, P3-18).
 
+**Rev 2026-12-23:** trust is a separate axis from provenance (founder decision, slice P1-T). `provenance` describes only how the policy text was produced and stays truthful forever; `trust_source` (`authored`|`inherited`) says where the trust anchors came from. R01 trust fields are required again for every v1 mandate, and a non-authored mandate may carry them only as `inherited`, exactly matching the operator baseline.
+
 **Impact:** core. **Invariants touched:** I2, I3, I7.
 
 ## P1.1 Scope and conformance target
@@ -20,7 +22,7 @@ Conformers: the **mandate compiler** (`agentid mandate`/`compile` tooling), the 
 
 | ID | Level | Requirement | Inv | Test | Design |
 |---|---|---|---|---|---|
-| P1-R01 | MUST | A mandate MUST validate against the versioned schema `agentid-mandate/v1` and carry every required field: `schema_version`, `id`, `version`, `prev_version_hash`, `principal`, `agent_id`, `environment`, `purpose`, `allow`, `deny`, `require_approval`, `stage_ceiling`, `data_classes`, `session_scope`, `approver_registry`, `expires_at`, `recertify_every`, `evidence_retention`, `provenance`. A missing required field is a validation error, never a default. | I7 | T-P1-R01 | §B P1 §3 |
+| P1-R01 | MUST | A mandate MUST validate against the versioned schema `agentid-mandate/v1` and carry every required field: `schema_version`, `id`, `version`, `prev_version_hash`, `principal`, `agent_id`, `environment`, `purpose`, `allow`, `deny`, `require_approval`, `stage_ceiling`, `data_classes`, `session_scope`, `approver_registry`, `expires_at`, `recertify_every`, `evidence_retention`, `provenance`, `trust_source`. A missing required field is a validation error, never a default. Completeness has two statements: the policy object is complete (the fields above), and the trust is accounted for - `approver_registry` and `principal.issuer` are required whatever the provenance, and `trust_source` says whether a human authored them or they were inherited unchanged from the operator baseline. A draft can be policy-complete and not installable. | I7 | T-P1-R01 | §B P1 §3 |
 | P1-R02 | MUST | A mandate without `expires_at` MUST be a compile error, never a warning and never an open-ended default. | I7 | T-P1-R02 | §B P1 §4 |
 | P1-R03 | MUST | A request MUST be decided on one exact `(effect, action, system)` tuple matched against `allow.permissions`: the three fields match as one tuple, no entry ever combines its effect with another entry's action or system, and a non-match is a deny. An approval is an obligation on a granted request, never a substitute for a missing grant: `require_approval` MAY attach to a granted request but MUST NOT turn a missing grant into an allow, and an approved request is re-evaluated (P11). An effect class unknown to this schema version MUST be a compile error when a mandate names it, and a request naming one MUST be denied, unless the mandate carries `unknown_effect_rule`; that catch-all routes an unknown-class request to `approval_required` for human review instead of a silent deny, but it is not a grant, and an approved unknown-class request is still denied for execution until the effect is classified into a known class (P16) or a newer mandate schema grants it. No unstated default allow exists. | I7 | T-P1-R03 | §B P1 §4 |
 | P1-R04 | MUST | Every enforced element of the compiled bundle MUST carry a provenance pointer into a mandate clause, and compilation MUST fail if any enforced field is orphaned (no pointer). | I2 | T-P1-R04 | §B P1 §4 |
@@ -29,7 +31,7 @@ Conformers: the **mandate compiler** (`agentid mandate`/`compile` tooling), the 
 | P1-R07 | MUST | A change that widens compiled authority MUST require two distinct signatures: the mandate owner and a security approver. Requester equal to approver MUST be a compile error, and a widening without both signatures MUST NOT install. | I2 | T-P1-R07 | §B P1 §4 |
 | P1-R08 | MUST | Mandate versions MUST chain by `prev_version_hash`; a version that does not verify against its predecessor MUST be rejected. | I6 | T-P1-R08 | §B P1 §4 |
 | P1-R09 | MUST | Every per-harness projection MUST be a subset of the mandate it was compiled from, MUST carry that mandate's digest and provenance index, and the gate MUST check the embedded mandate digest against its configured floor (a pinned digest: equality only, no hash ordering) before use. | I2 | T-P1-R09 | §B P1 §4, §A.5 C4 |
-| P1-R10 | MUST | A generated (non-authored) draft MUST NOT propose approver identities, credentials, downstream endpoints, or trust anchors, and compilation MUST reject a draft that does. The `provenance` label (`authored`/`generated`/`imported`/`incident-derived`) MUST survive into the signed version. | I3 | T-P1-R10 | §B P1 §6 |
+| P1-R10 | MUST | A generated (non-authored) draft MUST NOT propose approver identities, credentials, downstream endpoints, or new trust: it MAY carry `approver_registry`/`principal.issuer` only with `trust_source: inherited`, exactly matching the operator-supplied trust baseline, and MUST NOT set `trust_source: authored`; compilation MUST reject a draft that does (MD-E011). The `provenance` label (`authored`/`generated`/`imported`/`incident-derived`) describes only how the policy text was produced and MUST survive into the signed version; a human adopting a draft does not relabel it. | I3 | T-P1-R10 | §B P1 §6 |
 | P1-R11 | MUST | The approver registry reference MUST be pinned by digest in the signed bundle; a registry change without a corresponding mandate change MUST be rejected. | I3 | T-P1-R11 | §B P1 §6 |
 | P1-R12 | MUST | The gate MUST fail closed (deny consequential; the receipt is subject to P13-R01(a) when the signer is down) when the bundle is unavailable, when the pinned digest mismatches, or when the bundle is stale beyond its declared TTL. Within TTL it MAY decide on the last-good signed bundle and MUST expose a staleness metric. | I7 | T-P1-R12 | §B P1 §5 |
 | P1-R13 | SHOULD | A mandate change SHOULD produce an artifact diff plus a shadow verdict delta over a receipt window before promotion, and the promotion record SHOULD reference both. Shadow on irreversible effect classes is forbidden (P17, conflict C1). | I1 | T-P1-R13 | §B P1 §2 |
@@ -64,7 +66,8 @@ Mandate (agentid-mandate/v1)
   expires_at          time       REQUIRED  RFC3339 UTC
   recertify_every     duration   REQUIRED  > 0
   evidence_retention  duration   REQUIRED  >= 0
-  provenance          enum       REQUIRED  authored|generated|imported|incident-derived
+  provenance          enum       REQUIRED  authored|generated|imported|incident-derived (how the policy text was produced)
+  trust_source        enum       REQUIRED  authored|inherited (a human chose the anchors, or they came unchanged from the operator baseline)
 ```
 
 ```text
@@ -205,7 +208,7 @@ Every negative control is run against a deliberately mutated implementation (e.g
 | P1-R07 | `target` | Widening dual-sign is designed but not enforced end to end (point file §9). |
 | P1-R08 | `target` | Version chaining `prev_version_hash` is not recorded as shipped. |
 | P1-R09 | `partial` | `pack build|verify|apply` checks projections narrow at build time (LIMITATIONS "Mandate pack", v0.4.0); the gate checking the embedded mandate digest against a floor is target; the profile stage allowlist is not projected. |
-| P1-R10 | `target` | Generated-draft identity rejection is not recorded as shipped; doctor drafts placeholders today. |
+| P1-R10 | `partial` | The draft rule refuses concrete approvers, credentials, endpoints and un-inherited trust anchors (MD-E011) and the label is bound by the signature (LIMITATIONS P1-S/P1-T); the gate does not surface the label. |
 | P1-R11 | `target` | Registry pinning is not recorded as shipped. |
 | P1-R12 | `partial` | Policy-unavailable fail-closed is shipped (LIMITATIONS F1/D2 framing; control-plane client: past MaxAge a fetch failure is policy-unavailable and the gate must deny). Bundle TTL at the gate is not shipped ("no 15m bundle TTL" correction, LIMITATIONS 2026-12-12 design-agent pass). |
 | P1-R13 | `partial` | `receipts simulate` replays a receipt sink against a draft mandate (LIMITATIONS "Mandate simulation"); shadow per-surface and promotion gating remain target/operator-side. |

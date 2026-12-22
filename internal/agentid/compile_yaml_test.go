@@ -73,6 +73,7 @@ expires_at: 2030-01-01T00:00:00Z
 recertify_every: 720h
 evidence_retention: 8760h
 provenance: authored
+trust_source: authored
 `
 
 func TestParseMandateYAMLSubset(t *testing.T) {
@@ -189,7 +190,7 @@ func TestCompileYAMLJSONSameDigest(t *testing.T) {
 		`"deny":[],"require_approval":[{"system":"stripe","amount_above":{"value":"500","currency":"USD"},"approver_role":"finance-lead"}],` +
 		`"stage_ceiling":"side_effect","data_classes":[],"session_scope":"task",` +
 		`"approver_registry":{"id":"reg1","version":1,"digest":"sha256:abc"},` +
-		`"expires_at":"2030-01-01T00:00:00Z","recertify_every":"720h","evidence_retention":"8760h","provenance":"authored"}`
+		`"expires_at":"2030-01-01T00:00:00Z","recertify_every":"720h","evidence_retention":"8760h","provenance":"authored","trust_source":"authored"}`
 	mandatePathJSON := filepath.Join(t.TempDir(), "mandate.json")
 	if err := os.WriteFile(mandatePathJSON, []byte(jsonMandate), 0o644); err != nil {
 		t.Fatal(err)

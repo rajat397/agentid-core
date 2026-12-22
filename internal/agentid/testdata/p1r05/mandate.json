@@ -40,5 +40,6 @@
   "expires_at": "2099-01-01T00:00:00Z",
   "recertify_every": "720h",
   "evidence_retention": "8760h",
-  "provenance": "authored"
+  "provenance": "authored",
+  "trust_source": "authored"
 }

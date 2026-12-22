@@ -36,6 +36,11 @@ type CompileOptions struct {
 	// verifies the version chain (P1-R08) and classifies the change as
 	// widening or narrowing before deciding how many signatures it needs.
 	PredecessorPath string
+	// TrustBaseline is the operator's configured trust anchors. A mandate
+	// that inherits its trust (trust_source inherited) must match it exactly
+	// (MD-E011); nil means no baseline is configured and inherited trust is
+	// refused (fail closed).
+	TrustBaseline *TrustBaseline
 }
 
 // readMandateFile parses a mandate file (JSON, YAML subset, or signed

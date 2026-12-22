@@ -44,6 +44,7 @@ type Mandate struct {
 	RecertifyEvery    string             `json:"recertify_every,omitempty"`
 	EvidenceRetention string             `json:"evidence_retention,omitempty"`
 	Provenance        string             `json:"provenance,omitempty"`
+	TrustSource       string             `json:"trust_source,omitempty"`
 	UnknownEffectRule *UnknownEffectRule `json:"unknown_effect_rule,omitempty"`
 	BreakGlass        *BreakGlassRule    `json:"break_glass,omitempty"`
 }
@@ -222,7 +223,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	if err != nil {
 		return "", nil, err
 	}
-	if err := validateMandate(&mandate); err != nil {
+	if err := validateMandateTrust(&mandate, opts.TrustBaseline); err != nil {
 		return "", nil, err
 	}
 	signedVerified := false
@@ -771,6 +772,18 @@ func validateMandate(m *Mandate) error {
 	return nil
 }
 
+// validateMandateTrust is validateMandate plus the trust-baseline policy: a
+// mandate that inherits its trust anchors must match the operator baseline
+// exactly (MD-E011). The baseline is operator configuration, so only callers
+// that hold it pass one; validateMandate alone checks the
+// provenance-independent shape and the provenance/trust_source consistency.
+func validateMandateTrust(m *Mandate, baseline *TrustBaseline) error {
+	if err := validateMandate(m); err != nil {
+		return err
+	}
+	return checkTrustBaseline(m, baseline)
+}
+
 const mandateSchemaV1 = "agentid-mandate/v1"
 
 // capMajorUnits converts a v1 cap (integer minor units) to the decimal string
@@ -798,6 +811,7 @@ var mandateV1Fields = map[string]bool{
 	"data_classes": true, "session_scope": true, "stage_ceiling": true,
 	"break_glass": true, "approver_registry": true, "expires_at": true,
 	"recertify_every": true, "evidence_retention": true, "provenance": true,
+	"trust_source": true,
 }
 
 // rejectUnknownV1MandateKeys applies strict decoding to v1 mandates: unknown
@@ -873,11 +887,9 @@ func validateMandateV1(m *Mandate) error {
 	if m.SchemaVersion != mandateSchemaV1 {
 		return fmt.Errorf("mandate: unknown schema_version %q (want %q)", m.SchemaVersion, mandateSchemaV1)
 	}
-	if m.Provenance == MandateProvenanceAuthored {
-		if err := m.Principal.validate(); err != nil {
-			return err
-		}
-	} else if err := m.Principal.validateDraft(); err != nil {
+	// Shape validation is provenance-independent: every v1 mandate names a
+	// trust principal and the registry its approvals are pinned to (P1-R01).
+	if err := m.Principal.validate(); err != nil {
 		return err
 	}
 	required := []struct {
@@ -894,15 +906,11 @@ func validateMandateV1(m *Mandate) error {
 		{"stage_ceiling", m.StageCeiling != ""},
 		{"data_classes", m.DataClasses != nil},
 		{"session_scope", m.SessionScope != ""},
-		// P1-R01 requires the registry of a complete mandate. A non-authored
-		// draft never carries one (P1-R10 already refused it above), and
-		// requiring it here would make every draft invalid and push
-		// generators to invent a registry. It is required exactly once the
-		// mandate is authored.
-		{"approver_registry", m.ApproverRegistry != nil || m.Provenance != MandateProvenanceAuthored},
+		{"approver_registry", m.ApproverRegistry != nil},
 		{"recertify_every", m.RecertifyEvery != ""},
 		{"evidence_retention", m.EvidenceRetention != ""},
 		{"provenance", m.Provenance != ""},
+		{"trust_source", m.TrustSource != ""},
 	}
 	for _, f := range required {
 		if !f.ok {
@@ -925,13 +933,18 @@ func validateMandateV1(m *Mandate) error {
 	default:
 		return fmt.Errorf("mandate: unknown provenance %q", m.Provenance)
 	}
+	switch m.TrustSource {
+	case MandateTrustAuthored, MandateTrustInherited:
+	default:
+		return fmt.Errorf("mandate: unknown trust_source %q", m.TrustSource)
+	}
 	switch m.SessionScope {
 	case "per_call", "session", "task":
 	default:
 		return fmt.Errorf("mandate: unknown session_scope %q", m.SessionScope)
 	}
-	// A non-authored draft has no registry (P1-R10); an authored mandate
-	// without one already failed the required check above.
+	// The registry present (every v1 mandate requires one), its fields must
+	// be complete whichever provenance/trust combination it came through.
 	if m.ApproverRegistry != nil && (m.ApproverRegistry.ID == "" || m.ApproverRegistry.Version == 0 || m.ApproverRegistry.Digest == "") {
 		return errors.New("mandate: approver_registry requires id, version and digest")
 	}

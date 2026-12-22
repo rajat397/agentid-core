@@ -52,6 +52,7 @@ func TestV1MandateCompilesExactGrantsEndToEnd(t *testing.T) {
 		"recertify_every":    "720h",
 		"evidence_retention": "8760h",
 		"provenance":         "authored",
+		"trust_source":       "authored",
 	}
 	writeJSON := func(name string, v any) string {
 		data, err := json.Marshal(v)

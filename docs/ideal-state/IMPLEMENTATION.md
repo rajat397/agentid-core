@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-S | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial (opaque tool_schema arrays; authored mandate lists), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R12 partial, R14 target |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-T | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial (opaque tool_schema arrays; authored mandate lists), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R12 partial, R14 target |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -252,6 +252,27 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
 - **Not done:** the compiled bundle does not surface the label (it is committed by the mandate digest inside the signed bundle policy, not displayed by the gate); the producers still emit legacy drafts that become v1 only through the operator step; a trust-free generated draft can still be signed and compiled (the label travels; the lifecycle's human approval is the remaining barrier); an `imported` mandate carrying source approvers is refused until the P1-R14 import design accounts for R10; the scan is conservative (a harmless URL or token-like word in a draft is refused, never allowed).
 - **Today label:** `P1-R10` is `partial` (the compile-side rule and the label binding are shipped; the gate does not surface the label).
+
+### P1-T - trust is its own axis; drafts inherit from the baseline (2026-12-23)
+
+- **Spec:** `P1-R01` (trust fields and `trust_source` required of every v1 mandate; completeness = policy complete + trust accounted for) and `P1-R10` (MD-E011), replacing the P1-S authored-only rule.
+- **Founder decision:** P1-S made `approver_registry`/`principal.issuer` required only for `authored` mandates. That conflates policy provenance (how the text was produced) with trust authority (who chose the anchors) and forces provenance laundering - relabeling a draft `authored` to make it installable. No users, so the rule is replaced outright, not kept as an interim.
+- **Model:** `provenance` stays truthful forever (adopting a draft does not relabel it). A new required `trust_source` says where the anchors came from: `authored` (a human chose them) or `inherited` (unchanged from the operator's configuration). `approver_registry` and `principal.issuer` are required of every v1 mandate again; shape validation is provenance-independent.
+- **RED:** `mandate_provenance_test.go` failed to build (`MandateTrustInherited`, `MandateTrustAuthored`, `TrustBaseline`, `validateMandateTrust` undefined). Mutation controls after GREEN: with the baseline check removed from `validateMandateTrust`, 5 tests failed (mismatched digest/issuer, no baseline, authored+inherited, compile option, CLI flag); with the authored-trust refusal removed, `TestNonAuthoredAuthoredTrustRejected` failed; with the registry requirement restored to the P1-S conditional, `TestEveryV1MandateRequiresTrustFields` failed; with the issuer exempted from only the endpoint rule removed, the positive control of `TestNonAuthoredDraftRejectsCredentialsAndEndpoints` failed.
+- **GREEN:**
+  - `mandate_provenance.go` adds the trust-axis constants, `TrustBaseline{ApproverRegistryDigest, PrincipalIssuer}` and `checkTrustBaseline`: `inherited` must match the baseline exactly (MD-E011), and with no baseline it is refused (fail closed); `authored` trust is not compared. `validateDraftProvenance` refuses `trust_source: authored` on a non-authored mandate and refuses anchors unless `trust_source: inherited`; the canonical-document scan exempts only `/principal/issuer` from the endpoint rule (an identity-provider reference, not a downstream endpoint) while still refusing credentials inside it.
+  - `compile.go`: `Mandate.TrustSource` (strict-decoded), required in `validateMandateV1` together with `approver_registry`, `trust_source` enum checked, and `PrincipalRef.validate()` runs for every provenance (the draft-relaxed `validateDraft` is deleted). `validateMandateTrust(m, baseline)` = `validateMandate` + `checkTrustBaseline`; `CompileMandateWithOptions` calls it with `CompileOptions.TrustBaseline`. `compile --trust-baseline BASELINE.json` supplies it.
+- **Validation matrix** (`provenance` x `trust_source` x baseline):
+  - `authored` x `authored`: accepted; baseline not consulted.
+  - `authored` x `inherited`: accepted only with a matching baseline, refused without one.
+  - `generated`/`imported`/`incident-derived` x `inherited`: accepted only with a matching baseline, refused without one or on any mismatch.
+  - any non-authored x `authored`: refused (MD-E011).
+  - any provenance x no `trust_source`: refused (`trust_source` required).
+  - any provenance x missing registry or issuer: refused (R01).
+- **Tests rewritten (all kept, none deleted):** `TestGeneratedDraftIsNotRequiredToCarryTrustFields` -> `TestTrustFreeDraftIsNotV1Complete` (R01 now refuses a trust-free draft; R10 alone does not); `TestAuthoredMandateStillRequiresTrustFields` -> `TestEveryV1MandateRequiresTrustFields` (all four provenance labels); `TestNonAuthoredDraftRejectsTrustAnchors` -> `TestNonAuthoredInheritedTrustAccepted`, `TestNonAuthoredInheritedTrustMismatchedBaselineRejected`, `TestNonAuthoredInheritedTrustRequiresBaseline` and `TestNonAuthoredAuthoredTrustRejected`; `TestAuthoredMandateMayCarryTrust` -> `TestAuthoredAuthoredTrustAccepted` (baseline irrelevance added); `TestGeneratedDraftProvenanceSurvivesSigning` extended to the trust source. New: `TestImportedInheritedTrustAccepted`, `TestAuthoredMandateInheritedTrustStillMatchesBaseline`, `TestUnknownTrustSourceRejected`, `TestCompileAppliesTrustBaseline`, `TestCompileTrustBaselineFlag`.
+- **Fixtures:** `validV1Mandate` carries `trust_source: authored`; the p1r05 golden mandate, the YAML v1 fixture and its JSON twin carry it too. The pinned golden moved `e83e05…` -> `84e8d1…` (mandate digest `60b78003…` -> `a5c920d1…`): an intended schema change, regenerated with `UPDATE_GOLDEN=1`.
+- **Verification:** `go test ./...` passes from a clean run; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Not done:** `sign`, `pack` and `template` call `validateMandate` without a baseline, so an inherited draft can be signed but not compiled without one (the baseline flag exists only on `compile`); the gate does not consume or display `trust_source` (it is committed by the mandate digest); the baseline pins the registry digest and issuer, not the registry id/version.
 
 ## Direction change (2026-12-22): no back-compatibility constraint
 
