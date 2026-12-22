@@ -132,8 +132,19 @@ func p1r05PolicyBody(t *testing.T, dir string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
+	version, err := intField(bundleDoc, "mandate_version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := registryRefFromDoc(bundleDoc["approver_registry"])
+	if err != nil {
+		t.Fatal(err)
+	}
 	policy := BundlePolicy{
 		MandateDigest:        config.MandateDigest,
+		MandateVersion:       version,
+		MandatePrevDigest:    stringField(bundleDoc, "mandate_prev_digest"),
+		ApproverRegistry:     registry,
 		Subject:              leaf.Subject,
 		ActorID:              stringField(leaf.Actor, "id"),
 		ExpiresAt:            leaf.ExpiresAt,

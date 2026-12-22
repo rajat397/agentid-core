@@ -783,6 +783,14 @@ type MCPConfigFile struct {
 	MandateDigest       string `json:"mandate_digest,omitempty"`
 	MandateFloorVersion int    `json:"mandate_floor_version,omitempty"`
 	MandateFloorDigest  string `json:"mandate_floor_digest,omitempty"`
+	// MandatePrevDigest is the predecessor digest the operator expects this
+	// mandate to chain to; the gate compares it with the signed
+	// prev_version_hash (P1-R08).
+	MandatePrevDigest string `json:"mandate_prev_digest,omitempty"`
+	// ApproverRegistrySource optionally names a runtime approver registry
+	// document ({id, version, entries}); its canonical SHA-256 must equal the
+	// mandate's pinned approver_registry digest (P1-R11).
+	ApproverRegistrySource string `json:"approver_registry_source,omitempty"`
 	// Bundle is the signed compiled bundle this deployment enforces and
 	// BundleTrustedKeys are the PEM public key files whose bundle signatures
 	// are trusted (P1-R06). A config without a bundle keeps the
@@ -1129,11 +1137,26 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if file.Bundle == "" && len(file.BundleTrustedKeys) > 0 {
 		return nil, errors.New("bundle_trusted_keys requires bundle")
 	}
-	var bundlePolicy map[string]any
+	if file.Bundle == "" && (file.MandatePrevDigest != "" || file.ApproverRegistrySource != "") {
+		// A chain pin or registry source with no signed bundle to check them
+		// against would be silently ignored; refuse instead.
+		return nil, errors.New("mandate_prev_digest and approver_registry_source require bundle")
+	}
+	var bundlePolicy BundlePolicy
 	if file.Bundle != "" {
 		bundlePolicy, err = verifyBundleSignature(file.Bundle, file.BundleTrustedKeys,
 			file.MandateDigest, config.Chain, AsMap(profileValue), file.Tools)
 		if err != nil {
+			return nil, err
+		}
+		// P1-R08: the signed version and prev_version_hash must form a chain
+		// with the predecessor the operator configures.
+		if err := checkMandateVersionChain(bundlePolicy.MandateVersion, bundlePolicy.MandatePrevDigest, file.MandatePrevDigest); err != nil {
+			return nil, err
+		}
+		// P1-R11: when a runtime registry is configured, it must be the one
+		// the mandate pinned by digest.
+		if err := checkApproverRegistryPin(bundlePolicy.ApproverRegistry, file.ApproverRegistrySource); err != nil {
 			return nil, err
 		}
 	}
@@ -1216,7 +1239,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if err != nil {
 		return nil, err
 	}
-	wrapper.bundlePolicy = bundlePolicy
+	if file.Bundle != "" {
+		wrapper.bundlePolicy = bundlePolicy.Body()
+	}
 	return wrapper, nil
 }
 

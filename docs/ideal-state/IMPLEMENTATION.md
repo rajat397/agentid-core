@@ -340,6 +340,21 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Not done:** the gate does not independently re-derive the provenance ledger (it verifies the signed body only); lease policies and lifecycle rules are not emitted by this compiler yet; no deployment data-class registry exists.
 - **Today label:** `P1-R01` stays `partial`; `P1-R04` stays `partial`; `P1-R05` stays `partial` (only the opaque `tool_schema` residual remains).
 
+### P1-X - version chain and approver-registry pin at the gate (2026-12-23)
+
+- **Spec:** `P1-R08` (versions chain by `prev_version_hash`; a version that does not verify against its predecessor is rejected) and `P1-R11` (the approver registry reference is pinned by digest in the signed bundle; a registry change without a mandate change is rejected).
+- **RED:** `TestCheckMandateVersionChain` and `TestApproverRegistryDigest` failed to build (`checkMandateVersionChain`, `approverRegistryDigest`, `loadApproverRegistryFile`, `checkApproverRegistryPin` undefined); the two load-level tests failed for the same missing names.
+- **GREEN:**
+  - `BundlePolicy` now carries `mandate_version`, `mandate_prev_digest` and the pinned `approver_registry`; compile writes the first two into `bundle.json` (the registry was already there) and all three into the signed body, so the pin and the chain position are signed, not merely copied.
+  - `compile` stamps `mandate_prev_digest` into `mcp.json`; `mandate_version`/`mandate_digest` were already there.
+  - `mandate_version_chain.go`: `checkMandateVersionChain(version, prev, expectedPrev)` - version 1 carries neither, a later version needs both the signed `prev_version_hash` and the configured `mandate_prev_digest`, and they must be equal (`MD-E009`). The gate holds no predecessor mandate, so the configured digest is what "verifies against its predecessor" means at load.
+  - `approver_registry.go`: `loadApproverRegistryFile` validates a runtime registry `{id, version, entries}`; `approverRegistryDigest` is SHA-256 over its canonical JSON (the whole document, so a version or id rotation moves the pin too); `checkApproverRegistryPin` refuses a configured registry whose digest differs from the signed pin (and a configured source with no pin), and does nothing when no source is configured.
+  - `LoadMCPWrapper` runs both checks after the bundle signature verifies and before anything is served.
+- **Tests:** new `mandate_version_chain_test.go` (the rule table, plus the load wiring: matching chain, missing configured predecessor, mismatched predecessor, v1 with a predecessor) and `approver_registry_test.go` (digest golden over the literal canonical document, malformed registry table, no-pin table, load wiring: match, rotation, absent source, malformed file). Rewritten, not deleted: `p1r05PolicyBody` now reads the three new members exactly as the gate does. The p1r05 golden was regenerated (`84e8d1e5...` -> `a3579aad...`; mandate digest unchanged). Mutation controls: removing either gate check makes its load tests fail.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Not done:** the predecessor digest is an operator/compile pin, not derived from the predecessor mandate at the gate (the predecessor file is not present there; the actual chain is verified at compile by `VerifyMandateChain`); the runtime registry is a local file only (no registry fetch or refresh); with no configured source the pin is carried but not compared; the config's `mandate_version` is not cross-checked against the signed one.
+- **Today label:** `P1-R08`/`P1-R11` stay `partial`.
+
 ## Direction change (2026-12-22): no back-compatibility constraint
 
 Founder decision: the product is still in development with no users, so legacy tests and legacy code may change. The goal is the exhaustive implementation of the first-principles design, not preservation of the legacy three-file shapes.
@@ -351,3 +366,5 @@ Consequence for the P1 tail, in order:
 4. **P1-O (done 2026-12-22):** per-harness projections and the provenance index (P1-R04/R09). The P1 point stays `in progress` until the remaining MUSTs (listed in the P1 row) are implemented and tested.
 
 Rule for these slices: a failing test first, the smallest complete implementation, and the full Go suite green before each commit. Breaking a legacy test is allowed only when the spec says the legacy behaviour is superseded, and the test is rewritten to the v1 behaviour, never deleted to hide a regression.
+
+**Merge note (2026-12-22):** P1-W (R01/R04/R05) and P1-X (R08/R11 at the gate) were developed in parallel worktrees and merged. Both changed the signed bundle policy, so the golden vector was regenerated once more after integration: `18fbf4ff…` (the digests quoted inside the two entries above are their pre-merge branch values, kept as history).

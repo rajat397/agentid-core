@@ -398,6 +398,9 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	}
 	config.MandateVersion = mandate.Version
 	config.MandateDigest = mandateHash
+	// The chain position travels to the gate: the expected predecessor is
+	// compared against the signed prev_version_hash (P1-R08).
+	config.MandatePrevDigest = mandate.PrevVersionHash
 	if opts.Draft {
 		// The draft state is explicit in the emitted config; the gate refuses
 		// installable=false. A draft whose trust is complete is installable.
@@ -424,6 +427,9 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	// never contains signatures or issued_at.
 	policy := BundlePolicy{
 		MandateDigest:        mandateHash,
+		MandateVersion:       mandate.Version,
+		MandatePrevDigest:    mandate.PrevVersionHash,
+		ApproverRegistry:     mandate.ApproverRegistry,
 		Subject:              delegation.Subject,
 		ActorID:              stringField(delegation.Actor, "id"),
 		ExpiresAt:            delegation.ExpiresAt,
@@ -447,6 +453,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		"compiler":         "v1",
 		"bundle_digest":    bundleDigest,
 		"mandate_sha256":   mandateHash,
+		"mandate_version":  mandate.Version,
 		"agent_id":         mandate.AgentID,
 		"tools":            len(tools),
 		"approvals":        mandate.RequireApproval,
@@ -462,10 +469,13 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		// index, so an exemption cannot be added or removed after signing.
 		"provenance_exemptions": provExemptions,
 	}
+	if mandate.PrevVersionHash != "" {
+		bundle["mandate_prev_digest"] = mandate.PrevVersionHash
+	}
 	if mandate.ApproverRegistry != nil {
-		// Pinned by digest inside the signed mandate, so a registry change
-		// without a mandate change changes the mandate hash and the bundle
-		// digest (P1-R11).
+		// Pinned by digest inside the signed mandate and signed again in the
+		// bundle policy, so a registry change without a mandate change changes
+		// the mandate hash and the bundle digest (P1-R11).
 		bundle["approver_registry"] = mandate.ApproverRegistry
 	}
 	if !installable {
