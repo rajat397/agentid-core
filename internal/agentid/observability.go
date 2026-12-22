@@ -14,6 +14,7 @@ type Metrics struct {
 	decisions            map[string]int64
 	verificationFailures int64
 	statusAgeSeconds     float64
+	bundleAgeSeconds     float64
 	anchorGaps           int64
 	adapterHealth        map[string]bool
 	latencySumSeconds    float64
@@ -60,6 +61,15 @@ func (m *Metrics) SetStatusAge(seconds float64) {
 	m.statusAgeSeconds = seconds
 }
 
+func (m *Metrics) SetBundleAge(seconds float64) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.bundleAgeSeconds = seconds
+}
+
 func (m *Metrics) SetAnchorGaps(count int64) {
 	if m == nil {
 		return
@@ -103,6 +113,7 @@ func (m *Metrics) Render() []byte {
 	}
 	fmt.Fprintf(&out, "agentid_verification_failures_total %d\n", m.verificationFailures)
 	fmt.Fprintf(&out, "agentid_status_age_seconds %g\n", m.statusAgeSeconds)
+	fmt.Fprintf(&out, "agentid_bundle_age_seconds %g\n", m.bundleAgeSeconds)
 	fmt.Fprintf(&out, "agentid_anchor_gaps %d\n", m.anchorGaps)
 
 	adapters := make([]string, 0, len(m.adapterHealth))

@@ -142,4 +142,18 @@ func TestV1MandateCompilesExactGrantsEndToEnd(t *testing.T) {
 	if readBundle(out)["bundle_digest"] == readBundle(out2)["bundle_digest"] {
 		t.Fatal("a changed approver registry digest did not change the bundle digest; the registry is not pinned")
 	}
+	if readBundle(out)["issued_at"] == nil {
+		t.Fatal("bundle.json has no issued_at")
+	}
+	cfgRaw, err := os.ReadFile(filepath.Join(out, "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(cfgRaw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg["bundle_issued_at"] == nil || cfg["bundle_ttl"] != DefaultBundleTTL.String() {
+		t.Fatalf("mcp.json freshness = %v / %v, want an issued_at and %s", cfg["bundle_issued_at"], cfg["bundle_ttl"], DefaultBundleTTL)
+	}
 }

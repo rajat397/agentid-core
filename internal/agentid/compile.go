@@ -288,12 +288,14 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		return "", nil, err
 	}
 	config := MCPConfigFile{
-		Mode:        OperatorModeEnforce,
-		Tools:       tools,
-		Delegations: filepath.Join(absOut, "delegations.jsonl"),
-		Profile:     filepath.Join(absOut, "profile.json"),
-		RootKey:     filepath.Join(absOut, "root.pem"),
-		SignerKey:   filepath.Join(absOut, "signer.pem"),
+		Mode:           OperatorModeEnforce,
+		Tools:          tools,
+		Delegations:    filepath.Join(absOut, "delegations.jsonl"),
+		Profile:        filepath.Join(absOut, "profile.json"),
+		RootKey:        filepath.Join(absOut, "root.pem"),
+		SignerKey:      filepath.Join(absOut, "signer.pem"),
+		BundleIssuedAt: time.Now().UTC().Format(time.RFC3339),
+		BundleTTL:      DefaultBundleTTL.String(),
 	}
 	configData, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
@@ -335,6 +337,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		"warnings":        warnings,
 		"mandate_signed":  signedVerified,
 		"generated_by":    "agentid compile",
+		"issued_at":       time.Now().UTC().Format(time.RFC3339),
 	}
 	if mandate.ApproverRegistry != nil {
 		// Pinned by digest inside the signed mandate, so a registry change

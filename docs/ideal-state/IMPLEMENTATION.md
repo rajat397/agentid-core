@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-I | P1-J: signing, floor, TTL, legacy import |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-J | P1-K: signing, floor, legacy import |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -113,3 +113,13 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **GREEN:** `bundle.json` carries the mandate's `approver_registry`; a second compile with a different registry digest produces a different `bundle_digest`, which proves the pin travels with the mandate hash.
 - **Verification:** `go test ./internal/agentid` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
 - **Not done:** the gate does not yet compare the registry against a runtime registry source (there is none to compare against); signing, floor, TTL and legacy import remain.
+
+### P1-J - bundle TTL at the gate (2026-12-22)
+
+- **Spec:** `P1-R12` (fail closed when the bundle is unavailable, digest-mismatched, or stale beyond its declared TTL; expose a staleness metric).
+- **RED:** `TestBundleExpired` and `TestParseBundleWindow` failed to build (`parseBundleWindow` undefined).
+- **GREEN:** `bundle_freshness.go` adds `DefaultBundleTTL` (168h), `bundleExpired` and `parseBundleWindow`. Compile stamps `issued_at` in `bundle.json` and `bundle_issued_at` + `bundle_ttl` in `mcp.json`; the loader rejects an unparseable or non-positive TTL; the gate records `agentid_bundle_age_seconds` and denies a consequential call with a receipt once the TTL passes.
+- **Tests:** `bundle_freshness_test.go` (pure table + `TestStaleBundleDeniesBeforeValidation`: a stale bundle denies before validation, a fresh one does not report stale), plus the integration test asserting the stamped config.
+- **Flag (product decision):** the 168h default assumes refresh by recompile + restart. Shorten it once a config-reload or control-plane refresh path exists; a long-running gate with no refresh will deny everything after the TTL.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
+- **Not done:** no reload without restart; the metric has no alert threshold; signing, floor and legacy import remain.

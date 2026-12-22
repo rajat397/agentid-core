@@ -75,10 +75,14 @@ type MCPWrapperConfig struct {
 	StatusToken                  string
 	StatusKeys                   map[string]string
 	Approval                     map[string]any
-	Ledger                       *Ledger
-	Trace                        *TraceContext
-	PolicyProvider               func() (Profile, error)
-	ApprovalWorkflow             *ApprovalWorkflow
+	// Bundle freshness (P1-R12). Zero issued_at (legacy config) or zero
+	// TTL disables the staleness check.
+	BundleIssuedAt   time.Time
+	BundleTTL        time.Duration
+	Ledger           *Ledger
+	Trace            *TraceContext
+	PolicyProvider   func() (Profile, error)
+	ApprovalWorkflow *ApprovalWorkflow
 	// StrictUnmapped forces unmapped-tool denial on the hook adapter.
 	// Default deny also applies when AllowUnmapped is false (the
 	// shipped default since the mapped-or-deny flip); AllowUnmapped is
@@ -285,6 +289,16 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	action, err := w.actionFrom(mapping, AsMap(params["arguments"]))
 	if err != nil {
 		return rpcError(id, -32602, "invalid arguments: "+err.Error(), w.appendDenialReceipt(mapping.Action, mapping.System, "invalid arguments: "+err.Error()))
+	}
+	if w.config.BundleTTL > 0 && !w.config.BundleIssuedAt.IsZero() {
+		age := time.Since(w.config.BundleIssuedAt)
+		if w.metrics != nil {
+			w.metrics.SetBundleAge(age.Seconds())
+		}
+		if bundleExpired(time.Now(), w.config.BundleIssuedAt, w.config.BundleTTL) {
+			msg := "bundle stale beyond TTL"
+			return rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+		}
 	}
 	policy := w.config.Profile
 	if provider := w.policyProvider(); provider != nil {
@@ -691,6 +705,10 @@ type MCPConfigFile struct {
 	StatusKeys          string   `json:"status_keys"`
 	Approval            string   `json:"approval"`
 	Fleet               string   `json:"fleet"`
+	// Bundle freshness (P1-R12): compile stamps issued_at; ttl is
+	// operator-overridable and defaults to DefaultBundleTTL.
+	BundleIssuedAt string `json:"bundle_issued_at,omitempty"`
+	BundleTTL      string `json:"bundle_ttl,omitempty"`
 	// StrictUnmapped: force unmapped-tool denial (default deny applies
 	// unless allow_unmapped is set).
 	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
@@ -874,7 +892,11 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if file.AutoRegisterTools && !validDiscoveryName(file.AutoRegisterSystem) {
 		return nil, fmt.Errorf("auto_register_system %q is not a valid system name", file.AutoRegisterSystem)
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations}
+	issuedAt, bundleTTL, err := parseBundleWindow(file.BundleIssuedAt, file.BundleTTL)
+	if err != nil {
+		return nil, err
+	}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL}
 	if file.Broker {
 		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand, file.BrokerSecretVaultAddr, file.BrokerSecretVaultPrefix, file.BrokerSecretVaultField, file.BrokerSecretAWSEndpoint, file.BrokerSecretGCPEndpoint)
 		if err != nil {
