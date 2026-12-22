@@ -1,0 +1,107 @@
+# Ideal-state implementation tracker
+
+**Status:** in progress, started 2026-12-22.
+**Inputs:** `VISION.md` (21 points), `specs/P01…P21` (normative), `00-INDEX.md`.
+**Discipline:** one point at a time; TDD (RED test first, then the smallest implementation, then refactor); Ponytail (smallest complete change, reuse the existing code, no speculative abstractions). Each slice is appended here and the affected spec row in `00-INDEX.md` gets its status.
+
+Status values: `not started` · `in progress` · `done` (all MUSTs implemented and tested) · `blocked`.
+
+## Points
+
+| # | Point | Status | Slices | Next slice |
+|---|---|---|---|---|
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-H | P1-I: signing, floor, TTL, registry pinning, legacy import |
+| P2 | Delegation only narrows, provably | not started | - | - |
+| P3 | Typed predicates and budgets are exact | not started | - | - |
+| P4 | Authority has a lifecycle | not started | - | - |
+| P5 | Principal, agent and approver are distinct signed roles | not started | - | - |
+| P6 | Agent identity is attested, not declared | not started | - | - |
+| P7 | Approval is bound, single-use and contextual | not started | - | - |
+| P8 | There is exactly one path | not started | - | - |
+| P9 | Credentials are brokered just in time | not started | - | - |
+| P10 | The envelope is canonical and the executed action is the decided action | not started | - | - |
+| P11 | Decision semantics are explicit and explainable | not started | - | - |
+| P12 | Concurrency, replay and crashes are safe | not started | - | - |
+| P13 | The receipt is the decision record | not started | - | - |
+| P14 | Anyone can verify offline, and re-derive the verdict | not started | - | - |
+| P15 | Evidence has a lifecycle | not started | - | - |
+| P16 | Tools are discovered and classified, not hand-mapped | not started | - | - |
+| P17 | Activation reaches a real denied receipt fast | not started | - | - |
+| P18 | Operations are bounded and fail closed | not started | - | - |
+| P19 | The broker is the most privileged component | not started | - | - |
+| P20 | Interoperability is the point | not started | - | - |
+| P21 | Claims never exceed proof | not started | - | - |
+
+## Slice log
+
+### P1-A - exact grant tuples (2026-12-22)
+
+- **Spec:** `P1-R03` (compile-time projection of exact `(effect, action, system)` grants; never a Cartesian product).
+- **RED:** `TestMandateExactGrantTuplesNeverWiden` and `TestValidateMandateRejectsBadGrants` failed to build (`MandateAllow.Permissions` and `Grant` undefined).
+- **GREEN:** `Grant` type and `AllowBlock.Permissions` added to the existing `Mandate` (no parallel type); `validateMandate` rejects unknown grant effects, empty action/system, duplicates, and `systems`/`effects` mixed with `permissions`; `mandateConstraints` matches a tool only on its exact granted pair, so `(read, get, prod-db)` + `(delete, drop, staging)` never yields `(delete, prod-db)`.
+- **Tests:** `internal/agentid/mandate_grants_test.go` (positive, negative control, adversarial tuple case).
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
+- **Not done in this slice:** the full v1 schema and required-field set, strict unknown-field decoding, signing/version chain/provenance/floor/dual-sign/projection/registry pinning/TTL/import, and runtime effect confinement (the effect component is validated at compile; hop permissions remain `(action, system)` pairs per P2).
+- **Today label:** P1-R03 stays `partial`; no `LIMITATIONS.md` change is earned yet.
+
+### P1-B - v1 envelope validation and strict decoding (2026-12-22)
+
+- **Spec:** `P1-R01` (versioned schema, required fields, strict unknown fields), `P1-R02` (expiry is a compile error), `P1-R08` (version chain), and the P1 §3 enums (stage ceiling, provenance, session scope, UTC windows, approver registry).
+- **RED:** the `TestMandateV1*` tests failed: an incomplete `approver_registry` was accepted, non-UTC / reversed / incomplete windows were accepted, and the v1 required set was unenforced.
+- **GREEN:** `Mandate` gained the v1 envelope fields (`schema_version`, `id`, `purpose`, `prev_version_hash`, `stage_ceiling`, `data_classes`, `approver_registry`, `recertify_every`, `evidence_retention`, `provenance`, `unknown_effect_rule`, `break_glass`, `allow.windows`); `validateMandateV1` enforces the required set, enums, registry fields, break-glass review, the version chain (v1 carries no `prev_version_hash`, v>1 requires it) and UTC ordered windows; v1 top-level unknown keys are rejected in both the JSON and YAML paths.
+- **Tests:** `internal/agentid/mandate_v1_test.go`: complete mandate, every required field, unknown field and schema version, version chain, enums and refs, windows.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
+- **Not done in this slice:** nested strict decoding (`allow`, `require_approval`, window objects), the v1 `Clause` shape for `deny`, v1 `caps` and approval shapes, `PrincipalRef`, signing, provenance index, floor, dual-sign, projections, registry pinning, TTL, legacy import. `deny` stays `[]string` and `caps` stays the legacy object: a v1 mandate using object clauses or list caps is rejected (fail closed), never half-parsed.
+- **Today label:** P1-R01 remains `partial`; the full v1 field set is not yet consumed by the compiler.
+
+### P1-C - deny clauses (2026-12-22)
+
+- **Spec:** `P1 §3` `Clause` (effect/action/system/predicate, at least one selector, deny-overrides).
+- **RED:** `TestDenyListParsesLegacyStringsAndV1Clauses`, `TestDenyClauseNarrowsBySystem` and `TestValidateMandateRejectsUnenforceableDenyClause` failed to build (`Clause` and `DenyList` undefined).
+- **GREEN:** `Clause` and `DenyList` replace `[]string` in the one `Mandate` type. Legacy string entries still parse, and action-only clauses marshal back as bare strings so legacy mandate digests and already-signed mandates do not change. A system-scoped deny now denies only that exact pair. `validateMandate` rejects a clause with no action/system selector and a clause carrying a predicate (the compiler cannot enforce it, so it refuses rather than ignores it).
+- **Tests:** `internal/agentid/mandate_deny_test.go`; the existing YAML characterisation test was updated to read `Deny[0].Action`.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
+- **Not done:** the effect component of a clause is not projected at compile (a match denies regardless of effect, which is conservative), and predicates need the runtime gate before they can be accepted.
+
+### P1-D - approval rules (2026-12-22)
+
+- **Spec:** `P1 §3` `ApprovalRule` (`{effect|amount_above|system -> approver_role, dual}`) and `P1-R01`.
+- **RED:** `TestApprovalRuleAmountAboveAndSystemScope` and `TestApprovalRuleValidation` failed to build (`AmountAbove` undefined).
+- **GREEN:** `MandateApproval` gained `amount_above`; a rule's amount (`above_usd` or `amount_above.value`) compiles to a `cosign_above` predicate whose action list is narrowed to the rule's system, so a zendesk rule cannot widen to stripe. Validation requires a selector, an approver identity and a non-empty `amount_above.value`. The old first-rule-only `break` is gone: every amount-bearing rule compiles.
+- **Tests:** `internal/agentid/mandate_approval_test.go`.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
+- **Not done:** the `effect` selector is not projected at compile (the approval applies to every amount-bearing action in scope, which is conservative), `dual` and `approver_role` are carried but not yet consumed by the approval workflow, and the caps list / `PrincipalRef` / signing / floor remain.
+
+### P1-E - v1 caps list (2026-12-22)
+
+- **Spec:** `P1 §3` `Cap {key, amount, unit}` and the `allow.caps` shape.
+- **RED:** `TestCapsList*` failed to build (`Cap` undefined).
+- **GREEN:** `MandateCaps` accepts either the legacy object or the v1 list, round-tripping the legacy object byte-identically. Each list entry compiles to a `sum_max` predicate scoped to the tools whose `BudgetKey` matches the cap key, with the amount converted from integer minor units to a decimal string. Validation rejects duplicate keys, negative amounts, a missing unit and mixed shapes; an unknown unit is a compile error rather than a guessed scale (USD/EUR/GBP = 2 decimals today).
+- **Tests:** `internal/agentid/mandate_caps_test.go`.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
+- **Not done:** only 2-decimal currencies are supported (others are refused); `PrincipalRef`, signing, the floor and TTL remain.
+
+### P1-F - nested strict decoding (2026-12-22)
+
+- **Spec:** `P1-R01` strict decoding, extended from top-level fields to the nested v1 objects.
+- **RED:** `TestMandateV1StrictRejectsUnknownNestedFields` failed for all six cases (allow, window, approval, registry, unknown_effect_rule, break_glass).
+- **GREEN:** `rejectUnknownV1MandateKeys` now rejects unknown keys inside `allow`, `allow.caps` (object and list entries), `allow.windows` entries, `require_approval` entries, `approver_registry`, `unknown_effect_rule` and `break_glass`. Legacy mandates are untouched.
+- **Tests:** added to `internal/agentid/mandate_v1_test.go`.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
+- **Not done:** `principal` is still a free-form map (no `PrincipalRef`), `amount_above` inner keys are not checked, and signing/floor/TTL/registry pinning remain.
+
+### P1-G - v1 mandate compiles end to end (2026-12-22)
+
+- **What ran:** a full v1 mandate (2 exact grants, a `deny` clause, a system-scoped `amount_above` approval, a `caps` list, a registry ref, `stage_ceiling`) compiled through the real CLI: `go run ./cmd/agentid compile --mandate /tmp/v1-e2e/mandate.json --tools /tmp/v1-e2e/tools.json --out /tmp/v1-e2e/out` -> exit 0, `bundle_digest=8b3ba4ea…`.
+- **Observed in the compiled delegation:**
+  - permissions = exactly `(ad.credit.purchase, meta-ads)` and `(support.ticket.lookup, zendesk)`; the denied `support.export_customers` is absent.
+  - predicates = `sum_max` 500.00 key `ads-budget` and `cosign_above` 500.00, both scoped to `ad.credit.purchase` only.
+- **Honest edge:** `export_customers` stays registered in `mcp.json` with no permission, so the call is denied at decision time, not hidden.
+- **Not a test yet:** this was a one-off CLI run recorded here. Converting it into a Go integration test is part of P1-H.
+
+### P1-H - the v1 compile proof is a test (2026-12-22)
+
+- **What:** `TestV1MandateCompilesExactGrantsEndToEnd` (`internal/agentid/mandate_v1_integration_test.go`) pins the P1-G CLI run: a full v1 mandate compiles, the delegation carries exactly the two granted `(action, system)` pairs, the denied export is absent, and `cosign_above` + `sum_max` are both scoped to `ad.credit.purchase`.
+- **TDD note:** this is a characterisation test - the behaviour already existed, so there was no RED. It prevents a regression rather than driving a new behaviour.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
+- **Remaining P1 tail:** signing/floor, bundle TTL, registry pinning, `PrincipalRef`, provenance index, widening dual-sign, projections, legacy import.

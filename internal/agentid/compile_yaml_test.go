@@ -57,7 +57,7 @@ func TestParseMandateYAMLSubset(t *testing.T) {
 	if len(m.RequireApproval) != 2 || m.RequireApproval[0].Approver != "finance-lead" || m.RequireApproval[0].AboveUSD != "500" {
 		t.Fatalf("require_approval = %+v", m.RequireApproval)
 	}
-	if len(m.Deny) != 3 || m.Deny[0] != "delete_production_data" {
+	if len(m.Deny) != 3 || m.Deny[0].Action != "delete_production_data" {
 		t.Fatalf("deny = %v", m.Deny)
 	}
 	if m.ExpiresAt != "2026-12-31T00:00:00Z" {

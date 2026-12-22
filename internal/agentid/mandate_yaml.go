@@ -51,6 +51,9 @@ func parseMandateYAML(data []byte) (*Mandate, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := rejectUnknownV1MandateKeys(normalized); err != nil {
+		return nil, err
+	}
 	raw, err := json.Marshal(normalized)
 	if err != nil {
 		return nil, err

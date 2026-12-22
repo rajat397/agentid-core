@@ -31,6 +31,11 @@ func readMandateFile(path string, data []byte) (Mandate, *SignedMandateEnvelope,
 		if err := json.Unmarshal(data, &raw); err == nil {
 			if _, hasMandate := raw["mandate"]; hasMandate {
 				if _, hasSig := raw["signature"]; hasSig {
+					if inner, ok := raw["mandate"].(map[string]any); ok {
+						if err := rejectUnknownV1MandateKeys(inner); err != nil {
+							return Mandate{}, nil, err
+						}
+					}
 					envRaw, _ := json.Marshal(raw)
 					var env SignedMandateEnvelope
 					if err := json.Unmarshal(envRaw, &env); err != nil {
@@ -46,6 +51,9 @@ func readMandateFile(path string, data []byte) (Mandate, *SignedMandateEnvelope,
 					}
 					return mandate, &env, nil
 				}
+			}
+			if err := rejectUnknownV1MandateKeys(raw); err != nil {
+				return Mandate{}, nil, err
 			}
 		}
 	}

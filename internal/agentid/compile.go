@@ -25,12 +25,27 @@ type Mandate struct {
 	Environment     string            `json:"environment,omitempty"`
 	Allow           MandateAllow      `json:"allow"`
 	RequireApproval []MandateApproval `json:"require_approval,omitempty"`
-	Deny            []string          `json:"deny,omitempty"`
+	Deny            DenyList          `json:"deny,omitempty"`
 	ExpiresAt       string            `json:"expires_at"`
 	SessionScope    string            `json:"session_scope,omitempty"`
 	Version         int               `json:"version,omitempty"`
 	Promoted        *PromotionRecord  `json:"promoted,omitempty"`
 	RetentionYears  int               `json:"retention_years,omitempty"`
+
+	// v1 mandate fields (docs/ideal-state/specs/P01). Empty on legacy mandates;
+	// SchemaVersion selects the v1 validation path.
+	SchemaVersion     string             `json:"schema_version,omitempty"`
+	ID                string             `json:"id,omitempty"`
+	Purpose           string             `json:"purpose,omitempty"`
+	PrevVersionHash   string             `json:"prev_version_hash,omitempty"`
+	StageCeiling      string             `json:"stage_ceiling,omitempty"`
+	DataClasses       []string           `json:"data_classes,omitempty"`
+	ApproverRegistry  *RegistryRef       `json:"approver_registry,omitempty"`
+	RecertifyEvery    string             `json:"recertify_every,omitempty"`
+	EvidenceRetention string             `json:"evidence_retention,omitempty"`
+	Provenance        string             `json:"provenance,omitempty"`
+	UnknownEffectRule *UnknownEffectRule `json:"unknown_effect_rule,omitempty"`
+	BreakGlass        *BreakGlassRule    `json:"break_glass,omitempty"`
 }
 
 // PromotionRecord is the sign-off evidence stamped onto a promoted
@@ -48,14 +63,95 @@ type PromotionRecord struct {
 }
 
 type MandateAllow struct {
-	Systems []string    `json:"systems"`
-	Effects []string    `json:"effects,omitempty"`
-	Caps    MandateCaps `json:"caps,omitempty"`
+	Systems []string `json:"systems,omitempty"`
+	Effects []string `json:"effects,omitempty"`
+	// Permissions, when set, is the sole source of authority: exact
+	// (effect, action, system) triples matched as one tuple (P1-R03).
+	Permissions []Grant     `json:"permissions,omitempty"`
+	Windows     []Window    `json:"windows,omitempty"`
+	Caps        MandateCaps `json:"caps,omitempty"`
+}
+
+// Grant is one exact authority triple. Never combine its fields with those of
+// another grant: that Cartesian product is the widening bug P1-R03 forbids.
+type Grant struct {
+	Effect string `json:"effect"`
+	Action string `json:"action"`
+	System string `json:"system"`
+}
+
+// Clause is one deny rule: at least one selector, every present selector must
+// match, deny-overrides. A bare string in a legacy mandate is an action-only
+// clause.
+type Clause struct {
+	Effect    string         `json:"effect,omitempty"`
+	Action    string         `json:"action,omitempty"`
+	System    string         `json:"system,omitempty"`
+	Predicate map[string]any `json:"predicate,omitempty"`
+}
+
+// DenyList keeps legacy string entries and v1 clause objects in one field.
+type DenyList []Clause
+
+func (c *Clause) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		var action string
+		if err := json.Unmarshal(data, &action); err != nil {
+			return err
+		}
+		*c = Clause{Action: action}
+		return nil
+	}
+	type alias Clause
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	*c = Clause(a)
+	return nil
+}
+
+// MarshalJSON emits an action-only clause as a bare string so legacy mandate
+// digests and already-signed mandates do not change.
+func (c Clause) MarshalJSON() ([]byte, error) {
+	if c.Effect == "" && c.System == "" && c.Predicate == nil {
+		return json.Marshal(c.Action)
+	}
+	type alias Clause
+	return json.Marshal(alias(c))
 }
 
 type MandateCaps struct {
 	MaxAmount       *MandateAmount `json:"max_amount,omitempty"`
 	MonthlySpendUSD string         `json:"monthly_spend_usd,omitempty"`
+	// List is the v1 caps form: one entry per budget key. Mutually exclusive
+	// with the legacy object fields above (P1 §3).
+	List []Cap `json:"-"`
+}
+
+// Cap is one v1 budget bound: amount in integer minor units of unit.
+type Cap struct {
+	Key    string `json:"key"`
+	Amount int64  `json:"amount"`
+	Unit   string `json:"unit"`
+}
+
+func (c *MandateCaps) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '[' {
+		return json.Unmarshal(data, &c.List)
+	}
+	type alias MandateCaps
+	return json.Unmarshal(data, (*alias)(c))
+}
+
+// MarshalJSON keeps the legacy object form byte-identical and emits the list
+// form only when it is used, so legacy mandate digests do not change.
+func (c MandateCaps) MarshalJSON() ([]byte, error) {
+	if len(c.List) > 0 {
+		return json.Marshal(c.List)
+	}
+	type alias MandateCaps
+	return json.Marshal(alias(c))
 }
 
 type MandateAmount struct {
@@ -64,10 +160,42 @@ type MandateAmount struct {
 }
 
 type MandateApproval struct {
-	Action   string `json:"action,omitempty"`
-	Effect   string `json:"effect,omitempty"`
-	AboveUSD string `json:"above_usd,omitempty"`
-	Approver string `json:"approver,omitempty"`
+	Action       string         `json:"action,omitempty"`
+	Effect       string         `json:"effect,omitempty"`
+	System       string         `json:"system,omitempty"`
+	AboveUSD     string         `json:"above_usd,omitempty"`
+	Approver     string         `json:"approver,omitempty"`
+	ApproverRole string         `json:"approver_role,omitempty"`
+	AmountAbove  *MandateAmount `json:"amount_above,omitempty"`
+	Dual         bool           `json:"dual,omitempty"`
+}
+
+// RegistryRef pins an approver registry by digest (P1-R11).
+type RegistryRef struct {
+	ID      string `json:"id"`
+	Version uint   `json:"version"`
+	Digest  string `json:"digest"`
+}
+
+// Window bounds when a mandate's authority applies; UTC only (P1 §3).
+type Window struct {
+	From  string `json:"from"`
+	Until string `json:"until"`
+	TZ    string `json:"tz"`
+}
+
+// UnknownEffectRule routes effect classes unknown to the schema to review; it
+// is never a grant (P1-R03).
+type UnknownEffectRule struct {
+	ApproverRole string `json:"approver_role"`
+	Dual         bool   `json:"dual"`
+}
+
+// BreakGlassRule names the emergency path and forces its review (P1 §3).
+type BreakGlassRule struct {
+	Role           string `json:"role"`
+	Dual           bool   `json:"dual"`
+	ReviewRequired bool   `json:"review_required"`
 }
 
 var mandateEffects = map[string]bool{
@@ -241,21 +369,97 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 	for _, s := range mandate.Allow.Systems {
 		allowedSystems[s] = true
 	}
-	denied := map[string]bool{}
-	for _, a := range mandate.Deny {
-		denied[a] = true
+	grants := mandate.Allow.Permissions
+	granted := func(action, system string) bool {
+		for _, g := range grants {
+			if g.Action == action && g.System == system {
+				return true
+			}
+		}
+		return false
+	}
+	allowed := func(tool *ToolMapping) bool {
+		if len(grants) > 0 {
+			return granted(tool.Action, tool.System)
+		}
+		return allowedSystems[tool.System]
+	}
+	denied := func(tool *ToolMapping) bool {
+		for _, c := range mandate.Deny {
+			if c.Action != "" && c.Action != tool.Action {
+				continue
+			}
+			if c.System != "" && c.System != tool.System {
+				continue
+			}
+			return true
+		}
+		return false
+	}
+	// actionsFor lists the amount-bearing actions a rule may bind to,
+	// narrowed to one system when the rule names one.
+	actionsFor := func(system string) []any {
+		seen := map[string]bool{}
+		var out []any
+		for i := range tools {
+			tool := &tools[i]
+			if !allowed(tool) || denied(tool) {
+				continue
+			}
+			if system != "" && tool.System != system {
+				continue
+			}
+			hasAmount := false
+			for _, a := range tool.AllowedArgs {
+				if a == "amount" {
+					hasAmount = true
+				}
+			}
+			if hasAmount && !seen[tool.Action] {
+				seen[tool.Action] = true
+				out = append(out, tool.Action)
+			}
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].(string) < out[j].(string) })
+		return out
+	}
+	actionsForCap := func(key string) []any {
+		seen := map[string]bool{}
+		var out []any
+		for i := range tools {
+			tool := &tools[i]
+			if !allowed(tool) || denied(tool) || tool.BudgetKey != key {
+				continue
+			}
+			hasAmount := false
+			for _, a := range tool.AllowedArgs {
+				if a == "amount" {
+					hasAmount = true
+				}
+			}
+			if hasAmount && !seen[tool.Action] {
+				seen[tool.Action] = true
+				out = append(out, tool.Action)
+			}
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].(string) < out[j].(string) })
+		return out
 	}
 	seenPerm := map[string]bool{}
 	permissions := []any{}
 	var warnings []string
 	for i := range tools {
 		tool := &tools[i]
-		if denied[tool.Action] {
+		if denied(tool) {
 			warnings = append(warnings, fmt.Sprintf("deny overrides tool %q permission (%s)", tool.Name, tool.Action))
 			continue
 		}
-		if !allowedSystems[tool.System] {
-			warnings = append(warnings, fmt.Sprintf("tool %q system %q not in mandate allow.systems — no permission granted", tool.Name, tool.System))
+		if !allowed(tool) {
+			if len(grants) > 0 {
+				warnings = append(warnings, fmt.Sprintf("tool %q (%s/%s) matches no mandate grant - no permission granted", tool.Name, tool.Action, tool.System))
+			} else {
+				warnings = append(warnings, fmt.Sprintf("tool %q system %q not in mandate allow.systems - no permission granted", tool.Name, tool.System))
+			}
 			continue
 		}
 		key := tool.Action + "|" + tool.System
@@ -283,7 +487,7 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 	spendActions := []string{}
 	seenSpend := map[string]bool{}
 	for _, tool := range tools {
-		if !allowedSystems[tool.System] || denied[tool.Action] {
+		if !allowed(&tool) || denied(&tool) {
 			continue
 		}
 		hasAmount := false
@@ -320,14 +524,38 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 				"period_seconds": 2592000, "actions": actionList(),
 			})
 		}
-		for _, entry := range mandate.RequireApproval {
-			if entry.AboveUSD != "" {
-				predicates = append(predicates, map[string]any{
-					"type": "cosign_above", "path": "/attributes/amount",
-					"value": entry.AboveUSD, "actions": actionList(),
-				})
-				break
+		for _, c := range mandate.Allow.Caps.List {
+			value, err := capMajorUnits(c)
+			if err != nil {
+				return nil, nil, err
 			}
+			actions := actionsForCap(c.Key)
+			if len(actions) == 0 {
+				warnings = append(warnings, fmt.Sprintf("cap %q matches no amount-bearing allowed tool", c.Key))
+				continue
+			}
+			predicates = append(predicates, map[string]any{
+				"type": "sum_max", "path": "/attributes/amount",
+				"max": value, "key": c.Key, "actions": actions,
+			})
+		}
+		for _, entry := range mandate.RequireApproval {
+			value := entry.AboveUSD
+			if entry.AmountAbove != nil && entry.AmountAbove.Value != "" {
+				value = entry.AmountAbove.Value
+			}
+			if value == "" {
+				continue
+			}
+			actions := actionsFor(entry.System)
+			if len(actions) == 0 {
+				warnings = append(warnings, "approval rule matches no amount-bearing allowed tool")
+				continue
+			}
+			predicates = append(predicates, map[string]any{
+				"type": "cosign_above", "path": "/attributes/amount",
+				"value": value, "actions": actions,
+			})
 		}
 		if len(predicates) > 0 {
 			constraints["predicates"] = predicates
@@ -348,12 +576,65 @@ func validateMandate(m *Mandate) error {
 	if stringField(m.Principal, "id") == "" {
 		return errors.New("mandate: principal.id is required")
 	}
-	if len(m.Allow.Systems) == 0 {
-		return errors.New("mandate: allow.systems must be non-empty")
+	for i, c := range m.Deny {
+		if c.Action == "" && c.System == "" {
+			return fmt.Errorf("mandate: deny[%d] needs an action or system selector", i)
+		}
+		if c.Predicate != nil {
+			return fmt.Errorf("mandate: deny[%d] predicate is not enforced by this compiler", i)
+		}
 	}
-	for _, e := range m.Allow.Effects {
-		if !mandateEffects[e] {
-			return fmt.Errorf("mandate: unknown effect %q (allowed: read, write, spend, deploy, delete, export, privilege)", e)
+	for i, rule := range m.RequireApproval {
+		if rule.Action == "" && rule.Effect == "" && rule.System == "" && rule.AboveUSD == "" && rule.AmountAbove == nil {
+			return fmt.Errorf("mandate: require_approval[%d] needs at least one selector", i)
+		}
+		if rule.Approver == "" && rule.ApproverRole == "" {
+			return fmt.Errorf("mandate: require_approval[%d] needs an approver or approver_role", i)
+		}
+		if rule.AmountAbove != nil && rule.AmountAbove.Value == "" {
+			return fmt.Errorf("mandate: require_approval[%d] amount_above.value is required", i)
+		}
+	}
+	if len(m.Allow.Permissions) > 0 {
+		if len(m.Allow.Systems) > 0 || len(m.Allow.Effects) > 0 {
+			return errors.New("mandate: allow.systems/allow.effects and allow.permissions are mutually exclusive")
+		}
+		seen := map[Grant]bool{}
+		for _, g := range m.Allow.Permissions {
+			if !mandateEffects[g.Effect] {
+				return fmt.Errorf("mandate: grant effect %q is not a known effect", g.Effect)
+			}
+			if g.Action == "" || g.System == "" {
+				return errors.New("mandate: each grant needs a non-empty action and system")
+			}
+			if seen[g] {
+				return fmt.Errorf("mandate: duplicate grant (%s, %s, %s)", g.Effect, g.Action, g.System)
+			}
+			seen[g] = true
+		}
+	} else {
+		if len(m.Allow.Systems) == 0 {
+			return errors.New("mandate: allow.systems must be non-empty")
+		}
+		for _, e := range m.Allow.Effects {
+			if !mandateEffects[e] {
+				return fmt.Errorf("mandate: unknown effect %q (allowed: read, write, spend, deploy, delete, export, privilege)", e)
+			}
+		}
+	}
+	if len(m.Allow.Caps.List) > 0 {
+		if m.Allow.Caps.MaxAmount != nil || m.Allow.Caps.MonthlySpendUSD != "" {
+			return errors.New("mandate: caps object and caps list are mutually exclusive")
+		}
+		seen := map[string]bool{}
+		for _, c := range m.Allow.Caps.List {
+			if c.Key == "" || c.Unit == "" || c.Amount < 0 {
+				return errors.New("mandate: each cap needs a key, a non-negative amount and a unit")
+			}
+			if seen[c.Key] {
+				return fmt.Errorf("mandate: duplicate cap key %q", c.Key)
+			}
+			seen[c.Key] = true
 		}
 	}
 	if m.ExpiresAt == "" {
@@ -365,6 +646,181 @@ func validateMandate(m *Mandate) error {
 	}
 	if !exp.After(dateTimeNow()) {
 		return errors.New("mandate: expires_at is in the past")
+	}
+	if m.SchemaVersion != "" {
+		return validateMandateV1(m)
+	}
+	return nil
+}
+
+const mandateSchemaV1 = "agentid-mandate/v1"
+
+// capMajorUnits converts a v1 cap (integer minor units) to the decimal string
+// budget predicates compare against. Unknown units are refused, not guessed.
+func capMajorUnits(c Cap) (string, error) {
+	var decimals int
+	switch c.Unit {
+	case "USD", "EUR", "GBP":
+		decimals = 2
+	default:
+		return "", fmt.Errorf("mandate: cap unit %q has no known minor-unit scale", c.Unit)
+	}
+	scale := int64(1)
+	for i := 0; i < decimals; i++ {
+		scale *= 10
+	}
+	return fmt.Sprintf("%d.%0*d", c.Amount/scale, decimals, c.Amount%scale), nil
+}
+
+// mandateV1Fields is the closed top-level field set of agentid-mandate/v1.
+var mandateV1Fields = map[string]bool{
+	"schema_version": true, "id": true, "version": true, "prev_version_hash": true,
+	"principal": true, "agent_id": true, "environment": true, "purpose": true,
+	"allow": true, "deny": true, "require_approval": true, "unknown_effect_rule": true,
+	"data_classes": true, "session_scope": true, "stage_ceiling": true,
+	"break_glass": true, "approver_registry": true, "expires_at": true,
+	"recertify_every": true, "evidence_retention": true, "provenance": true,
+}
+
+// rejectUnknownV1MandateKeys applies strict decoding to v1 mandates: unknown
+// fields are rejected, never ignored (P1-R01). Legacy mandates are untouched.
+func rejectUnknownV1MandateKeys(raw map[string]any) error {
+	if _, isV1 := raw["schema_version"]; !isV1 {
+		return nil
+	}
+	for k := range raw {
+		if !mandateV1Fields[k] {
+			return fmt.Errorf("mandate: unknown field %q in v1 mandate", k)
+		}
+	}
+	checkKeys := func(where string, value any, allowed map[string]bool) error {
+		m, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		for k := range m {
+			if !allowed[k] {
+				return fmt.Errorf("mandate: unknown field %q in v1 %s", k, where)
+			}
+		}
+		return nil
+	}
+	checkList := func(where string, value any, allowed map[string]bool) error {
+		list, ok := value.([]any)
+		if !ok {
+			return nil
+		}
+		for _, item := range list {
+			if err := checkKeys(where, item, allowed); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := checkKeys("allow", raw["allow"], map[string]bool{"permissions": true, "caps": true, "windows": true}); err != nil {
+		return err
+	}
+	allow, _ := raw["allow"].(map[string]any)
+	if err := checkKeys("allow.caps", allow["caps"], map[string]bool{"max_amount": true, "monthly_spend_usd": true}); err != nil {
+		return err
+	}
+	if caps, ok := allow["caps"].([]any); ok {
+		for _, c := range caps {
+			if err := checkKeys("allow.caps", c, map[string]bool{"key": true, "amount": true, "unit": true}); err != nil {
+				return err
+			}
+		}
+	}
+	if err := checkList("allow.windows", allow["windows"], map[string]bool{"from": true, "until": true, "tz": true}); err != nil {
+		return err
+	}
+	if err := checkList("require_approval", raw["require_approval"], map[string]bool{"effect": true, "amount_above": true, "system": true, "approver_role": true, "dual": true}); err != nil {
+		return err
+	}
+	if err := checkKeys("approver_registry", raw["approver_registry"], map[string]bool{"id": true, "version": true, "digest": true}); err != nil {
+		return err
+	}
+	if err := checkKeys("unknown_effect_rule", raw["unknown_effect_rule"], map[string]bool{"approver_role": true, "dual": true}); err != nil {
+		return err
+	}
+	return checkKeys("break_glass", raw["break_glass"], map[string]bool{"role": true, "dual": true, "review_required": true})
+}
+
+// validateMandateV1 enforces the required-field set, enums and version chain
+// of agentid-mandate/v1 (P1-R01, R08).
+func validateMandateV1(m *Mandate) error {
+	if m.SchemaVersion != mandateSchemaV1 {
+		return fmt.Errorf("mandate: unknown schema_version %q (want %q)", m.SchemaVersion, mandateSchemaV1)
+	}
+	required := []struct {
+		name string
+		ok   bool
+	}{
+		{"id", m.ID != ""},
+		{"version", m.Version >= 1},
+		{"environment", m.Environment != ""},
+		{"purpose", m.Purpose != ""},
+		{"allow.permissions", len(m.Allow.Permissions) > 0},
+		{"deny", m.Deny != nil},
+		{"require_approval", m.RequireApproval != nil},
+		{"stage_ceiling", m.StageCeiling != ""},
+		{"data_classes", m.DataClasses != nil},
+		{"session_scope", m.SessionScope != ""},
+		{"approver_registry", m.ApproverRegistry != nil},
+		{"recertify_every", m.RecertifyEvery != ""},
+		{"evidence_retention", m.EvidenceRetention != ""},
+		{"provenance", m.Provenance != ""},
+	}
+	for _, f := range required {
+		if !f.ok {
+			return fmt.Errorf("mandate: v1 requires %s", f.name)
+		}
+	}
+	if m.Version == 1 && m.PrevVersionHash != "" {
+		return errors.New("mandate: v1 version 1 must not carry prev_version_hash")
+	}
+	if m.Version > 1 && m.PrevVersionHash == "" {
+		return fmt.Errorf("mandate: v1 version %d requires prev_version_hash", m.Version)
+	}
+	switch m.StageCeiling {
+	case "read", "plan", "side_effect":
+	default:
+		return fmt.Errorf("mandate: unknown stage_ceiling %q", m.StageCeiling)
+	}
+	switch m.Provenance {
+	case "authored", "generated", "imported", "incident-derived":
+	default:
+		return fmt.Errorf("mandate: unknown provenance %q", m.Provenance)
+	}
+	switch m.SessionScope {
+	case "per_call", "session", "task":
+	default:
+		return fmt.Errorf("mandate: unknown session_scope %q", m.SessionScope)
+	}
+	if m.ApproverRegistry.ID == "" || m.ApproverRegistry.Version == 0 || m.ApproverRegistry.Digest == "" {
+		return errors.New("mandate: approver_registry requires id, version and digest")
+	}
+	if m.UnknownEffectRule != nil && m.UnknownEffectRule.ApproverRole == "" {
+		return errors.New("mandate: unknown_effect_rule requires approver_role")
+	}
+	if m.BreakGlass != nil && (m.BreakGlass.Role == "" || !m.BreakGlass.ReviewRequired) {
+		return errors.New("mandate: break_glass requires role and review_required")
+	}
+	for _, w := range m.Allow.Windows {
+		if w.TZ != "UTC" {
+			return fmt.Errorf("mandate: window tz must be UTC, got %q", w.TZ)
+		}
+		from, err := time.Parse(time.RFC3339, w.From)
+		if err != nil {
+			return fmt.Errorf("mandate: window from: %w", err)
+		}
+		until, err := time.Parse(time.RFC3339, w.Until)
+		if err != nil {
+			return fmt.Errorf("mandate: window until: %w", err)
+		}
+		if !from.Before(until) {
+			return errors.New("mandate: window from must be before until")
+		}
 	}
 	return nil
 }
