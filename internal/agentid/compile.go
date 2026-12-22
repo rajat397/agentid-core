@@ -227,12 +227,34 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	}
 	signedVerified := false
 	var signWarnings []string
+	var delta MandateDelta
+	hasPredecessor := opts.PredecessorPath != ""
+	if hasPredecessor {
+		prevData, err := os.ReadFile(opts.PredecessorPath)
+		if err != nil {
+			return "", nil, err
+		}
+		// The predecessor is parsed but not re-validated: it may already be
+		// past expiry while this version renews it. The chain check ties it
+		// to this version by id, version and digest (P1-R08).
+		prev, _, err := readMandateFile(opts.PredecessorPath, prevData)
+		if err != nil {
+			return "", nil, fmt.Errorf("predecessor: %w", err)
+		}
+		if err := VerifyMandateChain(&prev, &mandate); err != nil {
+			return "", nil, err
+		}
+		delta = ClassifyMandateWidening(&prev, &mandate)
+	}
+	needsVerification := opts.RequireSigned || len(opts.TrustedSignerPubs) > 0 || (hasPredecessor && delta.Widens)
+	var matchedTrusted []int
 	if envelope != nil {
-		if opts.RequireSigned || opts.TrustedSignerPub != "" {
-			if opts.TrustedSignerPub == "" {
-				return "", nil, errors.New("mandate signing: --require-signed needs --trusted-signer <pub.pem>")
+		if needsVerification {
+			if len(opts.TrustedSignerPubs) == 0 {
+				return "", nil, errors.New("mandate signing: signature verification needs --trusted-signer <pub.pem>")
 			}
-			if err := verifyMandateEnvelope(envelope, opts.TrustedSignerPub); err != nil {
+			matchedTrusted, err = verifyMandateEnvelope(envelope, opts.TrustedSignerPubs)
+			if err != nil {
 				return "", nil, err
 			}
 			signedVerified = true
@@ -241,6 +263,16 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		}
 	} else if opts.RequireSigned {
 		return "", nil, errors.New("unsigned mandate rejected (--require-signed)")
+	}
+	// A widening change never installs on fewer than two distinct signers
+	// (P1-R07), even when --require-signed was not passed.
+	if hasPredecessor && delta.Widens {
+		if envelope == nil {
+			return "", nil, fmt.Errorf("mandate widening requires two distinct signatures (mandate owner + security approver) (MD-E006): %s", strings.Join(delta.Reasons, "; "))
+		}
+		if err := checkWideningSignatures(envelope, matchedTrusted); err != nil {
+			return "", nil, err
+		}
 	}
 	var tools []ToolMapping
 	if toolsPath != "" {
@@ -341,6 +373,12 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		// without a mandate change changes the mandate hash and the bundle
 		// digest (P1-R11).
 		bundle["approver_registry"] = mandate.ApproverRegistry
+	}
+	if hasPredecessor {
+		// The widening verdict travels with the bundle so the install record
+		// shows which signature rule was applied (P1-R07).
+		bundle["widening"] = delta.Widens
+		bundle["widening_reasons"] = append([]string{}, delta.Reasons...)
 	}
 	bundleData, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {

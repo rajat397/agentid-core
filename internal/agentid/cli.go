@@ -1317,22 +1317,25 @@ func cmdConfig(args []string, stdout, stderr io.Writer) int {
 
 // cmdCompile compiles a mandate JSON + tools JSON into a loadable
 // wrapper bundle in --out (see CompileMandate).
-// cmdSign signs a mandate file with a PEM private key, writing a
-// signed envelope (mandate + signature + signer public key).
+// cmdSign signs a mandate file with one or more PEM private keys, writing a
+// signed envelope (canonical mandate + a signature list). Repeating --signer
+// appends a signature; the first signer is the mandate owner (P1-R07).
 func cmdSign(args []string, stdout, stderr io.Writer) int {
-	mandatePath, signerPath, outPath := "", "", ""
+	const usage = "usage: agentid sign --mandate MANDATE.json --signer signer.pem [--signer cosigner.pem] --out SIGNED.json"
+	mandatePath, outPath := "", ""
+	var signerPaths []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--mandate", "--signer", "--out":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "usage: agentid sign --mandate MANDATE.json --signer signer.pem --out SIGNED.json")
+				fmt.Fprintln(stderr, usage)
 				return 2
 			}
 			switch args[i] {
 			case "--mandate":
 				mandatePath = args[i+1]
 			case "--signer":
-				signerPath = args[i+1]
+				signerPaths = append(signerPaths, args[i+1])
 			case "--out":
 				outPath = args[i+1]
 			}
@@ -1342,22 +1345,24 @@ func cmdSign(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	if mandatePath == "" || signerPath == "" || outPath == "" {
-		fmt.Fprintln(stderr, "usage: agentid sign --mandate MANDATE.json --signer signer.pem --out SIGNED.json")
+	if mandatePath == "" || len(signerPaths) == 0 || outPath == "" {
+		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	if err := SignMandateFile(mandatePath, signerPath, outPath); err != nil {
+	if err := SignMandateFile(mandatePath, signerPaths, outPath); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "signed mandate -> %s\n", outPath)
+	fmt.Fprintf(stdout, "signed mandate -> %s (%d signature(s))\n", outPath, len(signerPaths))
 	return 0
 }
 
 func cmdCompile(args []string, stdout, stderr io.Writer) int {
+	const usage = "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--require-signed] [--trusted-signer pub.pem]... [--predecessor PREV.json]"
 	mandatePath, toolsPath, outDir := "", "", ""
+	predecessorPath := ""
 	requireSigned := false
-	trustedSignerPath := ""
+	var trustedSignerPaths []string
 	for i := 0; i < len(args); i++ {
 		next := func() (string, bool) {
 			if i+1 >= len(args) {
@@ -1372,28 +1377,35 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 		case "--trusted-signer":
 			v, ok := next()
 			if !ok {
-				fmt.Fprintln(stderr, "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--require-signed] [--trusted-signer pub.pem]")
+				fmt.Fprintln(stderr, usage)
 				return 2
 			}
-			trustedSignerPath = v
+			trustedSignerPaths = append(trustedSignerPaths, v)
+		case "--predecessor":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			predecessorPath = v
 		case "--mandate":
 			v, ok := next()
 			if !ok {
-				fmt.Fprintln(stderr, "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR")
+				fmt.Fprintln(stderr, usage)
 				return 2
 			}
 			mandatePath = v
 		case "--tools":
 			v, ok := next()
 			if !ok {
-				fmt.Fprintln(stderr, "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR")
+				fmt.Fprintln(stderr, usage)
 				return 2
 			}
 			toolsPath = v
 		case "--out":
 			v, ok := next()
 			if !ok {
-				fmt.Fprintln(stderr, "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR")
+				fmt.Fprintln(stderr, usage)
 				return 2
 			}
 			outDir = v
@@ -1403,17 +1415,17 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if mandatePath == "" || outDir == "" {
-		fmt.Fprintln(stderr, "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR")
+		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	opts := CompileOptions{RequireSigned: requireSigned}
-	if trustedSignerPath != "" {
-		pubData, err := os.ReadFile(trustedSignerPath)
+	opts := CompileOptions{RequireSigned: requireSigned, PredecessorPath: predecessorPath}
+	for _, signerPath := range trustedSignerPaths {
+		pubData, err := os.ReadFile(signerPath)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		opts.TrustedSignerPub = string(pubData)
+		opts.TrustedSignerPubs = append(opts.TrustedSignerPubs, string(pubData))
 	}
 	digest, warnings, err := CompileMandateWithOptions(mandatePath, toolsPath, outDir, opts)
 	if err != nil {

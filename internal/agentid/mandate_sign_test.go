@@ -18,10 +18,18 @@ func signFixture(t *testing.T) (mandatePath, toolsPath, signerPath, rootPath str
 	return mandatePath, toolsPath, filepath.Join(keyDir, "signer.pem"), filepath.Join(keyDir, "root.pem")
 }
 
-func signMandateFile(t *testing.T, mandatePath, signerPath string) string {
+// signMandateFile signs mandatePath with every given signer key through the
+// real CLI and returns the signed envelope path. Multiple signers append
+// multiple signatures over the same canonical body (P1-R07).
+func signMandateFile(t *testing.T, mandatePath string, signerPaths ...string) string {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "mandate.signed.json")
-	stdout, errOut, code := runCLI(t, "sign", "--mandate", mandatePath, "--signer", signerPath, "--out", out)
+	args := []string{"sign", "--mandate", mandatePath}
+	for _, signer := range signerPaths {
+		args = append(args, "--signer", signer)
+	}
+	args = append(args, "--out", out)
+	stdout, errOut, code := runCLI(t, args...)
 	if code != 0 {
 		t.Fatalf("sign exit %d stdout=%s stderr=%s", code, stdout, errOut)
 	}

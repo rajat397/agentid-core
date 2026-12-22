@@ -7,20 +7,35 @@ import (
 	"os"
 )
 
-// SignedMandateEnvelope is the signed form of a mandate document:
-// the canonical mandate map plus an ES256 signature by a mandate
-// signer (kid "mandate_signer"). Compile verifies it when a trusted
-// signer public key is supplied / required (§4.13 signing).
+// SignedMandateEnvelope is the signed form of a mandate document: the
+// canonical mandate map plus one or more signatures over it (P1-R07).
+// Signatures are ordered: signatures[0] is the mandate owner (the requester)
+// and signatures[1] is the security approver of a widening change.
 type SignedMandateEnvelope struct {
-	Mandate      map[string]any `json:"mandate"`
-	Signature    Signature      `json:"signature"`
-	SignerPublic string         `json:"signer_public"`
+	Mandate    map[string]any     `json:"mandate"`
+	Signatures []MandateSignature `json:"signatures"`
 }
 
-// CompileOptions carries signing policy into CompileMandate.
+// MandateSignature is one signer's signature over the canonical mandate body.
+// The embedded Signature carries {alg, kid, value}; kid is the signer key
+// fingerprint, so the same key twice is the same signer. SignerPublic is
+// self-describing material only: trust always comes from --trusted-signer.
+type MandateSignature struct {
+	Signature
+	SignerPublic string `json:"signer_public,omitempty"`
+}
+
+// CompileOptions carries signing and version-chain policy into CompileMandate.
 type CompileOptions struct {
-	RequireSigned    bool
-	TrustedSignerPub string // PEM public key material
+	RequireSigned bool
+	// TrustedSignerPubs is the ordered list of trusted signer public keys
+	// (PEM). One is enough for a single-signature mandate; a widening change
+	// needs two distinct ones (P1-R07).
+	TrustedSignerPubs []string
+	// PredecessorPath, when set, is the previous mandate version: compile
+	// verifies the version chain (P1-R08) and classifies the change as
+	// widening or narrowing before deciding how many signatures it needs.
+	PredecessorPath string
 }
 
 // readMandateFile parses a mandate file (JSON, YAML subset, or signed
@@ -29,28 +44,31 @@ func readMandateFile(path string, data []byte) (Mandate, *SignedMandateEnvelope,
 	if !isYAMLMandate(path, data) {
 		var raw map[string]any
 		if err := json.Unmarshal(data, &raw); err == nil {
-			if _, hasMandate := raw["mandate"]; hasMandate {
-				if _, hasSig := raw["signature"]; hasSig {
-					if inner, ok := raw["mandate"].(map[string]any); ok {
-						if err := rejectUnknownV1MandateKeys(inner); err != nil {
-							return Mandate{}, nil, err
-						}
-					}
-					envRaw, _ := json.Marshal(raw)
-					var env SignedMandateEnvelope
-					if err := json.Unmarshal(envRaw, &env); err != nil {
-						return Mandate{}, nil, fmt.Errorf("signed mandate envelope: %w", err)
-					}
-					mandateRaw, err := json.Marshal(env.Mandate)
-					if err != nil {
+			_, hasMandate := raw["mandate"]
+			_, hasSignatures := raw["signatures"]
+			if hasMandate {
+				if !hasSignatures {
+					return Mandate{}, nil, errors.New("signed mandate envelope: signatures is required")
+				}
+				if inner, ok := raw["mandate"].(map[string]any); ok {
+					if err := rejectUnknownV1MandateKeys(inner); err != nil {
 						return Mandate{}, nil, err
 					}
-					var mandate Mandate
-					if err := json.Unmarshal(mandateRaw, &mandate); err != nil {
-						return Mandate{}, nil, fmt.Errorf("mandate: %w", err)
-					}
-					return mandate, &env, nil
 				}
+				envRaw, _ := json.Marshal(raw)
+				var env SignedMandateEnvelope
+				if err := json.Unmarshal(envRaw, &env); err != nil {
+					return Mandate{}, nil, fmt.Errorf("signed mandate envelope: %w", err)
+				}
+				mandateRaw, err := json.Marshal(env.Mandate)
+				if err != nil {
+					return Mandate{}, nil, err
+				}
+				var mandate Mandate
+				if err := json.Unmarshal(mandateRaw, &mandate); err != nil {
+					return Mandate{}, nil, fmt.Errorf("mandate: %w", err)
+				}
+				return mandate, &env, nil
 			}
 			if err := rejectUnknownV1MandateKeys(raw); err != nil {
 				return Mandate{}, nil, err
@@ -70,37 +88,80 @@ func readMandateFile(path string, data []byte) (Mandate, *SignedMandateEnvelope,
 	return mandate, nil, nil
 }
 
-// verifyMandateEnvelope checks a signed mandate envelope against a
-// trusted signer public key: kid must be mandate_signer and the
-// signature must verify over the canonical mandate map.
-func verifyMandateEnvelope(env *SignedMandateEnvelope, trustedPub string) error {
-	if env == nil {
-		return errors.New("mandate is not signed")
+// verifyMandateEnvelope verifies every signature over the one canonical
+// mandate body and returns, per signature, the index of the trusted key that
+// verified it. The body is derived once; each signature is checked against
+// it. An empty signature list is "not signed", and one signature that
+// verifies under no trusted key rejects the whole envelope: a bad extra
+// signature is never ignored.
+func verifyMandateEnvelope(env *SignedMandateEnvelope, trustedPubs []string) ([]int, error) {
+	if env == nil || len(env.Signatures) == 0 {
+		return nil, errors.New("mandate is not signed")
 	}
-	if env.Signature.Kid != "mandate_signer" {
-		return fmt.Errorf("mandate signed by unexpected kid %q (want mandate_signer)", env.Signature.Kid)
+	if len(trustedPubs) == 0 {
+		return nil, errors.New("mandate signature verification needs at least one trusted signer key")
 	}
 	canonical, err := json.Marshal(env.Mandate)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var mandate Mandate
 	if err := json.Unmarshal(canonical, &mandate); err != nil {
-		return err
+		return nil, err
 	}
-	canonMap, err := canonicalMandateMap(&mandate)
+	body, err := canonicalMandateMap(&mandate)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !VerifySignature(env.Signature.Alg, trustedPub, canonMap, env.Signature.Value) {
-		return errors.New("mandate signature invalid under trusted signer")
+	matched := make([]int, len(env.Signatures))
+	for i, sig := range env.Signatures {
+		matched[i] = -1
+		if sig.Alg == "" || sig.Kid == "" || sig.Value == "" {
+			return nil, fmt.Errorf("mandate signature %d is incomplete (alg, kid and value are required)", i)
+		}
+		for j, pub := range trustedPubs {
+			if VerifySignature(sig.Alg, pub, body, sig.Value) {
+				matched[i] = j
+				break
+			}
+		}
+		if matched[i] < 0 {
+			return nil, fmt.Errorf("mandate signature %d (kid %q) does not verify under any trusted signer", i, sig.Kid)
+		}
+	}
+	return matched, nil
+}
+
+// checkWideningSignatures enforces P1-R07 on a widening change: at least two
+// signatures, with every signer pairwise distinct. Signer identity is both
+// the kid label and the trusted key that verified the signature; a collision
+// on either is refused (MD-E007), so a re-labelled key cannot pass as a
+// second approver.
+func checkWideningSignatures(env *SignedMandateEnvelope, matchedTrusted []int) error {
+	if env == nil || len(env.Signatures) < 2 {
+		return fmt.Errorf("mandate widening requires two distinct signatures (mandate owner + security approver), got %d (MD-E006)", len(env.Signatures))
+	}
+	if len(matchedTrusted) != len(env.Signatures) {
+		return errors.New("mandate widening: signatures were not verified against trusted keys")
+	}
+	for i := range env.Signatures {
+		for j := i + 1; j < len(env.Signatures); j++ {
+			if env.Signatures[i].Kid == env.Signatures[j].Kid || matchedTrusted[i] == matchedTrusted[j] {
+				return errors.New("mandate widening: requester and approver must be distinct signers (MD-E007)")
+			}
+		}
 	}
 	return nil
 }
 
-// SignMandateFile signs the mandate at mandatePath with the PEM private
-// key at signerPath and writes the signed envelope JSON to outPath.
-func SignMandateFile(mandatePath, signerPath, outPath string) error {
+// SignMandateFile signs the mandate at mandatePath with every PEM private key
+// in signerPaths and writes the signed envelope JSON to outPath. The body is
+// canonicalized once and every signer signs the same bytes, in the given
+// order (signatures[0] is the owner).
+func SignMandateFile(mandatePath string, signerPaths []string, outPath string) error {
+	if len(signerPaths) == 0 {
+		return errors.New("at least one signer is required")
+	}
 	data, err := os.ReadFile(mandatePath)
 	if err != nil {
 		return err
@@ -115,34 +176,33 @@ func SignMandateFile(mandatePath, signerPath, outPath string) error {
 	if err := validateMandate(&mandate); err != nil {
 		return err
 	}
-	privData, err := os.ReadFile(signerPath)
-	if err != nil {
-		return err
-	}
-	priv, err := ParsePrivatePEM(privData)
-	if err != nil {
-		return err
-	}
-	pubPEM, err := PublicPEMFromPrivate(priv)
-	if err != nil {
-		return err
-	}
-	signer, err := NewDevSigner(privData, pubPEM, "mandate_signer")
-	if err != nil {
-		return err
-	}
 	canonical, err := canonicalMandateMap(&mandate)
 	if err != nil {
 		return err
 	}
-	sig, err := signer.Sign(canonical)
-	if err != nil {
-		return err
-	}
-	env := SignedMandateEnvelope{
-		Mandate:      canonical,
-		Signature:    sig,
-		SignerPublic: string(pubPEM),
+	env := SignedMandateEnvelope{Mandate: canonical}
+	for _, signerPath := range signerPaths {
+		privData, err := os.ReadFile(signerPath)
+		if err != nil {
+			return err
+		}
+		priv, err := ParsePrivatePEM(privData)
+		if err != nil {
+			return err
+		}
+		pubPEM, err := PublicPEMFromPrivate(priv)
+		if err != nil {
+			return err
+		}
+		signer, err := NewDevSigner(privData, pubPEM, KeyFingerprint(pubPEM))
+		if err != nil {
+			return err
+		}
+		sig, err := signer.Sign(canonical)
+		if err != nil {
+			return err
+		}
+		env.Signatures = append(env.Signatures, MandateSignature{Signature: sig, SignerPublic: string(pubPEM)})
 	}
 	out, err := json.MarshalIndent(env, "", "  ")
 	if err != nil {
