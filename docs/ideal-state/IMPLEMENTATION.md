@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-O | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial, R06 partial, R07 partial, R08 partial, R09 partial, R10 target, R11 partial, R12 partial, R14 target |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-P | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial, R06 partial, R07 partial, R08 partial, R09 partial, R10 target, R11 partial, R12 partial, R14 target |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -178,6 +178,19 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Tests:** new `provenance_index_test.go` and new pack tests. Existing pack tests were rewritten (never deleted) to carry lineage through the `withLineage` helper, because a projection now requires it (P1-R09); the four mandate-constraint test call sites were updated for the new `predicateSources` return value.
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
 - **Not done:** the profile, the tools registry and the lease/lifecycle bundle members are not mandate-derived in this compiler, so they are not indexed (the profile is stock config, the tools list is a registry input, and lease/lifecycle members do not exist yet). No gate consumes `harness.json` yet, so the projection floor is enforced when a pack is built/applied while the deployment floor for the compiled bundle remains `LoadMCPWrapper`'s P1-K check.
+
+### P1-P - unknown-effect runtime gate (2026-12-22)
+
+- **Spec:** `P1-R03` (an effect class unknown to this schema version: a request naming one is denied unless the mandate carries `unknown_effect_rule`; the catch-all routes to `approval_required` but is not a grant, and an approved unknown-class request is still denied for execution until the effect is classified or a newer schema grants it) and `P16-R03` (an unknown effect resolves to approval-required or denial, never allow).
+- **RED:** `TestUnknownEffectWithoutRuleDeniesWithReceipt`, `TestUnknownEffectWithRuleRequiresApprovalNotAllow`, `TestApprovedUnknownEffectStillDeniedForExecution`, `TestKnownEffectUnaffectedByUnknownEffectGate` and `TestCompileStampsUnknownEffectRuleIntoRuntimeConfig` failed to build (`ToolMapping` had no `Effect`, `MCPWrapperConfig` had no `UnknownEffectRule`).
+- **GREEN:**
+  - `ToolMapping.Effect` is the runtime effect classification (the tool/action's effect class). Empty means unclassified, which keeps the legacy behavior; the seven schema classes pass unchanged.
+  - `gateUnknownEffect` runs in `HandleRPC` after the mapping/action are built and before `Act`: a class outside the seven is never allowed. Without `unknown_effect_rule` it denies with a signed denial receipt. With the rule it returns `approval required` and opens an approval request with obligation `unknown_effect_class` (digest-bound like the existing approval path). Even with an approved request - workflow or static approval - execution stays denied; the approval is not consumed, so it remains usable once the effect is classified into a known class.
+  - The mandate's `unknown_effect_rule` is stamped into `mcp.json` and loaded into `MCPWrapperConfig`, so the decision path consumes the mandate's rule (absent = deny).
+- **Tests:** new `internal/agentid/unknown_effect_test.go` (deny + receipt, approval-not-allow, approved-still-denied, known/unclassified unaffected, compile-to-runtime plumbing). No existing test was changed or deleted.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Not done:** the effect class is only what the tool mapping declares - discovery/registration does not classify effect classes yet; the approval loop has no path that actually re-classifies the effect (P16), so an approved request cannot become executable through the gate alone; the `deny`/`require_approval` `effect` selectors are still not validated against the seven at compile.
+- **Today label:** P1-R03 remains `partial`; P16-R03 stays `shipped` for stage classification only.
 
 ## Direction change (2026-12-22): no back-compatibility constraint
 

@@ -24,19 +24,24 @@ import (
 // ToolMapping is operator-owned configuration. Authority fields come from the
 // mapping, never from the agent's tool arguments.
 type ToolMapping struct {
-	Name             string   `json:"name"`
-	Action           string   `json:"action"`
-	System           string   `json:"system"`
-	ResourceType     string   `json:"resource_type"`
-	ResourceIDField  string   `json:"resource_id_field"`
-	AllowedArgs      []string `json:"allowed_args"`
-	Stage            string   `json:"stage"`
-	Provenance       string   `json:"provenance"`
-	SensitivityTier  string   `json:"sensitivity_tier"`
-	BudgetKey        string   `json:"budget_key"`
-	DownstreamURL    string   `json:"downstream_url"`
-	DownstreamMethod string   `json:"downstream_method"`
-	CredentialEnv    string   `json:"credential_env"`
+	Name            string   `json:"name"`
+	Action          string   `json:"action"`
+	System          string   `json:"system"`
+	ResourceType    string   `json:"resource_type"`
+	ResourceIDField string   `json:"resource_id_field"`
+	AllowedArgs     []string `json:"allowed_args"`
+	Stage           string   `json:"stage"`
+	// Effect is the tool's effect classification from the closed mandate
+	// taxonomy (read|write|spend|deploy|delete|export|privilege). Empty
+	// means unclassified (legacy behavior); any other value is an effect
+	// class unknown to this schema version and is never allowed (P1-R03).
+	Effect           string `json:"effect,omitempty"`
+	Provenance       string `json:"provenance"`
+	SensitivityTier  string `json:"sensitivity_tier"`
+	BudgetKey        string `json:"budget_key"`
+	DownstreamURL    string `json:"downstream_url"`
+	DownstreamMethod string `json:"downstream_method"`
+	CredentialEnv    string `json:"credential_env"`
 	// SessionScoped reuses one broker session lease per system across
 	// calls instead of issuing a fresh lease per call.
 	SessionScoped    bool   `json:"session_scoped,omitempty"`
@@ -83,6 +88,10 @@ type MCPWrapperConfig struct {
 	Trace            *TraceContext
 	PolicyProvider   func() (Profile, error)
 	ApprovalWorkflow *ApprovalWorkflow
+	// UnknownEffectRule is the mandate's catch-all for effect classes
+	// unknown to the schema (P1-R03). Nil means an unknown effect class is
+	// denied; set means it is routed to approval - never allowed.
+	UnknownEffectRule *UnknownEffectRule
 	// StrictUnmapped forces unmapped-tool denial on the hook adapter.
 	// Default deny also applies when AllowUnmapped is false (the
 	// shipped default since the mapped-or-deny flip); AllowUnmapped is
@@ -290,6 +299,9 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 	if err != nil {
 		return rpcError(id, -32602, "invalid arguments: "+err.Error(), w.appendDenialReceipt(mapping.Action, mapping.System, "invalid arguments: "+err.Error()))
 	}
+	if response, decided := w.gateUnknownEffect(id, mapping, action, AsMap(params["arguments"])); decided {
+		return response
+	}
 	if w.config.BundleTTL > 0 && !w.config.BundleIssuedAt.IsZero() {
 		age := time.Since(w.config.BundleIssuedAt)
 		if w.metrics != nil {
@@ -491,6 +503,57 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (res
 		return withShadowVerdict(success, verdict, receipt.ID)
 	}
 	return success
+}
+
+// gateUnknownEffect is the runtime catch-all of P1-R03 for a tool whose
+// effect class is outside the mandate schema's closed set. It is never an
+// allow: without unknown_effect_rule the request is denied with a receipt;
+// with the rule it is routed to human review (approval required), but the
+// rule is not a grant - even an approved request stays denied for execution
+// until the effect is classified into a known class (P16) or a newer mandate
+// schema grants it. decided=false means the effect is known (or
+// unclassified) and the normal decision path continues.
+func (w *MCPWrapper) gateUnknownEffect(id any, mapping ToolMapping, action, arguments map[string]any) (map[string]any, bool) {
+	effect := strings.TrimSpace(mapping.Effect)
+	if effect == "" || mandateEffects[effect] {
+		return nil, false
+	}
+	reason := fmt.Sprintf("effect class %q is not known to %s", effect, mandateSchemaV1)
+	if w.config.UnknownEffectRule == nil {
+		return rpcError(id, -32000, "blocked: "+reason+"; the mandate has no unknown_effect_rule",
+			w.appendDenialReceipt(mapping.Action, mapping.System, reason)), true
+	}
+	if requestID := stringField(arguments, "approval_request_id"); requestID != "" {
+		status := "unknown"
+		if w.config.ApprovalWorkflow != nil {
+			if request, err := w.config.ApprovalWorkflow.Get(requestID); err == nil {
+				status = request.Status
+			}
+		}
+		msg := fmt.Sprintf("blocked: %s; approval request %s is %s and an approval does not grant an unknown effect class", reason, requestID, status)
+		response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+		AsMap(AsMap(response["error"])["data"])["approval_request_id"] = requestID
+		return response, true
+	}
+	msg := "approval required: " + reason
+	response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+	data := AsMap(AsMap(response["error"])["data"])
+	data["obligation"] = "unknown_effect_class"
+	if w.config.ApprovalWorkflow != nil {
+		if digest, err := EnvelopeDigest(action); err == nil {
+			request, err := w.config.ApprovalWorkflow.RequestWithSchema(
+				mapping.Action, mapping.System, w.config.Chain[len(w.config.Chain)-1].ID, digest,
+				stringField(action, "tool_schema_digest"), stringField(action, "tool_manifest_digest"),
+				"unknown_effect_class", reason)
+			if err == nil {
+				data["approval_request_id"] = request.ID
+				if w.config.ApprovalNotifier != nil {
+					_ = w.config.ApprovalNotifier.Notify(request)
+				}
+			}
+		}
+	}
+	return response, true
 }
 
 // withShadowVerdict annotates a successful shadow-mode response with the
@@ -715,6 +778,9 @@ type MCPConfigFile struct {
 	MandateDigest       string `json:"mandate_digest,omitempty"`
 	MandateFloorVersion int    `json:"mandate_floor_version,omitempty"`
 	MandateFloorDigest  string `json:"mandate_floor_digest,omitempty"`
+	// UnknownEffectRule is the mandate's catch-all for effect classes unknown
+	// to the schema: routes them to approval, never a grant (P1-R03).
+	UnknownEffectRule *UnknownEffectRule `json:"unknown_effect_rule,omitempty"`
 	// StrictUnmapped: force unmapped-tool denial (default deny applies
 	// unless allow_unmapped is set).
 	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
@@ -906,7 +972,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		return nil, fmt.Errorf("mandate version %d digest %q is below the configured floor %d/%q",
 			file.MandateVersion, file.MandateDigest, file.MandateFloorVersion, file.MandateFloorDigest)
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule}
 	if file.Broker {
 		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand, file.BrokerSecretVaultAddr, file.BrokerSecretVaultPrefix, file.BrokerSecretVaultField, file.BrokerSecretAWSEndpoint, file.BrokerSecretGCPEndpoint)
 		if err != nil {
