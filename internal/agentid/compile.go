@@ -336,6 +336,12 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		"mandate_signed":  signedVerified,
 		"generated_by":    "agentid compile",
 	}
+	if mandate.ApproverRegistry != nil {
+		// Pinned by digest inside the signed mandate, so a registry change
+		// without a mandate change changes the mandate hash and the bundle
+		// digest (P1-R11).
+		bundle["approver_registry"] = mandate.ApproverRegistry
+	}
 	bundleData, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {
 		return "", nil, err

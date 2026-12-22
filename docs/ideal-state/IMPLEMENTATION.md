@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-H | P1-I: signing, floor, TTL, registry pinning, legacy import |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-I | P1-J: signing, floor, TTL, legacy import |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -105,3 +105,11 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **TDD note:** this is a characterisation test - the behaviour already existed, so there was no RED. It prevents a regression rather than driving a new behaviour.
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
 - **Remaining P1 tail:** signing/floor, bundle TTL, registry pinning, `PrincipalRef`, provenance index, widening dual-sign, projections, legacy import.
+
+### P1-I - approver registry pinned in the bundle (2026-12-22)
+
+- **Spec:** `P1-R11` (the approver registry reference is pinned by digest in the signed bundle; a registry change without a mandate change is rejected).
+- **RED:** the extended `TestV1MandateCompilesExactGrantsEndToEnd` failed: `bundle approver_registry = <nil>`.
+- **GREEN:** `bundle.json` carries the mandate's `approver_registry`; a second compile with a different registry digest produces a different `bundle_digest`, which proves the pin travels with the mandate hash.
+- **Verification:** `go test ./internal/agentid` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
+- **Not done:** the gate does not yet compare the registry against a runtime registry source (there is none to compare against); signing, floor, TTL and legacy import remain.

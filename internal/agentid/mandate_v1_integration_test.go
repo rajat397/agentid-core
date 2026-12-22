@@ -112,4 +112,34 @@ func TestV1MandateCompilesExactGrantsEndToEnd(t *testing.T) {
 	if !reflect.DeepEqual(types, []string{"cosign_above", "sum_max"}) {
 		t.Fatalf("predicate types = %v, want [cosign_above sum_max]", types)
 	}
+
+	readBundle := func(dir string) map[string]any {
+		raw, err := os.ReadFile(filepath.Join(dir, "bundle.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b map[string]any
+		if err := json.Unmarshal(raw, &b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	b1 := readBundle(out)
+	reg, ok := b1["approver_registry"].(map[string]any)
+	if !ok || reg["digest"] != "sha256:abc" {
+		t.Fatalf("bundle approver_registry = %v, want the pinned digest sha256:abc", b1["approver_registry"])
+	}
+	mandate2 := map[string]any{}
+	for k, v := range mandate {
+		mandate2[k] = v
+	}
+	mandate2["approver_registry"] = map[string]any{"id": "reg1", "version": 1, "digest": "sha256:def"}
+	mandate2Path := writeJSON("mandate2.json", mandate2)
+	out2 := filepath.Join(dir, "out2")
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandate2Path, "--tools", toolsPath, "--out", out2); code != 0 {
+		t.Fatalf("second compile exit %d stderr=%s", code, errOut)
+	}
+	if readBundle(out)["bundle_digest"] == readBundle(out2)["bundle_digest"] {
+		t.Fatal("a changed approver registry digest did not change the bundle digest; the registry is not pinned")
+	}
 }
