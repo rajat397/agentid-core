@@ -17,8 +17,9 @@ type PrincipalRef struct {
 }
 
 // legacyPrincipalRef converts the legacy {"type","id"} principal map for
-// IMPORT ONLY (P1-R14). The result carries no issuer, so validateMandateV1
-// always rejects it as a v1 principal.
+// IMPORT ONLY (P1-R14). The result carries no issuer, so it can never satisfy
+// installability (checkInstallableTrust); in a v1 mandate its keys are
+// rejected by strict decoding.
 func legacyPrincipalRef(m map[string]any) PrincipalRef {
 	return PrincipalRef{Kind: stringValue(m["type"]), Subject: stringValue(m["id"])}
 }
@@ -49,16 +50,15 @@ func (p *PrincipalRef) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// validate enforces the v1 PrincipalRef requirements (P5 §3): a known kind,
-// an issuer, a subject, and no raw email.
+// validate enforces the v1 PrincipalRef policy shape (P5 §3): a known kind, a
+// subject, and no raw email. The issuer is a trust anchor, so its presence is
+// an installability requirement (checkInstallableTrust, P1-R01), not policy
+// validity: a trust-free draft may reference only the identity it proposes.
 func (p PrincipalRef) validate() error {
 	switch p.Kind {
 	case "human", "org":
 	default:
 		return fmt.Errorf("mandate: principal.kind must be human or org, got %q", p.Kind)
-	}
-	if p.Issuer == "" {
-		return errors.New("mandate: principal.issuer is required")
 	}
 	if p.Subject == "" {
 		return errors.New("mandate: principal.subject is required")

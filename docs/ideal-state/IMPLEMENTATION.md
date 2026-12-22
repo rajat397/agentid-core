@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-T | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial (opaque tool_schema arrays; authored mandate lists), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R12 partial, R14 target |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-U | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial (opaque tool_schema arrays; authored mandate lists), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R12 partial, R14 target |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -273,6 +273,25 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Fixtures:** `validV1Mandate` carries `trust_source: authored`; the p1r05 golden mandate, the YAML v1 fixture and its JSON twin carry it too. The pinned golden moved `e83e05…` -> `84e8d1…` (mandate digest `60b78003…` -> `a5c920d1…`): an intended schema change, regenerated with `UPDATE_GOLDEN=1`.
 - **Verification:** `go test ./...` passes from a clean run; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
 - **Not done:** `sign`, `pack` and `template` call `validateMandate` without a baseline, so an inherited draft can be signed but not compiled without one (the baseline flag exists only on `compile`); the gate does not consume or display `trust_source` (it is committed by the mandate digest); the baseline pins the registry digest and issuer, not the registry id/version.
+
+### P1-U - policy validity is not installability; the draft compile mode (2026-12-23)
+
+- **Spec:** `P1-R01` (policy-complete vs installable; trust fields are installability requirements), `P1-R10` (MD-E011 stays for inherited trust and for non-authored + authored trust), and ADR SP-9 in `SPEC-90-CLOSING.md`.
+- **Founder decision:** no users, so the P1-T rule ("trust is required of every v1 mandate") is replaced by the two-state model, not kept as an interim rule.
+- **Model:** a mandate is POLICY-VALID when its schema, grants, denies, approvals, caps, windows, stage ceiling, provenance and trust-source rules are well formed. It is INSTALLABLE when it is policy-valid and carries `approver_registry`, `principal.issuer` and `trust_source`, with inherited trust exactly matching the operator baseline. Plain `compile` and the gate (`LoadMCPWrapper`) require installable; `compile --draft` accepts a policy-valid mandate.
+- **Decision (a draft with full trust):** installability is a property of the trust carried, not of the mode. A `--draft` compile whose trust is complete (authored, or inherited matching the baseline) is marked installable and the gate loads it; `--draft` only relaxes the presence requirement. Pinned by `TestDraftWithInheritedTrustIsInstallable`.
+- **Marker:** `installable: false` is written to `mcp.json` and to `bundle.json`, and into the signed `BundlePolicy` body. The body commits only the exception (`installable` is the default state), so installable bundles keep their previous digest. The gate refuses at the config level and again after signature verification, so dropping the config marker is not enough and flipping the bundle marker breaks the digest.
+- **RED:** `mandate_draft_test.go`: `compile --draft` was `unknown argument`; a trust-free draft was refused by `validateMandateV1` (`principal.issuer`) and by `sign`; no bundle/config recorded installability.
+- **GREEN:** `checkInstallableTrust` (`mandate_provenance.go`) is the installability half of R01; `validateMandateTrust` = policy + installable (the default path); `validateMandateDraft` = policy, plus the baseline check when trust is inherited, reporting installability. `PrincipalRef.validate` keeps only the policy shape (kind, subject, no raw email) - the issuer is a trust anchor. `CompileOptions.Draft`, `compile --draft`, `MCPConfigFile.Installable`, `BundlePolicy.Installable` and `bundleInstallable` carry the state.
+- **Tests rewritten (all kept, none deleted):**
+  - `TestMandateV1RequiresEveryField` (`mandate_v1_test.go`): the trust fields moved out of the policy-required set into an installability assertion. Reason: R01 now distinguishes the two states.
+  - `TestMandateV1PrincipalRef` (`principal_ref_test.go`): "missing issuer" moved from a policy rejection to an installability rejection; the legacy principal map stays policy-rejected (strict v1 decoding). Reason: the issuer is a trust anchor.
+  - `TestTrustFreeDraftIsNotV1Complete` -> `TestTrustFreeDraftIsPolicyValidButNotInstallable` (`mandate_provenance_test.go`). Reason: a trust-free draft is policy-valid now, and non-installable instead of v1-incomplete.
+  - `TestEveryV1MandateRequiresTrustFields` -> `TestEveryV1MandateRequiresTrustToInstall` (`mandate_provenance_test.go`). Reason: policy accepts every provenance without trust; installability requires it for every provenance.
+  - `p1r05PolicyBody` (`p1r05_determinism_test.go`): the reconstruction reads the installable marker exactly as the gate does. Reason: the policy body now commits the marker when false.
+- **New tests:** `internal/agentid/mandate_draft_test.go` - (a) trust-free `--draft` compiles and is marked non-installable, (b) the gate refuses it at three layers, (c) plain compile still fails, (d) a trusted draft installs, (e) authored + authored installs, (f) a non-authored draft cannot claim authored trust, (g) a trust-free draft signs, the label survives and it compiles only in draft mode.
+- **Verification:** `go test ./...` passes from a clean run; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Not done:** the gate consumes only the marker, not the mandate's `trust_source`/`provenance` labels (they remain committed by the mandate digest); `sign` has no baseline flag, so an inherited draft can be signed without one; adoption of a draft is not a workflow - a human supplies trust and recompiles; a draft is an ordinary bundle with a marker, not a distinct artifact type.
 
 ## Direction change (2026-12-22): no back-compatibility constraint
 

@@ -56,6 +56,25 @@ func checkTrustBaseline(m *Mandate, baseline *TrustBaseline) error {
 	return nil
 }
 
+// checkInstallableTrust is the installability half of P1-R01. A mandate may be
+// enforced only when it carries trust - an approver registry, a principal
+// issuer and a declared trust source - and any inherited trust matches the
+// operator baseline exactly (MD-E011). validateMandate does not require these
+// fields: they turn a valid policy into an installable artifact, and a draft
+// preview may lack them.
+func checkInstallableTrust(m *Mandate, baseline *TrustBaseline) error {
+	if m.ApproverRegistry == nil {
+		return errors.New("mandate: not installable: approver_registry is required (P1-R01)")
+	}
+	if m.Principal.Issuer == "" {
+		return errors.New("mandate: not installable: principal.issuer is required (P1-R01)")
+	}
+	if m.TrustSource == "" {
+		return errors.New("mandate: not installable: trust_source is required (P1-R01)")
+	}
+	return checkTrustBaseline(m, baseline)
+}
+
 // validateDraftProvenance enforces P1-R10 (MD-E011): a mandate that is not
 // authored is a draft proposal. It may propose policy (grants, denies,
 // windows, caps, ceilings, scopes, data classes, roles) but never trust:

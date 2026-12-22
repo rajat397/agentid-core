@@ -34,11 +34,15 @@ type BundlePolicy struct {
 	Tools []ToolMapping
 	// ProvenanceIndex is the compiled artifact-pointer -> mandate-pointer map.
 	ProvenanceIndex map[string]any
+	// Installable records whether the mandate carried trust the operator can
+	// enforce (P1-R01). A draft compiled without trust is policy-valid but
+	// not installable, and the gate refuses it.
+	Installable bool
 }
 
 // Body is the canonical unsigned policy document.
 func (p BundlePolicy) Body() map[string]any {
-	return map[string]any{
+	body := map[string]any{
 		"mandate":          p.MandateDigest,
 		"subject":          p.Subject,
 		"actor_id":         p.ActorID,
@@ -48,6 +52,14 @@ func (p BundlePolicy) Body() map[string]any {
 		"tools":            p.Tools,
 		"provenance_index": p.ProvenanceIndex,
 	}
+	// Installability is the default state, so only the exception is
+	// committed: an installable bundle keeps the body it had before the
+	// marker existed, and a draft's marker cannot be removed or flipped
+	// without breaking the digest.
+	if !p.Installable {
+		body["installable"] = false
+	}
+	return body
 }
 
 // Digest is the bundle digest: SHA-256 over the canonical policy body.
@@ -63,7 +75,7 @@ func (p BundlePolicy) Digest() (string, error) {
 // bundlePolicyForDeployment rebuilds the signed policy body from a loaded
 // deployment. Every input is something the gate will enforce, so the rebuilt
 // body is not a copy of a stored document: it is the policy itself.
-func bundlePolicyForDeployment(mandateDigest string, chain []Delegation, profile map[string]any, tools []ToolMapping, provenanceIndex map[string]any) (BundlePolicy, error) {
+func bundlePolicyForDeployment(mandateDigest string, chain []Delegation, profile map[string]any, tools []ToolMapping, provenanceIndex map[string]any, installable bool) (BundlePolicy, error) {
 	if len(chain) == 0 {
 		return BundlePolicy{}, errors.New("bundle policy: no delegation loaded")
 	}
@@ -77,7 +89,24 @@ func bundlePolicyForDeployment(mandateDigest string, chain []Delegation, profile
 		Profile:         profile,
 		Tools:           tools,
 		ProvenanceIndex: provenanceIndex,
+		Installable:     installable,
 	}, nil
+}
+
+// bundleInstallable reads the installable marker of a bundle document: absent
+// means installable (the default state), and only an explicit false marks a
+// draft. The marker is part of the signed policy body when false, so callers
+// must feed it back into the rebuild rather than trust it on its own.
+func bundleInstallable(doc map[string]any) (bool, error) {
+	raw, ok := doc["installable"]
+	if !ok {
+		return true, nil
+	}
+	value, ok := raw.(bool)
+	if !ok {
+		return false, errors.New("installable must be a boolean")
+	}
+	return value, nil
 }
 
 // verifyBundleSignature enforces P1-R06 at load: the bundle must be signed,
@@ -101,7 +130,14 @@ func verifyBundleSignature(bundlePath string, trustedKeyPaths []string, mandateD
 	if len(trustedKeyPaths) == 0 {
 		return nil, errors.New("bundle signature verification needs at least one trusted key (bundle_trusted_keys)")
 	}
-	policy, err := bundlePolicyForDeployment(mandateDigest, chain, profile, tools, AsMap(doc["provenance_index"]))
+	// The marker is read before verification because it is part of the body
+	// being rebuilt; a flipped value changes the digest, so only the signed
+	// value survives to the refusal below.
+	installable, err := bundleInstallable(doc)
+	if err != nil {
+		return nil, fmt.Errorf("bundle %s: %w", bundlePath, err)
+	}
+	policy, err := bundlePolicyForDeployment(mandateDigest, chain, profile, tools, AsMap(doc["provenance_index"]), installable)
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +171,9 @@ func verifyBundleSignature(bundlePath string, trustedKeyPaths []string, mandateD
 		if !verified {
 			return nil, fmt.Errorf("bundle signature %d (kid %q) does not verify under any trusted key (MD-E004)", i, signature.Kid)
 		}
+	}
+	if !installable {
+		return nil, fmt.Errorf("bundle %s is a draft that is not installable (installable: false)", bundlePath)
 	}
 	return body, nil
 }

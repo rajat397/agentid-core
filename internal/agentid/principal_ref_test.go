@@ -1,6 +1,9 @@
 package agentid
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // P1-M / P5 §3 / P1-R01: the mandate principal is a typed OIDC-verifiable
 // reference (kind, issuer, subject, optional claims_digest), never a raw email
@@ -29,11 +32,11 @@ func TestMandateV1PrincipalRef(t *testing.T) {
 	}
 
 	cases := map[string]map[string]any{
-		"missing issuer":    {"kind": "human", "subject": "oidc|acme|usr_1"},
 		"missing subject":   {"kind": "human", "issuer": "https://accounts.example.com"},
 		"raw email subject": {"kind": "human", "issuer": "https://accounts.example.com", "subject": "user@example.com"},
 		"unknown kind":      {"kind": "agent", "issuer": "https://accounts.example.com", "subject": "oidc|acme|usr_1"},
-		// Legacy shape: import-only, never valid v1 (no issuer, no subject).
+		// Legacy shape: import-only, its keys are rejected by v1 strict
+		// decoding (P1-R14).
 		"legacy map": {"type": "human", "id": "oidc|acme|usr_1"},
 	}
 	for name, principal := range cases {
@@ -41,6 +44,15 @@ func TestMandateV1PrincipalRef(t *testing.T) {
 		if err := v1Err(t, m); err == nil {
 			t.Errorf("%s: v1 mandate accepted, want error", name)
 		}
+	}
+	// The issuer is a trust anchor, so its presence is an installability
+	// requirement, not a policy one (P1-U).
+	m := v1Mandate(map[string]any{"principal": map[string]any{"kind": "human", "subject": "oidc|acme|usr_1"}})
+	if err := v1Err(t, m); err != nil {
+		t.Errorf("policy-only principal rejected: %v", err)
+	}
+	if err := v1TrustErr(t, m, testTrustBaseline()); err == nil || !strings.Contains(err.Error(), "principal.issuer") {
+		t.Errorf("err = %v, want a principal.issuer installability error", err)
 	}
 }
 

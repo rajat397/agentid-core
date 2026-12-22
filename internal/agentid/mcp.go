@@ -789,6 +789,11 @@ type MCPConfigFile struct {
 	// pre-signature load path.
 	Bundle            string   `json:"bundle,omitempty"`
 	BundleTrustedKeys []string `json:"bundle_trusted_keys,omitempty"`
+	// Installable records the draft state of a compiled config: false means
+	// the mandate is policy-valid but carries no installable trust, and the
+	// gate must refuse it (P1-R01). Absent means installable (legacy configs
+	// and compiles without --draft).
+	Installable *bool `json:"installable,omitempty"`
 	// UnknownEffectRule is the mandate's catch-all for effect classes unknown
 	// to the schema: routes them to approval, never a grant (P1-R03).
 	UnknownEffectRule *UnknownEffectRule `json:"unknown_effect_rule,omitempty"`
@@ -965,6 +970,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	if mode != OperatorModeEnforce && mode != OperatorModeShadow {
 		return nil, errors.New("mode must be enforce or shadow")
+	}
+	if file.Installable != nil && !*file.Installable {
+		return nil, errors.New("mcp config is a draft that is not installable (installable: false): add trust and compile without --draft")
 	}
 	if file.PQAsync && file.PQQueueDir == "" {
 		return nil, errors.New("pq_async requires pq_queue_dir")

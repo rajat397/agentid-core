@@ -41,6 +41,10 @@ type CompileOptions struct {
 	// (MD-E011); nil means no baseline is configured and inherited trust is
 	// refused (fail closed).
 	TrustBaseline *TrustBaseline
+	// Draft accepts a policy-valid mandate without requiring trust
+	// (P1-R01): the output records whether it is installable, and the gate
+	// refuses a non-installable draft. Signing and version checks still run.
+	Draft bool
 }
 
 // readMandateFile parses a mandate file (JSON, YAML subset, or signed

@@ -57,12 +57,12 @@ func v1TrustErr(t *testing.T, m map[string]any, baseline *TrustBaseline) error {
 	return validateMandateTrust(&mandate, baseline)
 }
 
-// TestTrustFreeDraftIsNotV1Complete rewrites the P1-S test that pinned a
-// trust-free draft as valid. Under the trust-axis model R01 requires the trust
-// fields of every v1 mandate, so a trust-free draft is policy-only: it can be
-// reviewed and signed, not installed. The R10 draft rule itself does not
-// refuse it - it proposes no trust to launder; R01 is what refuses it.
-func TestTrustFreeDraftIsNotV1Complete(t *testing.T) {
+// TestTrustFreeDraftIsPolicyValidButNotInstallable rewrites the P1-S test that
+// pinned a trust-free draft as not v1-complete. Since P1-U (P1-R01) policy
+// validity and installability are separate: a trust-free draft is policy-valid
+// (it can be reviewed and signed), but it is not installable. The R10 draft
+// rule itself does not refuse it - it proposes no trust to launder.
+func TestTrustFreeDraftIsPolicyValidButNotInstallable(t *testing.T) {
 	trustFree := func(overrides map[string]any) map[string]any {
 		base := map[string]any{
 			"approver_registry": nil,
@@ -77,12 +77,15 @@ func TestTrustFreeDraftIsNotV1Complete(t *testing.T) {
 		draft map[string]any
 		field string
 	}{
-		"both missing":  {trustFree(nil), "principal.issuer"},
+		"both missing":  {trustFree(nil), "approver_registry"},
 		"issuer only":   {trustFree(map[string]any{"principal": map[string]any{"kind": "human", "issuer": "https://accounts.example.com", "subject": "operator"}}), "approver_registry"},
 		"registry only": {trustFree(map[string]any{"approver_registry": map[string]any{"id": "reg1", "version": 1, "digest": "sha256:abc"}}), "principal.issuer"},
 	} {
-		if err := v1Err(t, tc.draft); err == nil || !strings.Contains(err.Error(), tc.field) {
-			t.Errorf("%s: err = %v, want an R01 %s error", name, err, tc.field)
+		if err := v1Err(t, tc.draft); err != nil {
+			t.Errorf("%s: policy-valid draft rejected: %v", name, err)
+		}
+		if err := v1TrustErr(t, tc.draft, testTrustBaseline()); err == nil || !strings.Contains(err.Error(), tc.field) {
+			t.Errorf("%s: err = %v, want an installability %s error", name, err, tc.field)
 		}
 	}
 	// R10 itself does not refuse a draft that proposes no trust.
@@ -99,11 +102,11 @@ func TestTrustFreeDraftIsNotV1Complete(t *testing.T) {
 	}
 }
 
-// TestEveryV1MandateRequiresTrustFields is acceptance (f) and rewrites the
-// P1-S authored-only control: approver_registry and principal.issuer are
-// required of every v1 mandate again, whatever its provenance. Shape
+// TestEveryV1MandateRequiresTrustToInstall rewrites the P1-T control for the
+// P1-U split: policy validity accepts every provenance without the trust
+// fields, and installability requires them for every provenance. Shape
 // validation is provenance-independent.
-func TestEveryV1MandateRequiresTrustFields(t *testing.T) {
+func TestEveryV1MandateRequiresTrustToInstall(t *testing.T) {
 	mk := func(provenance string) map[string]any {
 		if provenance == MandateProvenanceAuthored {
 			return v1Mandate(nil)
@@ -115,16 +118,25 @@ func TestEveryV1MandateRequiresTrustFields(t *testing.T) {
 		MandateProvenanceImported, MandateProvenanceIncidentDerived,
 	} {
 		if err := v1Err(t, mk(provenance)); err != nil {
-			t.Errorf("%s complete mandate rejected: %v", provenance, err)
+			t.Errorf("%s complete mandate rejected by policy: %v", provenance, err)
+		}
+		if err := v1TrustErr(t, mk(provenance), testTrustBaseline()); err != nil {
+			t.Errorf("%s complete mandate rejected as installable: %v", provenance, err)
 		}
 		noRegistry := mk(provenance)
 		delete(noRegistry, "approver_registry")
-		if err := v1Err(t, noRegistry); err == nil || !strings.Contains(err.Error(), "approver_registry") {
+		if err := v1Err(t, noRegistry); err != nil {
+			t.Errorf("%s policy rejected for a missing trust anchor: %v", provenance, err)
+		}
+		if err := v1TrustErr(t, noRegistry, testTrustBaseline()); err == nil || !strings.Contains(err.Error(), "approver_registry") {
 			t.Errorf("%s mandate without approver_registry: err = %v, want approver_registry", provenance, err)
 		}
 		noIssuer := mk(provenance)
 		noIssuer["principal"] = map[string]any{"kind": "human", "subject": "operator"}
-		if err := v1Err(t, noIssuer); err == nil || !strings.Contains(err.Error(), "principal.issuer") {
+		if err := v1Err(t, noIssuer); err != nil {
+			t.Errorf("%s policy rejected for a missing issuer: %v", provenance, err)
+		}
+		if err := v1TrustErr(t, noIssuer, testTrustBaseline()); err == nil || !strings.Contains(err.Error(), "principal.issuer") {
 			t.Errorf("%s mandate without principal.issuer: err = %v, want principal.issuer", provenance, err)
 		}
 	}

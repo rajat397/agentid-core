@@ -1361,11 +1361,12 @@ func cmdSign(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdCompile(args []string, stdout, stderr io.Writer) int {
-	const usage = "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--require-signed] [--trusted-signer pub.pem]... [--predecessor PREV.json] [--trust-baseline BASELINE.json]"
+	const usage = "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--draft] [--require-signed] [--trusted-signer pub.pem]... [--predecessor PREV.json] [--trust-baseline BASELINE.json]"
 	mandatePath, toolsPath, outDir := "", "", ""
 	predecessorPath := ""
 	trustBaselinePath := ""
 	requireSigned := false
+	draft := false
 	var trustedSignerPaths []string
 	for i := 0; i < len(args); i++ {
 		next := func() (string, bool) {
@@ -1376,6 +1377,10 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 			return args[i], true
 		}
 		switch args[i] {
+		case "--draft":
+			// Policy validity without installability: the output is marked,
+			// and the gate refuses it when trust is missing (P1-R01).
+			draft = true
 		case "--require-signed":
 			requireSigned = true
 		case "--trusted-signer":
@@ -1429,7 +1434,7 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	opts := CompileOptions{RequireSigned: requireSigned, PredecessorPath: predecessorPath}
+	opts := CompileOptions{RequireSigned: requireSigned, PredecessorPath: predecessorPath, Draft: draft}
 	if trustBaselinePath != "" {
 		data, err := os.ReadFile(trustBaselinePath)
 		if err != nil {
@@ -1460,6 +1465,10 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "warning: %s\n", w)
 	}
 	absOut, _ := filepath.Abs(outDir)
+	if draft {
+		fmt.Fprintf(stdout, "compiled draft %s bundle_digest=%s\n", absOut, digest)
+		return 0
+	}
 	fmt.Fprintf(stdout, "compiled %s bundle_digest=%s\n", absOut, digest)
 	return 0
 }

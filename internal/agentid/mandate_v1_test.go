@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -81,18 +82,32 @@ func TestMandateV1AcceptsCompleteMandate(t *testing.T) {
 	}
 }
 
+// TestMandateV1RequiresEveryField keeps the policy-required set and moves the
+// trust fields to the installability requirement (P1-U): approver_registry and
+// trust_source are no longer policy-required, but an installable mandate still
+// needs them.
 func TestMandateV1RequiresEveryField(t *testing.T) {
 	required := []string{
 		"id", "version", "principal", "agent_id", "environment", "purpose",
 		"allow", "deny", "require_approval", "data_classes", "session_scope",
-		"stage_ceiling", "approver_registry", "expires_at", "recertify_every",
-		"evidence_retention", "provenance", "trust_source",
+		"stage_ceiling", "expires_at", "recertify_every", "evidence_retention",
+		"provenance",
 	}
 	for _, key := range required {
 		m := validV1Mandate()
 		delete(m, key)
 		if err := v1Err(t, m); err == nil {
 			t.Errorf("v1 mandate without %q accepted, want error", key)
+		}
+	}
+	for _, key := range []string{"approver_registry", "trust_source"} {
+		m := validV1Mandate()
+		delete(m, key)
+		if err := v1Err(t, m); err != nil {
+			t.Errorf("policy without %q rejected: %v", key, err)
+		}
+		if err := v1TrustErr(t, m, testTrustBaseline()); err == nil || !strings.Contains(err.Error(), "not installable") {
+			t.Errorf("installable mandate without %q: err = %v, want a not-installable error", key, err)
 		}
 	}
 }

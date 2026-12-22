@@ -223,7 +223,16 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	if err != nil {
 		return "", nil, err
 	}
-	if err := validateMandateTrust(&mandate, opts.TrustBaseline); err != nil {
+	// Policy validity and installability are separate states (P1-R01): the
+	// default path requires an installable mandate, --draft accepts a
+	// policy-valid preview and records whether it happens to be installable.
+	installable := true
+	if opts.Draft {
+		installable, err = validateMandateDraft(&mandate, opts.TrustBaseline)
+		if err != nil {
+			return "", nil, err
+		}
+	} else if err := validateMandateTrust(&mandate, opts.TrustBaseline); err != nil {
 		return "", nil, err
 	}
 	signedVerified := false
@@ -354,6 +363,11 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	}
 	config.MandateVersion = mandate.Version
 	config.MandateDigest = mandateHash
+	if opts.Draft {
+		// The draft state is explicit in the emitted config; the gate refuses
+		// installable=false. A draft whose trust is complete is installable.
+		config.Installable = &installable
+	}
 	// The catch-all travels to the runtime gate: absent means an unknown
 	// effect class is denied there (P1-R03).
 	config.UnknownEffectRule = mandate.UnknownEffectRule
@@ -378,6 +392,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		Profile:         profileDoc,
 		Tools:           tools,
 		ProvenanceIndex: provAny,
+		Installable:     installable,
 	}
 	bundleDigest, err := policy.Digest()
 	if err != nil {
@@ -409,6 +424,11 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		// digest (P1-R11).
 		bundle["approver_registry"] = mandate.ApproverRegistry
 	}
+	if !installable {
+		// A draft marker inside the signed bundle policy: the gate refuses it,
+		// and removing or flipping it breaks the digest (P1-R01).
+		bundle["installable"] = false
+	}
 	if hasPredecessor {
 		// The widening verdict travels with the bundle so the install record
 		// shows which signature rule was applied (P1-R07).
@@ -433,8 +453,10 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 			return "", nil, err
 		}
 	}
-	if _, err := LoadMCPWrapper(filepath.Join(absOut, "mcp.json")); err != nil {
-		return "", nil, fmt.Errorf("compiled bundle does not load: %w", err)
+	if installable {
+		if _, err := LoadMCPWrapper(filepath.Join(absOut, "mcp.json")); err != nil {
+			return "", nil, fmt.Errorf("compiled bundle does not load: %w", err)
+		}
 	}
 	return bundleDigest, warnings, nil
 }
@@ -772,16 +794,33 @@ func validateMandate(m *Mandate) error {
 	return nil
 }
 
-// validateMandateTrust is validateMandate plus the trust-baseline policy: a
-// mandate that inherits its trust anchors must match the operator baseline
-// exactly (MD-E011). The baseline is operator configuration, so only callers
-// that hold it pass one; validateMandate alone checks the
-// provenance-independent shape and the provenance/trust_source consistency.
+// validateMandateTrust is validateMandate plus the installability policy: a
+// mandate that will be enforced must carry trust, and inherited trust must
+// match the operator baseline exactly (MD-E011). The baseline is operator
+// configuration, so only callers that hold it pass one; validateMandate alone
+// checks the provenance-independent shape.
 func validateMandateTrust(m *Mandate, baseline *TrustBaseline) error {
 	if err := validateMandate(m); err != nil {
 		return err
 	}
-	return checkTrustBaseline(m, baseline)
+	return checkInstallableTrust(m, baseline)
+}
+
+// validateMandateDraft is the --draft path: policy validity only, plus the
+// trust checks when the mandate claims trust (an inherited claim must still
+// match the baseline - draft mode never weakens it). It reports whether the
+// result is installable: trust complete and, for inherited trust, matching.
+func validateMandateDraft(m *Mandate, baseline *TrustBaseline) (bool, error) {
+	if err := validateMandate(m); err != nil {
+		return false, err
+	}
+	if m.TrustSource == MandateTrustInherited {
+		if err := checkTrustBaseline(m, baseline); err != nil {
+			return false, err
+		}
+	}
+	installable := m.TrustSource != "" && m.ApproverRegistry != nil && m.Principal.Issuer != ""
+	return installable, nil
 }
 
 const mandateSchemaV1 = "agentid-mandate/v1"
@@ -888,7 +927,9 @@ func validateMandateV1(m *Mandate) error {
 		return fmt.Errorf("mandate: unknown schema_version %q (want %q)", m.SchemaVersion, mandateSchemaV1)
 	}
 	// Shape validation is provenance-independent: every v1 mandate names a
-	// trust principal and the registry its approvals are pinned to (P1-R01).
+	// principal identity. The trust anchors are only required of an
+	// installable mandate (checkInstallableTrust), so a draft preview is
+	// policy-valid without them (P1-R01).
 	if err := m.Principal.validate(); err != nil {
 		return err
 	}
@@ -906,11 +947,9 @@ func validateMandateV1(m *Mandate) error {
 		{"stage_ceiling", m.StageCeiling != ""},
 		{"data_classes", m.DataClasses != nil},
 		{"session_scope", m.SessionScope != ""},
-		{"approver_registry", m.ApproverRegistry != nil},
 		{"recertify_every", m.RecertifyEvery != ""},
 		{"evidence_retention", m.EvidenceRetention != ""},
 		{"provenance", m.Provenance != ""},
-		{"trust_source", m.TrustSource != ""},
 	}
 	for _, f := range required {
 		if !f.ok {
@@ -933,18 +972,21 @@ func validateMandateV1(m *Mandate) error {
 	default:
 		return fmt.Errorf("mandate: unknown provenance %q", m.Provenance)
 	}
-	switch m.TrustSource {
-	case MandateTrustAuthored, MandateTrustInherited:
-	default:
-		return fmt.Errorf("mandate: unknown trust_source %q", m.TrustSource)
+	if m.TrustSource != "" {
+		switch m.TrustSource {
+		case MandateTrustAuthored, MandateTrustInherited:
+		default:
+			return fmt.Errorf("mandate: unknown trust_source %q", m.TrustSource)
+		}
 	}
 	switch m.SessionScope {
 	case "per_call", "session", "task":
 	default:
 		return fmt.Errorf("mandate: unknown session_scope %q", m.SessionScope)
 	}
-	// The registry present (every v1 mandate requires one), its fields must
-	// be complete whichever provenance/trust combination it came through.
+	// An approver registry, when present, must be complete whichever
+	// provenance/trust combination it came through; its presence is an
+	// installability requirement, not a policy one.
 	if m.ApproverRegistry != nil && (m.ApproverRegistry.ID == "" || m.ApproverRegistry.Version == 0 || m.ApproverRegistry.Digest == "") {
 		return errors.New("mandate: approver_registry requires id, version and digest")
 	}

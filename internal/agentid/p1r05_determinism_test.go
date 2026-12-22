@@ -126,6 +126,12 @@ func p1r05PolicyBody(t *testing.T, dir string) []byte {
 	}
 
 	profile := AsMap(p1r05Decode(t, filepath.Join(dir, "profile.json")))
+	// The policy body commits the installable marker when it is false, so the
+	// reconstruction reads it exactly as the gate does (P1-U).
+	installable, err := bundleInstallable(bundleDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
 	policy := BundlePolicy{
 		MandateDigest:   config.MandateDigest,
 		Subject:         leaf.Subject,
@@ -135,6 +141,7 @@ func p1r05PolicyBody(t *testing.T, dir string) []byte {
 		Profile:         profile,
 		Tools:           config.Tools,
 		ProvenanceIndex: AsMap(bundleDoc["provenance_index"]),
+		Installable:     installable,
 	}
 	digest, err := policy.Digest()
 	if err != nil {
