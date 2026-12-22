@@ -141,18 +141,49 @@ func (c *MandateCaps) UnmarshalJSON(data []byte) error {
 	if len(data) > 0 && data[0] == '[' {
 		return json.Unmarshal(data, &c.List)
 	}
-	type alias MandateCaps
-	return json.Unmarshal(data, (*alias)(c))
+	var raw struct {
+		MaxAmount       *MandateAmount `json:"max_amount"`
+		MonthlySpendUSD string         `json:"monthly_spend_usd"`
+		Budgets         []Cap          `json:"budgets"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	c.MaxAmount = raw.MaxAmount
+	c.MonthlySpendUSD = raw.MonthlySpendUSD
+	c.List = raw.Budgets
+	return nil
 }
 
-// MarshalJSON keeps the legacy object form byte-identical and emits the list
-// form only when it is used, so legacy mandate digests do not change.
+// MarshalJSON keeps the legacy object form byte-identical, emits the bare list
+// when only the list is used, and carries both in one object (`budgets` is the
+// list) when a per-call max and a sum cap coexist, so neither is lost.
 func (c MandateCaps) MarshalJSON() ([]byte, error) {
-	if len(c.List) > 0 {
+	if len(c.List) == 0 {
+		type alias MandateCaps
+		return json.Marshal(alias(c))
+	}
+	if c.MaxAmount == nil && c.MonthlySpendUSD == "" {
 		return json.Marshal(c.List)
 	}
-	type alias MandateCaps
-	return json.Marshal(alias(c))
+	doc := map[string]any{"budgets": c.List}
+	if c.MaxAmount != nil {
+		doc["max_amount"] = c.MaxAmount
+	}
+	if c.MonthlySpendUSD != "" {
+		doc["monthly_spend_usd"] = c.MonthlySpendUSD
+	}
+	return json.Marshal(doc)
+}
+
+// listPointer is the JSON pointer of the i-th list cap in the canonical mandate
+// spelling: the bare list when it is alone, `budgets` inside the object when a
+// legacy max/monthly field is carried beside it.
+func (c MandateCaps) listPointer(i int) string {
+	if c.MaxAmount != nil || c.MonthlySpendUSD != "" {
+		return fmt.Sprintf("/allow/caps/budgets/%d", i)
+	}
+	return fmt.Sprintf("/allow/caps/%d", i)
 }
 
 type MandateAmount struct {
@@ -671,7 +702,7 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 				"type": "sum_max", "path": "/attributes/amount",
 				"max": value, "key": c.Key, "actions": actions,
 			})
-			predicateSources = append(predicateSources, fmt.Sprintf("/allow/caps/%d", i))
+			predicateSources = append(predicateSources, mandate.Allow.Caps.listPointer(i))
 		}
 		for i, entry := range mandate.RequireApproval {
 			value := entry.AboveUSD
@@ -764,8 +795,13 @@ func validateMandate(m *Mandate) error {
 		}
 	}
 	if len(m.Allow.Caps.List) > 0 {
-		if m.Allow.Caps.MaxAmount != nil || m.Allow.Caps.MonthlySpendUSD != "" {
-			return errors.New("mandate: caps object and caps list are mutually exclusive")
+		// max_amount is a per-call `max` predicate and the list holds
+		// `sum_max` predicates: different constraints that compile side by
+		// side. monthly_spend_usd is also a sum_max, so it stays exclusive
+		// with the list (two sources for one budget shape would be
+		// ambiguous).
+		if m.Allow.Caps.MonthlySpendUSD != "" {
+			return errors.New("mandate: caps monthly_spend_usd and caps list are mutually exclusive")
 		}
 		seen := map[string]bool{}
 		for _, c := range m.Allow.Caps.List {
@@ -895,8 +931,13 @@ func rejectUnknownV1MandateKeys(raw map[string]any) error {
 		return err
 	}
 	allow, _ := raw["allow"].(map[string]any)
-	if err := checkKeys("allow.caps", allow["caps"], map[string]bool{"max_amount": true, "monthly_spend_usd": true}); err != nil {
+	if err := checkKeys("allow.caps", allow["caps"], map[string]bool{"max_amount": true, "monthly_spend_usd": true, "budgets": true}); err != nil {
 		return err
+	}
+	if capsObject, ok := allow["caps"].(map[string]any); ok {
+		if err := checkList("allow.caps.budgets", capsObject["budgets"], map[string]bool{"key": true, "amount": true, "unit": true}); err != nil {
+			return err
+		}
 	}
 	if caps, ok := allow["caps"].([]any); ok {
 		for _, c := range caps {

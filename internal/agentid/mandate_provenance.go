@@ -30,10 +30,13 @@ const (
 // TrustBaseline is the operator's configured trust anchors (P1-R01). A
 // non-authored mandate may only inherit from it, never create, alter or
 // select an anchor of its own. The registry digest is the pin (P1-R11); the
-// registry id and version are descriptive labels around it.
+// registry id and version are descriptive labels around it, carried so an
+// import can emit a complete RegistryRef (the digest alone is still the pin).
 type TrustBaseline struct {
-	ApproverRegistryDigest string `json:"approver_registry_digest"`
-	PrincipalIssuer        string `json:"principal_issuer"`
+	ApproverRegistryID      string `json:"approver_registry_id,omitempty"`
+	ApproverRegistryVersion uint   `json:"approver_registry_version,omitempty"`
+	ApproverRegistryDigest  string `json:"approver_registry_digest"`
+	PrincipalIssuer         string `json:"principal_issuer"`
 }
 
 // checkTrustBaseline enforces the trust axis once the baseline is known: an

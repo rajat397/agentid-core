@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-U | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial (opaque tool_schema arrays; authored mandate lists), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R12 partial, R14 target |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-V | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial (opaque tool_schema arrays; authored mandate lists), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R12 partial, R14 partial (import path exists; tool mappings are still a direct compile input) |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -292,6 +292,38 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **New tests:** `internal/agentid/mandate_draft_test.go` - (a) trust-free `--draft` compiles and is marked non-installable, (b) the gate refuses it at three layers, (c) plain compile still fails, (d) a trusted draft installs, (e) authored + authored installs, (f) a non-authored draft cannot claim authored trust, (g) a trust-free draft signs, the label survives and it compiles only in draft mode.
 - **Verification:** `go test ./...` passes from a clean run; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
 - **Not done:** the gate consumes only the marker, not the mandate's `trust_source`/`provenance` labels (they remain committed by the mandate digest); `sign` has no baseline flag, so an inherited draft can be signed without one; adoption of a draft is not a workflow - a human supplies trust and recompiles; a draft is an ordinary bundle with a marker, not a distinct artifact type.
+
+### P1-V - legacy three-artifact import (2026-12-23)
+
+- **Spec:** `P1-R14` (the legacy three-artifact configuration is an import input only), `P1-R01` (an imported mandate is policy-valid; trust makes it installable), `P1-R10` (a non-authored draft proposes no trust), `P1-R03` (exact grants), `P1-R11` (registry pin).
+- **RED:** `internal/agentid/mandate_import_test.go` failed to build (`LegacyImport`, `LegacyImportOptions` and `ImportLegacyDeployment` undefined).
+- **GREEN:**
+  - `mandate_import.go`: `ImportLegacyDeployment(dir, LegacyImportOptions)` reads the three conventional files (`mcp.json`, `profile.json`, `delegations.jsonl`; the paths inside mcp.json are ignored so a copied deployment imports identically) and returns `{Mandate, Tools, Report}`. `agentid mandate import --from DIR --out DIR [--trust-baseline FILE]` writes `mandate.json` + `tools.json` and prints the report.
+  - Mapping (legacy -> mandate):
+
+    | Legacy | Mandate | Rule |
+    |---|---|---|
+    | leaf subject (`subject`/`id`) | `principal.subject` | verbatim |
+    | leaf subject `type` | `principal.kind` | human/user/person -> human, org/organization/company -> org, else reported + human |
+    | leaf `actor.id` | `agent_id` | verbatim |
+    | leaf `expires_at` | `expires_at` | verbatim |
+    | mcp.json `fleet` | `environment` | verbatim; empty -> `unspecified` (never production) |
+    | leaf `constraints.permissions` pairs x tools | `allow.permissions` | one exact grant per pair and distinct effect |
+    | tool `effect` | grant `effect` | exact when it is a known class |
+    | tool `stage` (no effect) | grant `effect` | plan/read -> read, write -> write, side_effect -> no grant (reported) |
+    | `constraints.max_amount`, `max` predicate | `allow.caps.max_amount` | tightest value kept |
+    | `constraints.budget`, `sum_max` predicate | `allow.caps[].` | same key and bound at 2-decimal minor units; a period is dropped (all-time sum is narrower) |
+    | `requires_human_approval_above`, `cosign_above` | `require_approval[].amount_above` | placeholder role `imported-cosigner`; a cosign action scope becomes its systems' rules (more approvals = narrower) |
+    | highest granted tool stage | `stage_ceiling` | plan -> plan, read -> read, write/side_effect -> side_effect |
+    | operator baseline | `principal.issuer`, `approver_registry`, `trust_source: inherited` | the only trust source; no baseline = no trust fields |
+    | `aud`, revocation status list, unknown constraint key, eq/in/min/window predicate | refused | dropping a restriction would widen authority |
+    | profile options, tool fields, wrapper settings | reported `unmappable` | kept in `tools.json` where they have a home there |
+  - `TrustBaseline` gained `approver_registry_id`/`approver_registry_version` (descriptive; the digest is still the pin that `checkTrustBaseline` compares).
+  - `allow.caps` may carry `max_amount` beside the list (`budgets`) because they are different predicates (`max` vs `sum_max`) that compile side by side; `monthly_spend_usd` stays exclusive with the list. The canonical list pointer is `budgets/<i>` when the object shape carries both.
+- **Tests:** `mandate_import_test.go`: imported v1 mandate (exact grants, caps, approvals, ceiling, policy-valid but not installable), no baseline = draft (plain compile refuses, `--draft` compiles, the gate refuses it), baseline = installable (compile with `--trust-baseline`, the gate loads), never-wider (compiled constraints against the legacy leaf, plus the legacy stage bound; negative control: a widened max/sum mapping fails the checker, and a mutation control that scaled the cap by 10 made it fail), unmappable reported, unexpressible authority refused, idempotence (identical mandate bytes and equal bundle digests), CLI flags. No existing test was changed or deleted. Mutation control: the direction check fails when the cap conversion is widened.
+- **Verification:** `go test ./...` passes from a clean run; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Not done:** tool mappings are still a direct compile input (`--tools`) and `mcp.json` is still editable as a source, so the "artifacts are generated outputs, never sources" half of R14 waits on P16 discovery; `stage_ceiling` is not projected into the delegation (the legacy stage bounds the grants at import, but the compile does not enforce the mandate field); the effect component is validated but not projected (hop permissions stay `(action, system)`); the import writes no runtime `mcp.json` around the new mandate; profile semantics are reported, not carried (the compiled bundle uses the stock profile, and its stage allowlist was applied only to grant derivation).
+- **Today label:** `P1-R14` moves from `target` to `partial` (an import path exists; the artifacts remain sources until P16).
 
 ## Direction change (2026-12-22): no back-compatibility constraint
 

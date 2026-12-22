@@ -214,7 +214,7 @@ Every negative control is run against a deliberately mutated implementation (e.g
 | P1-R11 | `target` | Registry pinning is not recorded as shipped. |
 | P1-R12 | `partial` | Policy-unavailable fail-closed is shipped (LIMITATIONS F1/D2 framing; control-plane client: past MaxAge a fetch failure is policy-unavailable and the gate must deny). Bundle TTL at the gate is not shipped ("no 15m bundle TTL" correction, LIMITATIONS 2026-12-12 design-agent pass). |
 | P1-R13 | `partial` | `receipts simulate` replays a receipt sink against a draft mandate (LIMITATIONS "Mandate simulation"); shadow per-surface and promotion gating remain target/operator-side. |
-| P1-R14 | `target` | Legacy three-file config remains in use for wrapper config; import-only policy is target. |
+| P1-R14 | `partial` | `agentid mandate import` converts the legacy three-artifact deployment into a v1 mandate (`provenance: imported`) plus tools.json, refusing unexpressible authority and reporting unmappable fields (LIMITATIONS P1-V). Tool mappings are still a direct compile input and mcp.json remains editable as a source, so import-only is not enforced until P16 discovery. |
 
 Nothing above is `shipped` in full. The strongest today claims are the compiler, signing with dev-file keys, and pack build/verify/apply, all `partial` against these requirements.
 

@@ -31,7 +31,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|template|pack|classify|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|mandate|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|template|pack|classify|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -51,6 +51,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdMintDev(args[1:], stdout, stderr)
 	case "compile":
 		return cmdCompile(args[1:], stdout, stderr)
+	case "mandate":
+		return cmdMandate(args[1:], stdout, stderr)
 	case "sign":
 		return cmdSign(args[1:], stdout, stderr)
 	case "doctor":
@@ -1470,6 +1472,115 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	fmt.Fprintf(stdout, "compiled %s bundle_digest=%s\n", absOut, digest)
+	return 0
+}
+
+// cmdMandate implements the mandate subcommands. `mandate import` converts
+// the legacy three-artifact deployment into the v1 mandate that becomes its
+// source, plus the tools registry it compiles with (P1-R14). Trust comes only
+// from --trust-baseline: without it the mandate is a non-installable draft.
+func cmdMandate(args []string, stdout, stderr io.Writer) int {
+	const usage = "usage: agentid mandate import --from LEGACY_DIR --out DIR [--trust-baseline BASELINE.json]"
+	if len(args) == 0 || args[0] != "import" {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	fromDir, outDir, baselinePath := "", "", ""
+	for i := 1; i < len(args); i++ {
+		next := func() (string, bool) {
+			if i+1 >= len(args) {
+				return "", false
+			}
+			i++
+			return args[i], true
+		}
+		switch args[i] {
+		case "--from":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			fromDir = v
+		case "--out":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			outDir = v
+		case "--trust-baseline":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			baselinePath = v
+		default:
+			fmt.Fprintf(stderr, "mandate import: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if fromDir == "" || outDir == "" {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	opts := LegacyImportOptions{}
+	if baselinePath != "" {
+		data, err := os.ReadFile(baselinePath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		var baseline TrustBaseline
+		if err := json.Unmarshal(data, &baseline); err != nil {
+			fmt.Fprintf(stderr, "mandate import: trust baseline: %v\n", err)
+			return 1
+		}
+		opts.TrustBaseline = &baseline
+	}
+	imported, err := ImportLegacyDeployment(fromDir, opts)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	mandateData, err := json.MarshalIndent(imported.Mandate, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	toolsData, err := json.MarshalIndent(imported.Tools, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "mandate.json"), append(mandateData, '\n'), 0o644); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "tools.json"), append(toolsData, '\n'), 0o644); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	for _, line := range imported.Report.Mapped {
+		fmt.Fprintf(stdout, "mapped: %s\n", line)
+	}
+	for _, line := range imported.Report.Unmappable {
+		fmt.Fprintf(stderr, "unmappable: %s\n", line)
+	}
+	for _, line := range imported.Report.Warnings {
+		fmt.Fprintf(stderr, "warning: %s\n", line)
+	}
+	trust := "none (non-installable draft)"
+	if opts.TrustBaseline != nil {
+		trust = "inherited from the operator baseline"
+	}
+	fmt.Fprintf(stdout, "imported %s -> %s (provenance imported, trust %s)\n",
+		fromDir, filepath.Join(outDir, "mandate.json"), trust)
 	return 0
 }
 
