@@ -709,6 +709,12 @@ type MCPConfigFile struct {
 	// operator-overridable and defaults to DefaultBundleTTL.
 	BundleIssuedAt string `json:"bundle_issued_at,omitempty"`
 	BundleTTL      string `json:"bundle_ttl,omitempty"`
+	// Mandate floor (P1-R06/R09): the compiled mandate's version and digest,
+	// and the pinned floor the gate refuses to go below.
+	MandateVersion      int    `json:"mandate_version,omitempty"`
+	MandateDigest       string `json:"mandate_digest,omitempty"`
+	MandateFloorVersion int    `json:"mandate_floor_version,omitempty"`
+	MandateFloorDigest  string `json:"mandate_floor_digest,omitempty"`
 	// StrictUnmapped: force unmapped-tool denial (default deny applies
 	// unless allow_unmapped is set).
 	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
@@ -895,6 +901,10 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	issuedAt, bundleTTL, err := parseBundleWindow(file.BundleIssuedAt, file.BundleTTL)
 	if err != nil {
 		return nil, err
+	}
+	if !mandateAtOrAboveFloor(file.MandateVersion, file.MandateDigest, file.MandateFloorVersion, file.MandateFloorDigest) {
+		return nil, fmt.Errorf("mandate version %d digest %q is below the configured floor %d/%q",
+			file.MandateVersion, file.MandateDigest, file.MandateFloorVersion, file.MandateFloorDigest)
 	}
 	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL}
 	if file.Broker {

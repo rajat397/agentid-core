@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-J | P1-K: signing, floor, legacy import |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-K | P1-L: signing/dual-sign, legacy import |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -123,3 +123,12 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Flag (product decision):** the 168h default assumes refresh by recompile + restart. Shorten it once a config-reload or control-plane refresh path exists; a long-running gate with no refresh will deny everything after the TTL.
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
 - **Not done:** no reload without restart; the metric has no alert threshold; signing, floor and legacy import remain.
+
+### P1-K - configured mandate floor at the gate (2026-12-22)
+
+- **Spec:** `P1-R06`/`P1-R09` (the gate rejects a bundle below the configured floor; a `(version, digest)` pair, equality only at the same version).
+- **RED:** `TestMandateAtOrAboveFloor` failed to build (`mandateAtOrAboveFloor` undefined).
+- **GREEN:** `mandate_floor.go` adds the pure floor comparison (higher version passes, same version needs the exact digest, lower version fails, no floor passes). Compile stamps `mandate_version` and `mandate_digest` into `mcp.json`; `LoadMCPWrapper` refuses to load when `mandate_floor_version`/`mandate_floor_digest` are configured and the mandate is below them.
+- **Tests:** `mandate_floor_test.go`: the comparison table plus `TestLoadMCPWrapperRejectsBelowFloor` (floor equal to the mandate loads; a mismatched digest refuses).
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
+- **Not done:** the floor denial is a startup refusal, not a per-call deny with a receipt naming the floor and presented digests (`MD-E005`); signing/dual-sign and legacy import remain.

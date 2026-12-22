@@ -297,10 +297,6 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		BundleIssuedAt: time.Now().UTC().Format(time.RFC3339),
 		BundleTTL:      DefaultBundleTTL.String(),
 	}
-	configData, err := json.MarshalIndent(config, "", "  ")
-	if err != nil {
-		return "", nil, err
-	}
 	mandateCanonical, err := canonicalMandateMap(&mandate)
 	if err != nil {
 		return "", nil, err
@@ -310,6 +306,12 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		return "", nil, err
 	}
 	mandateHash := sha256.Sum256(mandateCanonJSON)
+	config.MandateVersion = mandate.Version
+	config.MandateDigest = hex.EncodeToString(mandateHash[:])
+	configData, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return "", nil, err
+	}
 	digestInput := map[string]any{
 		"mandate":     mandateCanonical,
 		"subject":     mandate.Principal,
