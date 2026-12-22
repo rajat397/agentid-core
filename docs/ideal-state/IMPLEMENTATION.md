@@ -132,3 +132,15 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Tests:** `mandate_floor_test.go`: the comparison table plus `TestLoadMCPWrapperRejectsBelowFloor` (floor equal to the mandate loads; a mismatched digest refuses).
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` clean.
 - **Not done:** the floor denial is a startup refusal, not a per-call deny with a receipt naming the floor and presented digests (`MD-E005`); signing/dual-sign and legacy import remain.
+
+## Direction change (2026-12-22): no back-compatibility constraint
+
+Founder decision: the product is still in development with no users, so legacy tests and legacy code may change. The goal is the exhaustive implementation of the first-principles design, not preservation of the legacy three-file shapes.
+
+Consequence for the P1 tail, in order:
+1. **P1-L (next):** make `agentid-mandate/v1` the source of truth for compile. Legacy delegation/profile/tool-mapping input becomes import-only (P1-R14). This requires rewriting the shared test fixtures as v1 mandates (helper first, then the fixtures).
+2. **P1-M:** `PrincipalRef` as a typed field (P5 §3), replacing the free-form principal map.
+3. **P1-N:** multi-signature mandate envelope + widening dual-sign (P1-R07).
+4. **P1-O:** per-harness projections and the provenance index (P1-R04/R09).
+
+Rule for these slices: a failing test first, the smallest complete implementation, and the full Go suite green before each commit. Breaking a legacy test is allowed only when the spec says the legacy behaviour is superseded, and the test is rewritten to the v1 behaviour, never deleted to hide a regression.
