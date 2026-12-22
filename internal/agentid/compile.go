@@ -320,14 +320,18 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		return "", nil, err
 	}
 	config := MCPConfigFile{
-		Mode:           OperatorModeEnforce,
-		Tools:          tools,
-		Delegations:    filepath.Join(absOut, "delegations.jsonl"),
-		Profile:        filepath.Join(absOut, "profile.json"),
-		RootKey:        filepath.Join(absOut, "root.pem"),
-		SignerKey:      filepath.Join(absOut, "signer.pem"),
-		BundleIssuedAt: time.Now().UTC().Format(time.RFC3339),
-		BundleTTL:      DefaultBundleTTL.String(),
+		Mode:        OperatorModeEnforce,
+		Tools:       tools,
+		Delegations: filepath.Join(absOut, "delegations.jsonl"),
+		Profile:     filepath.Join(absOut, "profile.json"),
+		RootKey:     filepath.Join(absOut, "root.pem"),
+		SignerKey:   filepath.Join(absOut, "signer.pem"),
+		Bundle:      filepath.Join(absOut, "bundle.json"),
+		// The dev flow trusts the dev signer's public key; a production
+		// deployment points this at the key it actually trusts.
+		BundleTrustedKeys: []string{filepath.Join(absOut, "root.pem")},
+		BundleIssuedAt:    time.Now().UTC().Format(time.RFC3339),
+		BundleTTL:         DefaultBundleTTL.String(),
 	}
 	mandateCanonical, mandateHash, err := canonicalMandateDigest(&mandate)
 	if err != nil {
@@ -352,22 +356,32 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	if err != nil {
 		return "", nil, err
 	}
-	digestInput := map[string]any{
-		"mandate":          mandateCanonical,
-		"subject":          mandate.Principal.ToMap(),
-		"actor_id":         mandate.AgentID,
-		"expires_at":       mandate.ExpiresAt,
-		"constraints":      constraints,
-		"profile":          profileDoc,
-		"tools":            tools,
-		"provenance_index": provIndex,
+	provAny := make(map[string]any, len(provIndex))
+	for pointer, mandatePointer := range provIndex {
+		provAny[pointer] = mandatePointer
 	}
-	digestData, err := CanonicalJSON(digestInput)
+	// P1-R06: the signed body is exactly the policy the gate will enforce,
+	// built from the artifacts just written (the leaf delegation, the profile,
+	// the narrowed tools, the provenance index) and the mandate identity. It
+	// never contains signatures or issued_at.
+	policy := BundlePolicy{
+		MandateDigest:   mandateHash,
+		Subject:         delegation.Subject,
+		ActorID:         stringField(delegation.Actor, "id"),
+		ExpiresAt:       delegation.ExpiresAt,
+		Constraints:     delegation.Constraints,
+		Profile:         profileDoc,
+		Tools:           tools,
+		ProvenanceIndex: provAny,
+	}
+	bundleDigest, err := policy.Digest()
 	if err != nil {
 		return "", nil, err
 	}
-	digestSum := sha256.Sum256(digestData)
-	bundleDigest := hex.EncodeToString(digestSum[:])
+	bundleSignature, err := signer.Sign(policy.Body())
+	if err != nil {
+		return "", nil, err
+	}
 	warnings = append(signWarnings, warnings...)
 	bundle := map[string]any{
 		"compiler":         "v1",
@@ -381,6 +395,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		"mandate_signed":   signedVerified,
 		"generated_by":     "agentid compile",
 		"issued_at":        time.Now().UTC().Format(time.RFC3339),
+		"signatures":       []Signature{bundleSignature},
 		"provenance_index": provIndex,
 	}
 	if mandate.ApproverRegistry != nil {

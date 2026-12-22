@@ -142,6 +142,9 @@ type MCPWrapper struct {
 	mu           sync.RWMutex
 	authToken    string
 	pqMu         sync.Mutex
+	// bundlePolicy is the verified canonical unsigned policy body of the
+	// signed bundle (P1-R06); nil when the config names no bundle.
+	bundlePolicy map[string]any
 	// tools is an immutable snapshot of config.Tools (atomic swap only):
 	// auto-registration replaces the whole slice, readers never see a
 	// torn slice. config.Tools itself is load-time config and is not
@@ -780,6 +783,12 @@ type MCPConfigFile struct {
 	MandateDigest       string `json:"mandate_digest,omitempty"`
 	MandateFloorVersion int    `json:"mandate_floor_version,omitempty"`
 	MandateFloorDigest  string `json:"mandate_floor_digest,omitempty"`
+	// Bundle is the signed compiled bundle this deployment enforces and
+	// BundleTrustedKeys are the PEM public key files whose bundle signatures
+	// are trusted (P1-R06). A config without a bundle keeps the
+	// pre-signature load path.
+	Bundle            string   `json:"bundle,omitempty"`
+	BundleTrustedKeys []string `json:"bundle_trusted_keys,omitempty"`
 	// UnknownEffectRule is the mandate's catch-all for effect classes unknown
 	// to the schema: routes them to approval, never a grant (P1-R03).
 	UnknownEffectRule *UnknownEffectRule `json:"unknown_effect_rule,omitempty"`
@@ -1107,6 +1116,19 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if err != nil {
 		return nil, err
 	}
+	// P1-R06: a configured signed bundle is verified against the artifacts
+	// this gate will enforce, before any of them is served.
+	if file.Bundle == "" && len(file.BundleTrustedKeys) > 0 {
+		return nil, errors.New("bundle_trusted_keys requires bundle")
+	}
+	var bundlePolicy map[string]any
+	if file.Bundle != "" {
+		bundlePolicy, err = verifyBundleSignature(file.Bundle, file.BundleTrustedKeys,
+			file.MandateDigest, config.Chain, AsMap(profileValue), file.Tools)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if file.SignerKMSProvider != "" || file.SignerCommand != "" {
 		// Custody backends: the private key never enters this process.
 		if file.SignerKey != "" {
@@ -1182,7 +1204,12 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		config.Approval = AsMap(value)
 	}
-	return NewMCPWrapper(config)
+	wrapper, err := NewMCPWrapper(config)
+	if err != nil {
+		return nil, err
+	}
+	wrapper.bundlePolicy = bundlePolicy
+	return wrapper, nil
 }
 
 func (w *MCPWrapper) currentStatusLookup() func(string, int) (int, error) {

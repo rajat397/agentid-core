@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-P | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial, R06 partial, R07 partial, R08 partial, R09 partial, R10 target, R11 partial, R12 partial, R14 target |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-Q | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial, R06 partial, R07 partial, R08 partial, R09 partial, R10 target, R11 partial, R12 partial, R14 target |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -191,6 +191,16 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
 - **Not done:** the effect class is only what the tool mapping declares - discovery/registration does not classify effect classes yet; the approval loop has no path that actually re-classifies the effect (P16), so an approved request cannot become executable through the gate alone; the `deny`/`require_approval` `effect` selectors are still not validated against the seven at compile.
 - **Today label:** P1-R03 remains `partial`; P16-R03 stays `shipped` for stage classification only.
+
+### P1-Q - signed bundle verified at the gate (2026-12-23)
+
+- **Spec:** `P1-R06` (the gate rejects an unsigned bundle, a signature that verifies under no trusted key, and a bundle below the configured floor; bundle signatures and `issued_at` are excluded from the bundle digest, which covers the canonical unsigned policy body only - the receipt body digest is a different object and keeps receipt `issued_at`, P13-R03/SC-2).
+- **RED:** `TestLoadRejectsUnsignedBundle`, `TestLoadRejectsUntrustedBundleSignature`, `TestLoadRejectsTamperedBundlePolicy` and `TestBundleDigestIgnoresSignaturesAndIssuedAt` failed: the compiled bundle carried no `signatures` and `mcp.json` named no `bundle_trusted_keys`, so an unsigned bundle, a wrong-key signature and a tampered tool/profile/delegation all loaded (`TestSignedBundleLoadsAndServes` failed its signature assertion too). Negative control run after GREEN: with the verification call temporarily disabled the same tests fail; with the digest replaced by a digest of the whole bundle file the digest test fails.
+- **GREEN:** `bundle_sign.go` defines `BundlePolicy` - mandate digest, leaf delegation subject/actor/expiry/constraints, profile, tools, provenance index; never signatures or `issued_at` - plus its canonical body and digest. `compile` builds that body from the artifacts it just wrote, digests it and signs it with the configured signer; `bundle.json` records `signatures` and `mcp.json` records `bundle` + `bundle_trusted_keys` (the dev signer's public key, `root.pem`). `LoadMCPWrapper` rebuilds the body from exactly the artifacts it will enforce, refuses an unsigned bundle, a recorded digest that does not match the rebuilt body, and any signature that verifies under no trusted key; the existing P1-K floor check stays in front of it.
+- **Tests:** new `internal/agentid/bundle_sign_test.go` (unsigned, wrong trusted key, tampered signature value, missing trust anchor, tampered tool/profile/delegation, positive load-and-serve, digest exclusion proven with a genuine second signature plus an `issued_at` change). No existing test was changed or deleted.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Not done:** verification applies when `bundle` is configured - compiled configs always are, but `mint-dev` and hand-written configs still load without a bundle; bundle signing reuses the dev-file signer (KMS/HSM-backed bundle signing is target); the floor refusal is still startup-only, not a receipted per-call deny naming the floor and the presented digests (`MD-E005`); there is no runtime approver-registry source to compare against (`MD-E012`).
+- **Today label:** `P1-R06` stays `partial`.
 
 ## Direction change (2026-12-22): no back-compatibility constraint
 
