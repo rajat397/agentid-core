@@ -283,6 +283,10 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		if err := json.Unmarshal(toolData, &tools); err != nil {
 			return "", nil, fmt.Errorf("tools: %w", err)
 		}
+		tools, err = canonicalTools(tools)
+		if err != nil {
+			return "", nil, err
+		}
 	}
 	absOut, err := filepath.Abs(outDir)
 	if err != nil {
@@ -432,6 +436,22 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		return "", nil, fmt.Errorf("compiled bundle does not load: %w", err)
 	}
 	return bundleDigest, warnings, nil
+}
+
+// canonicalTools puts a tools registry in its canonical order (by name) and
+// rejects duplicate names. A registry is a set of tool mappings: array order is
+// not authority, so it must not reach the bundle digest, the runtime first-match
+// lookup, the downstream selection or the provenance index. Duplicate names are
+// rejected rather than resolved by position - two mappings for one tool name is
+// ambiguous authority, not an ordered preference.
+func canonicalTools(tools []ToolMapping) ([]ToolMapping, error) {
+	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
+	for i := 1; i < len(tools); i++ {
+		if tools[i].Name == tools[i-1].Name {
+			return nil, fmt.Errorf("tools: duplicate tool name %q", tools[i].Name)
+		}
+	}
+	return tools, nil
 }
 
 // mandateConstraints derives delegation constraints from the mandate and

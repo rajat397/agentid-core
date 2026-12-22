@@ -3,10 +3,12 @@ package agentid
 // P1-R05 golden vectors: compilation is deterministic. The same mandate plus
 // the same tools registry compiles to the identical bundle digest no matter
 // how the input JSON object keys are ordered (the map-iteration trap - the
-// provenance index is map-based), and a one-character semantic change yields
-// a different digest. The fixtures and the expected digest live in
-// testdata/p1r05 so determinism is checked against a fixed reference, never
-// against a recompile of the same code compared with itself.
+// provenance index is map-based), no matter the registry array order (a
+// registry is a set of mappings, canonicalised at compile), and a
+// one-character semantic change yields a different digest. The fixtures and
+// the expected digest live in testdata/p1r05 so determinism is checked
+// against a fixed reference, never against a recompile of the same code
+// compared with itself.
 //
 // Regenerate the pinned digest after an intended change with:
 //   UPDATE_GOLDEN=1 go test ./internal/agentid -run TestP1R05
@@ -328,6 +330,53 @@ func TestP1R05ProvenanceIndexInsertionOrderDoesNotChangeDigest(t *testing.T) {
 	}
 	if forwardDigest != reverseDigest {
 		t.Fatalf("provenance insertion order reached the digest: %s vs %s", forwardDigest, reverseDigest)
+	}
+}
+
+// TestP1R05ReversedToolsRegistryKeepsDigest: a tools registry is a set of tool
+// mappings, so its array order is not authority. Reversing the array must
+// compile to the same policy (same digest) as the golden vector.
+func TestP1R05ReversedToolsRegistryKeepsDigest(t *testing.T) {
+	golden := p1r05GoldenVector(t)
+	var tools []any
+	if err := json.Unmarshal(p1r05Read(t, "tools.json"), &tools); err != nil {
+		t.Fatalf("parse tools.json: %v", err)
+	}
+	for i, j := 0, len(tools)-1; i < j; i, j = i+1, j-1 {
+		tools[i], tools[j] = tools[j], tools[i]
+	}
+	raw, err := json.Marshal(tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolsPath := p1r05Write(t, "tools-reversed.json", raw)
+	_, digest := p1r05Compile(t, p1r05Path("mandate.json"), toolsPath)
+	if digest != golden.BundleDigest {
+		t.Fatalf("reversing the tools registry changed the digest: %s vs golden %s", digest, golden.BundleDigest)
+	}
+}
+
+// TestP1R05DuplicateToolNamesRejected: one tool name maps to exactly one
+// mapping. Two mappings for the same name are ambiguous authority (which one
+// does first-match lookup return?), so compilation rejects them instead of
+// picking by array position.
+func TestP1R05DuplicateToolNamesRejected(t *testing.T) {
+	var tools []any
+	if err := json.Unmarshal(p1r05Read(t, "tools.json"), &tools); err != nil {
+		t.Fatalf("parse tools.json: %v", err)
+	}
+	tools = append(tools, tools[0])
+	raw, err := json.Marshal(tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolsPath := p1r05Write(t, "tools-duplicate.json", raw)
+	out, errOut, code := runCLI(t, "compile", "--mandate", p1r05Path("mandate.json"), "--tools", toolsPath, "--out", t.TempDir())
+	if code == 0 {
+		t.Fatalf("compile accepted a registry with a duplicate tool name:\n%s", out)
+	}
+	if !strings.Contains(errOut, "duplicate tool name") {
+		t.Fatalf("compile error does not name the duplicate: %q", errOut)
 	}
 }
 
