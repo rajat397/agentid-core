@@ -787,6 +787,10 @@ type MCPConfigFile struct {
 	// mandate to chain to; the gate compares it with the signed
 	// prev_version_hash (P1-R08).
 	MandatePrevDigest string `json:"mandate_prev_digest,omitempty"`
+	// ProvenanceIndex is the compiled mandate's authority lineage (artifact
+	// JSON pointer -> mandate JSON pointer). With a signed bundle the gate
+	// requires it and refuses a stale or missing lineage (P1-R09).
+	ProvenanceIndex ProvenanceIndex `json:"provenance_index,omitempty"`
 	// ApproverRegistrySource optionally names a runtime approver registry
 	// document ({id, version, entries}); its canonical SHA-256 must equal the
 	// mandate's pinned approver_registry digest (P1-R11).
@@ -1137,10 +1141,19 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if file.Bundle == "" && len(file.BundleTrustedKeys) > 0 {
 		return nil, errors.New("bundle_trusted_keys requires bundle")
 	}
-	if file.Bundle == "" && (file.MandatePrevDigest != "" || file.ApproverRegistrySource != "") {
-		// A chain pin or registry source with no signed bundle to check them
-		// against would be silently ignored; refuse instead.
-		return nil, errors.New("mandate_prev_digest and approver_registry_source require bundle")
+	if file.Bundle == "" && (file.MandatePrevDigest != "" || file.ApproverRegistrySource != "" || len(file.ProvenanceIndex) > 0) {
+		// A chain pin, registry source or lineage with no signed bundle to
+		// check it against would be silently ignored; refuse instead.
+		return nil, errors.New("mandate_prev_digest, approver_registry_source and provenance_index require bundle")
+	}
+	if file.Bundle != "" {
+		// P1-R09: a deployment naming a signed bundle must record the
+		// projection lineage it was compiled from. Checked before the bundle
+		// digest so a missing field is named as a lineage gap, not a digest
+		// mismatch.
+		if err := checkLineagePresent(file.MandateVersion, file.MandateDigest, file.ProvenanceIndex); err != nil {
+			return nil, err
+		}
 	}
 	var bundlePolicy BundlePolicy
 	if file.Bundle != "" {
@@ -1157,6 +1170,12 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		// P1-R11: when a runtime registry is configured, it must be the one
 		// the mandate pinned by digest.
 		if err := checkApproverRegistryPin(bundlePolicy.ApproverRegistry, file.ApproverRegistrySource); err != nil {
+			return nil, err
+		}
+		// P1-R09: the deployed lineage must be the signed one, and the
+		// signed mandate - not the unsigned copy - must satisfy the floor.
+		if err := checkLineageAgainstBundle(file.MandateVersion, file.MandateDigest, file.ProvenanceIndex,
+			file.MandateFloorVersion, file.MandateFloorDigest, bundlePolicy); err != nil {
 			return nil, err
 		}
 	}

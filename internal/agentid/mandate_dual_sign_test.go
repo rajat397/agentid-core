@@ -141,12 +141,22 @@ func TestWideningRequiresTwoDistinctSignatures(t *testing.T) {
 	t.Run("two distinct signatures install", func(t *testing.T) {
 		f := newDualSignFixture(t, wideningAddsGrant)
 		signed := signMandateFile(t, f.nextPath, f.ownerPriv, f.approverPriv)
-		outDir, stderr, code := compileWithPredecessor(t, signed, f.prevPath, f.ownerPub, f.approverPub)
+		// The same two parties sign the bundle policy that records the
+		// verdict, so the gate can verify two distinct bundle signatures.
+		outDir, stderr, code := compilePredecessorWithSigners(t, signed, f.prevPath,
+			[]string{f.ownerPub, f.approverPub}, []string{f.ownerPriv, f.approverPriv})
 		if code != 0 {
 			t.Fatalf("widening mandate with two distinct signatures rejected: %s", stderr)
 		}
-		if bundle := readBundle(t, outDir); bundle["widening"] != true {
-			t.Fatalf("bundle widening=%v want true", bundle["widening"])
+		if bundle := readBundle(t, outDir); len(AsSlice(bundle["widening_reasons"])) == 0 {
+			t.Fatal("widening bundle records no widening_reasons")
+		}
+		wrapper, err := LoadMCPWrapper(filepath.Join(outDir, "mcp.json"))
+		if err != nil {
+			t.Fatalf("widening bundle does not load: %v", err)
+		}
+		if wrapper.bundlePolicy["widening"] != true {
+			t.Fatalf("signed policy widening=%v want true", wrapper.bundlePolicy["widening"])
 		}
 	})
 
@@ -202,8 +212,15 @@ func TestNonWideningChangeKeepsSingleSignature(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("narrowing mandate with one signature rejected: %s", stderr)
 	}
-	if bundle := readBundle(t, outDir); bundle["widening"] != false {
-		t.Fatalf("bundle widening=%v want false", bundle["widening"])
+	if bundle := readBundle(t, outDir); len(AsSlice(bundle["widening_reasons"])) != 0 {
+		t.Fatalf("narrowing bundle records widening_reasons: %v", bundle["widening_reasons"])
+	}
+	wrapper, err := LoadMCPWrapper(filepath.Join(outDir, "mcp.json"))
+	if err != nil {
+		t.Fatalf("narrowing bundle does not load: %v", err)
+	}
+	if _, widening := wrapper.bundlePolicy["widening"]; widening {
+		t.Fatal("signed policy of a narrowing change carries widening")
 	}
 }
 

@@ -1363,13 +1363,14 @@ func cmdSign(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdCompile(args []string, stdout, stderr io.Writer) int {
-	const usage = "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--draft] [--require-signed] [--trusted-signer pub.pem]... [--predecessor PREV.json] [--trust-baseline BASELINE.json]"
+	const usage = "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--draft] [--require-signed] [--trusted-signer pub.pem]... [--bundle-signer key.pem]... [--predecessor PREV.json] [--trust-baseline BASELINE.json]"
 	mandatePath, toolsPath, outDir := "", "", ""
 	predecessorPath := ""
 	trustBaselinePath := ""
 	requireSigned := false
 	draft := false
 	var trustedSignerPaths []string
+	var bundleSignerPaths []string
 	for i := 0; i < len(args); i++ {
 		next := func() (string, bool) {
 			if i+1 >= len(args) {
@@ -1392,6 +1393,13 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			trustedSignerPaths = append(trustedSignerPaths, v)
+		case "--bundle-signer":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			bundleSignerPaths = append(bundleSignerPaths, v)
 		case "--predecessor":
 			v, ok := next()
 			if !ok {
@@ -1457,6 +1465,29 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		opts.TrustedSignerPubs = append(opts.TrustedSignerPubs, string(pubData))
+	}
+	for _, keyPath := range bundleSignerPaths {
+		keyData, err := os.ReadFile(keyPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		priv, err := ParsePrivatePEM(keyData)
+		if err != nil {
+			fmt.Fprintf(stderr, "compile: bundle signer %s: %v\n", keyPath, err)
+			return 1
+		}
+		pubPEM, err := PublicPEMFromPrivate(priv)
+		if err != nil {
+			fmt.Fprintf(stderr, "compile: bundle signer %s: %v\n", keyPath, err)
+			return 1
+		}
+		bundleSigner, err := NewDevSigner(keyData, pubPEM, KeyFingerprint(pubPEM))
+		if err != nil {
+			fmt.Fprintf(stderr, "compile: bundle signer %s: %v\n", keyPath, err)
+			return 1
+		}
+		opts.BundleSigners = append(opts.BundleSigners, bundleSigner)
 	}
 	digest, warnings, err := CompileMandateWithOptions(mandatePath, toolsPath, outDir, opts)
 	if err != nil {

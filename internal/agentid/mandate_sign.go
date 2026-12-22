@@ -45,6 +45,11 @@ type CompileOptions struct {
 	// (P1-R01): the output records whether it is installable, and the gate
 	// refuses a non-installable draft. Signing and version checks still run.
 	Draft bool
+	// BundleSigners sign the compiled bundle policy. Empty means the dev
+	// compile signer alone; a widening change (P1-R07) requires at least two
+	// distinct signers, because the gate refuses a widening bundle without
+	// them.
+	BundleSigners []Signer
 }
 
 // readMandateFile parses a mandate file (JSON, YAML subset, or signed
@@ -157,6 +162,32 @@ func checkWideningSignatures(env *SignedMandateEnvelope, matchedTrusted []int) e
 		for j := i + 1; j < len(env.Signatures); j++ {
 			if env.Signatures[i].Kid == env.Signatures[j].Kid || matchedTrusted[i] == matchedTrusted[j] {
 				return errors.New("mandate widening: requester and approver must be distinct signers (MD-E007)")
+			}
+		}
+	}
+	return nil
+}
+
+// checkDistinctBundleSigners enforces the compile half of the gate's
+// widening re-check (P1-R07): a widening bundle must be signed by at least two
+// signers, pairwise distinct by kid and by public key, so the gate can verify
+// two signatures from distinct keys (MD-E006/MD-E007).
+func checkDistinctBundleSigners(signers []Signer) error {
+	if len(signers) < 2 {
+		return fmt.Errorf("mandate widening requires two distinct bundle signatures (mandate owner + security approver), got %d (MD-E006)", len(signers))
+	}
+	for i := range signers {
+		pubI, err := signers[i].PublicKey(signers[i].Kid())
+		if err != nil {
+			return fmt.Errorf("mandate widening: bundle signer %d public key: %w", i, err)
+		}
+		for j := i + 1; j < len(signers); j++ {
+			pubJ, err := signers[j].PublicKey(signers[j].Kid())
+			if err != nil {
+				return fmt.Errorf("mandate widening: bundle signer %d public key: %w", j, err)
+			}
+			if signers[i].Kid() == signers[j].Kid() || pubI == pubJ {
+				return errors.New("mandate widening: requester and approver must be distinct bundle signers (MD-E007)")
 			}
 		}
 	}

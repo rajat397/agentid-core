@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-W | - ; remaining MUSTs: R01 partial (full v1 field set not consumed end to end), R03 partial, R04 partial (no gate-side re-derivation), R05 partial (opaque tool_schema arrays), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R12 partial, R14 partial (import path exists; tool mappings are still a direct compile input) |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-Y | - ; remaining MUSTs: R01 partial (full v1 field set not consumed end to end), R03 partial, R04 partial (no gate-side re-derivation), R05 partial (opaque tool_schema arrays), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R12 partial, R14 partial (import path exists; tool mappings are still a direct compile input) |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -354,6 +354,20 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
 - **Not done:** the predecessor digest is an operator/compile pin, not derived from the predecessor mandate at the gate (the predecessor file is not present there; the actual chain is verified at compile by `VerifyMandateChain`); the runtime registry is a local file only (no registry fetch or refresh); with no configured source the pin is carried but not compared; the config's `mandate_version` is not cross-checked against the signed one.
 - **Today label:** `P1-R08`/`P1-R11` stay `partial`.
+
+### P1-Y - R07 gate re-check and R09 deployed lineage (2026-12-23)
+
+- **Spec:** `P1-R07` (a widening change needs two distinct signatures; a widening without both MUST NOT install) and `P1-R09` (a projection carries the mandate digest + provenance index, and the gate checks the embedded digest against its floor).
+- **RED:** `bundle_widening_gate_test.go` failed with `compile: unknown argument "--bundle-signer"`; `deployment_lineage_test.go` failed to build (`equalProvenanceValues`, `checkLineagePresent`, `checkLineageAgainstBundle` undefined).
+- **GREEN:**
+  - `BundlePolicy.Widening` is the compile-time verdict, committed in the signed policy body only when true (like `installable`, so non-widening bundles keep their digest). `bundle.json` keeps an outer `widening: true` copy because the gate rebuilds the body from artifacts; removing or flipping it breaks the digest.
+  - At load, `verifyBundleSignature` matches every signature to a trusted key and, when the signed verdict is widening, requires at least two signatures pairwise distinct by `kid` and by matched trusted key (`MD-E006`/`MD-E007`). The delta is never re-derived: the predecessor mandate is not present at the gate.
+  - `compile --bundle-signer KEY.pem` (repeatable, `CompileOptions.BundleSigners`) signs the bundle policy with each key; the public keys are written beside the bundle as `bundle_signer_<kid>.pem` and become `bundle_trusted_keys`. A widening compile refuses fewer than two distinct signers before writing (`MD-E006`/`MD-E007`); without the flag the dev compile signer remains the single bundle signer.
+  - `mcp.json` now records `provenance_index` beside the existing `mandate_version`/`mandate_digest`. With a signed bundle, `LoadMCPWrapper` requires the lineage (`checkLineagePresent`), refuses a lineage that is not exactly the signed one (`MD-E010`), and applies the floor to the signed mandate (`MD-E005`) in `checkLineageAgainstBundle`.
+- **Tests:** new `bundle_widening_gate_test.go` (signed verdict + two distinct signatures load; one signature refused; the same key twice refused; compile refuses one or duplicate bundle signers) and `deployment_lineage_test.go` (mcp.json lineage equals the signed bundle; missing/stale lineage refused at load; presence and staleness/floor tables). Rewritten, never deleted: `mandate_dual_sign_test.go`'s success case now supplies the two mandate signers as bundle signers and reads the verdict from the signed policy; `TestNonWideningChangeKeepsSingleSignature` loads the bundle and asserts the signed policy carries no widening (the outer bool is now exception-only); `p1r05_determinism_test.go`'s `p1r05PolicyBody` reads the widening marker exactly as the gate does.
+- **Mutation controls:** disabling the gate widening check makes both refusals load; disabling the lineage presence check turns a missing mandate digest into a bundle digest mismatch instead of a lineage refusal.
+- **Not done:** the bundle signers are not bound to the mandate owner/approver identities or an approver registry (roles stay positional); lineage is required only when a signed bundle is configured, so legacy no-bundle configs keep the old path; the gate reads `mcp.json`, not the pack-written `harness.json`; the floor refusal is still startup-only (MD-E005 receipt target).
+- **Today label:** `P1-R07`/`P1-R09` stay `partial`.
 
 ## Direction change (2026-12-22): no back-compatibility constraint
 

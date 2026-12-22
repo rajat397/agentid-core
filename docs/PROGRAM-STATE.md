@@ -106,3 +106,11 @@ TDD: `internal/agentid/s2_04_remaining_test.go` RED→GREEN; `go test ./... -cou
 - Completed: hard cut (RED `TestCompileRejectsLegacyMandateAsImportOnly`), fixture conversion across compile/sign/pack/template/promote/simulate/doctor/discovery tests, `go test ./...` green, vet/gofmt clean, docs updated (`docs/ideal-state/IMPLEMENTATION.md`, `docs/LIMITATIONS.md`).
 - Pending: commit.
 - Resume pointers: `docs/ideal-state/IMPLEMENTATION.md` P1-L slice log; helper in `internal/agentid/mandate_v1_test.go`; draft upgrade helper in `internal/agentid/v1_draft_test.go`.
+
+## P1-c checkpoint (2026-12-23)
+- Current task: ideal-state P1 slice P1-c (worktree `/tmp/agentid-wt-c`, branch `p1-c`) - P1-R07 gate-side widening re-check and P1-R09 deployed lineage consumption (TDD, smallest complete change).
+- Decisions: the widening verdict is committed inside the signed `BundlePolicy` (absent = not widening); the gate re-checks that signed verdict against the bundle signature set (at least two, pairwise distinct by kid and by verifying trusted key) and never re-derives the delta; `compile` signs the bundle with the operator-supplied bundle signers (two distinct required when widening); `mcp.json` records the projection lineage (mandate version/digest/provenance index) and the gate refuses a missing or stale lineage and re-checks the signed mandate against the configured floor.
+- Open questions: none blocking.
+- Completed: RED first (`bundle_widening_gate_test.go`, `deployment_lineage_test.go`), then the smallest implementation (`BundlePolicy.Widening` + gate dual-sign re-check, `--bundle-signer`, mcp.json lineage + `checkLineagePresent`/`checkLineageAgainstBundle`); `go test ./...` green, `go vet ./internal/agentid` clean, `gofmt -l` empty on changed files; LIMITATIONS/IMPLEMENTATION/P01 spec updated.
+- Pending: commit on `p1-c`.
+- Resume pointers: `docs/ideal-state/IMPLEMENTATION.md` slice P1-Y; gate check in `internal/agentid/bundle_sign.go`; lineage in `internal/agentid/deployment_lineage.go` and `mcp.go`.

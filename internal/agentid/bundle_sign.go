@@ -51,6 +51,11 @@ type BundlePolicy struct {
 	// enforce (P1-R01). A draft compiled without trust is policy-valid but
 	// not installable, and the gate refuses it.
 	Installable bool
+	// Widening records the compile-time authority-delta verdict (P1-R07).
+	// The predecessor mandate is not present at the gate, so the gate never
+	// re-derives the delta: it trusts this signed verdict and requires the
+	// bundle to carry two distinct signatures when it is true.
+	Widening bool
 }
 
 // Body is the canonical unsigned policy document.
@@ -84,6 +89,13 @@ func (p BundlePolicy) Body() map[string]any {
 	// without breaking the digest.
 	if !p.Installable {
 		body["installable"] = false
+	}
+	// Same rule for the widening verdict: only the exception is committed,
+	// so a non-widening bundle keeps the body it had before the field
+	// existed, and a widening verdict cannot be removed without breaking
+	// the digest.
+	if p.Widening {
+		body["widening"] = true
 	}
 	return body
 }
@@ -136,6 +148,43 @@ func bundleInstallable(doc map[string]any) (bool, error) {
 	return value, nil
 }
 
+// bundleWidening reads the widening verdict of a bundle document: absent
+// means the change did not widen (the default state), and only an explicit
+// true requires the dual-signature rule.
+func bundleWidening(doc map[string]any) (bool, error) {
+	raw, ok := doc["widening"]
+	if !ok {
+		return false, nil
+	}
+	value, ok := raw.(bool)
+	if !ok {
+		return false, errors.New("widening must be a boolean")
+	}
+	return value, nil
+}
+
+// checkWideningBundleSignatures enforces P1-R07 on a widening bundle: at
+// least two signatures, pairwise distinct by kid and by the trusted key that
+// verified each one (MD-E006/MD-E007). It mirrors the compile-side
+// checkWideningSignatures over the bundle's own signatures, since that is the
+// only signature set the gate holds.
+func checkWideningBundleSignatures(signatures []Signature, matchedTrusted []int) error {
+	if len(signatures) < 2 {
+		return fmt.Errorf("widening bundle requires two distinct signatures (mandate owner + security approver), got %d (MD-E006)", len(signatures))
+	}
+	if len(matchedTrusted) != len(signatures) {
+		return errors.New("widening bundle: signatures were not verified against trusted keys")
+	}
+	for i := range signatures {
+		for j := i + 1; j < len(signatures); j++ {
+			if signatures[i].Kid == signatures[j].Kid || matchedTrusted[i] == matchedTrusted[j] {
+				return errors.New("widening bundle: requester and approver must be distinct signers (MD-E007)")
+			}
+		}
+	}
+	return nil
+}
+
 // verifyBundleSignature enforces P1-R06 at load: the bundle must be signed,
 // the signed policy must be the policy this gate is about to enforce, and
 // every signature must verify under a trusted key. It returns the verified
@@ -158,10 +207,14 @@ func verifyBundleSignature(bundlePath string, trustedKeyPaths []string, mandateD
 	if len(trustedKeyPaths) == 0 {
 		return BundlePolicy{}, errors.New("bundle signature verification needs at least one trusted key (bundle_trusted_keys)")
 	}
-	// The marker is read before verification because it is part of the body
-	// being rebuilt; a flipped value changes the digest, so only the signed
-	// value survives to the refusal below.
+	// The markers are read before verification because they are part of the
+	// body being rebuilt; a flipped value changes the digest, so only the
+	// signed value survives to the refusal below.
 	installable, err := bundleInstallable(doc)
+	if err != nil {
+		return BundlePolicy{}, fmt.Errorf("bundle %s: %w", bundlePath, err)
+	}
+	widening, err := bundleWidening(doc)
 	if err != nil {
 		return BundlePolicy{}, fmt.Errorf("bundle %s: %w", bundlePath, err)
 	}
@@ -180,6 +233,7 @@ func verifyBundleSignature(bundlePath string, trustedKeyPaths []string, mandateD
 	policy.MandateVersion = version
 	policy.MandatePrevDigest = stringField(doc, "mandate_prev_digest")
 	policy.ApproverRegistry = registry
+	policy.Widening = widening
 	digest, err := policy.Digest()
 	if err != nil {
 		return BundlePolicy{}, err
@@ -196,19 +250,28 @@ func verifyBundleSignature(bundlePath string, trustedKeyPaths []string, mandateD
 		trusted = append(trusted, string(keyData))
 	}
 	body := policy.Body()
+	matchedTrusted := make([]int, len(signatures))
 	for i, signature := range signatures {
 		if signature.Alg == "" || signature.Kid == "" || signature.Value == "" {
 			return BundlePolicy{}, fmt.Errorf("bundle signature %d is incomplete (alg, kid and value are required)", i)
 		}
-		verified := false
-		for _, key := range trusted {
+		matchedTrusted[i] = -1
+		for j, key := range trusted {
 			if VerifySignature(signature.Alg, key, body, signature.Value) {
-				verified = true
+				matchedTrusted[i] = j
 				break
 			}
 		}
-		if !verified {
+		if matchedTrusted[i] < 0 {
 			return BundlePolicy{}, fmt.Errorf("bundle signature %d (kid %q) does not verify under any trusted key (MD-E004)", i, signature.Kid)
+		}
+	}
+	// P1-R07 at the gate: the signed verdict is not trusted alone. A bundle
+	// that says the change widened must carry two signatures from distinct
+	// keys; the delta itself is never re-derived here.
+	if policy.Widening {
+		if err := checkWideningBundleSignatures(signatures, matchedTrusted); err != nil {
+			return BundlePolicy{}, fmt.Errorf("bundle %s: %w", bundlePath, err)
 		}
 	}
 	if !installable {

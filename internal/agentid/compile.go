@@ -340,6 +340,35 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	if err != nil {
 		return "", nil, err
 	}
+	// The bundle policy is what the gate enforces; a widening verdict inside
+	// it is only honoured with two distinct bundle signatures (P1-R07), so
+	// the signer set is decided here, before any artifact is written.
+	bundleSigners := opts.BundleSigners
+	if len(bundleSigners) == 0 {
+		bundleSigners = []Signer{signer}
+	}
+	if hasPredecessor && delta.Widens {
+		if err := checkDistinctBundleSigners(bundleSigners); err != nil {
+			return "", nil, err
+		}
+	}
+	bundleTrustedKeys := []string{filepath.Join(absOut, "root.pem")}
+	if len(opts.BundleSigners) > 0 {
+		// Operator-supplied bundle signers: their public keys are the trust
+		// anchors the gate verifies the bundle against.
+		bundleTrustedKeys = nil
+		for _, bundleSigner := range bundleSigners {
+			pub, err := bundleSigner.PublicKey(bundleSigner.Kid())
+			if err != nil {
+				return "", nil, err
+			}
+			pubPath := filepath.Join(absOut, "bundle_signer_"+bundleSigner.Kid()+".pem")
+			if err := os.WriteFile(pubPath, []byte(pub), 0o644); err != nil {
+				return "", nil, err
+			}
+			bundleTrustedKeys = append(bundleTrustedKeys, pubPath)
+		}
+	}
 	warnings, constraints, predicateSources, err := mandateConstraints(&mandate, tools)
 	if err != nil {
 		return "", nil, err
@@ -373,8 +402,9 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		SignerKey:   filepath.Join(absOut, "signer.pem"),
 		Bundle:      filepath.Join(absOut, "bundle.json"),
 		// The dev flow trusts the dev signer's public key; a production
-		// deployment points this at the key it actually trusts.
-		BundleTrustedKeys: []string{filepath.Join(absOut, "root.pem")},
+		// deployment points this at the key it actually trusts. A widening
+		// compile trusts every distinct bundle signer instead.
+		BundleTrustedKeys: bundleTrustedKeys,
 		BundleIssuedAt:    time.Now().UTC().Format(time.RFC3339),
 		BundleTTL:         DefaultBundleTTL.String(),
 	}
@@ -398,6 +428,10 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	}
 	config.MandateVersion = mandate.Version
 	config.MandateDigest = mandateHash
+	// The projection lineage travels to the gate: the deployed digest and
+	// provenance index must equal the signed bundle's and satisfy the floor
+	// before the gate serves (P1-R09).
+	config.ProvenanceIndex = provIndex
 	// The chain position travels to the gate: the expected predecessor is
 	// compared against the signed prev_version_hash (P1-R08).
 	config.MandatePrevDigest = mandate.PrevVersionHash
@@ -439,12 +473,15 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		ProvenanceIndex:      provAny,
 		ProvenanceExemptions: exemptAny,
 		Installable:          installable,
+		// The verdict is signed with the policy so the gate can re-check the
+		// signature rule without the predecessor mandate (P1-R07).
+		Widening: hasPredecessor && delta.Widens,
 	}
 	bundleDigest, err := policy.Digest()
 	if err != nil {
 		return "", nil, err
 	}
-	bundleSignature, err := signer.Sign(policy.Body())
+	bundleSignatures, err := DualSign(policy.Body(), bundleSigners)
 	if err != nil {
 		return "", nil, err
 	}
@@ -462,7 +499,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		"mandate_signed":   signedVerified,
 		"generated_by":     "agentid compile",
 		"issued_at":        time.Now().UTC().Format(time.RFC3339),
-		"signatures":       []Signature{bundleSignature},
+		"signatures":       bundleSignatures,
 		"provenance_index": provIndex,
 		// The other half of the P1-R04 ledger: enforced elements that are not
 		// mandate-derived, each with its documented reason. Signed with the
@@ -484,9 +521,13 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		bundle["installable"] = false
 	}
 	if hasPredecessor {
-		// The widening verdict travels with the bundle so the install record
-		// shows which signature rule was applied (P1-R07).
-		bundle["widening"] = delta.Widens
+		if delta.Widens {
+			// The outer copy is what the gate rebuilds the signed body from
+			// (the body itself is never stored), exactly like installable:
+			// absent means not widening, and the signed body commits the
+			// true value, so removing or flipping it breaks the digest.
+			bundle["widening"] = true
+		}
 		bundle["widening_reasons"] = append([]string{}, delta.Reasons...)
 	}
 	bundleData, err := json.MarshalIndent(bundle, "", "  ")

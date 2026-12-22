@@ -132,6 +132,10 @@ func p1r05PolicyBody(t *testing.T, dir string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
+	widening, err := bundleWidening(bundleDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
 	version, err := intField(bundleDoc, "mandate_version")
 	if err != nil {
 		t.Fatal(err)
@@ -154,6 +158,7 @@ func p1r05PolicyBody(t *testing.T, dir string) []byte {
 		ProvenanceIndex:      AsMap(bundleDoc["provenance_index"]),
 		ProvenanceExemptions: AsMap(bundleDoc["provenance_exemptions"]),
 		Installable:          installable,
+		Widening:             widening,
 	}
 	digest, err := policy.Digest()
 	if err != nil {
