@@ -42,7 +42,7 @@ func TestDenyClauseNarrowsBySystem(t *testing.T) {
 		{Name: "p", Action: "get", System: "prod-db"},
 		{Name: "s", Action: "get", System: "staging-db"},
 	}
-	_, constraints, err := mandateConstraints(m, tools)
+	_, constraints, _, err := mandateConstraints(m, tools)
 	if err != nil {
 		t.Fatal(err)
 	}

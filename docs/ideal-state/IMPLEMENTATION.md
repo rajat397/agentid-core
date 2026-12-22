@@ -10,7 +10,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
-| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-N | P1-O: per-harness projections + provenance index |
+| P1 | The mandate is one signed, readable object | in progress | P1-A…P1-O | - ; remaining MUSTs: R01 partial, R03 partial, R04 partial, R05 partial, R06 partial, R07 partial, R08 partial, R09 partial, R10 target, R11 partial, R12 partial, R14 target |
 | P2 | Delegation only narrows, provably | not started | - | - |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
@@ -167,6 +167,18 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Not done:** the widening check runs at compile when `--predecessor` is supplied; there is no separate install command and no gate-side re-check. The owner/approver roles are positional (`signatures[0]`, `signatures[1]`) and are not bound to the principal or an approver registry (P5/P7 target). The classifier sees the mandate only, not the tools registry, and overlapping predecessor windows are not unioned (both can only over-report a widening).
 - **Today label:** `P1-R07` stays `partial` (compile-side dual-sign shipped; registry-bound approver identities and install-time enforcement remain target). `P1-R08` is now enforced for the `--predecessor` path only.
 
+### P1-O - provenance index and projection lineage (2026-12-22)
+
+- **Spec:** `P1-R04` (every enforced element carries a provenance pointer; an orphan fails compile, `MD-E008`), `P1-R09` (a projection is a subset, carries the mandate digest + provenance index, and the gate checks the digest against the floor), conflict C4.
+- **RED:** `TestProvenanceRejectsOrphanedEnforcedElement`, `TestProvenanceRejectsNonExistentMandateClause`, `TestProvenanceRejectsUnattributedPredicate` and `TestCompiledBundleCarriesCompleteProvenance` failed to build (`ProvenanceIndex` undefined). `TestPackProjectionMandateLineage`, `TestPackRequiresMandateProvenanceIndex` and `TestPackApplyRecordsProjectionLineage` failed to build (`MandateVersion`/`MandateDigest`/`ProvenanceIndex` undefined on `PackProjection`). `TestPackProjectionRefusesUngrantedToolPair` failed before the pair fix: an action-only filter selected a tool whose `(action, system)` pair the mandate does not grant.
+- **GREEN:**
+  - `provenance_index.go`: `ProvenanceIndex` is `artifact JSON pointer -> mandate JSON pointer` (`<artifact>#<RFC 6901 pointer>`, e.g. `delegations.jsonl#/0/constraints/predicates/0 -> /require_approval/0`), with an RFC 6901 resolver. `requiredProvenance` enumerates the enforced elements actually emitted; `checkProvenanceIndex` requires a pointer for each (an orphan is `MD-E008`) and requires every artifact pointer to resolve in its artifact and every mandate pointer to resolve in the canonical mandate.
+  - `compile` emits `provenance_index` in `bundle.json` and includes it in the bundle digest. `mandateConstraints` now returns one mandate source per emitted predicate, so a future predicate without a source fails compile instead of shipping orphaned.
+  - `pack`: `MandatePack.ProvenanceIndex` is the mandate's lineage (signed); every `PackProjection` carries `mandate_version`, `mandate_digest` and a `provenance_index` that must be a subset of the mandate's with identical values. `Validate` applies the P1-K floor rule (`mandateAtOrAboveFloor`) plus exact version equality (`MD-E010`), and checks pair semantics: a selected tool must be granted as an exact `(action, system)` pair, never action × system. `ApplyMandatePack` re-checks both and records the lineage in `harness.json`.
+- **Tests:** new `provenance_index_test.go` and new pack tests. Existing pack tests were rewritten (never deleted) to carry lineage through the `withLineage` helper, because a projection now requires it (P1-R09); the four mandate-constraint test call sites were updated for the new `predicateSources` return value.
+- **Verification:** `go test ./...` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Not done:** the profile, the tools registry and the lease/lifecycle bundle members are not mandate-derived in this compiler, so they are not indexed (the profile is stock config, the tools list is a registry input, and lease/lifecycle members do not exist yet). No gate consumes `harness.json` yet, so the projection floor is enforced when a pack is built/applied while the deployment floor for the compiled bundle remains `LoadMCPWrapper`'s P1-K check.
+
 ## Direction change (2026-12-22): no back-compatibility constraint
 
 Founder decision: the product is still in development with no users, so legacy tests and legacy code may change. The goal is the exhaustive implementation of the first-principles design, not preservation of the legacy three-file shapes.
@@ -175,6 +187,6 @@ Consequence for the P1 tail, in order:
 1. **P1-L (done 2026-12-22):** `agentid-mandate/v1` is the source of truth for compile; a mandate without `schema_version` is rejected as import-only (P1-R14). Shared test fixtures were rewritten as v1 mandates (helper first, then the fixtures).
 2. **P1-M (done 2026-12-22):** `PrincipalRef` as a typed field (P5 §3), replacing the free-form principal map.
 3. **P1-N:** multi-signature mandate envelope + widening dual-sign (P1-R07).
-4. **P1-O:** per-harness projections and the provenance index (P1-R04/R09).
+4. **P1-O (done 2026-12-22):** per-harness projections and the provenance index (P1-R04/R09). The P1 point stays `in progress` until the remaining MUSTs (listed in the P1 row) are implemented and tested.
 
 Rule for these slices: a failing test first, the smallest complete implementation, and the full Go suite green before each commit. Breaking a legacy test is allowed only when the spec says the legacy behaviour is superseded, and the test is rewritten to the v1 behaviour, never deleted to hide a regression.

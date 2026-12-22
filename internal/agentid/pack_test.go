@@ -72,7 +72,7 @@ func TestPackProjectionAttenuation(t *testing.T) {
 	pack := packFixture(t)
 	withProjection := func(proj PackProjection) MandatePack {
 		out := pack
-		out.Projections = map[string]PackProjection{"test": proj}
+		out.Projections = map[string]PackProjection{"test": withLineage(t, pack, proj)}
 		return out
 	}
 	// Narrowing projection is fine.
@@ -99,10 +99,144 @@ func TestPackProjectionAttenuation(t *testing.T) {
 	}
 }
 
+// withLineage completes a projection with the pack's mandate lineage, which
+// every projection must carry (P1-R09); the attenuation cases still fail on
+// their own widening before lineage is checked.
+func withLineage(t *testing.T, pack MandatePack, projection PackProjection) PackProjection {
+	t.Helper()
+	version, digest, index, err := pack.mandateLineage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection.MandateVersion = version
+	projection.MandateDigest = digest
+	projection.ProvenanceIndex = index
+	return projection
+}
+
+func TestPackProjectionMandateLineage(t *testing.T) {
+	pack := packFixture(t)
+	// A version-2 pack so the stale-version case is distinct from "missing".
+	pack.Mandate["version"] = 2
+	pack.Mandate["prev_version_hash"] = "previous"
+	version, digest, index, err := pack.mandateLineage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != 2 || digest == "" || len(index) == 0 {
+		t.Fatalf("lineage = %d %q %v", version, digest, index)
+	}
+	with := func(proj PackProjection) MandatePack {
+		out := pack
+		out.Projections = map[string]PackProjection{"p": proj}
+		return out
+	}
+	valid := PackProjection{Entry: "hook", MandateVersion: version, MandateDigest: digest, ProvenanceIndex: index}
+	if err := with(valid).Validate(); err != nil {
+		t.Fatalf("valid projection rejected: %v", err)
+	}
+	altered := ProvenanceIndex{}
+	extra := ProvenanceIndex{}
+	for key, value := range index {
+		altered[key] = value
+		extra[key] = value
+	}
+	for key := range altered {
+		altered[key] = "/allow/nope"
+		break
+	}
+	extra["bundle.json#/not-emitted"] = "/allow"
+	cases := map[string]PackProjection{
+		"missing lineage": {Entry: "hook"},
+		"stale version":   {Entry: "hook", MandateVersion: version - 1, MandateDigest: digest, ProvenanceIndex: index},
+		"stale digest":    {Entry: "hook", MandateVersion: version, MandateDigest: "deadbeef", ProvenanceIndex: index},
+		"future version":  {Entry: "hook", MandateVersion: version + 1, MandateDigest: digest, ProvenanceIndex: index},
+		"missing index":   {Entry: "hook", MandateVersion: version, MandateDigest: digest},
+		"altered index":   {Entry: "hook", MandateVersion: version, MandateDigest: digest, ProvenanceIndex: altered},
+		"extra index":     {Entry: "hook", MandateVersion: version, MandateDigest: digest, ProvenanceIndex: extra},
+	}
+	for name, proj := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := with(proj).Validate(); err == nil {
+				t.Fatalf("%s accepted", name)
+			}
+		})
+	}
+}
+
+func TestPackRequiresMandateProvenanceIndex(t *testing.T) {
+	pack := packFixture(t)
+	if len(pack.ProvenanceIndex) == 0 {
+		t.Fatal("built pack has no provenance index")
+	}
+	forged := MandatePack{SchemaVersion: pack.SchemaVersion, Mandate: pack.Mandate, Tools: pack.Tools, Profile: pack.Profile}
+	if err := forged.Validate(); err == nil {
+		t.Fatal("pack without provenance index accepted")
+	}
+	forged.ProvenanceIndex = ProvenanceIndex{"delegations.jsonl#/0/expires_at": "/allow"}
+	if err := forged.Validate(); err == nil {
+		t.Fatal("pack with a forged provenance index accepted")
+	}
+}
+
+func TestPackApplyRecordsProjectionLineage(t *testing.T) {
+	pack := packFixture(t)
+	version, digest, index, err := pack.mandateLineage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Projections = map[string]PackProjection{
+		"h": {Entry: "hook", MandateVersion: version, MandateDigest: digest, ProvenanceIndex: index},
+	}
+	outDir := t.TempDir()
+	if _, err := ApplyMandatePack(pack, "h", outDir); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(outDir, "harness.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var harness map[string]any
+	if err := json.Unmarshal(data, &harness); err != nil {
+		t.Fatal(err)
+	}
+	if intValue(harness["mandate_version"]) != version || stringField(harness, "mandate_digest") != digest {
+		t.Fatalf("harness.json lineage = %v", harness)
+	}
+	recorded := AsMap(harness["provenance_index"])
+	if len(recorded) != len(index) {
+		t.Fatalf("harness.json provenance = %v, want %v", recorded, index)
+	}
+	// A stale projection is refused before anything is written.
+	pack.Projections = map[string]PackProjection{
+		"h": {Entry: "hook", MandateVersion: version, MandateDigest: "deadbeef", ProvenanceIndex: index},
+	}
+	if _, err := ApplyMandatePack(pack, "h", t.TempDir()); err == nil {
+		t.Fatal("stale projection applied")
+	}
+}
+
+func TestPackProjectionRefusesUngrantedToolPair(t *testing.T) {
+	pack := packFixture(t)
+	// The same action name exists on a system the mandate does not grant.
+	// An action-only filter must not select it: the pair is checked as one
+	// tuple (P2-R02), never as an independent action list x system list.
+	pack.Tools = append(pack.Tools, ToolMapping{
+		Name: "admin_ads", Action: "ad.credit.purchase", System: "stripe",
+		Stage: StageSideEffect, AllowedArgs: []string{"amount"},
+	})
+	pack.Projections = map[string]PackProjection{
+		"pair": {Entry: "hook", ToolActions: []string{"ad.credit.purchase"}},
+	}
+	if err := pack.Validate(); err == nil {
+		t.Fatal("projection selecting an ungranted (action, system) pair accepted")
+	}
+}
+
 func TestPackApply(t *testing.T) {
 	pack := packFixture(t)
 	pack.Projections = map[string]PackProjection{
-		"claude-code": {Entry: "hook", SettingsFragment: map[string]any{"hooks": map[string]any{"PreToolUse": []any{}}}},
+		"claude-code": withLineage(t, pack, PackProjection{Entry: "hook", SettingsFragment: map[string]any{"hooks": map[string]any{"PreToolUse": []any{}}}}),
 	}
 	signer, pub := newSigner(t, "pack_signer")
 	if err := SignMandatePack(&pack, signer); err != nil {
@@ -186,12 +320,12 @@ func TestPackBuildCLI(t *testing.T) {
 func TestPackApplyNarrowsProjection(t *testing.T) {
 	pack := packFixture(t)
 	pack.Projections = map[string]PackProjection{
-		"narrow": {
+		"narrow": withLineage(t, pack, PackProjection{
 			Entry: "wrap", Systems: []string{"zendesk"},
 			ToolActions:  []string{"support.ticket.lookup"},
 			AllowedArgs:  map[string][]string{"lookup_ticket": {"ticket_id"}},
 			CeilingStage: StageSideEffect,
-		},
+		}),
 	}
 	signer, pub := newSigner(t, "pack_signer")
 	if err := SignMandatePack(&pack, signer); err != nil {
@@ -241,19 +375,19 @@ func TestPackApplyNarrowsProjection(t *testing.T) {
 func TestPackCeilingStageEnforced(t *testing.T) {
 	pack := packFixture(t)
 	pack.Projections = map[string]PackProjection{
-		"too-low": {Entry: "hook", CeilingStage: StageRead},
+		"too-low": withLineage(t, pack, PackProjection{Entry: "hook", CeilingStage: StageRead}),
 	}
 	if err := pack.Validate(); err == nil {
 		t.Fatal("ceiling below a tool's stage accepted (purchase_ads is side_effect)")
 	}
 	pack.Projections = map[string]PackProjection{
-		"ok": {Entry: "hook", CeilingStage: StageSideEffect},
+		"ok": withLineage(t, pack, PackProjection{Entry: "hook", CeilingStage: StageSideEffect}),
 	}
 	if err := pack.Validate(); err != nil {
 		t.Fatalf("valid ceiling rejected: %v", err)
 	}
 	pack.Projections = map[string]PackProjection{
-		"bad": {Entry: "hook", CeilingStage: "magic"},
+		"bad": withLineage(t, pack, PackProjection{Entry: "hook", CeilingStage: "magic"}),
 	}
 	if err := pack.Validate(); err == nil {
 		t.Fatal("invalid ceiling stage accepted")
@@ -264,7 +398,7 @@ func TestPackProjectionResiduals(t *testing.T) {
 	pack := packFixture(t)
 	// Effects narrow like systems (and widen-checked).
 	pack.Projections = map[string]PackProjection{
-		"fx": {Entry: "hook", Effects: []string{"read"}},
+		"fx": withLineage(t, pack, PackProjection{Entry: "hook", Effects: []string{"read"}}),
 	}
 	if err := pack.Validate(); err != nil {
 		t.Fatalf("narrowing effects rejected: %v", err)
@@ -294,14 +428,14 @@ func TestPackProjectionResiduals(t *testing.T) {
 		}
 	}
 	pack.Projections = map[string]PackProjection{
-		"fx": {Entry: "hook", Effects: []string{"admin"}},
+		"fx": withLineage(t, pack, PackProjection{Entry: "hook", Effects: []string{"admin"}}),
 	}
 	if err := pack.Validate(); err == nil {
 		t.Fatal("widening effects accepted")
 	}
 	// A projection that selects no tool is a build error, not an empty gate.
 	pack.Projections = map[string]PackProjection{
-		"empty": {Entry: "hook", Systems: []string{"zendesk"}, ToolActions: []string{"ad.credit.purchase"}},
+		"empty": withLineage(t, pack, PackProjection{Entry: "hook", Systems: []string{"zendesk"}, ToolActions: []string{"ad.credit.purchase"}}),
 	}
 	if err := pack.Validate(); err == nil {
 		t.Fatal("zero-tool projection accepted (would write an empty registry)")
@@ -309,7 +443,7 @@ func TestPackProjectionResiduals(t *testing.T) {
 	// The signed pack in the applied dir is explicitly named as the authority
 	// source, not an ambiguous pack.json.
 	pack = packFixture(t)
-	pack.Projections = map[string]PackProjection{"ok": {Entry: "hook"}}
+	pack.Projections = map[string]PackProjection{"ok": withLineage(t, pack, PackProjection{Entry: "hook"})}
 	outDir = t.TempDir()
 	if _, err := ApplyMandatePack(pack, "ok", outDir); err != nil {
 		t.Fatal(err)

@@ -295,7 +295,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	if err != nil {
 		return "", nil, err
 	}
-	warnings, constraints, err := mandateConstraints(&mandate, tools)
+	warnings, constraints, predicateSources, err := mandateConstraints(&mandate, tools)
 	if err != nil {
 		return "", nil, err
 	}
@@ -333,6 +333,16 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	if err != nil {
 		return "", nil, err
 	}
+	// P1-R04: every enforced element carries a pointer into a mandate clause,
+	// and an orphan fails compilation (MD-E008).
+	provIndex, err := buildProvenance(&mandate, constraints, predicateSources)
+	if err != nil {
+		return "", nil, err
+	}
+	provDocs := normalizeProvenanceArtifacts(compiledProvenanceDocs(delegation.ToMap(), profileDoc, mandate.RequireApproval, mandate.ApproverRegistry))
+	if err := checkProvenanceIndex(provIndex, requiredProvenance(provDocs), provDocs, mandateCanonical); err != nil {
+		return "", nil, err
+	}
 	config.MandateVersion = mandate.Version
 	config.MandateDigest = mandateHash
 	configData, err := json.MarshalIndent(config, "", "  ")
@@ -340,13 +350,14 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		return "", nil, err
 	}
 	digestInput := map[string]any{
-		"mandate":     mandateCanonical,
-		"subject":     mandate.Principal.ToMap(),
-		"actor_id":    mandate.AgentID,
-		"expires_at":  mandate.ExpiresAt,
-		"constraints": constraints,
-		"profile":     profileDoc,
-		"tools":       tools,
+		"mandate":          mandateCanonical,
+		"subject":          mandate.Principal.ToMap(),
+		"actor_id":         mandate.AgentID,
+		"expires_at":       mandate.ExpiresAt,
+		"constraints":      constraints,
+		"profile":          profileDoc,
+		"tools":            tools,
+		"provenance_index": provIndex,
 	}
 	digestData, err := CanonicalJSON(digestInput)
 	if err != nil {
@@ -356,17 +367,18 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	bundleDigest := hex.EncodeToString(digestSum[:])
 	warnings = append(signWarnings, warnings...)
 	bundle := map[string]any{
-		"compiler":        "v1",
-		"bundle_digest":   bundleDigest,
-		"mandate_sha256":  mandateHash,
-		"agent_id":        mandate.AgentID,
-		"tools":           len(tools),
-		"approvals":       mandate.RequireApproval,
-		"retention_years": mandate.RetentionYears,
-		"warnings":        warnings,
-		"mandate_signed":  signedVerified,
-		"generated_by":    "agentid compile",
-		"issued_at":       time.Now().UTC().Format(time.RFC3339),
+		"compiler":         "v1",
+		"bundle_digest":    bundleDigest,
+		"mandate_sha256":   mandateHash,
+		"agent_id":         mandate.AgentID,
+		"tools":            len(tools),
+		"approvals":        mandate.RequireApproval,
+		"retention_years":  mandate.RetentionYears,
+		"warnings":         warnings,
+		"mandate_signed":   signedVerified,
+		"generated_by":     "agentid compile",
+		"issued_at":        time.Now().UTC().Format(time.RFC3339),
+		"provenance_index": provIndex,
 	}
 	if mandate.ApproverRegistry != nil {
 		// Pinned by digest inside the signed mandate, so a registry change
@@ -407,8 +419,10 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 // mandateConstraints derives delegation constraints from the mandate and
 // stamps budget keys onto tools when a monthly cap applies. Denied
 // actions lose their permission (calls still deny with receipts);
-// tools outside allow.systems get no permission either.
-func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[string]any, error) {
+// tools outside allow.systems get no permission either. predicateSources
+// carries one mandate JSON pointer per emitted predicate, in emission order,
+// so the provenance index can attribute every enforced predicate (P1-R04).
+func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[string]any, []string, error) {
 	allowedSystems := map[string]bool{}
 	for _, s := range mandate.Allow.Systems {
 		allowedSystems[s] = true
@@ -548,6 +562,7 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 	sort.Strings(spendActions)
 	if len(spendActions) > 0 {
 		var predicates []any
+		var predicateSources []string
 		actionList := func() []any {
 			out := make([]any, len(spendActions))
 			for i, a := range spendActions {
@@ -560,6 +575,7 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 				"type": "max", "path": "/attributes/amount",
 				"value": cap.Value, "actions": actionList(),
 			})
+			predicateSources = append(predicateSources, "/allow/caps/max_amount")
 		}
 		if mandate.Allow.Caps.MonthlySpendUSD != "" {
 			predicates = append(predicates, map[string]any{
@@ -567,11 +583,12 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 				"max": mandate.Allow.Caps.MonthlySpendUSD, "key": mandate.AgentID,
 				"period_seconds": 2592000, "actions": actionList(),
 			})
+			predicateSources = append(predicateSources, "/allow/caps/monthly_spend_usd")
 		}
-		for _, c := range mandate.Allow.Caps.List {
+		for i, c := range mandate.Allow.Caps.List {
 			value, err := capMajorUnits(c)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			actions := actionsForCap(c.Key)
 			if len(actions) == 0 {
@@ -582,8 +599,9 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 				"type": "sum_max", "path": "/attributes/amount",
 				"max": value, "key": c.Key, "actions": actions,
 			})
+			predicateSources = append(predicateSources, fmt.Sprintf("/allow/caps/%d", i))
 		}
-		for _, entry := range mandate.RequireApproval {
+		for i, entry := range mandate.RequireApproval {
 			value := entry.AboveUSD
 			if entry.AmountAbove != nil && entry.AmountAbove.Value != "" {
 				value = entry.AmountAbove.Value
@@ -600,17 +618,19 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 				"type": "cosign_above", "path": "/attributes/amount",
 				"value": value, "actions": actions,
 			})
+			predicateSources = append(predicateSources, fmt.Sprintf("/require_approval/%d", i))
 		}
 		if len(predicates) > 0 {
 			constraints["predicates"] = predicates
 		}
+		return warnings, constraints, predicateSources, nil
 	} else if mandate.Allow.Caps.MaxAmount != nil || mandate.Allow.Caps.MonthlySpendUSD != "" {
 		warnings = append(warnings, "mandate caps ignored: no amount-bearing tools in allow.systems")
 	}
 	if len(constraints) == 1 && len(permissions) == 0 {
 		warnings = append(warnings, "mandate compiles to zero permissions — every call will deny")
 	}
-	return warnings, constraints, nil
+	return warnings, constraints, nil, nil
 }
 
 func validateMandate(m *Mandate) error {

@@ -22,7 +22,10 @@ type MandatePack struct {
 	Tools         []ToolMapping             `json:"tools"`
 	Profile       map[string]any            `json:"profile"`
 	Projections   map[string]PackProjection `json:"projections,omitempty"`
-	Signature     *Signature                `json:"signature,omitempty"`
+	// ProvenanceIndex is the mandate's authority lineage (artifact JSON
+	// pointer -> mandate JSON pointer, P1-R04). A projection must carry it.
+	ProvenanceIndex ProvenanceIndex `json:"provenance_index,omitempty"`
+	Signature       *Signature      `json:"signature,omitempty"`
 }
 
 // PackProjection is one harness view of the pack. A projection may only
@@ -39,6 +42,13 @@ type PackProjection struct {
 	// CeilingStage caps every projected tool's stage; a tool above it is a
 	// build error (the harness could not fully enforce the pack).
 	CeilingStage string `json:"ceiling_stage,omitempty"`
+	// MandateVersion and MandateDigest name the mandate this projection was
+	// compiled from; ProvenanceIndex is that mandate's authority lineage
+	// (P1-R09). The gate refuses a projection below its floor (P1-K rule) or
+	// carrying a different mandate than the pack.
+	MandateVersion  int             `json:"mandate_version,omitempty"`
+	MandateDigest   string          `json:"mandate_digest,omitempty"`
+	ProvenanceIndex ProvenanceIndex `json:"provenance_index,omitempty"`
 }
 
 var packEntries = map[string]bool{"hook": true, "wrap": true, "mcp-serve": true, "hook-serve": true}
@@ -90,6 +100,11 @@ func BuildMandatePack(mandatePath, toolsPath, profilePath, projectionsPath strin
 			return MandatePack{}, fmt.Errorf("pack projections: %w", err)
 		}
 	}
+	_, _, lineage, err := pack.mandateLineage()
+	if err != nil {
+		return MandatePack{}, err
+	}
+	pack.ProvenanceIndex = lineage
 	if err := pack.Validate(); err != nil {
 		return MandatePack{}, err
 	}
@@ -107,6 +122,9 @@ func (p MandatePack) unsigned() map[string]any {
 	}
 	if len(p.Projections) > 0 {
 		out["projections"] = p.Projections
+	}
+	if len(p.ProvenanceIndex) > 0 {
+		out["provenance_index"] = p.ProvenanceIndex
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
@@ -164,9 +182,93 @@ func (p MandatePack) Validate() error {
 	if _, err := ProfileFromMap(p.Profile); err != nil {
 		return fmt.Errorf("pack profile: %w", err)
 	}
+	mandateVersion, mandateDigest, lineage, err := p.mandateLineage()
+	if err != nil {
+		return fmt.Errorf("pack mandate lineage: %w", err)
+	}
+	if !equalProvenance(p.ProvenanceIndex, lineage) {
+		return errors.New("pack: provenance_index does not match the mandate's compiled lineage")
+	}
 	for name, projection := range p.Projections {
 		if err := p.checkProjection(name, projection); err != nil {
 			return err
+		}
+		if err := checkProjectionMandate(name, projection, mandateVersion, mandateDigest, lineage); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// mandateLineage is the (version, digest, provenance index) every projection
+// of this pack must carry: the mandate compiled to its enforced elements.
+func (p MandatePack) mandateLineage() (int, string, ProvenanceIndex, error) {
+	raw, err := json.Marshal(p.Mandate)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	var mandate Mandate
+	if err := json.Unmarshal(raw, &mandate); err != nil {
+		return 0, "", nil, err
+	}
+	if err := validateMandate(&mandate); err != nil {
+		return 0, "", nil, err
+	}
+	// Constraints are derived on a copy: mandateConstraints stamps budget
+	// keys onto tools, and lineage must not mutate the pack.
+	tools := append([]ToolMapping(nil), p.Tools...)
+	_, constraints, sources, err := mandateConstraints(&mandate, tools)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	index, err := buildProvenance(&mandate, constraints, sources)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	_, digest, err := canonicalMandateDigest(&mandate)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	return mandate.Version, digest, index, nil
+}
+
+func equalProvenance(a, b ProvenanceIndex) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, value := range a {
+		if b[key] != value {
+			return false
+		}
+	}
+	return true
+}
+
+// checkProjectionMandate enforces P1-R09: a projection carries the mandate
+// digest it was compiled from (checked against the configured floor with the
+// P1-K rule, never hash ordering) and the mandate's provenance index.
+func checkProjectionMandate(name string, projection PackProjection, mandateVersion int, mandateDigest string, mandateProvenance ProvenanceIndex) error {
+	if projection.MandateVersion == 0 || projection.MandateDigest == "" {
+		return fmt.Errorf("pack projection %q: mandate_version and mandate_digest are required (MD-E010)", name)
+	}
+	if !mandateAtOrAboveFloor(projection.MandateVersion, projection.MandateDigest, mandateVersion, mandateDigest) {
+		return fmt.Errorf("pack projection %q: mandate %d/%q is below the configured floor %d/%q (MD-E010)",
+			name, projection.MandateVersion, projection.MandateDigest, mandateVersion, mandateDigest)
+	}
+	if projection.MandateVersion != mandateVersion {
+		return fmt.Errorf("pack projection %q: mandate version %d is not the pack mandate version %d (MD-E010)",
+			name, projection.MandateVersion, mandateVersion)
+	}
+	if len(projection.ProvenanceIndex) == 0 {
+		return fmt.Errorf("pack projection %q: provenance_index is required (P1-R09)", name)
+	}
+	for key, source := range projection.ProvenanceIndex {
+		want, ok := mandateProvenance[key]
+		if !ok {
+			return fmt.Errorf("pack projection %q: provenance %q is not in the mandate index", name, key)
+		}
+		if want != source {
+			return fmt.Errorf("pack projection %q: provenance %q = %q, mandate says %q", name, key, source, want)
 		}
 	}
 	return nil
@@ -197,6 +299,18 @@ func mandateSystemsAndEffects(mandate map[string]any) (systems, effects map[stri
 		}
 	}
 	return systems, effects
+}
+
+// mandateGrantPairs returns the exact (action, system) pairs a v1 mandate
+// grants. A legacy systems/effects mandate has no pair list; callers fall
+// back to its system set.
+func mandateGrantPairs(mandate map[string]any) map[[2]string]bool {
+	pairs := map[[2]string]bool{}
+	for _, raw := range AsSlice(AsMap(mandate["allow"])["permissions"]) {
+		grant := AsMap(raw)
+		pairs[[2]string{stringField(grant, "action"), stringField(grant, "system")}] = true
+	}
+	return pairs
 }
 
 // checkProjection enforces projection ⊆ pack: systems, tool actions and
@@ -231,10 +345,21 @@ func (p MandatePack) checkProjection(name string, projection PackProjection) err
 			return fmt.Errorf("pack projection %q: action %q is not in the tools registry (projection would widen)", name, action)
 		}
 	}
+	pairs := mandateGrantPairs(p.Mandate)
 	selected := 0
 	for _, tool := range p.Tools {
-		if projection.selects(tool) {
-			selected++
+		if !projection.selects(tool) {
+			continue
+		}
+		selected++
+		// The pair is the grant unit: a tool whose action is granted under a
+		// different system is not granted (P2-R02).
+		if len(pairs) > 0 {
+			if !pairs[[2]string{tool.Action, tool.System}] {
+				return fmt.Errorf("pack projection %q: tool %q (%s/%s) is not granted by the mandate (projection would widen)", name, tool.Name, tool.Action, tool.System)
+			}
+		} else if !systems[tool.System] {
+			return fmt.Errorf("pack projection %q: tool %q system %q is not in the mandate (projection would widen)", name, tool.Name, tool.System)
 		}
 	}
 	if selected == 0 {
@@ -316,6 +441,16 @@ func ApplyMandatePack(pack MandatePack, harness, outDir string) ([]string, error
 		}
 		return nil, fmt.Errorf("pack: no projection for harness %q (known: %s)", harness, strings.Join(known, ", "))
 	}
+	mandateVersion, mandateDigest, lineage, err := pack.mandateLineage()
+	if err != nil {
+		return nil, err
+	}
+	if err := pack.checkProjection(harness, projection); err != nil {
+		return nil, err
+	}
+	if err := checkProjectionMandate(harness, projection, mandateVersion, mandateDigest, lineage); err != nil {
+		return nil, err
+	}
 	digest, err := pack.Digest()
 	if err != nil {
 		return nil, err
@@ -377,6 +512,8 @@ func ApplyMandatePack(pack MandatePack, harness, outDir string) ([]string, error
 		"harness.json": map[string]any{
 			"harness": harness, "entry": projection.Entry, "addr": projection.Addr,
 			"ceiling_stage": projection.CeilingStage, "pack_digest": digest,
+			"mandate_version": projection.MandateVersion, "mandate_digest": projection.MandateDigest,
+			"provenance_index": projection.ProvenanceIndex,
 		},
 	}
 	if projection.SettingsFragment != nil {

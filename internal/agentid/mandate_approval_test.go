@@ -17,7 +17,7 @@ func TestApprovalRuleAmountAboveAndSystemScope(t *testing.T) {
 		{Name: "r", Action: "refund", System: "zendesk", AllowedArgs: []string{"amount"}},
 		{Name: "c", Action: "credit", System: "stripe", AllowedArgs: []string{"amount"}},
 	}
-	_, constraints, err := mandateConstraints(m, tools)
+	_, constraints, _, err := mandateConstraints(m, tools)
 	if err != nil {
 		t.Fatal(err)
 	}
