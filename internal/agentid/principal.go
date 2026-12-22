@@ -69,6 +69,24 @@ func (p PrincipalRef) validate() error {
 	return nil
 }
 
+// validateDraft is the non-authored counterpart (P1-R10): a draft names the
+// principal it is proposed for (kind, subject) but cannot vouch for an issuer
+// - an issuer reference is a trust anchor a human adds on adoption.
+func (p PrincipalRef) validateDraft() error {
+	switch p.Kind {
+	case "human", "org":
+	default:
+		return fmt.Errorf("mandate: principal.kind must be human or org, got %q", p.Kind)
+	}
+	if p.Subject == "" {
+		return errors.New("mandate: principal.subject is required")
+	}
+	if strings.Contains(p.Subject, "@") {
+		return errors.New("mandate: principal.subject must be an OIDC reference, never a raw email")
+	}
+	return nil
+}
+
 // ToMap projects the reference into the delegation subject map using the P5 §3
 // field names. Delegation subjects remain untyped maps.
 func (p PrincipalRef) ToMap() map[string]any {

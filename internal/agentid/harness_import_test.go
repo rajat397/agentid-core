@@ -141,6 +141,7 @@ func TestDoctorImportMatrixCLI(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(outDir, harness, "tools.json")); err != nil {
 			t.Fatalf("%s draft missing: %v", harness, err)
 		}
+		assertGeneratedDraft(t, filepath.Join(outDir, harness, "mandate.draft.json"))
 	}
 	if !strings.Contains(stdout, "imported") {
 		t.Fatalf("summary missing:\n%s", stdout)

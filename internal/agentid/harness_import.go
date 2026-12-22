@@ -309,10 +309,11 @@ func WriteHarnessDraft(harness string, names []string, outDir string) error {
 		})
 	}
 	draft := Mandate{
-		AgentID:   "imported-agent",
-		Principal: PrincipalRef{Kind: "human", Subject: "operator"},
-		Allow:     MandateAllow{Systems: names},
-		ExpiresAt: dateTimeNow().Add(90 * 24 * time.Hour).Format(timeLayout),
+		AgentID:    "imported-agent",
+		Principal:  PrincipalRef{Kind: "human", Subject: "operator"},
+		Allow:      MandateAllow{Systems: names},
+		ExpiresAt:  dateTimeNow().Add(90 * 24 * time.Hour).Format(timeLayout),
+		Provenance: MandateProvenanceGenerated,
 	}
 	dir := filepath.Join(outDir, harness)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

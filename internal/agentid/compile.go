@@ -683,6 +683,11 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 }
 
 func validateMandate(m *Mandate) error {
+	// P1-R10 (MD-E011) runs before the schema gate: a non-authored draft is
+	// refused for trust-bearing content whatever its schema completeness.
+	if err := validateDraftProvenance(m); err != nil {
+		return err
+	}
 	if m.SchemaVersion == "" {
 		return errors.New("mandate: schema_version is required (agentid-mandate/v1); legacy mandates are import-only (P1-R14)")
 	}
@@ -868,7 +873,11 @@ func validateMandateV1(m *Mandate) error {
 	if m.SchemaVersion != mandateSchemaV1 {
 		return fmt.Errorf("mandate: unknown schema_version %q (want %q)", m.SchemaVersion, mandateSchemaV1)
 	}
-	if err := m.Principal.validate(); err != nil {
+	if m.Provenance == MandateProvenanceAuthored {
+		if err := m.Principal.validate(); err != nil {
+			return err
+		}
+	} else if err := m.Principal.validateDraft(); err != nil {
 		return err
 	}
 	required := []struct {
@@ -885,7 +894,12 @@ func validateMandateV1(m *Mandate) error {
 		{"stage_ceiling", m.StageCeiling != ""},
 		{"data_classes", m.DataClasses != nil},
 		{"session_scope", m.SessionScope != ""},
-		{"approver_registry", m.ApproverRegistry != nil},
+		// P1-R01 requires the registry of a complete mandate. A non-authored
+		// draft never carries one (P1-R10 already refused it above), and
+		// requiring it here would make every draft invalid and push
+		// generators to invent a registry. It is required exactly once the
+		// mandate is authored.
+		{"approver_registry", m.ApproverRegistry != nil || m.Provenance != MandateProvenanceAuthored},
 		{"recertify_every", m.RecertifyEvery != ""},
 		{"evidence_retention", m.EvidenceRetention != ""},
 		{"provenance", m.Provenance != ""},
@@ -907,7 +921,7 @@ func validateMandateV1(m *Mandate) error {
 		return fmt.Errorf("mandate: unknown stage_ceiling %q", m.StageCeiling)
 	}
 	switch m.Provenance {
-	case "authored", "generated", "imported", "incident-derived":
+	case MandateProvenanceAuthored, MandateProvenanceGenerated, MandateProvenanceImported, MandateProvenanceIncidentDerived:
 	default:
 		return fmt.Errorf("mandate: unknown provenance %q", m.Provenance)
 	}
@@ -916,7 +930,9 @@ func validateMandateV1(m *Mandate) error {
 	default:
 		return fmt.Errorf("mandate: unknown session_scope %q", m.SessionScope)
 	}
-	if m.ApproverRegistry.ID == "" || m.ApproverRegistry.Version == 0 || m.ApproverRegistry.Digest == "" {
+	// A non-authored draft has no registry (P1-R10); an authored mandate
+	// without one already failed the required check above.
+	if m.ApproverRegistry != nil && (m.ApproverRegistry.ID == "" || m.ApproverRegistry.Version == 0 || m.ApproverRegistry.Digest == "") {
 		return errors.New("mandate: approver_registry requires id, version and digest")
 	}
 	if m.UnknownEffectRule != nil && m.UnknownEffectRule.ApproverRole == "" {

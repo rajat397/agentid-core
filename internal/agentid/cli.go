@@ -844,10 +844,11 @@ func cmdDoctorDiscoverLiveURL(endpoint, server, outDir string, stdout, stderr io
 // classification summary for a discovered tool set.
 func writeDiscoveryDrafts(server string, tools []ToolMapping, outDir string, stdout, stderr io.Writer) int {
 	draft := Mandate{
-		AgentID:   "imported-agent",
-		Principal: PrincipalRef{Kind: "human", Subject: "operator"},
-		Allow:     MandateAllow{Systems: []string{server}},
-		ExpiresAt: dateTimeNow().Add(90 * 24 * time.Hour).Format(timeLayout),
+		AgentID:    "imported-agent",
+		Principal:  PrincipalRef{Kind: "human", Subject: "operator"},
+		Allow:      MandateAllow{Systems: []string{server}},
+		ExpiresAt:  dateTimeNow().Add(90 * 24 * time.Hour).Format(timeLayout),
+		Provenance: MandateProvenanceGenerated,
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -927,10 +928,11 @@ func cmdDoctorImportMCP(clientPath, outDir string, stdout, stderr io.Writer) int
 		})
 	}
 	draft := Mandate{
-		AgentID:   "imported-agent",
-		Principal: PrincipalRef{Kind: "human", Subject: "operator"},
-		Allow:     MandateAllow{Systems: names},
-		ExpiresAt: dateTimeNow().Add(90 * 24 * time.Hour).Format(timeLayout),
+		AgentID:    "imported-agent",
+		Principal:  PrincipalRef{Kind: "human", Subject: "operator"},
+		Allow:      MandateAllow{Systems: names},
+		ExpiresAt:  dateTimeNow().Add(90 * 24 * time.Hour).Format(timeLayout),
+		Provenance: MandateProvenanceGenerated,
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -987,9 +989,10 @@ func cmdDoctorImport(settingsPath, outDir string, stdout, stderr io.Writer) int 
 	}
 	leaf := cfg.Chain[len(cfg.Chain)-1]
 	draft := Mandate{
-		AgentID:   stringField(leaf.Actor, "id"),
-		Principal: legacyPrincipalRef(leaf.Subject), // import-only (P1-R14)
-		ExpiresAt: leaf.ExpiresAt,
+		AgentID:    stringField(leaf.Actor, "id"),
+		Principal:  legacyPrincipalRef(leaf.Subject), // import-only (P1-R14)
+		ExpiresAt:  leaf.ExpiresAt,
+		Provenance: MandateProvenanceGenerated,
 	}
 	var warnings []string
 	seenSystems := map[string]bool{}

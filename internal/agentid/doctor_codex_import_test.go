@@ -44,6 +44,7 @@ func TestDoctorImportCodexTOMLConfig(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("codex import exit %d stdout=%s stderr=%s", code, stdout, errOut)
 	}
+	assertGeneratedDraft(t, filepath.Join(outDir, "mandate.draft.json"))
 	draftData, err := os.ReadFile(filepath.Join(outDir, "mandate.draft.json"))
 	if err != nil {
 		t.Fatal(err)

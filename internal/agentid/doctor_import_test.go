@@ -38,6 +38,7 @@ func TestDoctorImportClaudeSettings(t *testing.T) {
 		t.Fatalf("doctor --import exit %d stdout=%s stderr=%s", code, out, errOut)
 	}
 	draftPath := filepath.Join(outDir, "mandate.draft.json")
+	assertGeneratedDraft(t, draftPath)
 	data, err := os.ReadFile(draftPath)
 	if err != nil {
 		t.Fatalf("draft mandate missing: %v", err)
