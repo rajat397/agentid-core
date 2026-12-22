@@ -3,9 +3,7 @@ package agentid
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -179,9 +177,11 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 }
 
 // cmdReceiptsPromote writes a promoted mandate version: it verifies the
-// sink chain, tallies evidence, and stamps a PromotionRecord (approver +
-// stage + receipt count + sink head) onto a copy of the mandate with its
-// Version incremented. Promotion never happens from prompt text (§4.11).
+// sink chain, validates the shadow evidence, and stamps a PromotionRecord
+// (approver + stage + receipt count + sink head + shadow report reference)
+// onto a copy of the mandate with its Version incremented. Promotion never
+// happens from prompt text (§4.11) and never on irreversible effect classes
+// (P8-R06); an unelapsed canary blocks the next promotion (P1-R13).
 func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 	sinkDir, mandatePath, outPath, stage, approver, shadowReport, coApprover := "", "", "", "", "", "", ""
 	canaryHours := 0
@@ -190,7 +190,7 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 		switch args[i] {
 		case "--sink", "--mandate", "--out", "--stage", "--approver", "--shadow-report", "--min-receipts", "--co-approver", "--canary-hours":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "usage: agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A")
+				fmt.Fprintln(stderr, "usage: agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A --shadow-report REPORT.json")
 				return 2
 			}
 			switch args[i] {
@@ -230,12 +230,35 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if sinkDir == "" || mandatePath == "" || outPath == "" || stage == "" || approver == "" {
-		fmt.Fprintln(stderr, "usage: agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A")
+		fmt.Fprintln(stderr, "usage: agentid receipts promote --sink DIR --mandate M --out OUT --stage S --approver A --shadow-report REPORT.json")
+		return 2
+	}
+	if shadowReport == "" {
+		fmt.Fprintln(stderr, "receipts promote: --shadow-report is required: a promotion needs a shadow report digest and a receipt count over a shadow window (P1-R13)")
 		return 2
 	}
 	if coApprover != "" && coApprover == approver {
 		fmt.Fprintln(stderr, "receipts promote: --co-approver must differ from --approver (dual sign-off)")
 		return 2
+	}
+	mandateData, err := os.ReadFile(mandatePath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	mandate, _, err := readMandateFile(mandatePath, mandateData)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	now := dateTimeNow()
+	if err := checkPromotionCanary(&mandate, now); err != nil {
+		fmt.Fprintln(stderr, "receipts promote: "+err.Error())
+		return 1
+	}
+	if err := refuseIrreversibleShadow(&mandate, "receipts promote"); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 	ledger, err := LoadLedgerFromSinkDir(sinkDir)
 	if err != nil {
@@ -254,31 +277,14 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "receipts promote: %d receipts < --min-receipts %d\n", len(ledger.Receipts), minReceipts)
 		return 1
 	}
-	shadowSHA := ""
-	if shadowReport != "" {
-		reportData, err := os.ReadFile(shadowReport)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		sum := sha256.Sum256(reportData)
-		shadowSHA = hex.EncodeToString(sum[:])
-	}
-	mandateData, err := os.ReadFile(mandatePath)
+	reportData, err := os.ReadFile(shadowReport)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	var mandate Mandate
-	if isYAMLMandate(mandatePath, mandateData) {
-		parsed, err := parseMandateYAML(mandateData)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		mandate = *parsed
-	} else if err := json.Unmarshal(mandateData, &mandate); err != nil {
-		fmt.Fprintln(stderr, err)
+	shadow, err := validatePromotionShadow(reportData, &mandate, ledger, now)
+	if err != nil {
+		fmt.Fprintln(stderr, "receipts promote: "+err.Error())
 		return 1
 	}
 	head, err := ledger.Receipts[len(ledger.Receipts)-1].Hash()
@@ -298,11 +304,13 @@ func cmdReceiptsPromote(args []string, stdout, stderr io.Writer) int {
 	mandate.Version++
 	promotion := &PromotionRecord{
 		Stage: stage, Approver: approver, CoApprover: coApprover,
-		PromotedAt: dateTimeNow().Format(timeLayout),
-		Receipts:   len(ledger.Receipts), SinkHead: head, ShadowReportSHA: shadowSHA,
+		PromotedAt: now.Format(timeLayout),
+		Receipts:   len(ledger.Receipts), SinkHead: head,
+		ShadowReportSHA: shadow.ReportSHA, ShadowReceipts: shadow.Receipts,
+		ShadowWindowFrom: shadow.From, ShadowWindowTo: shadow.To,
 	}
 	if canaryHours > 0 {
-		promotion.CanaryUntil = dateTimeNow().Add(time.Duration(canaryHours) * time.Hour).Format(timeLayout)
+		promotion.CanaryUntil = now.Add(time.Duration(canaryHours) * time.Hour).Format(timeLayout)
 	}
 	mandate.Promoted = promotion
 	outData, err := json.MarshalIndent(mandate, "", "  ")
@@ -2994,6 +3002,22 @@ func cmdReceiptsSimulate(args []string, stdout, stderr io.Writer) int {
 	}
 	if problems := ledger.VerifyHashes(); len(problems) > 0 {
 		fmt.Fprintf(stderr, "receipt chain invalid: %v\n", problems)
+		return 1
+	}
+	// The shadow step is forbidden on irreversible effect classes (P8-R06,
+	// conflict C1): refuse the trial before compiling it.
+	mandateData, err := os.ReadFile(mandatePath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	mandate, _, err := readMandateFile(mandatePath, mandateData)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := refuseIrreversibleShadow(&mandate, "receipts simulate"); err != nil {
+		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	tmpDir, err := os.MkdirTemp("", "agentid-simulate-")

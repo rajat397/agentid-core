@@ -51,16 +51,21 @@ type Mandate struct {
 
 // PromotionRecord is the sign-off evidence stamped onto a promoted
 // mandate version (design §4.11): who approved, to which stage, on the
-// basis of how many chain-verified receipts.
+// basis of how many chain-verified receipts, and the shadow report the
+// promotion references (P1-R13: report digest + receipt count over the
+// shadow window).
 type PromotionRecord struct {
-	Stage           string `json:"stage"`
-	Approver        string `json:"approver"`
-	CoApprover      string `json:"co_approver,omitempty"`
-	PromotedAt      string `json:"promoted_at"`
-	CanaryUntil     string `json:"canary_until,omitempty"`
-	Receipts        int    `json:"receipts"`
-	SinkHead        string `json:"sink_head"`
-	ShadowReportSHA string `json:"shadow_report_sha256,omitempty"`
+	Stage            string `json:"stage"`
+	Approver         string `json:"approver"`
+	CoApprover       string `json:"co_approver,omitempty"`
+	PromotedAt       string `json:"promoted_at"`
+	CanaryUntil      string `json:"canary_until,omitempty"`
+	Receipts         int    `json:"receipts"`
+	SinkHead         string `json:"sink_head"`
+	ShadowReportSHA  string `json:"shadow_report_sha256,omitempty"`
+	ShadowReceipts   int    `json:"shadow_receipts,omitempty"`
+	ShadowWindowFrom string `json:"shadow_window_from,omitempty"`
+	ShadowWindowTo   string `json:"shadow_window_to,omitempty"`
 }
 
 type MandateAllow struct {
@@ -910,6 +915,10 @@ var mandateV1Fields = map[string]bool{
 	"break_glass": true, "approver_registry": true, "expires_at": true,
 	"recertify_every": true, "evidence_retention": true, "provenance": true,
 	"trust_source": true,
+	// promoted is operator metadata stamped by `receipts promote`, not
+	// mandate authority; accepting it keeps a promoted mandate readable by
+	// `receipts monitor` and by the next promotion's canary check.
+	"promoted": true,
 }
 
 // rejectUnknownV1MandateKeys applies strict decoding to v1 mandates: unknown

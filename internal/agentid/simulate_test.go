@@ -21,6 +21,18 @@ func simulateSink(t *testing.T) (sinkDir, mandatePath, toolsPath string) {
 	t.Cleanup(downstream.Close)
 	t.Setenv("TEST_TOKEN", "test-secret")
 	mandatePath, toolsPath = compileFixtures(t, downstream.URL)
+	// P8-R06 forbids shadow on irreversible effect classes and simulate is
+	// the shadow step, so this fixture's purchase grant is rewritten from
+	// spend to the reversible write. The spend refusal itself is covered by
+	// TestSimulateRefusesIrreversibleEffectClasses.
+	mandatePath = patchedMandate(t, mandatePath, func(doc map[string]any) {
+		for _, raw := range AsSlice(AsMap(doc["allow"])["permissions"]) {
+			grant := AsMap(raw)
+			if stringField(grant, "action") == "ad.credit.purchase" {
+				grant["effect"] = "write"
+			}
+		}
+	})
 	wrapper := compileAndLoad(t, mandatePath, toolsPath, t.TempDir())
 	sinkDir = t.TempDir()
 	wrapper.config.Ledger = &Ledger{SinkDir: sinkDir}
