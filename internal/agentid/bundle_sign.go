@@ -21,6 +21,15 @@ type BundlePolicy struct {
 	// MandateDigest names the mandate by digest. It is the identity the floor
 	// pins, and the gate holds the compiled artifacts, not the mandate file.
 	MandateDigest string
+	// MandateVersion and MandatePrevDigest are the signed chain position
+	// (P1-R08): the mandate version and the digest of its predecessor, empty
+	// at version 1.
+	MandateVersion    int
+	MandatePrevDigest string
+	// ApproverRegistry is the registry reference the mandate pins by digest
+	// (P1-R11). Signing it here is what lets the gate compare a runtime
+	// registry against the pin rather than against an unsigned copy.
+	ApproverRegistry *RegistryRef
 	// Subject, ActorID, ExpiresAt and Constraints come from the leaf
 	// delegation: the enforced authority hop.
 	Subject     map[string]any
@@ -44,6 +53,7 @@ type BundlePolicy struct {
 func (p BundlePolicy) Body() map[string]any {
 	body := map[string]any{
 		"mandate":          p.MandateDigest,
+		"mandate_version":  p.MandateVersion,
 		"subject":          p.Subject,
 		"actor_id":         p.ActorID,
 		"expires_at":       p.ExpiresAt,
@@ -51,6 +61,15 @@ func (p BundlePolicy) Body() map[string]any {
 		"profile":          p.Profile,
 		"tools":            p.Tools,
 		"provenance_index": p.ProvenanceIndex,
+	}
+	// The predecessor digest and the registry pin are absent rather than
+	// empty in the default state, so the same rule (include when present)
+	// holds at compile and at load.
+	if p.MandatePrevDigest != "" {
+		body["mandate_prev_digest"] = p.MandatePrevDigest
+	}
+	if p.ApproverRegistry != nil {
+		body["approver_registry"] = p.ApproverRegistry
 	}
 	// Installability is the default state, so only the exception is
 	// committed: an installable bundle keeps the body it had before the
@@ -112,54 +131,66 @@ func bundleInstallable(doc map[string]any) (bool, error) {
 // verifyBundleSignature enforces P1-R06 at load: the bundle must be signed,
 // the signed policy must be the policy this gate is about to enforce, and
 // every signature must verify under a trusted key. It returns the verified
-// policy body.
-func verifyBundleSignature(bundlePath string, trustedKeyPaths []string, mandateDigest string, chain []Delegation, profile map[string]any, tools []ToolMapping) (map[string]any, error) {
+// policy, including the signed chain position and approver-registry pin
+// (P1-R08, P1-R11).
+func verifyBundleSignature(bundlePath string, trustedKeyPaths []string, mandateDigest string, chain []Delegation, profile map[string]any, tools []ToolMapping) (BundlePolicy, error) {
 	data, err := os.ReadFile(bundlePath)
 	if err != nil {
-		return nil, err
+		return BundlePolicy{}, err
 	}
 	value, err := DecodeJSON(data)
 	if err != nil {
-		return nil, fmt.Errorf("bundle %s: %w", bundlePath, err)
+		return BundlePolicy{}, fmt.Errorf("bundle %s: %w", bundlePath, err)
 	}
 	doc := AsMap(value)
 	signatures := signaturesFromMap(doc["signatures"])
 	if len(signatures) == 0 {
-		return nil, fmt.Errorf("bundle %s is not signed (MD-E004)", bundlePath)
+		return BundlePolicy{}, fmt.Errorf("bundle %s is not signed (MD-E004)", bundlePath)
 	}
 	if len(trustedKeyPaths) == 0 {
-		return nil, errors.New("bundle signature verification needs at least one trusted key (bundle_trusted_keys)")
+		return BundlePolicy{}, errors.New("bundle signature verification needs at least one trusted key (bundle_trusted_keys)")
 	}
 	// The marker is read before verification because it is part of the body
 	// being rebuilt; a flipped value changes the digest, so only the signed
 	// value survives to the refusal below.
 	installable, err := bundleInstallable(doc)
 	if err != nil {
-		return nil, fmt.Errorf("bundle %s: %w", bundlePath, err)
+		return BundlePolicy{}, fmt.Errorf("bundle %s: %w", bundlePath, err)
+	}
+	version, err := intField(doc, "mandate_version")
+	if err != nil {
+		return BundlePolicy{}, fmt.Errorf("bundle %s: %w", bundlePath, err)
+	}
+	registry, err := registryRefFromDoc(doc["approver_registry"])
+	if err != nil {
+		return BundlePolicy{}, fmt.Errorf("bundle %s: %w", bundlePath, err)
 	}
 	policy, err := bundlePolicyForDeployment(mandateDigest, chain, profile, tools, AsMap(doc["provenance_index"]), installable)
 	if err != nil {
-		return nil, err
+		return BundlePolicy{}, err
 	}
+	policy.MandateVersion = version
+	policy.MandatePrevDigest = stringField(doc, "mandate_prev_digest")
+	policy.ApproverRegistry = registry
 	digest, err := policy.Digest()
 	if err != nil {
-		return nil, err
+		return BundlePolicy{}, err
 	}
 	if stored := stringField(doc, "bundle_digest"); stored != digest {
-		return nil, fmt.Errorf("bundle digest mismatch: the bundle records %s but the loaded policy digests to %s (MD-E004)", stored, digest)
+		return BundlePolicy{}, fmt.Errorf("bundle digest mismatch: the bundle records %s but the loaded policy digests to %s (MD-E004)", stored, digest)
 	}
 	var trusted []string
 	for _, path := range trustedKeyPaths {
 		keyData, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return BundlePolicy{}, err
 		}
 		trusted = append(trusted, string(keyData))
 	}
 	body := policy.Body()
 	for i, signature := range signatures {
 		if signature.Alg == "" || signature.Kid == "" || signature.Value == "" {
-			return nil, fmt.Errorf("bundle signature %d is incomplete (alg, kid and value are required)", i)
+			return BundlePolicy{}, fmt.Errorf("bundle signature %d is incomplete (alg, kid and value are required)", i)
 		}
 		verified := false
 		for _, key := range trusted {
@@ -169,11 +200,11 @@ func verifyBundleSignature(bundlePath string, trustedKeyPaths []string, mandateD
 			}
 		}
 		if !verified {
-			return nil, fmt.Errorf("bundle signature %d (kid %q) does not verify under any trusted key (MD-E004)", i, signature.Kid)
+			return BundlePolicy{}, fmt.Errorf("bundle signature %d (kid %q) does not verify under any trusted key (MD-E004)", i, signature.Kid)
 		}
 	}
 	if !installable {
-		return nil, fmt.Errorf("bundle %s is a draft that is not installable (installable: false)", bundlePath)
+		return BundlePolicy{}, fmt.Errorf("bundle %s is a draft that is not installable (installable: false)", bundlePath)
 	}
-	return body, nil
+	return policy, nil
 }
