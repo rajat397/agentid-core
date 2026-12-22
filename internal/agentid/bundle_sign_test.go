@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -98,15 +99,18 @@ func TestLoadRejectsUntrustedBundleSignature(t *testing.T) {
 		if len(signatures) == 0 {
 			t.Fatal("compiled bundle carries no signatures")
 		}
-		last := signatures[0].Value[len(signatures[0].Value)-1]
-		flipped := byte('A')
-		if last == 'A' {
-			flipped = 'B'
+		// Flip a bit in the decoded signature, not the last base64 character:
+		// that character can encode padding bits only, leaving the bytes (and
+		// the signature) unchanged.
+		raw, err := base64.RawURLEncoding.DecodeString(signatures[0].Value)
+		if err != nil {
+			t.Fatal(err)
 		}
-		signatures[0].Value = signatures[0].Value[:len(signatures[0].Value)-1] + string(flipped)
+		raw[0] ^= 0x01
+		signatures[0].Value = base64.RawURLEncoding.EncodeToString(raw)
 		doc["signatures"] = signaturesToMap(signatures)
 		writeJSONDoc(t, bundlePath, doc)
-		_, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json"))
+		_, err = LoadMCPWrapper(filepath.Join(dir, "mcp.json"))
 		if err == nil || !strings.Contains(err.Error(), "does not verify") {
 			t.Fatalf("tampered signature load error = %v, want a signature refusal", err)
 		}
