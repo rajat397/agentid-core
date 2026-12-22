@@ -2344,7 +2344,8 @@ func cmdMCPServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	wrapper.SetAuthToken(authToken)
-	fmt.Fprintf(stdout, "MCP wrapper mounted on %s (authenticated; credentials held by wrapper; approvals at /v1/approvals)\n", addr)
+	installReloadSignal(wrapper, stderr)
+	fmt.Fprintf(stdout, "MCP wrapper mounted on %s (authenticated; credentials held by wrapper; approvals at /v1/approvals; SIGHUP reloads the configuration)\n", addr)
 	mux := http.NewServeMux()
 	mux.Handle("/", NewMCPHandler(wrapper))
 	approvalHandler := ApprovalHandler(wrapper)
@@ -2394,11 +2395,9 @@ func cmdGateway(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	wrapper.SetAuthToken(authToken)
-	if wrapper.metrics == nil {
-		wrapper.metrics = NewMetrics()
-	}
+	installReloadSignal(wrapper, stderr)
 	gateway := NewMCPStreamableHTTPGateway(wrapper, downstream)
-	fmt.Fprintf(stdout, "streamable-HTTP gateway on %s (authenticated; credentials held by wrapper)\n", addr)
+	fmt.Fprintf(stdout, "streamable-HTTP gateway on %s (authenticated; credentials held by wrapper; SIGHUP reloads the configuration)\n", addr)
 	return serveError(http.ListenAndServe(addr, gateway))
 }
 

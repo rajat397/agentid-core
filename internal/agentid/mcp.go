@@ -142,6 +142,17 @@ type MCPWrapper struct {
 	mu           sync.RWMutex
 	authToken    string
 	pqMu         sync.Mutex
+	// reloadMu guards the reloadable authority state (the config below and
+	// everything derived from it). Calls hold the read side for their whole
+	// decision; a reload swaps under the write side, so no call sees a
+	// mixture of two configurations (see reload.go).
+	reloadMu sync.RWMutex
+	// reloadSeq serializes reload attempts so an older load can never
+	// overwrite a newer one.
+	reloadSeq sync.Mutex
+	// configPath is the configuration file this wrapper was loaded from;
+	// Reload re-reads exactly this path. Immutable after load.
+	configPath string
 	// bundlePolicy is the verified canonical unsigned policy body of the
 	// signed bundle (P1-R06); nil when the config names no bundle.
 	bundlePolicy map[string]any
@@ -190,6 +201,11 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	ledger := config.Ledger
 	if ledger == nil {
 		ledger = &Ledger{}
+	}
+	if config.Metrics == nil {
+		// Every gate gets a metric surface: reload outcomes and bundle
+		// staleness must be observable, not inferred.
+		config.Metrics = NewMetrics()
 	}
 	wrapper := &MCPWrapper{config: config, metrics: config.Metrics, ledger: ledger,
 		sessions:   map[string]string{},
@@ -243,7 +259,20 @@ func checkStatusAtIssuedTime(token string, idx int, keys map[string]string, maxA
 
 // HandleRPC handles one JSON-RPC 2.0 request. Only tools/call reaches the
 // downstream service; tools/list advertises names without credentials.
-func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) (response map[string]any) {
+//
+// The call holds the reload read lock for its whole decision: a concurrent
+// reload waits for it, so every field it reads comes from one configuration.
+func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) map[string]any {
+	w.reloadMu.RLock()
+	defer w.reloadMu.RUnlock()
+	return w.handleRPC(ctx, request)
+}
+
+// handleRPC is the unlocked decision path. Callers must hold reloadMu for
+// reading (HandleRPC does; the proxy and hook entry points hold it across
+// their own config reads and call this instead of re-entering HandleRPC,
+// because a recursive read lock can deadlock behind a waiting writer).
+func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (response map[string]any) {
 	started := time.Now()
 	// Async PQ drain (D3): best-effort after the call settles; the queue is
 	// durable, so a failure here only delays the PQ leg, never loses it.
@@ -1258,6 +1287,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if err != nil {
 		return nil, err
 	}
+	wrapper.configPath = path
 	if file.Bundle != "" {
 		wrapper.bundlePolicy = bundlePolicy.Body()
 	}

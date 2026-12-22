@@ -54,7 +54,11 @@ func parseClaudeHookEvent(raw []byte) (map[string]any, error) {
 }
 
 // Decide is the framework-neutral pre-tool decision. Denial fails closed.
+// It holds the reload read lock across its config reads and the gate
+// decision, and calls the unlocked handleRPC (see MCPProxy.ProcessClient).
 func (a *ClaudeHookAdapter) Decide(ctx context.Context, input []byte) HookDecision {
+	a.wrapper.reloadMu.RLock()
+	defer a.wrapper.reloadMu.RUnlock()
 	event, err := parseClaudeHookEvent(input)
 	if err != nil {
 		return HookDecision{Reason: "malformed hook input"}
@@ -77,7 +81,7 @@ func (a *ClaudeHookAdapter) Decide(ctx context.Context, input []byte) HookDecisi
 			"name": toolName, "arguments": AsMap(event["tool_input"]),
 		},
 	}
-	response := a.wrapper.HandleRPC(ctx, request)
+	response := a.wrapper.handleRPC(ctx, request)
 	if AsMap(response["error"]) == nil {
 		meta := AsMap(AsMap(response["result"])["_meta"])
 		decision := HookDecision{Allow: true, ReceiptID: stringField(meta, "receipt_id")}

@@ -56,6 +56,10 @@ func NewMCPProxy(wrapper *MCPWrapper) *MCPProxy {
 // what any registered tool may actually do.
 func (p *MCPProxy) registerDiscoveredTools(tools []any) {
 	w := p.wrapper
+	// Short read lock: this path reads the auto-registration settings and
+	// must not race a reload swapping them.
+	w.reloadMu.RLock()
+	defer w.reloadMu.RUnlock()
 	if !w.config.AutoRegisterTools {
 		return
 	}
@@ -157,7 +161,14 @@ func (p *MCPProxy) evictStale(now time.Time) {
 
 // ProcessClient handles a client line. forward=true means write it to the
 // server unchanged; a non-nil response is the reply to send to the client.
+//
+// It holds the wrapper's reload read lock for the whole request so the
+// routing reads (mode, tools) and the gate decision come from one
+// configuration; it calls the unlocked handleRPC rather than re-entering
+// HandleRPC (a recursive read lock can deadlock behind a waiting writer).
 func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte) {
+	p.wrapper.reloadMu.RLock()
+	defer p.wrapper.reloadMu.RUnlock()
 	value, err := DecodeJSON(line)
 	if err != nil {
 		return false, mustJSON(rpcError(nil, -32700, "parse error", ""))
@@ -183,7 +194,7 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 	if stale {
 		return false, mustJSON(rpcError(request["id"], -32000, "tool list changed: fetch tools/list before call", ""))
 	}
-	response := p.wrapper.HandleRPC(ctx, request)
+	response := p.wrapper.handleRPC(ctx, request)
 	receiptID := receiptIDFromRPC(response)
 	key := requestIDKey(request["id"])
 	if mapping, ok := p.wrapper.tool(stringField(AsMap(request["params"]), "name")); ok && (mapping.DownstreamURL != "" || mapping.Connector != nil) {

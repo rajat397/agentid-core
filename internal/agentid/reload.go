@@ -1,0 +1,170 @@
+package agentid
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+)
+
+// Reload re-reads the configuration this wrapper was loaded from and swaps it
+// in if - and only if - the new deployment passes every gate that guarded
+// startup, plus freshness. It is the refresh path of P1-R12: without it a
+// long-running gate can only be refreshed by recompile + restart.
+//
+// A reload is an authority change, so the new configuration must clear the
+// exact startup gates (config parse, bundle signature against trusted keys,
+// floor, version chain, approver-registry pin, deployment lineage, widening
+// dual-sign) before it can serve. On any failure the last validated
+// configuration keeps serving and nothing is applied.
+func (w *MCPWrapper) Reload() error {
+	if w.configPath == "" {
+		return errors.New("reload: this wrapper has no configuration path (built programmatically)")
+	}
+	return w.ReloadFrom(w.configPath)
+}
+
+// ReloadFrom reloads the configuration at path. The path must be the one the
+// wrapper was loaded from: the configuration file is an authority anchor, so a
+// running gate is never silently re-pointed at another file. Replace the file
+// at the same path instead (atomic rename or a symlink swap).
+func (w *MCPWrapper) ReloadFrom(path string) error {
+	if w.configPath == "" {
+		return errors.New("reload: this wrapper has no configuration path (built programmatically)")
+	}
+	if filepath.Clean(path) != filepath.Clean(w.configPath) {
+		return fmt.Errorf("reload: configuration path is fixed at load (%q), refusing %q", w.configPath, path)
+	}
+	// One reload at a time: a slower earlier load must never overwrite a
+	// newer one after it.
+	w.reloadSeq.Lock()
+	defer w.reloadSeq.Unlock()
+
+	candidate, err := LoadMCPWrapper(path)
+	if err != nil {
+		w.recordReload(false)
+		return fmt.Errorf("reload refused: %w", err)
+	}
+	// Freshness gate (P1-R12): within TTL the last-good bundle may decide;
+	// a bundle already past its TTL would only serve denies, so it is not
+	// installed as the new configuration at all.
+	if bundleExpired(time.Now(), candidate.config.BundleIssuedAt, candidate.config.BundleTTL) {
+		w.recordReload(false)
+		return fmt.Errorf("reload refused: the new bundle (issued %s, ttl %s) is stale beyond its TTL",
+			candidate.config.BundleIssuedAt.Format(time.RFC3339), candidate.config.BundleTTL)
+	}
+	if err := w.applyReload(candidate); err != nil {
+		w.recordReload(false)
+		return fmt.Errorf("reload refused: %w", err)
+	}
+	w.recordReload(true)
+	return nil
+}
+
+// applyReload publishes a fully validated configuration. The write side of
+// reloadMu waits for every in-flight call, so a call decides entirely on the
+// old configuration or entirely on the new one, never on a mixture.
+func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
+	w.reloadMu.Lock()
+	defer w.reloadMu.Unlock()
+
+	if err := checkReloadableResources(w.config, candidate.config); err != nil {
+		return err
+	}
+	// Process-owned state survives a reload: the receipt chain and its
+	// evidence wiring, the metric surface, the runtime-attached policy
+	// provider, and the broker/approval workflow holding live in-memory
+	// state (their durable state is on disk and shared).
+	candidate.config.Ledger = w.ledger
+	candidate.config.Metrics = w.metrics
+	candidate.config.PolicyProvider = w.config.PolicyProvider
+	candidate.config.ApprovalWorkflow = w.config.ApprovalWorkflow
+	candidate.config.Broker = w.config.Broker
+	candidate.ledger = w.ledger
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.config = candidate.config
+	w.setToolSnapshot(candidate.toolSnapshot())
+	w.bundlePolicy = candidate.bundlePolicy
+	w.statusLookup = candidate.statusLookup
+	w.statusMod = candidate.statusMod
+	w.statusSize = candidate.statusSize
+	if w.config.OTelEndpoint != "" {
+		w.otelExporter = candidate.otelExporter
+	} else {
+		w.otelExporter = nil
+	}
+	return nil
+}
+
+// checkReloadableResources refuses a reload that would change a resource the
+// running process already owns. Applying only part of such a change would be a
+// silent half-truth (old evidence wiring under a new config), so it is an
+// explicit refusal: restart to move them.
+func checkReloadableResources(current, next MCPWrapperConfig) error {
+	if ledgerSinks(current.Ledger) != ledgerSinks(next.Ledger) {
+		return errors.New("evidence sink settings changed; the running receipt chain keeps its wiring (restart to move evidence)")
+	}
+	if approvalWorkflowDir(current.ApprovalWorkflow) != approvalWorkflowDir(next.ApprovalWorkflow) {
+		return errors.New("approval workflow settings changed; the running workflow keeps its in-memory state (restart to change it)")
+	}
+	if brokerDir(current.Broker) != brokerDir(next.Broker) {
+		return errors.New("broker settings changed; the running broker keeps its leases (restart to change it)")
+	}
+	return nil
+}
+
+// ledgerSinks is the comparable identity of an evidence sink configuration.
+func ledgerSinks(l *Ledger) [8]string {
+	if l == nil {
+		return [8]string{}
+	}
+	return [8]string{l.SinkDir, l.WebhookURL, l.ObjectSinkURL, l.ObjectSinkToken,
+		l.ObjectLockMode, l.ObjectLockRetainUntil, l.SIEMURL, l.SIEMToken}
+}
+
+func approvalWorkflowDir(wf *ApprovalWorkflow) string {
+	if wf == nil || wf.durable == nil {
+		return ""
+	}
+	return wf.durable.Dir
+}
+
+func brokerDir(b *LeaseBroker) string {
+	if b == nil {
+		return ""
+	}
+	return b.Dir
+}
+
+// recordReload accounts one reload outcome on the metric surface.
+func (w *MCPWrapper) recordReload(success bool) {
+	if w.metrics != nil {
+		w.metrics.RecordReload(success)
+	}
+}
+
+// watchReloadSignal reloads on every signal received on hup, keeping the
+// serving configuration when a reload is refused and reporting the reason.
+func watchReloadSignal(w *MCPWrapper, hup <-chan os.Signal, out io.Writer) {
+	for range hup {
+		if err := w.Reload(); err != nil {
+			fmt.Fprintf(out, "%v\n", err)
+			continue
+		}
+		fmt.Fprintln(out, "configuration reloaded")
+	}
+}
+
+// installReloadSignal wires SIGHUP to a reload of w. The process owns signal
+// handling here: no other handler is installed in these commands.
+func installReloadSignal(w *MCPWrapper, out io.Writer) {
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go watchReloadSignal(w, hup, out)
+}

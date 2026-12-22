@@ -31,6 +31,8 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/approvals/slack/interactive", (&approvalSlack{wrapper: wrapper}).handle)
 	mux.HandleFunc("/v1/approvals", func(w http.ResponseWriter, r *http.Request) {
+		wrapper.reloadMu.RLock()
+		defer wrapper.reloadMu.RUnlock()
 		if ok, _ := approvalAuth(wrapper, w, r, nil); !ok {
 			return
 		}
@@ -46,6 +48,8 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 		writeJSON(w, http.StatusOK, wf.List(r.URL.Query().Get("status")))
 	})
 	mux.HandleFunc("/v1/approvals/", func(w http.ResponseWriter, r *http.Request) {
+		wrapper.reloadMu.RLock()
+		defer wrapper.reloadMu.RUnlock()
 		var rawBody []byte
 		if r.Method == http.MethodPost {
 			var err error
@@ -127,6 +131,9 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 // secret is configured — an X-Agentid-Timestamp/X-Agentid-Signature
 // pair over ts+"."+body (ticket/IdP webhook callbacks, §4.5). With
 // neither configured it fails closed with 503.
+//
+// It reads the wrapper configuration without locking: callers hold the
+// reload read lock for the whole request.
 func approvalAuth(wrapper *MCPWrapper, w http.ResponseWriter, r *http.Request, body []byte) (bool, string) {
 	token := wrapper.currentAuthToken()
 	authorization := r.Header.Get("Authorization")
@@ -184,6 +191,8 @@ func writeApprovalError(w http.ResponseWriter, err error) {
 // configured ApprovalReviewer (approve requires it, reject does not).
 func (a *approvalSlack) handle(w http.ResponseWriter, r *http.Request) {
 	wrapper := a.wrapper
+	wrapper.reloadMu.RLock()
+	defer wrapper.reloadMu.RUnlock()
 	secret := wrapper.config.ApprovalSlackSecret
 	if secret == "" {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "slack signing secret not configured"})
