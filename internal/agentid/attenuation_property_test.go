@@ -73,15 +73,20 @@ func registeredPredicateKinds() []string {
 	return kinds
 }
 
-func atoiOrZero(text string) int {
-	value := 0
-	for _, c := range text {
-		if c < '0' || c > '9' {
-			return 0
-		}
-		value = value*10 + int(c-'0')
+// narrowBound returns a numeric bound that is <= parent (upper) or >= parent
+// (lower). It parses as an exact rational, so a decimal parent bound
+// ("16.00") is never truncated to an integer.
+func narrowBound(r *rand.Rand, text string, lower bool) string {
+	value, ok := new(big.Rat).SetString(text)
+	if !ok {
+		return text
 	}
-	return value
+	if lower {
+		value.Add(value, new(big.Rat).SetFrac64(int64(r.Intn(10)), 1))
+	} else {
+		value.Mul(value, new(big.Rat).SetFrac64(int64(r.Intn(101)), 100))
+	}
+	return value.FloatString(2)
 }
 
 // narrowAtom returns an atom of the same kind that is equal or narrower under
@@ -103,21 +108,19 @@ func narrowAtom(r *rand.Rand, parent Atom) Atom {
 		}
 		child.Values = subset
 	case "max", "sum_max":
-		bound := atoiOrZero(boundText(parent))
-		narrowed := r.Intn(bound + 1)
+		narrowed := narrowBound(r, boundText(parent), false)
 		if parent.Type == "sum_max" {
-			child.Max = fmt.Sprintf("%d", narrowed)
+			child.Max = narrowed
 			if parent.PeriodSeconds == 0 {
 				child.PeriodSeconds = 0
 			} else {
 				child.PeriodSeconds = r.Intn(parent.PeriodSeconds + 1)
 			}
 		} else {
-			child.Value = fmt.Sprintf("%d", narrowed)
+			child.Value = narrowed
 		}
 	case "min", "cosign_above":
-		bound := atoiOrZero(parent.Value)
-		child.Value = fmt.Sprintf("%d", bound+r.Intn(10))
+		child.Value = narrowBound(r, parent.Value, true)
 	case "window":
 		start, errStart := time.Parse(time.RFC3339, parent.Start)
 		end, errEnd := time.Parse(time.RFC3339, parent.End)
@@ -248,8 +251,20 @@ func narrowConstraints(r *rand.Rand, parent Constraints) Constraints {
 			if tightest > 0 {
 				amount = r.Int63n(tightest + 1)
 			}
-			child.Budgets = append(child.Budgets, BudgetRef{Key: base.Key + "/session",
-				Cap: BudgetCap{Amount: amount, Unit: base.Cap.Unit}})
+			// A key already carried by the child would be a duplicate (two
+			// caps at one key have no lattice order), so it is skipped.
+			childKey := base.Key + "/session"
+			exists := false
+			for _, ref := range child.Budgets {
+				if ref.Key == childKey {
+					exists = true
+					break
+				}
+			}
+			if !exists {
+				child.Budgets = append(child.Budgets, BudgetRef{Key: childKey,
+					Cap: BudgetCap{Amount: amount, Unit: base.Cap.Unit}})
+			}
 		}
 	}
 	child.Depth = r.Intn(DefaultDepthCap + 1)
@@ -423,6 +438,12 @@ func below(child, parent Constraints) []string {
 					"budgets: %s exceeds its ancestor %s", key, ancestor))
 			}
 		}
+	}
+	if parent.Audience != "" && child.Audience != parent.Audience {
+		problems = append(problems, "aud: child is not pinned to the parent audience")
+	}
+	if !StageWithin(parent.Stage, child.Stage) {
+		problems = append(problems, "stage: child exceeds the parent ceiling")
 	}
 	return problems
 }
