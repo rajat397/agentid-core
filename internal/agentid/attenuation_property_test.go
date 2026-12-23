@@ -53,7 +53,8 @@ var predicateGenerators = map[string]func(*rand.Rand) Atom{
 	"window": func(r *rand.Rand) Atom {
 		start := windowBase.Add(time.Duration(r.Intn(1000)) * time.Hour)
 		end := start.Add(time.Duration(1+r.Intn(1000)) * time.Hour)
-		return Atom{Type: "window", Path: "/time", Start: start.Format(timeLayout), End: end.Format(timeLayout)}
+		return Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen,
+			Start: start.Format(timeLayout), End: end.Format(timeLayout)}
 	},
 	"sum_max": func(r *rand.Rand) Atom {
 		return Atom{Type: "sum_max", Path: "/attributes/amount", Max: randomAmount(r),

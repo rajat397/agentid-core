@@ -16,7 +16,10 @@ func TestScenarioPredicateTypingAndTypeProfile(t *testing.T) {
 		t.Fatal("typed evaluation stub still active")
 	}
 	errObject := bad["error"]
-	if errObject == nil || !strings.Contains(spanSetJSON([]map[string]any{AsMapValue(errObject)}), "type") {
+	// The typed evaluator reports the P3 taxonomy code (PR-E004 cross-kind
+	// comparison) instead of the legacy generic "type error" wording; the
+	// decision is still a deny with a re-derivable reason.
+	if errObject == nil || !strings.Contains(spanSetJSON([]map[string]any{AsMapValue(errObject)}), "PR-E004") {
 		t.Fatalf("non-numeric value was not rejected as a type error: %+v", bad)
 	}
 

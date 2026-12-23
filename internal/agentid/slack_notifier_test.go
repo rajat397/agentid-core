@@ -65,7 +65,7 @@ func TestWrapperNotifiesOnApprovalRequest(t *testing.T) {
 	}
 	resp := wrapper.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "1500.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 1500, "currency": "USD"}},
 	})
 	errData := AsMap(AsMap(resp["error"])["data"])
 	if stringField(errData, "approval_request_id") == "" {
@@ -97,7 +97,7 @@ func TestWrapperNotifierFailureDoesNotBlockRequest(t *testing.T) {
 	}
 	resp := wrapper.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "1500.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 1500, "currency": "USD"}},
 	})
 	errData := AsMap(AsMap(resp["error"])["data"])
 	if stringField(errData, "approval_request_id") == "" {

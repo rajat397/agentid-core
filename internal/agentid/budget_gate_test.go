@@ -76,7 +76,7 @@ func TestMCPBudgetBlocksSecondCallAtAncestorCap(t *testing.T) {
 		{budgetEntry("org", 200000), budgetEntry("org/team", 200000), budgetEntry("org/team/agent", 200000)},
 	})
 
-	first := callRPC(wrapper, 1, map[string]any{"amount": "2000.00", "currency": "USD"})
+	first := callRPC(wrapper, 1, map[string]any{"amount": 2000, "currency": "USD"})
 	if AsMap(first["result"]) == nil {
 		t.Fatalf("first $2,000 call denied: %+v", first)
 	}
@@ -87,7 +87,7 @@ func TestMCPBudgetBlocksSecondCallAtAncestorCap(t *testing.T) {
 		t.Fatalf("org available = %d, want 0", got)
 	}
 
-	second := callRPC(wrapper, 2, map[string]any{"amount": "2000.00", "currency": "USD"})
+	second := callRPC(wrapper, 2, map[string]any{"amount": 2000, "currency": "USD"})
 	errObject := AsMap(second["error"])
 	if errObject == nil || !strings.Contains(stringField(errObject, "message"), ChainErrBudget) {
 		t.Fatalf("second call = %+v, want an %s denial", second, ChainErrBudget)
@@ -123,14 +123,14 @@ func TestMCPBudgetReleasesWhenDownstreamFails(t *testing.T) {
 		{budgetEntry("org/team/agent", 100000)},
 	})
 
-	first := callRPC(wrapper, 1, map[string]any{"amount": "500.00", "currency": "USD"})
+	first := callRPC(wrapper, 1, map[string]any{"amount": 500, "currency": "USD"})
 	if AsMap(first["error"]) == nil {
 		t.Fatalf("downstream failure should surface: %+v", first)
 	}
 	if got := availableAt(t, store, "org/team/agent"); got != 100000 {
 		t.Fatalf("reservation not released: available = %d, want 100000", got)
 	}
-	second := callRPC(wrapper, 2, map[string]any{"amount": "500.00", "currency": "USD"})
+	second := callRPC(wrapper, 2, map[string]any{"amount": 500, "currency": "USD"})
 	if AsMap(second["result"]) == nil {
 		t.Fatalf("retry after release denied: %+v", second)
 	}
@@ -159,7 +159,7 @@ func TestMCPBudgetCountsSlowSuccessfulCallPastTTL(t *testing.T) {
 		time.Sleep(2500 * time.Millisecond) // past the reservation TTL
 		close(release)
 	}()
-	response := callRPC(wrapper, 1, map[string]any{"amount": "500.00", "currency": "USD"})
+	response := callRPC(wrapper, 1, map[string]any{"amount": 500, "currency": "USD"})
 	if AsMap(response["result"]) == nil {
 		t.Fatalf("a successful slow call was refused: %+v", response)
 	}
@@ -180,7 +180,7 @@ func TestMCPBudgetDeniesUncappedSpend(t *testing.T) {
 	store := openTestBudgetStore(t)
 	wrapper := budgetWrapper(t, store, server.URL, [][]any{nil, nil})
 
-	response := callRPC(wrapper, 1, map[string]any{"amount": "10.00", "currency": "USD"})
+	response := callRPC(wrapper, 1, map[string]any{"amount": 10, "currency": "USD"})
 	errObject := AsMap(response["error"])
 	if errObject == nil || !strings.Contains(stringField(errObject, "message"), ChainErrBudget) {
 		t.Fatalf("uncapped spend = %+v, want an %s denial", response, ChainErrBudget)

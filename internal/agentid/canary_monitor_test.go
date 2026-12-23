@@ -24,7 +24,7 @@ func monitorSetup(t *testing.T, promotedOffset, canaryUntilOffset time.Duration,
 		// Over-cap purchase (max_amount 2000 in fixture delegation).
 		wrapper.HandleRPC(context.Background(), map[string]any{
 			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-			"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "5000.00", "currency": "USD"}},
+			"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 5000, "currency": "USD"}},
 		})
 	} else {
 		sinkCall(t, wrapper)

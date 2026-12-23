@@ -11,7 +11,7 @@ func TestRequireApprovalForSideEffect(t *testing.T) {
 	stage := func(extra map[string]any) map[string]any {
 		a := map[string]any{
 			"action": "ad.credit.purchase", "system": "meta-ads",
-			"amount": "1500.00", "currency": "USD", "stage": StageSideEffect,
+			"amount": 1500, "currency": "USD", "stage": StageSideEffect,
 		}
 		for k, v := range extra {
 			a[k] = v
@@ -43,7 +43,7 @@ func TestRequireApprovalForSideEffect(t *testing.T) {
 	_ = loose
 
 	// 4. read-only stage unaffected even when strict (low amount below delegation cosign).
-	read := stage(map[string]any{"stage": StageRead, "amount": "10.00"})
+	read := stage(map[string]any{"stage": StageRead, "amount": 10})
 	got = Validate([]Delegation{delegation}, read, strict, pub, ValidationOptions{})
 	if got.Outcome != "valid" {
 		t.Fatalf("read stage should not require side_effect approval: %+v", got)

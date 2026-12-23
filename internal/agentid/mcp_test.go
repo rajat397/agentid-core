@@ -74,7 +74,7 @@ func callRPC(wrapper *MCPWrapper, id int, args map[string]any) map[string]any {
 func TestMCPWrapperAllowsAndNeverLeaksCredential(t *testing.T) {
 	wrapper, calls, _ := mcpTestWrapper(t, "", nil, nil)
 	response := callRPC(wrapper, 1, map[string]any{
-		"amount": "100.00", "currency": "USD", "account": "acct_1",
+		"amount": 100, "currency": "USD", "account": "acct_1",
 		"stage": "plan", "provenance": "untrusted", "authority": "forged",
 	})
 	result := AsMap(response["result"])
@@ -109,7 +109,7 @@ func TestMCPWrapperAllowsAndNeverLeaksCredential(t *testing.T) {
 func TestMCPWrapperDeniesWithReceiptAndNoDownstreamCall(t *testing.T) {
 	wrapper, calls, _ := mcpTestWrapper(t, "", nil, nil)
 	response := callRPC(wrapper, 2, map[string]any{
-		"amount": "5000.00", "currency": "USD", "account": "acct_1",
+		"amount": 5000, "currency": "USD", "account": "acct_1",
 	})
 	errObject := AsMap(response["error"])
 	if intValue(errObject["code"]) != -32000 {
@@ -138,7 +138,7 @@ func TestMCPWrapperHonorsStatusRevocation(t *testing.T) {
 	wrapper, calls, _ := mcpTestWrapper(t, token, signer.PublicKeys(), &idx)
 	_ = pub
 	response := callRPC(wrapper, 3, map[string]any{
-		"amount": "100.00", "currency": "USD", "account": "acct_1",
+		"amount": 100, "currency": "USD", "account": "acct_1",
 	})
 	if AsMap(response["error"]) == nil || atomic.LoadInt64(calls) != 0 {
 		t.Fatalf("revoked delegation was allowed: %+v", response)
@@ -161,7 +161,7 @@ func TestMCPHandlerMountsWrapper(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/mcp",
 		strings.NewReader(string(MCPRequestJSON(5, "purchase_ad_credit", map[string]any{
-			"amount": "100.00", "currency": "USD", "account": "acct_1",
+			"amount": 100, "currency": "USD", "account": "acct_1",
 		}))))
 	request.Header.Set("Authorization", "Bearer mcp-secret")
 	handler.ServeHTTP(recorder, request)

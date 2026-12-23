@@ -27,7 +27,7 @@ func shadowVerdict(t *testing.T, response map[string]any) map[string]any {
 func TestShadowModeForwardsDeniedCallOverHTTP(t *testing.T) {
 	wrapper, calls := shadowTestWrapper(t)
 	response := callRPC(wrapper, 1, map[string]any{
-		"amount": "5000.00", "currency": "USD", "account": "acct_1",
+		"amount": 5000, "currency": "USD", "account": "acct_1",
 	})
 	if AsMap(response["error"]) != nil {
 		t.Fatalf("shadow mode must not deny: %+v", response)
@@ -48,13 +48,13 @@ func TestShadowModeCountsShadowVerdictsSeparately(t *testing.T) {
 	wrapper, _ := shadowTestWrapper(t)
 	wrapper.metrics = NewMetrics()
 	denied := callRPC(wrapper, 3, map[string]any{
-		"amount": "5000.00", "currency": "USD", "account": "acct_1",
+		"amount": 5000, "currency": "USD", "account": "acct_1",
 	})
 	if AsMap(denied["error"]) != nil {
 		t.Fatalf("shadow mode must not deny: %+v", denied)
 	}
 	allowed := callRPC(wrapper, 4, map[string]any{
-		"amount": "100.00", "currency": "USD", "account": "acct_1",
+		"amount": 100, "currency": "USD", "account": "acct_1",
 	})
 	if AsMap(allowed["error"]) != nil {
 		t.Fatalf("shadow allow failed: %+v", allowed)
@@ -88,7 +88,7 @@ func TestShadowModeSurfacesVerdictOnHook(t *testing.T) {
 	wrapper.config.Mode = OperatorModeShadow
 	wrapper.config.Profile.RequireApprovalForSideEffect = false
 	adapter := NewClaudeHookAdapter(wrapper)
-	decision := adapter.Decide(context.Background(), hookInput(t, "purchase", "5000.00"))
+	decision := adapter.Decide(context.Background(), hookInput(t, "purchase", 5000))
 	if !decision.Allow {
 		t.Fatal("hook must allow in shadow mode")
 	}
@@ -105,7 +105,7 @@ func TestShadowModeNeverExecutesDownstreamTwice(t *testing.T) {
 	wrapper.config.Mode = OperatorModeShadow
 	wrapper.config.Profile.RequireApprovalForSideEffect = false
 	proxy := NewMCPProxy(wrapper)
-	line := []byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":"5000.00","currency":"USD"}}}}`)
+	line := []byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":5000,"currency":"USD"}}}}`)
 	forward, response := proxy.ProcessClient(context.Background(), line)
 	if forward {
 		t.Fatal("proxy forwarded a call HandleRPC already executed: downstream would run twice")
@@ -127,7 +127,7 @@ func TestShadowModeCountsOperationalErrorsSeparately(t *testing.T) {
 	wrapper.metrics = NewMetrics()
 	t.Setenv("MOCK_ADS_CREDENTIAL", "")
 	response := callRPC(wrapper, 5, map[string]any{
-		"amount": "100.00", "currency": "USD", "account": "acct_1",
+		"amount": 100, "currency": "USD", "account": "acct_1",
 	})
 	if AsMap(response["error"]) == nil {
 		t.Fatalf("missing credential should fail: %+v", response)
@@ -194,7 +194,7 @@ func TestShadowModeHookBlocksOperationalError(t *testing.T) {
 		"hook_event_name": "PreToolUse",
 		"session_id":      "s1",
 		"tool_name":       "purchase_ad_credit",
-		"tool_input":      map[string]any{"amount": "100.00", "currency": "USD"},
+		"tool_input":      map[string]any{"amount": 100, "currency": "USD"},
 	}
 	data, err := CanonicalJSON(event)
 	if err != nil {
@@ -211,7 +211,7 @@ func TestShadowModeHookCarriesAllowVerdict(t *testing.T) {
 	wrapper.config.Mode = OperatorModeShadow
 	wrapper.config.Profile.RequireApprovalForSideEffect = false
 	adapter := NewClaudeHookAdapter(wrapper)
-	decision := adapter.Decide(context.Background(), hookInput(t, "purchase", "100.00"))
+	decision := adapter.Decide(context.Background(), hookInput(t, "purchase", 100))
 	if !decision.Allow {
 		t.Fatalf("hook must allow shadow allow-verdict trial: %+v", decision)
 	}
@@ -226,7 +226,7 @@ func TestShadowModeHookCarriesAllowVerdict(t *testing.T) {
 func TestShadowModeAnnotatesAllowedCall(t *testing.T) {
 	wrapper, calls := shadowTestWrapper(t)
 	response := callRPC(wrapper, 1, map[string]any{
-		"amount": "100.00", "currency": "USD", "account": "acct_1",
+		"amount": 100, "currency": "USD", "account": "acct_1",
 	})
 	if AsMap(response["error"]) != nil {
 		t.Fatalf("shadow allow failed: %+v", response)

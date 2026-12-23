@@ -172,7 +172,7 @@ func TestCompileYAMLLoadsAndGates(t *testing.T) {
 	if resp := call("lookup_ticket", map[string]any{"ticket_id": "t-1"}); AsMap(resp["error"]) != nil {
 		t.Fatalf("lookup denied: %v", resp["error"])
 	}
-	if resp := call("refund", map[string]any{"charge_id": "ch_1", "amount": "1500.00", "currency": "USD"}); AsMap(resp["error"]) == nil {
+	if resp := call("refund", map[string]any{"charge_id": "ch_1", "amount": 1500, "currency": "USD"}); AsMap(resp["error"]) == nil {
 		t.Fatalf("refund over cap/approval not denied: %v", resp)
 	}
 }

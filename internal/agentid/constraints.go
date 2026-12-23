@@ -35,7 +35,11 @@ type Atom struct {
 	PeriodSeconds int
 	Start         string
 	End           string
-	Legacy        string
+	// Boundary is a window's declared boundary convention (P3-R09):
+	// half_open [from, until) or closed [from, until]. Empty is undeclared,
+	// which the evaluator treats as Indeterminate.
+	Boundary string
+	Legacy   string
 	// Unit tags a numeric bound (a currency, for example) so attenuation can
 	// refuse to compare different units. Empty is dimensionless.
 	Unit string
@@ -172,6 +176,7 @@ func parseAtom(raw map[string]any) (Atom, error) {
 	case "window":
 		atom.Start = stringField(raw, "start")
 		atom.End = stringField(raw, "end")
+		atom.Boundary = stringField(raw, "boundary")
 		if atom.Start == "" || atom.End == "" {
 			return Atom{}, errors.New("window predicate needs start and end")
 		}
@@ -211,9 +216,9 @@ func Resolve(document any, pointer string) (any, error) {
 }
 
 // Evaluate returns (satisfied, observed, failure reason) for local predicates.
-// It is the decision path's legacy two-valued evaluation; the normative typed
-// evaluator is EvaluateAtom (predicate_eval.go), which the path adopts once the
-// envelope number representation is redesigned.
+// It is the legacy two-valued evaluation kept for compatibility; the decision
+// path evaluates through the normative typed evaluator, EvaluateAtom
+// (predicate_eval.go).
 func Evaluate(atom Atom, view map[string]any) (bool, any, string) {
 	observed, err := Resolve(view, atom.Path)
 	if err != nil {

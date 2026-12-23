@@ -72,9 +72,14 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 	if err != nil {
 		return flowTrace{}, err
 	}
-	amount := "1000.00"
+	// Signed artifacts carry integer JSON numbers only: the action amount is
+	// exact minor-free integer money; the signed approval keeps its decimal
+	// text (the legacy approval path compares it exactly).
+	amount := 1000
+	amountText := "1000.00"
 	if mode == "deny" {
-		amount = "1500.00"
+		amount = 1500
+		amountText = "1500.00"
 	}
 	action := map[string]any{
 		"action": "ad.credit.purchase", "system": "meta-ads",
@@ -110,7 +115,7 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 		}
 		approval, err = SignApproval(map[string]any{
 			"id": "apr_flow", "delegation_id": delegation.ID,
-			"action": "ad.credit.purchase", "amount": amount,
+			"action": "ad.credit.purchase", "amount": amountText,
 			"approver": "human@rp", "nonce": "flow-nonce", "expires_at": "2030-01-01T00:00:00Z",
 		}, reviewer)
 		if err != nil {
@@ -282,7 +287,7 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 
 	branchAction := map[string]any{
 		"action": "ad.credit.purchase", "system": "meta-ads",
-		"amount": "1500.00", "currency": "USD",
+		"amount": 1500, "currency": "USD",
 		"resource_type": "ad_credit_account", "resource_id": "acme_retail_meta",
 		"region": "eu", "stage": StageSideEffect, "provenance": ProvenanceTrusted,
 		"sensitivity_tier": TierConfidential, "aud": "rp_acme",

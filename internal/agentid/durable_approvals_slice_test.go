@@ -94,7 +94,7 @@ func TestWrapperDurableApprovalAcrossRestart(t *testing.T) {
 	}
 	ctx := context.Background()
 	args := func(reqID string) map[string]any {
-		a := map[string]any{"amount": "1500.00", "currency": "USD"}
+		a := map[string]any{"amount": 1500, "currency": "USD"}
 		if reqID != "" {
 			a["approval_request_id"] = reqID
 		}

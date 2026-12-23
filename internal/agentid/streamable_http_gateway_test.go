@@ -17,7 +17,7 @@ func TestStreamableHTTPGatewayEnforcesGateEndToEnd(t *testing.T) {
 	gateway := NewMCPStreamableHTTPGateway(wrapper, "")
 
 	// Denied call must not reach downstream; still produce receipted error.
-	deniedReq := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":"5000.00","currency":"USD"}}}`)
+	deniedReq := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":5000,"currency":"USD"}}}`)
 	denied := httptest.NewRequest(http.MethodPost, "/mcp", deniedReq)
 	denied.Header.Set("Authorization", "Bearer mcp-token")
 	denied.Header.Set("Content-Type", "application/json")
@@ -34,7 +34,7 @@ func TestStreamableHTTPGatewayEnforcesGateEndToEnd(t *testing.T) {
 	}
 
 	// Allowed call must reach downstream exactly once with no credential leak in response.
-	allowReq := strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":"100.00","currency":"USD"}}}`)
+	allowReq := strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":100,"currency":"USD"}}}`)
 	allow := httptest.NewRequest(http.MethodPost, "/mcp", allowReq)
 	allow.Header.Set("Authorization", "Bearer mcp-token")
 	allow.Header.Set("Content-Type", "application/json")
@@ -138,7 +138,7 @@ func TestStreamableHTTPGatewayPreservesJSONRPCIDOnApprovalError(t *testing.T) {
 	wrapper.config.ApprovalWorkflow = NewApprovalWorkflow()
 	gateway := NewMCPStreamableHTTPGateway(wrapper, "")
 	// approval_request_id references an approval; response id must remain 99.
-	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":"100.00","currency":"USD","approval_request_id":"apr_nonexistent"}}}`))
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":100,"currency":"USD","approval_request_id":"apr_nonexistent"}}}`))
 	req.Header.Set("Authorization", "Bearer mcp-token")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -158,7 +158,7 @@ func TestStreamableHTTPGatewayConcurrentCallsPreserveLedger(t *testing.T) {
 	done := make(chan string, n)
 	for i := 0; i < n; i++ {
 		go func(id int) {
-			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":"100.00","currency":"USD"}}}`))
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":100,"currency":"USD"}}}`))
 			req.Header.Set("Authorization", "Bearer mcp-token")
 			rec := httptest.NewRecorder()
 			gateway.ServeHTTP(rec, req)
@@ -207,7 +207,7 @@ func TestStreamableHTTPGatewayReverseProxiesDownstream(t *testing.T) {
 	wrapper.SetAuthToken("mcp-token")
 	// The reference downstream must be called with wrapper-held credential, never leak it.
 	gateway := NewMCPStreamableHTTPGateway(wrapper, "")
-	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":"100.00","currency":"USD"}}}`))
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":100,"currency":"USD"}}}`))
 	req.Header.Set("Authorization", "Bearer mcp-token")
 	rec := httptest.NewRecorder()
 	gateway.ServeHTTP(rec, req)

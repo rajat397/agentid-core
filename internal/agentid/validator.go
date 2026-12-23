@@ -357,9 +357,24 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 		"nonce":      envelope.Nonce,
 		"time":       nowISO,
 	}
+	// The typed evaluator consumes the declared policy: the profile's clock
+	// skew for time ordering (P3-R04), the predicate's window convention
+	// (P3-R09).
+	evalPolicy := EvalPolicy{MaxClockSkew: time.Duration(profile.MaxClockSkew) * time.Second}
 	typeProfile, err := TypeProfileFromMap(profile.TypeProfile)
 	if err != nil {
 		return ValidationResult{Outcome: "invalid", Reason: "type profile invalid: " + err.Error(),
+			ConstraintsEvaluated: evaluated}
+	}
+	// denyLocal records and returns a predicate whose local typed evaluation
+	// is Indeterminate for a reason no ledger or approval can settle (a
+	// string where a number is declared, a unit mismatch, a missing
+	// attribute ...).
+	denyLocal := func(path string, kind string, local EvalResult) ValidationResult {
+		evaluated = append(evaluated, map[string]any{
+			"constraint": kind, "path": path, "satisfied": false, "reason": local.Reason,
+		})
+		return ValidationResult{Outcome: "indeterminate", Reason: local.Reason,
 			ConstraintsEvaluated: evaluated}
 	}
 	for _, atom := range atoms {
@@ -371,8 +386,10 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			results = append(results, evalTrue())
 			continue
 		}
+		// A configured type profile is an application declaration; without
+		// one the typed evaluator owns type checking (it never coerces).
 		observedValue, resolveErr := Resolve(view, atom.Path)
-		if resolveErr == nil {
+		if typeProfile != nil && resolveErr == nil {
 			if typeErr := typeProfile.Validate(atom.Path, observedValue, atom.Type); typeErr != nil {
 				return ValidationResult{Outcome: "invalid", Reason: typeErr.Error(),
 					ConstraintsEvaluated: evaluated}
@@ -380,6 +397,14 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 		}
 		switch atom.Type {
 		case "sum_max":
+			// The local typed check runs first and keeps malformed values
+			// (a string amount, a unit mismatch) from reaching the ledger as
+			// if they were numbers. A well-formed under-cap value is
+			// Indeterminate with the budget code: the ledger decides it.
+			local, _ := EvaluateAtomWithPolicy(atom, view, evalPolicy)
+			if local.Outcome == EvalIndeterminate && local.Code != EvalCodeBudgetRequired {
+				return denyLocal(atom.Path, atom.Type, local)
+			}
 			observed, err := toDecimalValue(Resolve(view, atom.Path))
 			if err != nil {
 				return ValidationResult{Outcome: "invalid", Reason: "attribute " + atom.Path + " is missing",
@@ -437,6 +462,13 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			continue
 
 		case "cosign_above":
+			// As with sum_max: a malformed value denies before the approval
+			// path; a well-formed above-threshold value is Indeterminate with
+			// the approval code, which the approval evidence settles.
+			local, _ := EvaluateAtomWithPolicy(atom, view, evalPolicy)
+			if local.Outcome == EvalIndeterminate && local.Code != EvalCodeApprovalRequired {
+				return denyLocal(atom.Path, atom.Type, local)
+			}
 			observed, err := toDecimalValue(Resolve(view, atom.Path))
 			if err != nil {
 				return ValidationResult{Outcome: "invalid", Reason: "attribute " + atom.Path + " is missing",
@@ -489,13 +521,9 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			continue
 		}
 
-		satisfied, observed, reason := Evaluate(atom, view)
-		result := evalTrue()
-		if !satisfied {
-			reason = fmt.Sprintf("%s %s predicate violated (observed %v)",
-				atom.Path, atom.Type, observed)
-			result = evalFalse(reason)
-		}
+		// The normative typed evaluator decides the local kinds (P3-R01):
+		// no coercion, no default-True branch, one outcome per input.
+		result, observed := EvaluateAtomWithPolicy(atom, view, evalPolicy)
 		results = append(results, result)
 		bound := any(atom.Value)
 		if atom.Type == "in" {

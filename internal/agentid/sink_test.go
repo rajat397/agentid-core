@@ -30,7 +30,7 @@ func sinkCall(t *testing.T, w *MCPWrapper) map[string]any {
 	t.Helper()
 	return w.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "100.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": json.Number("100"), "currency": "USD"}},
 	})
 }
 

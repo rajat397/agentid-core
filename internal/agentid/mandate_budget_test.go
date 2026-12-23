@@ -311,7 +311,7 @@ func TestCompiledAncestorCapDeniesNextReservation(t *testing.T) {
 		spendTool(server.URL, "cap-agent/org/team/agent/session"))
 	buy := func() map[string]any {
 		return callCompiledTool(wrapper, "purchase_ad_credit",
-			map[string]any{"account": "acme", "amount": "2000.00", "currency": "USD"})
+			map[string]any{"account": "acme", "amount": 2000, "currency": "USD"})
 	}
 	if resp := buy(); AsMap(resp["result"]) == nil {
 		t.Fatalf("first $2,000 call denied: %+v", resp)
@@ -355,7 +355,7 @@ func TestCompiledThreeHopBudgetCannotSpendSixThousand(t *testing.T) {
 	won := 0
 	for hop := 1; hop <= 3; hop++ {
 		resp := callCompiledTool(wrapper, "purchase_ad_credit",
-			map[string]any{"account": "acme", "amount": "2000.00", "currency": "USD"})
+			map[string]any{"account": "acme", "amount": 2000, "currency": "USD"})
 		if AsMap(resp["result"]) != nil {
 			won++
 			continue
@@ -416,7 +416,7 @@ func TestExplicitBudgetKeyIsChargedAgainstAgentRootCap(t *testing.T) {
 		}),
 		spendTool(server.URL, "root-agent/spend/session"))
 	resp := callCompiledTool(wrapper, "purchase_ad_credit",
-		map[string]any{"account": "acme", "amount": "200.00", "currency": "USD"})
+		map[string]any{"account": "acme", "amount": 200, "currency": "USD"})
 	if AsMap(resp["result"]) == nil {
 		t.Fatalf("call denied: %+v", resp)
 	}

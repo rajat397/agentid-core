@@ -50,7 +50,7 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 			return
 		}
 		request := AsMap(mustDecodeJSON(body))
-		if stringField(request, "amount") == "4500.00" {
+		if fmt.Sprint(request["amount"]) == "4500" {
 			deniedCalls.Add(1)
 		} else {
 			allowedCalls.Add(1)
@@ -139,7 +139,7 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 	mcp := httptest.NewServer(NewMCPHandler(wrapper))
 	defer mcp.Close()
 
-	call := func(id int, amount string) map[string]any {
+	call := func(id int, amount any) map[string]any {
 		request := MCPRequestJSON(id, "purchase_ad_credit", map[string]any{
 			"amount": amount, "currency": "USD",
 		})
@@ -161,13 +161,13 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 		return AsMap(mustDecodeJSON(body))
 	}
 
-	denied := call(1, "4500.00")
+	denied := call(1, 4500)
 	blockedCalls := int32(0)
 	if AsMap(denied["error"]) != nil {
 		blockedCalls = 1
 	}
 	deniedReceipt := stringField(AsMap(AsMap(denied["error"])["data"]), "receipt_id")
-	allowed := call(2, "2000.00")
+	allowed := call(2, 2000)
 	allowedReceipt := stringField(AsMap(AsMap(allowed["result"])["_meta"]), "receipt_id")
 	if deniedReceipt == "" || allowedReceipt == "" {
 		deniedJSON, _ := json.Marshal(denied)
@@ -219,4 +219,3 @@ func mustDecodeJSON(data []byte) any {
 	}
 	return value
 }
-

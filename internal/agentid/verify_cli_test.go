@@ -50,7 +50,7 @@ func TestVerifySignedAcceptsArtifactWithStrayReceiptsKey(t *testing.T) {
 	ledger := &Ledger{}
 	receipt, _, err := Act(ledger, []Delegation{delegation}, map[string]any{
 		"action": "support.ticket.resolve", "system": "zendesk",
-		"resource_type": "ticket", "resource_id": "t1", "count": "1",
+		"resource_type": "ticket", "resource_id": "t1", "count": 1,
 	}, ExampleProfile(), publicPEM, ActOptions{Signer: signer})
 	if err != nil {
 		t.Fatal(err)
@@ -60,12 +60,12 @@ func TestVerifySignedAcceptsArtifactWithStrayReceiptsKey(t *testing.T) {
 		keys[kid] = material
 	}
 	artifact := map[string]any{
-		"delegation_body":   delegation.UnsignedBody(),
+		"delegation_body":    delegation.UnsignedBody(),
 		"delegation_sig_obj": delegation.Signature,
-		"receipt_body":      receipt.Body(),
-		"receipt_sig_obj":   receipt.Signature,
-		"signer_keys":       keys,
-		"receipts":          []any{},
+		"receipt_body":       receipt.Body(),
+		"receipt_sig_obj":    receipt.Signature,
+		"signer_keys":        keys,
+		"receipts":           []any{},
 	}
 	data, err := json.Marshal(artifact)
 	if err != nil {

@@ -27,7 +27,7 @@ func audienceDelegation(t *testing.T, aud string) (Delegation, []byte) {
 	return delegation, pub
 }
 
-func audienceAction(aud, amount string) map[string]any {
+func audienceAction(aud string, amount any) map[string]any {
 	return map[string]any{
 		"action": "ad.credit.purchase", "system": "meta-ads",
 		"amount": amount, "currency": "USD", "budget_key": "ads_q4",
@@ -44,7 +44,7 @@ func TestBudgetsArePartitionedByAudience(t *testing.T) {
 		{"rp1", "60.00"}, {"rp2", "60.00"},
 	} {
 		receipt, result, err := Act(ledger, []Delegation{delegation},
-			audienceAction(item.aud, item.amount), ExampleProfile(), pub, ActOptions{})
+			audienceAction(item.aud, exactTestAmount(t, item.amount)), ExampleProfile(), pub, ActOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,7 +57,7 @@ func TestBudgetsArePartitionedByAudience(t *testing.T) {
 		}
 	}
 	_, denied, err := Act(ledger, []Delegation{delegation},
-		audienceAction("rp1", "50.00"), ExampleProfile(), pub, ActOptions{})
+		audienceAction("rp1", exactTestAmount(t, "50.00")), ExampleProfile(), pub, ActOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestBudgetsArePartitionedByAudience(t *testing.T) {
 		t.Fatalf("rp2 spend leaked into rp1 budget: %s", denied.Reason)
 	}
 	_, allowed, err := Act(ledger, []Delegation{delegation},
-		audienceAction("rp2", "40.00"), ExampleProfile(), pub, ActOptions{})
+		audienceAction("rp2", exactTestAmount(t, "40.00")), ExampleProfile(), pub, ActOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestBudgetsArePartitionedByAudience(t *testing.T) {
 func TestAudPinningAndAttenuation(t *testing.T) {
 	delegation, pub := audienceDelegation(t, "rp1")
 	_, denied, err := Act(&Ledger{}, []Delegation{delegation},
-		audienceAction("rp2", "10.00"), ExampleProfile(), pub, ActOptions{})
+		audienceAction("rp2", exactTestAmount(t, "10.00")), ExampleProfile(), pub, ActOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestAudPinningAndAttenuation(t *testing.T) {
 		t.Fatalf("wrong audience accepted: %s", denied.Reason)
 	}
 	_, allowed, err := Act(&Ledger{}, []Delegation{delegation},
-		audienceAction("rp1", "10.00"), ExampleProfile(), pub, ActOptions{})
+		audienceAction("rp1", exactTestAmount(t, "10.00")), ExampleProfile(), pub, ActOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

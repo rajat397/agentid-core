@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -27,7 +28,7 @@ func sensitivityDelegation(t *testing.T, ceiling string) (Delegation, []byte) {
 	return delegation, pub
 }
 
-func sensitivityAction(tier, rows string) map[string]any {
+func sensitivityAction(tier string, rows any) map[string]any {
 	return map[string]any{
 		"action": "support.ticket.purge", "system": "zendesk",
 		"resource_type": "ticket", "resource_id": "bulk",
@@ -38,7 +39,7 @@ func sensitivityAction(tier, rows string) map[string]any {
 func TestSensitivityCeilingUsesDerivedRank(t *testing.T) {
 	delegation, pub := sensitivityDelegation(t, "2")
 	_, result, err := Act(&Ledger{}, []Delegation{delegation},
-		sensitivityAction(TierRegulated, "1"), ExampleProfile(), pub, ActOptions{})
+		sensitivityAction(TierRegulated, exactTestAmount(t, "1")), ExampleProfile(), pub, ActOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func TestSensitivityCeilingUsesDerivedRank(t *testing.T) {
 		t.Fatalf("regulated action passed a confidential ceiling: %s", result.Reason)
 	}
 	receipt, result, err := Act(&Ledger{}, []Delegation{delegation},
-		sensitivityAction(TierInternal, "1"), ExampleProfile(), pub, ActOptions{})
+		sensitivityAction(TierInternal, exactTestAmount(t, "1")), ExampleProfile(), pub, ActOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestSensitivityCeilingUsesDerivedRank(t *testing.T) {
 	}
 	attributes := AsMap(receipt.Resource["attributes"])
 	if stringField(attributes, "sensitivity_tier") != TierInternal ||
-		stringField(attributes, "sensitivity_rank") != "1" {
+		fmt.Sprint(attributes["sensitivity_rank"]) != "1" {
 		t.Fatalf("receipt missing sensitivity evidence: %+v", attributes)
 	}
 }
@@ -65,7 +66,7 @@ func TestSensitivityAggregationPerTier(t *testing.T) {
 	ledger := &Ledger{}
 	for _, rows := range []string{"60", "30"} {
 		_, result, err := Act(ledger, []Delegation{delegation},
-			sensitivityAction(TierRegulated, rows), ExampleProfile(), pub, ActOptions{})
+			sensitivityAction(TierRegulated, exactTestAmount(t, rows)), ExampleProfile(), pub, ActOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +75,7 @@ func TestSensitivityAggregationPerTier(t *testing.T) {
 		}
 	}
 	_, result, err := Act(ledger, []Delegation{delegation},
-		sensitivityAction(TierRegulated, "20"), ExampleProfile(), pub, ActOptions{})
+		sensitivityAction(TierRegulated, exactTestAmount(t, "20")), ExampleProfile(), pub, ActOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestSensitivityAggregationPerTier(t *testing.T) {
 
 func TestForgedRankAndUnknownTierRejected(t *testing.T) {
 	delegation, pub := sensitivityDelegation(t, "3")
-	action := sensitivityAction(TierRegulated, "1")
+	action := sensitivityAction(TierRegulated, exactTestAmount(t, "1"))
 	action["sensitivity_rank"] = "0"
 	_, result, err := Act(&Ledger{}, []Delegation{delegation}, action,
 		ExampleProfile(), pub, ActOptions{})
@@ -96,7 +97,7 @@ func TestForgedRankAndUnknownTierRejected(t *testing.T) {
 		t.Fatalf("forged rank accepted: %s", result.Reason)
 	}
 	_, result, err = Act(&Ledger{}, []Delegation{delegation},
-		sensitivityAction("top_secret", "1"), ExampleProfile(), pub, ActOptions{})
+		sensitivityAction("top_secret", exactTestAmount(t, "1")), ExampleProfile(), pub, ActOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

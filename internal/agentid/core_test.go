@@ -33,7 +33,7 @@ func testAction() map[string]any {
 	return map[string]any{
 		"action": "support.ticket.resolve", "system": "zendesk",
 		"resource_type": "ticket", "resource_id": "t1",
-		"region": "eu", "count": "5",
+		"region": "eu", "count": 5,
 	}
 }
 
@@ -74,6 +74,18 @@ func TestGoCreatesSignedChainAndReceipts(t *testing.T) {
 	if problems := ledger.VerifyChain(ledger.SignerKeys); len(problems) > 0 {
 		t.Fatalf("chain verification: %v", problems)
 	}
+}
+
+// exactTestAmount converts a decimal test amount into the exact integer JSON
+// number that signed artifacts carry: canonical JSON allows integers only, and
+// P3-R03 refuses a string wherever a numeric bound is declared.
+func exactTestAmount(t *testing.T, text string) json.Number {
+	t.Helper()
+	value, err := toDecimal(text)
+	if err != nil || !value.IsInt() {
+		t.Fatalf("test amount %q is not an exact integer: %v", text, err)
+	}
+	return json.Number(value.Num().String())
 }
 
 func subPubBytes(t *testing.T, signer Signer) []byte {
@@ -215,7 +227,7 @@ func TestNilSlicesCanonicalizeAsNullAndSurviveRoundTrip(t *testing.T) {
 	ledger := &Ledger{}
 	receipt, _, err := Act(ledger, []Delegation{delegation}, map[string]any{
 		"action": "support.ticket.resolve", "system": "zendesk",
-		"region": "apac", "count": "1",
+		"region": "apac", "count": 1,
 	}, ExampleProfile(), pub, ActOptions{Signer: signer})
 	if err != nil {
 		t.Fatal(err)

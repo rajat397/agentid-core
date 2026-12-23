@@ -59,7 +59,7 @@ func TestDraftDelegationIsDenied(t *testing.T) {
 	compilation := CompileIntent("Agent a may purchase ad credit on s up to 100 USD until 2030-01-01")
 	action := map[string]any{
 		"action": "ad.credit.purchase", "system": "s",
-		"amount": "10.00", "currency": "USD",
+		"amount": 10, "currency": "USD",
 	}
 	_, result, err := Act(&Ledger{}, []Delegation{compilation.Draft}, action,
 		ExampleProfile(), pub, ActOptions{Signer: signer})

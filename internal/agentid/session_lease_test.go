@@ -58,7 +58,7 @@ func TestWrapperSessionLeaseReusedAcrossCalls(t *testing.T) {
 		t.Helper()
 		resp := wrapper.HandleRPC(context.Background(), map[string]any{
 			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-			"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "100.00", "currency": "USD"}},
+			"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 100, "currency": "USD"}},
 		})
 		if AsMap(resp["error"]) != nil {
 			t.Fatalf("session-scoped call denied: %v", resp["error"])

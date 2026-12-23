@@ -19,7 +19,7 @@ func approvalTestSetup(t *testing.T) (Delegation, []byte, map[string]any) {
 	}
 	approval := map[string]any{
 		"id": "apr_1", "delegation_id": delegation.ID,
-		"action": "ad.credit.purchase", "amount": "1500.00",
+		"action": "ad.credit.purchase", "amount": 1500,
 		"approver": "human@rp", "nonce": "n1",
 		"expires_at": "2030-01-01T00:00:00Z",
 	}
@@ -30,7 +30,7 @@ func TestUnsignedApprovalRejectedByRealProfile(t *testing.T) {
 	delegation, pub, approval := approvalTestSetup(t)
 	action := map[string]any{
 		"action": "ad.credit.purchase", "system": "meta-ads",
-		"amount": "1500.00", "currency": "USD",
+		"amount": 1500, "currency": "USD",
 	}
 	_, result, err := Act(&Ledger{}, []Delegation{delegation}, action,
 		ExampleProfile(), pub, ActOptions{Approval: approval})
@@ -52,7 +52,7 @@ func TestApprovalWithoutExpiryRejected(t *testing.T) {
 	delete(signed, "expires_at")
 	action := map[string]any{
 		"action": "ad.credit.purchase", "system": "meta-ads",
-		"amount": "1500.00", "currency": "USD",
+		"amount": 1500, "currency": "USD",
 	}
 	_, result, err := Act(&Ledger{}, []Delegation{delegation}, action,
 		ExampleProfile(), pub, ActOptions{Approval: signed})
@@ -100,7 +100,7 @@ func TestSignedApprovalDischargesObligation(t *testing.T) {
 	}
 	action := map[string]any{
 		"action": "ad.credit.purchase", "system": "meta-ads",
-		"amount": "1500.00", "currency": "USD",
+		"amount": 1500, "currency": "USD",
 	}
 	_, result, err := Act(&Ledger{}, []Delegation{delegation}, action,
 		ExampleProfile(), pub, ActOptions{Approval: signed})
@@ -122,7 +122,7 @@ func TestTamperedSignedApprovalRejected(t *testing.T) {
 	signed["amount"] = "2000.00"
 	action := map[string]any{
 		"action": "ad.credit.purchase", "system": "meta-ads",
-		"amount": "1500.00", "currency": "USD",
+		"amount": 1500, "currency": "USD",
 	}
 	_, result, err := Act(&Ledger{}, []Delegation{delegation}, action,
 		ExampleProfile(), pub, ActOptions{Approval: signed})

@@ -53,7 +53,7 @@
     {
       "action": {
         "action": "ad.credit.purchase",
-        "amount": "100.00",
+        "amount": 100,
         "currency": "USD",
         "external_ref": "order_1",
         "resource_id": "acme",
@@ -141,7 +141,7 @@
     {
       "action": {
         "action": "ad.credit.purchase",
-        "amount": "2000.00",
+        "amount": 2000,
         "currency": "USD",
         "external_ref": "order_1",
         "resource_id": "acme",
@@ -237,7 +237,7 @@
     {
       "action": {
         "action": "ad.credit.purchase",
-        "amount": "2000.00",
+        "amount": 2000,
         "currency": "USD",
         "external_ref": "order_1",
         "resource_id": "acme",
@@ -335,7 +335,7 @@
     {
       "action": {
         "action": "ad.credit.purchase",
-        "amount": "5000.00",
+        "amount": 5000,
         "currency": "USD",
         "external_ref": "order_1",
         "resource_id": "acme",
@@ -433,7 +433,7 @@
     {
       "action": {
         "action": "ad.credit.purchase",
-        "amount": "2000.00",
+        "amount": 2000,
         "currency": "USD",
         "external_ref": "order_1",
         "resource_id": "acme",
@@ -523,7 +523,7 @@
     {
       "action": {
         "action": "ad.credit.purchase",
-        "amount": "500.00",
+        "amount": 500,
         "budget_key": "ads_q4",
         "currency": "USD",
         "external_ref": "order_1",
@@ -645,7 +645,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "5",
+        "count": 5,
         "region": "eu",
         "resource_id": "t1",
         "resource_type": "ticket",
@@ -744,7 +744,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "5",
+        "count": 5,
         "region": "apac",
         "resource_id": "t1",
         "resource_type": "ticket",
@@ -845,7 +845,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "51",
+        "count": 51,
         "region": "eu",
         "resource_id": "t1",
         "resource_type": "ticket",
@@ -946,7 +946,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "0",
+        "count": 0,
         "region": "eu",
         "resource_id": "t1",
         "resource_type": "ticket",
@@ -1048,7 +1048,7 @@
       "action": {
         "action": "support.ticket.purge",
         "budget_key": "purge_q4",
-        "rows": "10",
+        "rows": 10,
         "system": "zendesk"
       },
       "approval": null,
@@ -1148,7 +1148,7 @@
       "action": {
         "action": "support.ticket.purge",
         "budget_key": "purge_q4",
-        "rows": "20",
+        "rows": 20,
         "system": "zendesk"
       },
       "approval": null,
@@ -1242,7 +1242,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "5",
+        "count": 5,
         "region": "eu",
         "resource_id": "t1",
         "resource_type": "ticket",
@@ -1292,13 +1292,13 @@
         }
       ],
       "expect": {
-        "outcome": "invalid",
+        "outcome": "indeterminate",
         "reason_contains": [
           "window"
         ]
       },
       "name": "window_invalid",
-      "observed_reason": "/time window predicate violated (observed '2026-11-20T00:00:00Z')",
+      "observed_reason": "/time: PR-E009 window boundary convention is not declared",
       "profile": {
         "digest": "252ljJ5uOHskbEleiNmVrRVhRLCAUlnsbILkwYLvIpo",
         "iss": "example-rp",
@@ -1330,7 +1330,7 @@
     {
       "action": {
         "action": "support.ticket.purge",
-        "rows": "80",
+        "rows": 80,
         "system": "zendesk"
       },
       "approval": null,
@@ -1415,7 +1415,7 @@
     {
       "action": {
         "action": "support.ticket.purge",
-        "rows": "80",
+        "rows": 80,
         "system": "zendesk"
       },
       "approval": {
@@ -1508,14 +1508,14 @@
     {
       "action": {
         "action": "support.ticket.purge",
-        "rows": "80",
+        "rows": 80,
         "system": "zendesk"
       },
       "approval": {
         "action": "support.ticket.purge",
         "approver": "oidc|acme-retail|usr_8842",
         "delegation_id": "dlg_6306073f2444b5d9",
-        "envelope_digest": "6161ee7424a1901487cde4333ef73de178ccd4e3b9b31ff693067ae6096787e2",
+        "envelope_digest": "8ce1c251b4f06aecc1aeaf766821ed98b67b153fb82e16a6d2f8e39249d5b323",
         "expires_at": "2030-01-01T00:00:00Z",
         "id": "apr_r",
         "nonce": "n6"
@@ -1599,14 +1599,14 @@
     {
       "action": {
         "action": "support.ticket.purge",
-        "rows": "80",
+        "rows": 80,
         "system": "zendesk"
       },
       "approval": {
         "action": "support.ticket.purge",
         "approver": "oidc|acme-retail|usr_8842",
         "delegation_id": "dlg_6306073f2444b5d9",
-        "envelope_digest": "6161ee7424a1901487cde4333ef73de178ccd4e3b9b31ff693067ae6096787e2",
+        "envelope_digest": "8ce1c251b4f06aecc1aeaf766821ed98b67b153fb82e16a6d2f8e39249d5b323",
         "id": "apr_t",
         "nonce": "n7"
       },
@@ -1691,7 +1691,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "5",
+        "count": 5,
         "region": "eu",
         "resource_id": "t1",
         "resource_type": "ticket",
@@ -1794,7 +1794,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "5",
+        "count": 5,
         "region": "eu",
         "resource_id": "t1",
         "resource_type": "ticket",
@@ -1899,7 +1899,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "5",
+        "count": 5,
         "region": "eu",
         "resource_id": "t1",
         "resource_type": "ticket",
@@ -2004,7 +2004,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "5",
+        "count": 5,
         "region": "eu",
         "resource_id": "t1",
         "resource_type": "ticket",
@@ -2109,7 +2109,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "5",
+        "count": 5,
         "region": "eu",
         "resource_id": "t1",
         "resource_type": "ticket",
@@ -2316,7 +2316,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "5",
+        "count": 5,
         "region": "eu",
         "resource_id": "t1",
         "resource_type": "ticket",
@@ -2578,7 +2578,7 @@
     {
       "action": {
         "action": "support.ticket.resolve",
-        "count": "5",
+        "count": 5,
         "region": "eu",
         "resource_id": "t1",
         "resource_type": "ticket",

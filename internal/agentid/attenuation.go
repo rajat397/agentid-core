@@ -661,6 +661,14 @@ func meetSumMax(parent, child Atom) error {
 }
 
 func meetWindow(parent, child Atom) error {
+	// The boundary convention changes the set a window denotes, so a child may
+	// not drop it or turn a half-open parent into a closed child at the same
+	// end (P3-R09). An undeclared convention cannot be ordered.
+	for _, atom := range []Atom{parent, child} {
+		if atom.Boundary != WindowHalfOpen && atom.Boundary != WindowClosed {
+			return indeterminate("window", "boundary convention %q is not declared", atom.Boundary)
+		}
+	}
 	parentStart, err := time.Parse(time.RFC3339, parent.Start)
 	if err != nil {
 		return indeterminate("window", "parent start %q is malformed", parent.Start)
@@ -681,6 +689,11 @@ func meetWindow(parent, child Atom) error {
 		return attenuationViolation("window",
 			"child window [%s, %s] is not inside the parent [%s, %s]",
 			child.Start, child.End, parent.Start, parent.End)
+	}
+	// A closed child includes the instant a half-open parent excludes.
+	if parent.Boundary == WindowHalfOpen && child.Boundary == WindowClosed && childEnd.Equal(parentEnd) {
+		return attenuationViolation("window",
+			"closed child includes the parent's exclusive end %s", parent.End)
 	}
 	return nil
 }

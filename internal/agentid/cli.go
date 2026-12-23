@@ -1824,7 +1824,7 @@ func buildDemoLedger() (*demoBundle, error) {
 	}
 	ledger := &Ledger{}
 	denial, denialResult, err := Act(ledger, []Delegation{delegation}, map[string]any{
-		"action": "ad.credit.purchase", "system": "meta-ads", "amount": "4500.00",
+		"action": "ad.credit.purchase", "system": "meta-ads", "amount": 4500,
 		"currency": "USD", "resource_type": "ad_credit_account",
 		"resource_id": "acme_retail_meta", "external_ref": "meta_ad_order_993812",
 		"personal_data_refs": []any{"cust_4471"},
@@ -1849,7 +1849,7 @@ func buildDemoLedger() (*demoBundle, error) {
 		return nil, err
 	}
 	allowed, allowedResult, err := Act(ledger, []Delegation{delegation}, map[string]any{
-		"action": "ad.credit.purchase", "system": "meta-ads", "amount": "2000.00",
+		"action": "ad.credit.purchase", "system": "meta-ads", "amount": 2000,
 		"currency": "USD", "resource_type": "ad_credit_account",
 		"resource_id": "acme_retail_meta", "external_ref": "meta_ad_order_993813",
 		"personal_data_refs": []any{"cust_4471"},

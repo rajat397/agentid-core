@@ -232,7 +232,7 @@ func TestApprovalHTTPOIDCBearer(t *testing.T) {
 	defer server.Close()
 	resp := wrapper.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "1500.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 1500, "currency": "USD"}},
 	})
 	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
 	if reqID == "" {
@@ -291,7 +291,7 @@ func TestApprovalHTTPOIDCRejectsBadToken(t *testing.T) {
 	defer server.Close()
 	resp := wrapper.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "1500.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 1500, "currency": "USD"}},
 	})
 	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
 	// Signed by the wrong key → 401 and the request stays pending.

@@ -56,8 +56,15 @@ func proxyTestWrapper(t *testing.T, withWorkflow bool) *MCPWrapper {
 
 func proxyCall(t *testing.T, amount string) []byte {
 	t.Helper()
+	// Signed artifacts carry integer JSON numbers only, so an integral
+	// amount is sent as an integer (a decimal would be a string, and a
+	// string never satisfies a numeric bound under P3-R03).
+	value, err := toDecimal(amount)
+	if err != nil || !value.IsInt() {
+		t.Fatalf("test amount %q is not an exact integer: %v", amount, err)
+	}
 	return MCPRequestJSON(7, "purchase", map[string]any{
-		"amount": amount, "currency": "USD",
+		"amount": json.Number(value.Num().String()), "currency": "USD",
 		"stage":  StagePlan,
 		"system": "evil-system",
 	})

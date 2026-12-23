@@ -23,7 +23,7 @@ func TestVersionDriftStillFailsWithApproval(t *testing.T) {
 	// but drift must still hard-fail.
 	approval := map[string]any{
 		"id": "apr_test", "delegation_id": chain[1].ID,
-		"action": "support.ticket.resolve", "amount": "100.00",
+		"action": "support.ticket.resolve", "amount": 100,
 		"approver": "human@test", "nonce": "n1",
 		"expires_at": "2030-01-01T00:00:00Z",
 	}

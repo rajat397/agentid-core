@@ -100,7 +100,7 @@ func TestCompileLoadsAndGates(t *testing.T) {
 	}
 	// Over approval threshold: denied before downstream (closed port proves
 	// it — a downstream attempt would surface as downstream_call_failed).
-	resp = call("purchase_ads", map[string]any{"account": "acme", "amount": "1500.00", "currency": "USD"})
+	resp = call("purchase_ads", map[string]any{"account": "acme", "amount": 1500, "currency": "USD"})
 	if AsMap(resp["error"]) == nil {
 		t.Fatalf("purchase over threshold not denied: %v", resp)
 	}
@@ -264,7 +264,7 @@ func TestCompileBudgetPredicateCompiledAndEnforced(t *testing.T) {
 	call := func(amount string) map[string]any {
 		return wrapper.HandleRPC(context.Background(), map[string]any{
 			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-			"params": map[string]any{"name": "spend", "arguments": map[string]any{"account": "a", "amount": amount, "currency": "USD"}},
+			"params": map[string]any{"name": "spend", "arguments": map[string]any{"account": "a", "amount": exactTestAmount(t, amount), "currency": "USD"}},
 		})
 	}
 	if resp := call("400.00"); AsMap(resp["error"]) != nil {

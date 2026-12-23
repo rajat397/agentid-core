@@ -1,8 +1,10 @@
 package agentid
 
 import (
+	"math/big"
 	"strings"
 	"testing"
+	"time"
 )
 
 // truthView is the envelope every truth-table row resolves against. It holds
@@ -83,12 +85,16 @@ var predicateTruthTables = map[string][]truthRow{
 		{"missing attribute", malformed, Atom{Type: "min", Path: "/attributes/absent", Value: "1"}, EvalIndeterminate},
 	},
 	"window": {
-		{"inside", wellFormed, Atom{Type: "window", Path: "/time", Start: "2026-12-24T00:00:00Z", End: "2026-12-25T00:00:00Z"}, EvalTrue},
-		{"outside", wellFormed, Atom{Type: "window", Path: "/time", Start: "2027-01-01T00:00:00Z", End: "2027-02-01T00:00:00Z"}, EvalFalse},
-		{"at start is inside under today's closed convention", wellFormed, Atom{Type: "window", Path: "/time", Start: "2026-12-24T12:00:00Z", End: "2026-12-24T12:00:01Z"}, EvalTrue},
-		{"naive timestamp", malformed, Atom{Type: "window", Path: "/attributes/naive_time", Start: "2026-12-01T00:00:00Z", End: "2027-01-01T00:00:00Z"}, EvalIndeterminate},
-		{"malformed bound", malformed, Atom{Type: "window", Path: "/time", Start: "yesterday", End: "2027-01-01T00:00:00Z"}, EvalIndeterminate},
-		{"missing attribute", malformed, Atom{Type: "window", Path: "/attributes/absent", Start: "2026-12-01T00:00:00Z", End: "2027-01-01T00:00:00Z"}, EvalIndeterminate},
+		{"inside half-open", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "2026-12-24T00:00:00Z", End: "2026-12-25T00:00:00Z"}, EvalTrue},
+		{"outside", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "2027-01-01T00:00:00Z", End: "2027-02-01T00:00:00Z"}, EvalFalse},
+		{"from is inclusive", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "2026-12-24T12:00:00Z", End: "2026-12-24T13:00:00Z"}, EvalTrue},
+		{"until is exclusive under half-open", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "2026-12-24T11:00:00Z", End: "2026-12-24T12:00:00Z"}, EvalFalse},
+		{"closed includes until", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowClosed, Start: "2026-12-24T11:00:00Z", End: "2026-12-24T12:00:00Z"}, EvalTrue},
+		{"offset bounds normalize to UTC", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "2026-12-24T02:00:00+02:00", End: "2026-12-25T02:00:00+02:00"}, EvalTrue},
+		{"undeclared convention", malformed, Atom{Type: "window", Path: "/time", Start: "2026-12-01T00:00:00Z", End: "2027-01-01T00:00:00Z"}, EvalIndeterminate},
+		{"naive timestamp", malformed, Atom{Type: "window", Path: "/attributes/naive_time", Boundary: WindowHalfOpen, Start: "2026-12-01T00:00:00Z", End: "2027-01-01T00:00:00Z"}, EvalIndeterminate},
+		{"malformed bound", malformed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "yesterday", End: "2027-01-01T00:00:00Z"}, EvalIndeterminate},
+		{"missing attribute", malformed, Atom{Type: "window", Path: "/attributes/absent", Boundary: WindowHalfOpen, Start: "2026-12-01T00:00:00Z", End: "2027-01-01T00:00:00Z"}, EvalIndeterminate},
 	},
 	"sum_max": {
 		{"under the cap needs the ledger", wellFormed, Atom{Type: "sum_max", Path: "/attributes/amount", Max: "500", Key: "k"}, EvalIndeterminate},
@@ -326,3 +332,129 @@ type numberSpelling string
 func (n numberSpelling) String() string { return string(n) }
 
 func jsonNumberSpelling(text string) numberSpelling { return numberSpelling(text) }
+
+// TestLargeIntegerBeyondFloat64Precision is the exactness control: 2^53+1 is
+// the smallest integer a float64 cannot tell from 2^53. It must survive the
+// parse and decide the bound exactly.
+func TestLargeIntegerBeyondFloat64Precision(t *testing.T) {
+	const (
+		twoTo53   = "9007199254740992"
+		twoTo53p1 = "9007199254740993"
+	)
+	view := map[string]any{"attributes": map[string]any{
+		"amount": jsonNumberSpelling(twoTo53p1),
+	}}
+	value, err := AttributeValueOf(jsonNumberSpelling(twoTo53p1))
+	if err != nil {
+		t.Fatalf("refused an exact integer: %v", err)
+	}
+	want, _ := new(big.Int).SetString(twoTo53p1, 10)
+	if value.Num.Cmp(new(big.Rat).SetInt(want)) != 0 {
+		t.Fatalf("parsed %s, want exactly %s", value.Num.RatString(), twoTo53p1)
+	}
+	// A float64 would round 2^53+1 to 2^53 and accept the smaller bound.
+	if got, _ := EvaluateAtom(Atom{Type: "max", Path: "/attributes/amount", Value: twoTo53}, view); got.Outcome != EvalFalse {
+		t.Fatalf("max %s over %s = %s, want false (no rounding)", twoTo53, twoTo53p1, got.Outcome)
+	}
+	if got, _ := EvaluateAtom(Atom{Type: "max", Path: "/attributes/amount", Value: twoTo53p1}, view); got.Outcome != EvalTrue {
+		t.Fatalf("max %s over %s = %s, want true", twoTo53p1, twoTo53p1, got.Outcome)
+	}
+}
+
+// TestDecimalArithmeticIsExact: 0.1 + 0.2 is exactly 0.3 in the rational model,
+// and a float64 that is not exact is refused rather than rounded.
+func TestDecimalArithmeticIsExact(t *testing.T) {
+	tenth, err := parseNumberText("0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fifth, err := parseNumberText("0.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	three, err := parseNumberText("0.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := new(big.Rat).Add(tenth.Num, fifth.Num); sum.Cmp(three.Num) != 0 {
+		t.Fatalf("0.1 + 0.2 = %s, want exactly 0.3", sum.RatString())
+	}
+
+	view := map[string]any{"attributes": map[string]any{"amount": jsonNumberSpelling("0.30")}}
+	if got, _ := EvaluateAtom(Atom{Type: "max", Path: "/attributes/amount", Value: "0.3"}, view); got.Outcome != EvalTrue {
+		t.Fatalf("max 0.3 over 0.30 = %s, want true", got.Outcome)
+	}
+	view["attributes"].(map[string]any)["amount"] = jsonNumberSpelling("0.30000000000000004")
+	if got, _ := EvaluateAtom(Atom{Type: "max", Path: "/attributes/amount", Value: "0.3"}, view); got.Outcome != EvalFalse {
+		t.Fatalf("max 0.3 over 0.30000000000000004 = %s, want false", got.Outcome)
+	}
+	// The float64 sum never enters the evaluator: it is refused, not rounded.
+	view["attributes"].(map[string]any)["amount"] = 0.1 + 0.2
+	if got, _ := EvaluateAtom(Atom{Type: "max", Path: "/attributes/amount", Value: "0.3"}, view); got.Outcome != EvalIndeterminate {
+		t.Fatalf("float64 amount = %s, want indeterminate", got.Outcome)
+	}
+}
+
+// TestMoneyIsMinorUnitsWithCurrency is the R04 money rule: a money unit is an
+// explicit "<CUR>-minor", the payload must be whole minor units, and different
+// currencies never compare.
+func TestMoneyIsMinorUnitsWithCurrency(t *testing.T) {
+	view := map[string]any{"attributes": map[string]any{
+		"usd":     map[string]any{"kind": "int", "unit": "USD-minor", "value": "10000"},
+		"eur":     map[string]any{"kind": "int", "unit": "EUR-minor", "value": "10000"},
+		"partial": map[string]any{"kind": "decimal", "unit": "USD-minor", "value": "0.5"},
+	}}
+	cases := []struct {
+		name string
+		atom Atom
+		want EvalOutcome
+	}{
+		{"under bound", Atom{Type: "max", Path: "/attributes/usd", Value: "20000", Unit: "USD-minor"}, EvalTrue},
+		{"over bound", Atom{Type: "max", Path: "/attributes/usd", Value: "9999", Unit: "USD-minor"}, EvalFalse},
+		{"currency mismatch", Atom{Type: "max", Path: "/attributes/eur", Value: "20000", Unit: "USD-minor"}, EvalIndeterminate},
+		{"unitless bound against money", Atom{Type: "max", Path: "/attributes/usd", Value: "20000"}, EvalIndeterminate},
+		{"fractional minor unit is not representable", Atom{Type: "max", Path: "/attributes/partial", Value: "1", Unit: "USD-minor"}, EvalIndeterminate},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, _ := EvaluateAtom(tc.atom, view); got.Outcome != tc.want {
+				t.Fatalf("outcome = %s (%s), want %s", got.Outcome, got.Reason, tc.want)
+			}
+		})
+	}
+}
+
+// TestTimeTotalOrderIsUTCWithSkewPolicy is R04 for time: offsets normalize to
+// UTC, a difference inside the declared skew compares equal, and a naive time
+// is Indeterminate.
+func TestTimeTotalOrderIsUTCWithSkewPolicy(t *testing.T) {
+	policy := EvalPolicy{MaxClockSkew: 30 * time.Second}
+	utc := AttributeValue{Kind: ValueTime, Str: "2026-12-24T12:00:00Z"}
+	offset := AttributeValue{Kind: ValueTime, Str: "2026-12-24T14:00:20+02:00"} // 12:00:20Z
+	order, _, ok := compareValues(utc, offset, policy)
+	if !ok || order != 0 {
+		t.Fatalf("within skew: order = %d ok = %v, want equal", order, ok)
+	}
+	later := AttributeValue{Kind: ValueTime, Str: "2026-12-24T12:00:40Z"}
+	order, _, ok = compareValues(utc, later, policy)
+	if !ok || order >= 0 {
+		t.Fatalf("past skew: order = %d ok = %v, want before", order, ok)
+	}
+	naive := AttributeValue{Kind: ValueTime, Str: "2026-12-24T12:00:00"}
+	if _, result, ok := compareValues(utc, naive, policy); ok || result.Outcome != EvalIndeterminate {
+		t.Fatalf("naive time was compared: ok = %v outcome = %s", ok, result.Outcome)
+	}
+
+	// The window edges under the same skew: the from edge is inclusive within
+	// the band, the half-open until edge never widens within it.
+	window := Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen,
+		Start: "2026-12-24T12:00:00Z", End: "2026-12-24T12:01:00Z"}
+	nearStart := map[string]any{"time": "2026-12-24T11:59:50Z"}
+	if got, _ := EvaluateAtomWithPolicy(window, nearStart, policy); got.Outcome != EvalTrue {
+		t.Fatalf("within skew of from = %s, want true", got.Outcome)
+	}
+	nearEnd := map[string]any{"time": "2026-12-24T12:00:50Z"}
+	if got, _ := EvaluateAtomWithPolicy(window, nearEnd, policy); got.Outcome != EvalFalse {
+		t.Fatalf("within skew of until = %s, want false (half-open never widens)", got.Outcome)
+	}
+}

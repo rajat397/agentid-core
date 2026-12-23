@@ -70,7 +70,7 @@ func TestStatusFileRefreshRevokesWithoutRestart(t *testing.T) {
 		return wrapper.HandleRPC(context.Background(), map[string]any{
 			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 			"params": map[string]any{"name": "purchase_ad_credit",
-				"arguments": map[string]any{"amount": "100.00", "currency": "USD", "account": "a"}},
+				"arguments": map[string]any{"amount": 100, "currency": "USD", "account": "a"}},
 		})
 	}
 	if resp := call(); AsMap(resp["error"]) != nil {

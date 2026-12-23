@@ -97,7 +97,7 @@ func TestBrokerWrapperUsesLeaseAndNeverLeaksSecret(t *testing.T) {
 	wrapper := brokerTestWrapper(t, downstream.URL)
 	resp := wrapper.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "100.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 100, "currency": "USD"}},
 	})
 	if AsMap(resp["error"]) != nil {
 		t.Fatalf("brokered call denied: %v", resp["error"])
@@ -116,7 +116,7 @@ func TestBrokerWrapperUsesLeaseAndNeverLeaksSecret(t *testing.T) {
 	wrapper.config.Broker.RevokeSystem("meta-ads")
 	resp = wrapper.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "100.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 100, "currency": "USD"}},
 	})
 	if AsMap(resp["error"]) == nil {
 		t.Fatalf("call after RevokeSystem not denied: %v", resp)

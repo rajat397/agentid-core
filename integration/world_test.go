@@ -14,22 +14,22 @@ import (
 )
 
 type World struct {
-	t               *testing.T
-	signer          *agentid.DevSigner
-	rootPub         []byte
-	delegation      agentid.Delegation
-	profile         agentid.Profile
-	statusToken     string
-	statusKeys      map[string]string
-	statuses        []int
-	wrapper         *agentid.MCPWrapper
-	adsCalls        *int64
-	evidenceSpans   []map[string]any
-	spanTraceID     string
-	intent          agentid.IntentCompilation
-	workflow        *agentid.ApprovalWorkflow
-	pendingWrapper  *agentid.MCPWrapper
-	ledger          *agentid.Ledger
+	t              *testing.T
+	signer         *agentid.DevSigner
+	rootPub        []byte
+	delegation     agentid.Delegation
+	profile        agentid.Profile
+	statusToken    string
+	statusKeys     map[string]string
+	statuses       []int
+	wrapper        *agentid.MCPWrapper
+	adsCalls       *int64
+	evidenceSpans  []map[string]any
+	spanTraceID    string
+	intent         agentid.IntentCompilation
+	workflow       *agentid.ApprovalWorkflow
+	pendingWrapper *agentid.MCPWrapper
+	ledger         *agentid.Ledger
 }
 
 func NewWorld(t *testing.T) *World {
@@ -110,7 +110,7 @@ func NewWorld(t *testing.T) *World {
 	}
 }
 
-func (w *World) callTool(amount string) map[string]any {
+func (w *World) callTool(amount any) map[string]any {
 	w.t.Helper()
 	value, err := agentid.DecodeJSON(agentid.MCPRequestJSON(1, "purchase_ad_credit",
 		map[string]any{"amount": amount, "currency": "USD",
@@ -278,7 +278,7 @@ func (w *World) callWithDelegation(delegation agentid.Delegation,
 		w.t.Fatal(err)
 	}
 	request, _ := agentid.DecodeJSON(agentid.MCPRequestJSON(1, "intent.tool", map[string]any{
-		"amount": "100.00", "currency": "USD", "region": "eu",
+		"amount": 100, "currency": "USD", "region": "eu",
 	}))
 	return wrapper.HandleRPC(context.Background(), agentid.AsMap(request))
 }
@@ -383,7 +383,7 @@ func (w *World) thresholdWrapper() *agentid.MCPWrapper {
 func (w *World) RequestOverThreshold() map[string]any {
 	w.t.Helper()
 	request, _ := agentid.DecodeJSON(agentid.MCPRequestJSON(1, "threshold.tool",
-		map[string]any{"amount": "1000.00", "currency": "USD"}))
+		map[string]any{"amount": 1000, "currency": "USD"}))
 	return w.thresholdWrapper().HandleRPC(context.Background(), agentid.AsMap(request))
 }
 
@@ -412,7 +412,7 @@ func (w *World) RetryWithApproval(denied map[string]any) map[string]any {
 	w.t.Helper()
 	requestID := w.ApprovalRequestID(denied)
 	request, _ := agentid.DecodeJSON(agentid.MCPRequestJSON(2, "threshold.tool",
-		map[string]any{"amount": "1000.00", "currency": "USD",
+		map[string]any{"amount": 1000, "currency": "USD",
 			"approval_request_id": requestID}))
 	return w.thresholdWrapper().HandleRPC(context.Background(), agentid.AsMap(request))
 }

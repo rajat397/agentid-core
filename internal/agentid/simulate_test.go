@@ -48,10 +48,10 @@ func simulateSink(t *testing.T) (sinkDir, mandatePath, toolsPath string) {
 			"params": map[string]any{"name": name, "arguments": args},
 		})
 	}
-	call("lookup_ticket", map[string]any{"ticket_id": "t-1"})                                       // allowed read
-	call("purchase_ads", map[string]any{"account": "acme", "amount": "400.00", "currency": "USD"})  // allowed under cap
-	call("purchase_ads", map[string]any{"account": "acme", "amount": "1500.00", "currency": "USD"}) // denied: approval
-	call("export_customers", map[string]any{"ticket_id": "t-1"})                                    // denied: deny list
+	call("lookup_ticket", map[string]any{"ticket_id": "t-1"})                                  // allowed read
+	call("purchase_ads", map[string]any{"account": "acme", "amount": 400, "currency": "USD"})  // allowed under cap
+	call("purchase_ads", map[string]any{"account": "acme", "amount": 1500, "currency": "USD"}) // denied: approval
+	call("export_customers", map[string]any{"ticket_id": "t-1"})                               // denied: deny list
 	return sinkDir, mandatePath, toolsPath
 }
 

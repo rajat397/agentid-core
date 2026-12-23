@@ -32,8 +32,11 @@ func parseClaudeHookEvent(raw []byte) (map[string]any, error) {
 	if !json.Valid(raw) {
 		return nil, fmt.Errorf("invalid JSON")
 	}
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
+	// The event carries envelope attributes, so its numbers are decoded with
+	// UseNumber: a float64 would round a large integer or a decimal before the
+	// typed evaluator ever sees it.
+	value, err := DecodeJSON(raw)
+	if err != nil {
 		return nil, err
 	}
 	event, ok := value.(map[string]any)

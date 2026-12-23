@@ -168,7 +168,7 @@ func adapterSchemaV1() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"account_id": map[string]any{"type": "string"},
-			"amount":     map[string]any{"type": "string"},
+			"amount":     map[string]any{"type": "number"},
 			"currency":   map[string]any{"type": "string"},
 		},
 		"required": []any{"account_id", "amount", "currency"},
@@ -203,7 +203,7 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 	if err != nil {
 		return nil, err
 	}
-	response := allow.call(map[string]any{"account_id": "acct", "amount": "100.00", "currency": "USD"})
+	response := allow.call(map[string]any{"account_id": "acct", "amount": 100, "currency": "USD"})
 	allowResult, resultErr := CanonicalJSON(response)
 	if resultErr != nil {
 		return nil, resultErr
@@ -222,7 +222,7 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 	if err != nil {
 		return nil, err
 	}
-	response = overCap.call(map[string]any{"account_id": "acct", "amount": "3000.00", "currency": "USD"})
+	response = overCap.call(map[string]any{"account_id": "acct", "amount": 3000, "currency": "USD"})
 	if AsMap(response["error"]) == nil {
 		fail("over-cap denial", "over-cap call was allowed")
 	} else {
@@ -236,7 +236,7 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 		return nil, err
 	}
 	response = audience.call(map[string]any{
-		"account_id": "acct", "amount": "100.00", "currency": "USD", "aud": "rp2",
+		"account_id": "acct", "amount": 100, "currency": "USD", "aud": "rp2",
 	})
 	if AsMap(response["error"]) == nil {
 		fail("wrong audience", "wrong audience call was allowed")
@@ -250,7 +250,7 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 	if err != nil {
 		return nil, err
 	}
-	response = revoked.call(map[string]any{"account_id": "acct", "amount": "100.00", "currency": "USD"})
+	response = revoked.call(map[string]any{"account_id": "acct", "amount": 100, "currency": "USD"})
 	if AsMap(response["error"]) == nil {
 		fail("revoked identity", "revoked identity call was allowed")
 	} else {
@@ -264,7 +264,7 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 		return nil, err
 	}
 	response = injected.call(map[string]any{
-		"account_id": "acct", "amount": "100.00", "currency": "USD",
+		"account_id": "acct", "amount": 100, "currency": "USD",
 		"provenance": ProvenanceUntrusted,
 	})
 	if AsMap(response["error"]) != nil {
@@ -292,7 +292,7 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 	if err != nil {
 		return nil, err
 	}
-	initial := drift.call(map[string]any{"account_id": "acct", "amount": "2000.00", "currency": "USD"})
+	initial := drift.call(map[string]any{"account_id": "acct", "amount": 2000, "currency": "USD"})
 	approvalID := stringField(AsMap(AsMap(initial["error"])["data"]), "approval_request_id")
 	if approvalID == "" {
 		fail("schema drift", "approval request was not raised")
@@ -312,7 +312,7 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 			response = wrapper.HandleRPC(context.Background(), map[string]any{
 				"jsonrpc": "2.0", "id": 2, "method": "tools/call",
 				"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
-					"account_id": "acct", "amount": "2000.00", "currency": "USD", "approval_request_id": approvalID,
+					"account_id": "acct", "amount": 2000, "currency": "USD", "approval_request_id": approvalID,
 				}},
 			})
 			if message := rpcMessage(response); !strings.Contains(message, "schema drift") {
@@ -327,7 +327,7 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 	if err != nil {
 		return nil, err
 	}
-	response = offline.call(map[string]any{"account_id": "acct", "amount": "100.00", "currency": "USD"})
+	response = offline.call(map[string]any{"account_id": "acct", "amount": 100, "currency": "USD"})
 	if AsMap(response["error"]) != nil {
 		fail("offline verify", rpcMessage(response))
 	} else if problems := offline.ledger.VerifyChain(nil); len(problems) > 0 {
@@ -385,4 +385,8 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 	return results, nil
 }
 
-func noSideEffectApprovalProfile() Profile { p := ExampleProfile(); p.RequireApprovalForSideEffect = false; return p }
+func noSideEffectApprovalProfile() Profile {
+	p := ExampleProfile()
+	p.RequireApprovalForSideEffect = false
+	return p
+}

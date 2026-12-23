@@ -78,7 +78,7 @@ func RunW5Demo(outDir string) (*W5DemoResult, error) {
 	schemaV1 := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"amount":   map[string]any{"type": "string"},
+			"amount":   map[string]any{"type": "number"},
 			"currency": map[string]any{"type": "string"},
 		},
 		"required": []any{"amount", "currency"},
@@ -105,7 +105,7 @@ func RunW5Demo(outDir string) (*W5DemoResult, error) {
 		"params": map[string]any{
 			"name": "purchase_ad_credit",
 			"arguments": map[string]any{
-				"amount": "2000.00", "currency": "USD",
+				"amount": 2000, "currency": "USD",
 			},
 		},
 	})
@@ -151,7 +151,7 @@ func RunW5Demo(outDir string) (*W5DemoResult, error) {
 		"params": map[string]any{
 			"name": "purchase_ad_credit",
 			"arguments": map[string]any{
-				"amount": "2000.00", "currency": "USD", "approval_request_id": approvalID,
+				"amount": 2000, "currency": "USD", "approval_request_id": approvalID,
 			},
 		},
 	})

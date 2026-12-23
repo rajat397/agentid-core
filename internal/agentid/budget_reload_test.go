@@ -70,7 +70,7 @@ func TestReloadRetiresRemovedCapsButKeepsHistory(t *testing.T) {
 	}
 	buy := func(amount string) map[string]any {
 		return callCompiledTool(wrapper, "purchase_ad_credit",
-			map[string]any{"account": "acme", "amount": amount, "currency": "USD"})
+			map[string]any{"account": "acme", "amount": exactTestAmount(t, amount), "currency": "USD"})
 	}
 	if resp := buy("300.00"); AsMap(resp["result"]) == nil {
 		t.Fatalf("first spend denied: %+v", resp)
@@ -134,7 +134,7 @@ func TestRefusedReloadKeepsServingCaps(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 	if resp := callCompiledTool(wrapper, "purchase_ad_credit",
-		map[string]any{"account": "acme", "amount": "300.00", "currency": "USD"}); AsMap(resp["result"]) == nil {
+		map[string]any{"account": "acme", "amount": 300, "currency": "USD"}); AsMap(resp["result"]) == nil {
 		t.Fatalf("first spend denied: %+v", resp)
 	}
 

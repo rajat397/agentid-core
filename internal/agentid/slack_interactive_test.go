@@ -59,7 +59,7 @@ func slackSetup(t *testing.T) (*MCPWrapper, *httptest.Server, string) {
 	t.Cleanup(server.Close)
 	resp := wrapper.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "1500.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 1500, "currency": "USD"}},
 	})
 	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
 	if reqID == "" {

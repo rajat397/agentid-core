@@ -386,7 +386,7 @@ func TestChainDenialCodesAreReachable(t *testing.T) {
 		t.Fatal(err)
 	}
 	action := testAction()
-	action["count"] = "20"
+	action["count"] = 20
 	result := Validate([]Delegation{delegation}, action, ExampleProfile(), pub, ValidationOptions{})
 	if result.Outcome == "valid" || !strings.Contains(result.Reason, ChainErrBudget) {
 		t.Fatalf("over-budget request not denied with %s: %s", ChainErrBudget, result.Reason)

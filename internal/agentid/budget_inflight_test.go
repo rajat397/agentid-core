@@ -411,7 +411,7 @@ func TestMCPBudgetMarksInFlightBeforeDownstream(t *testing.T) {
 		{budgetEntry("org/team/agent", 100000)},
 		{budgetEntry("org/team/agent", 100000)},
 	})
-	response := callRPC(wrapper, 1, map[string]any{"amount": "500.00", "currency": "USD"})
+	response := callRPC(wrapper, 1, map[string]any{"amount": 500, "currency": "USD"})
 	if AsMap(response["result"]) == nil {
 		t.Fatalf("call denied: %+v", response)
 	}
@@ -445,7 +445,7 @@ func TestMCPBudgetOpenReconcilesFromReceiptEvidence(t *testing.T) {
 		{budgetEntry("org/team/agent", 1000000)},
 		{budgetEntry("org/team/agent", 1000000)},
 	})
-	response := callRPC(wrapper, 1, map[string]any{"amount": "2000.00", "currency": "USD"})
+	response := callRPC(wrapper, 1, map[string]any{"amount": 2000, "currency": "USD"})
 	if AsMap(response["result"]) == nil {
 		t.Fatalf("call denied: %+v", response)
 	}

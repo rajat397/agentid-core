@@ -99,7 +99,7 @@ func TestAttenuatePredicateDimensions(t *testing.T) {
 		return Atom{Type: "in", Path: "/attributes/region", Values: values}
 	}
 	window := func(start, end string) Atom {
-		return Atom{Type: "window", Path: "/time", Start: start, End: end}
+		return Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: start, End: end}
 	}
 	cases := []struct {
 		name    string
@@ -126,6 +126,14 @@ func TestAttenuatePredicateDimensions(t *testing.T) {
 			window("2026-12-31T00:00:00Z", "2027-02-01T00:00:00Z"), true},
 		{"window end later", window("2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z"),
 			window("2027-01-01T00:00:00Z", "2027-03-01T00:00:00Z"), true},
+		{"window closed child at the parent end is wider", window("2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z"),
+			Atom{Type: "window", Path: "/time", Boundary: WindowClosed, Start: "2027-01-01T00:00:00Z", End: "2027-02-01T00:00:00Z"}, true},
+		{"window closed child before the parent end is narrower", window("2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z"),
+			Atom{Type: "window", Path: "/time", Boundary: WindowClosed, Start: "2027-01-01T00:00:00Z", End: "2027-01-20T00:00:00Z"}, false},
+		{"window half-open child under a closed parent is narrower", Atom{Type: "window", Path: "/time", Boundary: WindowClosed, Start: "2027-01-01T00:00:00Z", End: "2027-02-01T00:00:00Z"},
+			window("2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z"), false},
+		{"window undeclared boundary cannot be ordered", window("2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z"),
+			Atom{Type: "window", Path: "/time", Start: "2027-01-01T00:00:00Z", End: "2027-02-01T00:00:00Z"}, true},
 		{"cosign equal", numeric("cosign_above", "500"), numeric("cosign_above", "500"), false},
 		{"cosign higher needs more approvals", numeric("cosign_above", "500"), numeric("cosign_above", "600"), false},
 		{"cosign lower needs fewer approvals", numeric("cosign_above", "500"), numeric("cosign_above", "400"), true},

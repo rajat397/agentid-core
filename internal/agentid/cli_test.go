@@ -29,7 +29,7 @@ func TestMintedConfigHookServeExampleDeniesWithReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := HTTPHookHandler(NewClaudeHookAdapter(wrapper))
-	body := []byte(`{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}`)
+	body := []byte(`{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":1500,"currency":"USD"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/v1/pre-tool", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

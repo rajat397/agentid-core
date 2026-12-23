@@ -40,7 +40,7 @@ func TestPolicyUnavailableDenialIsReceipted(t *testing.T) {
 		return Profile{}, errors.New("control plane unreachable")
 	})
 	resp := callRPC(wrapper, 7, map[string]any{
-		"amount": "100.00", "currency": "USD", "account": "acct_1",
+		"amount": 100, "currency": "USD", "account": "acct_1",
 	})
 	errData := AsMap(AsMap(resp["error"])["data"])
 	if stringField(errData, "receipt_id") == "" {

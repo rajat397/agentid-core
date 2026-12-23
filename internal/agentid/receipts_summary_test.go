@@ -20,7 +20,7 @@ func TestReceiptsSummaryTalliesSink(t *testing.T) {
 	sinkCall(t, wrapper)
 	resp := wrapper.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 9, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "5000.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 5000, "currency": "USD"}},
 	})
 	_ = resp
 	out, errOut, code := runCLI(t, "receipts", "summary", "--sink", sinkDir)

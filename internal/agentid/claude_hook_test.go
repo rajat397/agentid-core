@@ -59,7 +59,7 @@ func hookTestWrapper(t *testing.T, withWorkflow bool) *MCPWrapper {
 	return wrapper
 }
 
-func hookInput(t *testing.T, tool string, amount string) []byte {
+func hookInput(t *testing.T, tool string, amount any) []byte {
 	t.Helper()
 	value := map[string]any{
 		"hook_event_name": "PreToolUse",
@@ -86,7 +86,7 @@ func hookProfile() Profile {
 func TestClaudeHookAllowsWithoutDecision(t *testing.T) {
 	wrapper := hookTestWrapper(t, false)
 	adapter := NewClaudeHookAdapter(wrapper)
-	out, err := adapter.ProcessHook(context.Background(), hookInput(t, "purchase", "100.00"))
+	out, err := adapter.ProcessHook(context.Background(), hookInput(t, "purchase", 100))
 	if err != nil || len(out) != 0 {
 		t.Fatalf("allowed hook returned a decision: %s %v", out, err)
 	}
@@ -98,7 +98,7 @@ func TestClaudeHookAllowsWithoutDecision(t *testing.T) {
 
 func TestClaudeHookDeniesOverCap(t *testing.T) {
 	adapter := NewClaudeHookAdapter(hookTestWrapper(t, false))
-	out, err := adapter.ProcessHook(context.Background(), hookInput(t, "purchase", "5000.00"))
+	out, err := adapter.ProcessHook(context.Background(), hookInput(t, "purchase", 5000))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestClaudeHookDeniesOverCap(t *testing.T) {
 func TestClaudeHookAuthorityFieldsCannotBeOverridden(t *testing.T) {
 	wrapper := hookTestWrapper(t, false)
 	adapter := NewClaudeHookAdapter(wrapper)
-	_, err := adapter.ProcessHook(context.Background(), hookInput(t, "purchase", "100.00"))
+	_, err := adapter.ProcessHook(context.Background(), hookInput(t, "purchase", 100))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestClaudeHookAuthorityFieldsCannotBeOverridden(t *testing.T) {
 
 func TestClaudeHookUnmappedToolAndMalformedInput(t *testing.T) {
 	adapter := NewClaudeHookAdapter(hookTestWrapper(t, false))
-	out, _ := adapter.ProcessHook(context.Background(), hookInput(t, "Read", "10.00"))
+	out, _ := adapter.ProcessHook(context.Background(), hookInput(t, "Read", 10))
 	if !strings.Contains(string(out), "deny") {
 		t.Fatalf("unmapped tool must deny by default (mapped-or-deny flip): %s", out)
 	}
@@ -155,7 +155,7 @@ func TestClaudeHookRejectsMalformedEventShapes(t *testing.T) {
 
 func TestClaudeHookApprovalRequest(t *testing.T) {
 	adapter := NewClaudeHookAdapter(hookTestWrapper(t, true))
-	out, err := adapter.ProcessHook(context.Background(), hookInput(t, "purchase", "1500.00"))
+	out, err := adapter.ProcessHook(context.Background(), hookInput(t, "purchase", 1500))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestClaudeHookApprovalRequest(t *testing.T) {
 
 func TestHookStrictUnmappedDenies(t *testing.T) {
 	adapter := NewClaudeHookAdapter(hookTestWrapperStrict(t))
-	decision := adapter.Decide(context.Background(), hookInput(t, "Read", "10.00"))
+	decision := adapter.Decide(context.Background(), hookInput(t, "Read", 10))
 	if decision.Allow {
 		t.Fatalf("strict mode allowed unmapped tool: %+v", decision)
 	}
@@ -176,7 +176,7 @@ func TestHookStrictUnmappedDenies(t *testing.T) {
 	if decision.ReceiptID != "" {
 		t.Fatalf("unmapped deny must not carry a receipt id (no envelope), got %q", decision.ReceiptID)
 	}
-	out, err := adapter.ProcessHook(context.Background(), hookInput(t, "Read", "10.00"))
+	out, err := adapter.ProcessHook(context.Background(), hookInput(t, "Read", 10))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,11 +192,11 @@ func TestHookStrictUnmappedDenies(t *testing.T) {
 
 func TestHookStrictMappedPathsUnchanged(t *testing.T) {
 	adapter := NewClaudeHookAdapter(hookTestWrapperStrict(t))
-	allowed := adapter.Decide(context.Background(), hookInput(t, "purchase", "100.00"))
+	allowed := adapter.Decide(context.Background(), hookInput(t, "purchase", 100))
 	if !allowed.Allow || allowed.ReceiptID == "" {
 		t.Fatalf("strict mapped allow broken: %+v", allowed)
 	}
-	denied := adapter.Decide(context.Background(), hookInput(t, "purchase", "5000.00"))
+	denied := adapter.Decide(context.Background(), hookInput(t, "purchase", 5000))
 	if denied.Allow || denied.ReceiptID == "" {
 		t.Fatalf("strict mapped deny broken: %+v", denied)
 	}
@@ -250,7 +250,7 @@ func TestHookServeStrictUnmappedHTTPIntegration(t *testing.T) {
 		return d
 	}
 	// purchase_ads is mapped in the minted config: side_effect denial with receipt.
-	denied := post(`{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":"1500.00","currency":"USD"}}`)
+	denied := post(`{"tool_name":"purchase_ads","tool_input":{"account":"acme","amount":1500,"currency":"USD"}}`)
 	if denied.Allow || denied.ReceiptID == "" {
 		t.Fatalf("mapped purchase_ads must deny with receipt, got %+v", denied)
 	}
@@ -270,13 +270,13 @@ func TestHookDefaultUnmappedAllowsLegacy(t *testing.T) {
 	wrapper := hookTestWrapper(t, false)
 	wrapper.config.AllowUnmapped = true
 	adapter := NewClaudeHookAdapter(wrapper)
-	decision := adapter.Decide(context.Background(), hookInput(t, "Read", "10.00"))
+	decision := adapter.Decide(context.Background(), hookInput(t, "Read", 10))
 	if !decision.Allow {
 		t.Fatalf("allow_unmapped opt-in must preserve legacy allow: %+v", decision)
 	}
 	// Without the opt-in the same call denies (default flip, slice 10).
 	denyAdapter := NewClaudeHookAdapter(hookTestWrapper(t, false))
-	decision = denyAdapter.Decide(context.Background(), hookInput(t, "Read", "10.00"))
+	decision = denyAdapter.Decide(context.Background(), hookInput(t, "Read", 10))
 	if decision.Allow {
 		t.Fatalf("default (no opt-in) must deny unmapped tools: %+v", decision)
 	}
@@ -289,7 +289,7 @@ func TestHookStrictDeniesEvenInShadow(t *testing.T) {
 	wrapper := hookTestWrapperStrict(t)
 	wrapper.config.Mode = OperatorModeShadow
 	adapter := NewClaudeHookAdapter(wrapper)
-	decision := adapter.Decide(context.Background(), hookInput(t, "Read", "10.00"))
+	decision := adapter.Decide(context.Background(), hookInput(t, "Read", 10))
 	if decision.Allow {
 		t.Fatalf("strict+shadow allowed unmapped tool: %+v", decision)
 	}
@@ -310,7 +310,7 @@ func TestHookStrictEdgePins(t *testing.T) {
 	}
 	// Whitespace and case variants are unmapped (exact-match HasTool) → deny.
 	for _, name := range []string{" purchase", "Purchase", "PURCHASE"} {
-		d := adapter.Decide(context.Background(), hookInput(t, name, "10.00"))
+		d := adapter.Decide(context.Background(), hookInput(t, name, 10))
 		if d.Allow {
 			t.Fatalf("strict allowed variant %q: %+v", name, d)
 		}
@@ -338,5 +338,28 @@ func TestHookStrictAbsentFieldLoadsDefaultFalse(t *testing.T) {
 	decision := adapter.Decide(context.Background(), []byte(`{"tool_name":"nope","tool_input":{}}`))
 	if decision.Allow {
 		t.Fatalf("absent fields must deny unmapped by default: %+v", decision)
+	}
+}
+
+// TestHookEventKeepsExactJSONNumbers: the hook input is an envelope source, so
+// its numbers must be decoded with UseNumber, never as float64. 2^53+1 is the
+// smallest integer a float64 cannot represent.
+func TestHookEventKeepsExactJSONNumbers(t *testing.T) {
+	event, err := parseClaudeHookEvent([]byte(
+		`{"tool_name":"purchase","tool_input":{"amount":9007199254740993,"rate":0.1}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := AsMap(event["tool_input"])
+	amount, ok := input["amount"].(json.Number)
+	if !ok {
+		t.Fatalf("amount decoded as %T, want json.Number (exact)", input["amount"])
+	}
+	if amount.String() != "9007199254740993" {
+		t.Fatalf("amount = %s, want 9007199254740993 (rounded by a float?)", amount)
+	}
+	rate, ok := input["rate"].(json.Number)
+	if !ok || rate.String() != "0.1" {
+		t.Fatalf("rate = %v (%T), want the exact spelling 0.1", input["rate"], input["rate"])
 	}
 }

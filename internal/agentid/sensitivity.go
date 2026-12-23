@@ -36,6 +36,6 @@ func NormalizeSensitivity(action map[string]any) error {
 			return fmt.Errorf("sensitivity_rank disagrees with tier %q", name)
 		}
 	}
-	action["sensitivity_rank"] = fmt.Sprint(rank)
+	action["sensitivity_rank"] = rank
 	return nil
 }

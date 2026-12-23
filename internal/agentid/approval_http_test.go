@@ -73,7 +73,7 @@ func TestApprovalHTTPFullLoop(t *testing.T) {
 	// 1. Over-threshold purchase → approval request created.
 	resp := wrapper.HandleRPC(ctx, map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "1500.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 1500, "currency": "USD"}},
 	})
 	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
 	if reqID == "" {
@@ -122,7 +122,7 @@ func TestApprovalHTTPFullLoop(t *testing.T) {
 		return wrapper.HandleRPC(ctx, map[string]any{
 			"jsonrpc": "2.0", "id": 2, "method": "tools/call",
 			"params": map[string]any{"name": "purchase",
-				"arguments": map[string]any{"amount": "1500.00", "currency": "USD", "approval_request_id": reqID}},
+				"arguments": map[string]any{"amount": 1500, "currency": "USD", "approval_request_id": reqID}},
 		})
 	}
 	if out := execute(); AsMap(out["error"]) != nil {
@@ -151,7 +151,7 @@ func TestApprovalHTTPRejectAndErrors(t *testing.T) {
 	ctx := context.Background()
 	resp := wrapper.HandleRPC(ctx, map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "1500.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 1500, "currency": "USD"}},
 	})
 	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
 	if reqID == "" {
@@ -166,7 +166,7 @@ func TestApprovalHTTPRejectAndErrors(t *testing.T) {
 	out := wrapper.HandleRPC(ctx, map[string]any{
 		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
 		"params": map[string]any{"name": "purchase",
-			"arguments": map[string]any{"amount": "1500.00", "currency": "USD", "approval_request_id": reqID}},
+			"arguments": map[string]any{"amount": 1500, "currency": "USD", "approval_request_id": reqID}},
 	})
 	if AsMap(out["error"]) == nil {
 		t.Fatalf("rejected approval executed: %v", out)
@@ -177,7 +177,7 @@ func TestApprovalHTTPRejectAndErrors(t *testing.T) {
 	}
 	resp2 := wrapper.HandleRPC(ctx, map[string]any{
 		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "1500.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 1500, "currency": "USD"}},
 	})
 	req2 := stringField(AsMap(AsMap(resp2["error"])["data"]), "approval_request_id")
 	if code, _ := approvalPost(t, server.URL+"/v1/approvals/"+req2+"/review", `{"decision":"maybe"}`, true); code != http.StatusBadRequest {
@@ -198,7 +198,7 @@ func TestApprovalHTTPNoReviewerSigner503(t *testing.T) {
 	defer server.Close()
 	resp := wrapper.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": "1500.00", "currency": "USD"}},
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 1500, "currency": "USD"}},
 	})
 	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
 	if reqID == "" {

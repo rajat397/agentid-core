@@ -11,7 +11,7 @@ import (
 func TestScenarioOTelEvidenceLayer(t *testing.T) {
 	w := NewWorld(t)
 
-	w.expectAllowed(w.callTool("100.00"))
+	w.expectAllowed(w.callTool(100))
 	receipt := w.ledger.Receipts[0]
 
 	w.EvidenceSpans()

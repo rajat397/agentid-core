@@ -91,7 +91,7 @@ func TestWireToolsListDigestAndListChangedInvalidation(t *testing.T) {
 	}
 	// After invalidation, a tools/call without fresh list must be denied
 	// when the wrapper enforces W5 drift — simulate via proxy check.
-	fwd, resp = proxy.ProcessClient(context.Background(), []byte(`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"purchase","arguments":{"amount":"100.00"}}}`))
+	fwd, resp = proxy.ProcessClient(context.Background(), []byte(`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"purchase","arguments":{"amount":100}}}`))
 	if fwd {
 		t.Fatal("tools/call forwarded after list_changed without fresh list fetch")
 	}
@@ -109,9 +109,9 @@ func TestWireToolsListDigestAndListChangedInvalidation(t *testing.T) {
 			map[string]any{
 				"name": "purchase",
 				"inputSchema": map[string]any{
-					"type": "object",
+					"type":       "object",
 					"properties": map[string]any{"amount": map[string]any{"type": "string"}},
-					"required": []any{"amount"},
+					"required":   []any{"amount"},
 				},
 			},
 		}},
@@ -122,7 +122,7 @@ func TestWireToolsListDigestAndListChangedInvalidation(t *testing.T) {
 	if got := proxy.WireToolSchemaDigest("purchase"); got == "" {
 		t.Fatal("wire digest not restored after fresh list")
 	}
-	fwd, resp = proxy.ProcessClient(context.Background(), []byte(`{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"purchase","arguments":{"amount":"100.00"}}}`))
+	fwd, resp = proxy.ProcessClient(context.Background(), []byte(`{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"purchase","arguments":{"amount":100}}}`))
 	if !fwd {
 		t.Fatalf("tools/call not forwarded after fresh list: %s", resp)
 	}

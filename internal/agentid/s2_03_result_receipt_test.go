@@ -67,10 +67,16 @@ func TestS2_03_ResultReceiptNoDoubleCount(t *testing.T) {
 	pub := signer.PublicKeys()["k"]
 	w, _ := NewMCPWrapper(MCPWrapperConfig{Chain: []Delegation{d}, RootKeyPEM: []byte(pub), Profile: prof, Signer: signer, Tools: []ToolMapping{{Name: "x.do", Action: "x.do", System: "sys", Stage: StageRead}}})
 	ledger := w.Ledger()
-	action := map[string]any{"action": "x.do", "system": "sys", "stage": StageRead, "amount": "10.00", "currency": "USD", "budget_key": "k"}
-	if _, _, err := Act(ledger, []Delegation{d}, action, prof, []byte(pub), ActOptions{Signer: signer}); err != nil { t.Fatal(err) }
+	action := map[string]any{"action": "x.do", "system": "sys", "stage": StageRead, "amount": 10, "currency": "USD", "budget_key": "k"}
+	if _, _, err := Act(ledger, []Delegation{d}, action, prof, []byte(pub), ActOptions{Signer: signer}); err != nil {
+		t.Fatal(err)
+	}
 	before, _ := ledger.TotalFor("/attributes/amount", "k", "", nil, "USD")
-	if err := w.appendDownstreamResult(ledger.Receipts[0], "succeeded", "ok", true, false); err != nil { t.Fatal(err) }
+	if err := w.appendDownstreamResult(ledger.Receipts[0], "succeeded", "ok", true, false); err != nil {
+		t.Fatal(err)
+	}
 	after, _ := ledger.TotalFor("/attributes/amount", "k", "", nil, "USD")
-	if before != after { t.Fatalf("double count: before=%s after=%s", before, after) }
+	if before != after {
+		t.Fatalf("double count: before=%s after=%s", before, after)
+	}
 }

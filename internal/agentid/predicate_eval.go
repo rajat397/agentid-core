@@ -26,7 +26,32 @@ const (
 type EvalResult struct {
 	Outcome EvalOutcome
 	Reason  string
+	// Code names the machine-readable cause of a non-True outcome, so the
+	// decision path can refine exactly the outcomes that external evidence
+	// (the budget ledger, an approval) settles - and deny every other one.
+	Code string
 }
+
+// Eval codes for the outcomes external evidence can refine.
+const (
+	EvalCodeApprovalRequired = "approval_required"
+	EvalCodeBudgetRequired   = "budget_required"
+)
+
+// EvalPolicy is the declared policy the typed evaluator needs (P3-R04/R09).
+type EvalPolicy struct {
+	// MaxClockSkew is the declared tolerance between two clocks. Two
+	// timestamps within it order equal; a window's from edge is inclusive
+	// within it and its until edge keeps the declared boundary within it.
+	MaxClockSkew time.Duration
+}
+
+// Window boundary conventions (P3-R09). The convention is declared by the
+// predicate; a window that declares neither is Indeterminate (PR-E009).
+const (
+	WindowHalfOpen = "half_open" // [from, until)
+	WindowClosed   = "closed"    // [from, until]
+)
 
 func evalTrue() EvalResult { return EvalResult{Outcome: EvalTrue} }
 
@@ -248,17 +273,33 @@ func taggedAttributeValue(m map[string]any) (AttributeValue, error) {
 
 func isNumericKind(kind ValueKind) bool { return kind == ValueInt || kind == ValueDecimal }
 
-// compareValues orders two values. Only the numeric family (int and decimal
-// share the exact rational order) and strings have an order; any other pair is
-// a cross-kind comparison, which is Indeterminate (P3-R03 / PR-E004). Units
-// must agree exactly, including unitless versus unit-bearing.
-func compareValues(left, right AttributeValue) (int, EvalResult, bool) {
+// compareValues is the total order per type (P3-R04). The numeric family (int
+// and decimal share the exact rational order) compares exactly; money compares
+// in whole minor units of one explicit currency; time normalizes to UTC and
+// applies the declared skew; strings order lexically. Any other pair is a
+// cross-kind comparison, which is Indeterminate (P3-R03 / PR-E004). Units must
+// agree exactly, including unitless versus unit-bearing.
+func compareValues(left, right AttributeValue, policy EvalPolicy) (int, EvalResult, bool) {
 	if isNumericKind(left.Kind) && isNumericKind(right.Kind) {
 		if left.Unit != right.Unit {
 			return 0, evalIndeterminate(fmt.Sprintf(
 				"PR-E004 unit mismatch: %q vs %q", left.Unit, right.Unit)), false
 		}
+		if isMoneyUnit(left.Unit) {
+			leftMinor, err := moneyMinorUnits(left)
+			if err != nil {
+				return 0, evalIndeterminate(err.Error()), false
+			}
+			rightMinor, err := moneyMinorUnits(right)
+			if err != nil {
+				return 0, evalIndeterminate(err.Error()), false
+			}
+			return leftMinor.Cmp(rightMinor), EvalResult{}, true
+		}
 		return left.Num.Cmp(right.Num), EvalResult{}, true
+	}
+	if left.Kind == ValueTime && right.Kind == ValueTime {
+		return compareTimeText(left.Str, right.Str, policy)
 	}
 	if left.Kind == ValueString && right.Kind == ValueString {
 		return strings.Compare(left.Str, right.Str), EvalResult{}, true
@@ -267,19 +308,80 @@ func compareValues(left, right AttributeValue) (int, EvalResult, bool) {
 		"PR-E004 cross-kind comparison: %s vs %s", left.Kind, right.Kind)), false
 }
 
-// equalValues is typed equality. Kinds never convert into each other.
-func equalValues(left, right AttributeValue) (bool, EvalResult, bool) {
+// equalValues is typed equality. Kinds never convert into each other; time
+// equality uses the same skew-banded order as comparison.
+func equalValues(left, right AttributeValue, policy EvalPolicy) (bool, EvalResult, bool) {
 	if left.Kind == ValueBool && right.Kind == ValueBool {
 		return left.Bool == right.Bool, EvalResult{}, true
 	}
-	if left.Kind == ValueTime && right.Kind == ValueTime {
-		return left.Str == right.Str, EvalResult{}, true
-	}
-	order, result, ok := compareValues(left, right)
+	order, result, ok := compareValues(left, right, policy)
 	if !ok {
 		return false, result, false
 	}
 	return order == 0, EvalResult{}, true
+}
+
+// isMoneyUnit reports whether a numeric unit is an explicit currency minor
+// unit ("<ISO-4217>-minor"). Money is never a bare number: the currency is
+// part of the unit.
+func isMoneyUnit(unit string) bool {
+	currency, ok := strings.CutSuffix(unit, "-minor")
+	return ok && len(currency) == 3 && currency == strings.ToUpper(currency)
+}
+
+// moneyMinorUnits reads a money value as a whole number of minor units. A
+// fraction of a minor unit cannot be represented exactly and is refused, never
+// rounded (P3-R04 / PR-E005).
+func moneyMinorUnits(value AttributeValue) (*big.Int, error) {
+	if !value.Num.IsInt() {
+		return nil, fmt.Errorf(
+			"PR-E005: %s %s is not a whole minor unit and cannot be represented exactly",
+			value.Num.RatString(), value.Unit)
+	}
+	return new(big.Int).Set(value.Num.Num()), nil
+}
+
+// parseTimeText parses one time in the union's domain: RFC 3339 with an
+// explicit zone, normalized to UTC. A naive time has no zone and is refused.
+func parseTimeText(text string) (time.Time, error) {
+	parsed, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("PR-E001 naive or malformed time %q", text)
+	}
+	return parsed.UTC(), nil
+}
+
+// compareTimeText orders two times under the declared skew policy: within the
+// skew they are indistinguishable and order equal, beyond it the UTC instant
+// decides. The host clock is never consulted.
+func compareTimeText(left, right string, policy EvalPolicy) (int, EvalResult, bool) {
+	a, err := parseTimeText(left)
+	if err != nil {
+		return 0, evalIndeterminate(err.Error()), false
+	}
+	b, err := parseTimeText(right)
+	if err != nil {
+		return 0, evalIndeterminate(err.Error()), false
+	}
+	return orderTimes(a, b, policy), EvalResult{}, true
+}
+
+func orderTimes(a, b time.Time, policy EvalPolicy) int {
+	delta := a.Sub(b)
+	if delta < 0 {
+		delta = -delta
+	}
+	if policy.MaxClockSkew > 0 && delta <= policy.MaxClockSkew {
+		return 0
+	}
+	switch {
+	case a.Before(b):
+		return -1
+	case a.After(b):
+		return 1
+	default:
+		return 0
+	}
 }
 
 // numericBound types a predicate's declared numeric bound. The bound's kind is
@@ -306,20 +408,34 @@ func atomOperand(atom Atom) (AttributeValue, error) {
 // predicateEvaluators is the per-kind evaluator table. A registered kind must
 // have a row (the truth-table gate checks it), and an unregistered kind is
 // Indeterminate, never a default.
-var predicateEvaluators = map[string]func(Atom, any) EvalResult{
+var predicateEvaluators = map[string]func(Atom, any, EvalPolicy) EvalResult{
 	"eq":           evalEq,
 	"in":           evalIn,
-	"max":          func(atom Atom, observed any) EvalResult { return evalBound(atom, observed, true) },
-	"min":          func(atom Atom, observed any) EvalResult { return evalBound(atom, observed, false) },
+	"max":          evalMax,
+	"min":          evalMin,
 	"window":       evalWindow,
 	"sum_max":      evalSumMax,
 	"cosign_above": evalCosignAbove,
 }
 
-// EvaluateAtom is the total local evaluator (P3-R01): exactly one of True,
-// False or Indeterminate for every (predicate, envelope) pair. It returns the
-// observed value for receipts.
+func evalMax(atom Atom, observed any, policy EvalPolicy) EvalResult {
+	return evalBound(atom, observed, true, policy)
+}
+
+func evalMin(atom Atom, observed any, policy EvalPolicy) EvalResult {
+	return evalBound(atom, observed, false, policy)
+}
+
+// EvaluateAtom is the total local evaluator (P3-R01) under the zero policy:
+// exactly one of True, False or Indeterminate for every (predicate, envelope)
+// pair. It returns the observed value for receipts.
 func EvaluateAtom(atom Atom, view map[string]any) (EvalResult, any) {
+	return EvaluateAtomWithPolicy(atom, view, EvalPolicy{})
+}
+
+// EvaluateAtomWithPolicy is EvaluateAtom under the declared evaluation policy
+// (the profile's skew, the predicate's window convention).
+func EvaluateAtomWithPolicy(atom Atom, view map[string]any, policy EvalPolicy) (EvalResult, any) {
 	evaluator, ok := predicateEvaluators[atom.Type]
 	if !ok {
 		return evalIndeterminate(fmt.Sprintf(
@@ -329,14 +445,14 @@ func EvaluateAtom(atom Atom, view map[string]any) (EvalResult, any) {
 	if err != nil {
 		return evalIndeterminate("PR-E008 attribute " + atom.Path + " is missing"), nil
 	}
-	result := evaluator(atom, observed)
+	result := evaluator(atom, observed, policy)
 	if result.Outcome != EvalTrue {
 		result.Reason = atom.Path + ": " + result.Reason
 	}
 	return result, observed
 }
 
-func evalEq(atom Atom, observed any) EvalResult {
+func evalEq(atom Atom, observed any, policy EvalPolicy) EvalResult {
 	value, result, ok := typedObserved(observed)
 	if !ok {
 		return result
@@ -345,7 +461,7 @@ func evalEq(atom Atom, observed any) EvalResult {
 	if err != nil {
 		return evalIndeterminate(err.Error())
 	}
-	equal, result, ok := equalValues(value, operand)
+	equal, result, ok := equalValues(value, operand, policy)
 	if !ok {
 		return result
 	}
@@ -355,7 +471,7 @@ func evalEq(atom Atom, observed any) EvalResult {
 	return evalFalse("value differs from the eq operand")
 }
 
-func evalIn(atom Atom, observed any) EvalResult {
+func evalIn(atom Atom, observed any, policy EvalPolicy) EvalResult {
 	value, result, ok := typedObserved(observed)
 	if !ok {
 		return result
@@ -370,7 +486,7 @@ func evalIn(atom Atom, observed any) EvalResult {
 			unknown = err.Error()
 			continue
 		}
-		equal, result, ok := equalValues(value, candidate)
+		equal, result, ok := equalValues(value, candidate, policy)
 		if !ok {
 			unknown = result.Reason
 			continue
@@ -385,7 +501,7 @@ func evalIn(atom Atom, observed any) EvalResult {
 	return evalFalse("value is not in the allowed set")
 }
 
-func evalBound(atom Atom, observed any, upper bool) EvalResult {
+func evalBound(atom Atom, observed any, upper bool, policy EvalPolicy) EvalResult {
 	value, result, ok := typedObserved(observed)
 	if !ok {
 		return result
@@ -394,7 +510,7 @@ func evalBound(atom Atom, observed any, upper bool) EvalResult {
 	if err != nil {
 		return evalIndeterminate("PR-E001 malformed bound: " + err.Error())
 	}
-	order, result, ok := compareValues(value, bound)
+	order, result, ok := compareValues(value, bound, policy)
 	if !ok {
 		return result
 	}
@@ -409,12 +525,17 @@ func evalBound(atom Atom, observed any, upper bool) EvalResult {
 	return evalTrue()
 }
 
-func evalWindow(atom Atom, observed any) EvalResult {
-	start, err := time.Parse(time.RFC3339, atom.Start)
+func evalWindow(atom Atom, observed any, policy EvalPolicy) EvalResult {
+	// R09: the boundary convention is declared by the predicate; without one
+	// the result is Indeterminate, never an implicit closed window.
+	if atom.Boundary != WindowHalfOpen && atom.Boundary != WindowClosed {
+		return evalIndeterminate("PR-E009 window boundary convention is not declared")
+	}
+	start, err := parseTimeText(atom.Start)
 	if err != nil {
 		return evalIndeterminate("PR-E001 malformed window start")
 	}
-	end, err := time.Parse(time.RFC3339, atom.End)
+	end, err := parseTimeText(atom.End)
 	if err != nil {
 		return evalIndeterminate("PR-E001 malformed window end")
 	}
@@ -422,10 +543,16 @@ func evalWindow(atom Atom, observed any) EvalResult {
 	if err != nil {
 		return evalIndeterminate(err.Error())
 	}
-	// Closed [start, end] is today's convention; P3-R09 (a declared boundary
-	// convention, half-open recommended) is not yet decided.
-	if at.Before(start) || at.After(end) {
-		return evalFalse("time is outside the window")
+	if orderTimes(at, start, policy) < 0 {
+		return evalFalse("time is before the window")
+	}
+	order := orderTimes(at, end, policy)
+	if atom.Boundary == WindowHalfOpen {
+		if order >= 0 {
+			return evalFalse("time is at or past the window's exclusive end")
+		}
+	} else if order > 0 {
+		return evalFalse("time is after the window")
 	}
 	return evalTrue()
 }
@@ -454,7 +581,7 @@ func windowTime(observed any) (time.Time, error) {
 	return parsed.UTC(), nil
 }
 
-func evalSumMax(atom Atom, observed any) EvalResult {
+func evalSumMax(atom Atom, observed any, policy EvalPolicy) EvalResult {
 	value, result, ok := typedObserved(observed)
 	if !ok {
 		return result
@@ -463,7 +590,7 @@ func evalSumMax(atom Atom, observed any) EvalResult {
 	if err != nil {
 		return evalIndeterminate("PR-E001 malformed cap: " + err.Error())
 	}
-	order, result, ok := compareValues(value, bound)
+	order, result, ok := compareValues(value, bound, policy)
 	if !ok {
 		return result
 	}
@@ -472,10 +599,12 @@ func evalSumMax(atom Atom, observed any) EvalResult {
 	}
 	// Under the cap the cumulative spend is not in the predicate view: the
 	// budget ledger decides, so the local answer is Indeterminate, never True.
-	return evalIndeterminate("the cumulative budget sum needs the budget ledger")
+	return EvalResult{Outcome: EvalIndeterminate,
+		Reason: "the cumulative budget sum needs the budget ledger",
+		Code:   EvalCodeBudgetRequired}
 }
 
-func evalCosignAbove(atom Atom, observed any) EvalResult {
+func evalCosignAbove(atom Atom, observed any, policy EvalPolicy) EvalResult {
 	value, result, ok := typedObserved(observed)
 	if !ok {
 		return result
@@ -484,12 +613,14 @@ func evalCosignAbove(atom Atom, observed any) EvalResult {
 	if err != nil {
 		return evalIndeterminate("PR-E001 malformed threshold: " + err.Error())
 	}
-	order, result, ok := compareValues(value, threshold)
+	order, result, ok := compareValues(value, threshold, policy)
 	if !ok {
 		return result
 	}
 	if order > 0 {
-		return evalIndeterminate("an approval is required above the threshold")
+		return EvalResult{Outcome: EvalIndeterminate,
+			Reason: "an approval is required above the threshold",
+			Code:   EvalCodeApprovalRequired}
 	}
 	return evalTrue()
 }

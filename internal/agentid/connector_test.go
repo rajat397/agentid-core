@@ -72,7 +72,7 @@ func TestOAuthConnectorRefreshesOnUnauthorized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := connector.Call(context.Background(), map[string]any{"amount": "100.00"})
+	out, err := connector.Call(context.Background(), map[string]any{"amount": 100})
 	if err != nil || !strings.Contains(out, "accepted") {
 		t.Fatalf("401 retry failed: %v %s", err, out)
 	}
@@ -103,7 +103,7 @@ func TestOAuthConnectorNeverLeaksSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	action := map[string]any{"amount": "100.00", "client_secret": actionField}
+	action := map[string]any{"amount": 100, "client_secret": actionField}
 	canonical, err := CanonicalJSON(action)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +165,7 @@ func TestWrapperRefusesInsecureDownstreamRedirect(t *testing.T) {
 	}
 	rebuilt.httpClient = wrapper.httpClient
 	response := callRPC(rebuilt, 1, map[string]any{
-		"amount": "100.00", "currency": "USD", "account": "acct_1",
+		"amount": 100, "currency": "USD", "account": "acct_1",
 	})
 	if AsMap(response["error"]) == nil {
 		t.Fatal("wrapper followed an insecure downstream redirect")
@@ -194,7 +194,7 @@ func TestOAuthConnectorRefusesInsecureRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := connector.Call(context.Background(), map[string]any{"amount": "100.00"}); err == nil ||
+	if _, err := connector.Call(context.Background(), map[string]any{"amount": 100}); err == nil ||
 		!strings.Contains(err.Error(), "redirect") {
 		t.Fatalf("insecure redirect was followed: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestWrapperUsesConnectorForDownstream(t *testing.T) {
 	}
 	wrapper = rebuilt
 	response := callRPC(wrapper, 1, map[string]any{
-		"amount": "100.00", "currency": "USD", "account": "acct_1",
+		"amount": 100, "currency": "USD", "account": "acct_1",
 	})
 	if AsMap(response["error"]) != nil {
 		t.Fatalf("connector-backed call was denied: %+v", response)
@@ -281,7 +281,7 @@ func TestWrapperUsesConnectorForDownstream(t *testing.T) {
 	}
 	// Over-cap still fails before the connector sees the call.
 	response = callRPC(wrapper, 2, map[string]any{
-		"amount": "5000.00", "currency": "USD", "account": "acct_1",
+		"amount": 5000, "currency": "USD", "account": "acct_1",
 	})
 	if AsMap(response["error"]) == nil {
 		t.Fatal("over-cap call reached the connector")
@@ -316,7 +316,7 @@ func TestConnectorBackedAdapterContractRejectsOverCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed, err := connector.Call(context.Background(), map[string]any{"amount": "100.00"})
+	allowed, err := connector.Call(context.Background(), map[string]any{"amount": 100})
 	if err != nil || !strings.Contains(allowed, "accepted") {
 		t.Fatalf("allowed call: %v %s", err, allowed)
 	}
@@ -343,11 +343,11 @@ func TestOAuthConnectorRefreshesAndReusesToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	first, err := connector.Call(ctx, map[string]any{"amount": "100.00"})
+	first, err := connector.Call(ctx, map[string]any{"amount": 100})
 	if err != nil || !strings.Contains(first, "accepted") {
 		t.Fatalf("first call: %v %s", err, first)
 	}
-	second, err := connector.Call(ctx, map[string]any{"amount": "101.00"})
+	second, err := connector.Call(ctx, map[string]any{"amount": 101})
 	if err != nil || !strings.Contains(second, "accepted") {
 		t.Fatalf("second call: %v %s", err, second)
 	}
