@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rajat397/agentid-core/attest"
@@ -47,12 +48,23 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 	if chain[len(chain)-1].Draft {
 		return fail("delegation is a draft; human review required")
 	}
-	if opts.Revoked[chain[len(chain)-1].ID] {
-		return fail("leaf delegation has been revoked")
-	}
+	// Depth is bounded twice (P2-R08): by the presented length and by each
+	// hop's claimed depth, so a short chain cannot smuggle a deep hop.
 	if len(chain) > profile.MaxChainLength {
-		return fail(fmt.Sprintf("chain depth %d exceeds profile max_chain_length %d",
-			len(chain), profile.MaxChainLength))
+		return fail(fmt.Sprintf("%s: chain depth %d exceeds profile max_chain_length %d",
+			ChainErrDepth, len(chain), profile.MaxChainLength))
+	}
+	for i, hop := range chain {
+		if hop.ChainDepth > profile.MaxChainLength {
+			return fail(fmt.Sprintf("%s: hop %d chain depth %d exceeds profile max_chain_length %d",
+				ChainErrDepth, i+1, hop.ChainDepth, profile.MaxChainLength))
+		}
+	}
+	// The parent graph must be a chain with no cycle (P2-R08). This is checked
+	// before signatures because it is structural and cheap; the walk in
+	// chainGraphProblems always terminates, even on malformed input.
+	if problems := chainGraphProblems(chain); len(problems) > 0 {
+		return fail(strings.Join(problems, "; "))
 	}
 
 	// 1. Signatures — hop 1 uses the caller's root key, later hops the key
@@ -114,7 +126,46 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 		}
 	}
 
-	// 2. Attenuation and expiry across hops.
+	// 2. Per-hop liveness (P2-R06): a revoked or expired intermediate hop
+	// invalidates the whole descendant chain, so time and status are checked
+	// on every hop, not only the leaf. Status that cannot be resolved denies.
+	evaluated := []any{}
+	for i, hop := range chain {
+		expiry, err := time.Parse(timeLayout, hop.ExpiresAt)
+		if err != nil || expiry.Before(now) {
+			return fail(fmt.Sprintf("%s: delegation expired at chain hop %d", ChainErrExpired, i+1))
+		}
+		if opts.Revoked[hop.ID] {
+			return fail(fmt.Sprintf("%s: delegation at chain hop %d has been revoked", ChainErrRevoked, i+1))
+		}
+		if hop.StatusList == nil {
+			continue
+		}
+		if opts.StatusLookup == nil {
+			return fail(fmt.Sprintf("%s: no status lookup configured for chain hop %d (fail closed)",
+				ChainErrStatusUnavailable, i+1))
+		}
+		idx := intValue(hop.StatusList["idx"])
+		status, err := opts.StatusLookup(stringField(hop.StatusList, "uri"), idx)
+		if err != nil {
+			return fail(fmt.Sprintf("%s: status unavailable for chain hop %d: %v",
+				ChainErrStatusUnavailable, i+1, err))
+		}
+		if status != StatusValid {
+			name := map[int]string{StatusRevoked: "revoked", StatusSuspended: "suspended"}[status]
+			if name == "" {
+				name = "unknown"
+			}
+			return fail(fmt.Sprintf("%s: delegation %s at chain hop %d (status 0x%02x)",
+				ChainErrRevoked, name, i+1, status))
+		}
+		evaluated = append(evaluated, map[string]any{
+			"constraint": "status", "hop": i + 1, "uri": stringField(hop.StatusList, "uri"),
+			"idx": idx, "value": status, "satisfied": true,
+		})
+	}
+
+	// 3. Pairwise attenuation across adjacent hops (P2-R01, P2-R09).
 	for i := 0; i+1 < len(chain); i++ {
 		parent, child := chain[i], chain[i+1]
 		parentVersion := versionFromMap(parent.Actor["version"])
@@ -153,12 +204,8 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 		}
 	}
 
-	// 3. Leaf time and revocation status.
+	// 4. Leaf attestation.
 	leaf := chain[len(chain)-1]
-	leafExpiry, err := time.Parse(timeLayout, leaf.ExpiresAt)
-	if err != nil || leafExpiry.Before(now) {
-		return fail("delegation expired")
-	}
 	if att := leaf.Attestation; att != nil {
 		if stringField(leaf.Actor, "spiffe_id") != att.SPIFFEID {
 			return fail("attestation does not bind the actor identity")
@@ -176,29 +223,6 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			return fail("attestation credential digest mismatch")
 		}
 	}
-	evaluated := []any{}
-	if leaf.StatusList != nil {
-		if opts.StatusLookup == nil {
-			return fail("status list required but no lookup configured (fail closed)")
-		}
-		idx := intValue(leaf.StatusList["idx"])
-		status, err := opts.StatusLookup(stringField(leaf.StatusList, "uri"), idx)
-		if err != nil {
-			return fail(fmt.Sprintf("status lookup failed: %v", err))
-		}
-		if status != 0x00 {
-			name := map[int]string{0x01: "revoked", 0x02: "suspended"}[status]
-			if name == "" {
-				name = "unknown"
-			}
-			return fail(fmt.Sprintf("delegation %s (status 0x%02x)", name, status))
-		}
-		evaluated = append(evaluated, map[string]any{
-			"constraint": "status", "uri": stringField(leaf.StatusList, "uri"),
-			"idx": idx, "value": status, "satisfied": true,
-		})
-	}
-
 	permissions, atoms, err := Normalize(leaf.Constraints)
 	if err != nil {
 		return fail("malformed constraints: " + err.Error())
@@ -397,8 +421,8 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			if !satisfied {
 				total := new(big.Rat).Add(spent, observed)
 				return ValidationResult{Outcome: "invalid",
-					Reason: fmt.Sprintf("budget exhausted: %s exceeds cap %s for %s",
-						total.FloatString(2), cap.FloatString(2), key),
+					Reason: fmt.Sprintf("%s: budget exhausted: %s exceeds cap %s for %s",
+						ChainErrBudget, total.FloatString(2), cap.FloatString(2), key),
 					ConstraintsEvaluated: evaluated}
 			}
 			continue

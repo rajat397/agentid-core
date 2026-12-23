@@ -79,9 +79,9 @@ func IsUnknownDimension(err error) bool {
 // invalid. Neither outcome is ever "valid".
 func attenuationValidationResult(err error) ValidationResult {
 	if IsIndeterminate(err) {
-		return ValidationResult{Outcome: "indeterminate", Reason: err.Error()}
+		return ValidationResult{Outcome: "indeterminate", Reason: ChainErrIndeterminate + ": " + err.Error()}
 	}
-	return ValidationResult{Outcome: "invalid", Reason: err.Error()}
+	return ValidationResult{Outcome: "invalid", Reason: ChainErrAttenuation + ": " + err.Error()}
 }
 
 // ApprovalObligation is one required approval at a hop (P2 §3). The set
@@ -373,7 +373,8 @@ func attenuateDepth(depth int) error {
 		return indeterminate("depth", "depth %d is negative", depth)
 	}
 	if depth > DefaultDepthCap {
-		return attenuationViolation("depth", "depth %d exceeds the cap %d", depth, DefaultDepthCap)
+		return attenuationViolation("depth", "depth %d exceeds the cap %d (%s)",
+			depth, DefaultDepthCap, ChainErrDepth)
 	}
 	return nil
 }

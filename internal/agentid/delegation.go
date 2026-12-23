@@ -2,13 +2,19 @@ package agentid
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/rajat397/agentid-core/attest"
 )
 
 // DelegationOptions controls creation of one signed authority hop.
 type DelegationOptions struct {
-	Parent         *Delegation
+	Parent *Delegation
+	// Ancestors is the parent's own chain, oldest first and excluding Parent.
+	// With Parent it forms the parent graph checked for cycles at issuance
+	// (P2-R08); a reconciling store supplies it, a single-hop caller may omit it.
+	Ancestors      []Delegation
 	ActorPublicPEM []byte
 	IssuerID       string
 	Signer         Signer
@@ -56,6 +62,15 @@ func CreateDelegation(privatePEM []byte, subject map[string]any, actorID string,
 	}
 	depth := 1
 	if opts.Parent != nil {
+		// A cycle in the parent graph is refused before anything is signed
+		// (P2-R08); the depth cap below is the second, independent bound.
+		graph := make([]Delegation, 0, len(opts.Ancestors)+1)
+		graph = append(graph, opts.Ancestors...)
+		graph = append(graph, *opts.Parent)
+		if problems := chainGraphProblems(graph); len(problems) > 0 {
+			return Delegation{}, fmt.Errorf("parent graph rejected at issuance: %s",
+				strings.Join(problems, "; "))
+		}
 		depth = opts.Parent.ChainDepth + 1
 		parentView, err := ParseConstraints(opts.Parent.Constraints)
 		if err != nil {
