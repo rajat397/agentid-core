@@ -110,6 +110,9 @@ func requiredProvenance(docs provenanceArtifacts) []string {
 			for j := range AsSlice(constraints["predicates"]) {
 				required = append(required, artifactPointer("delegations.jsonl", base+"/constraints/predicates/"+strconv.Itoa(j)))
 			}
+			for j := range AsSlice(constraints["budgets"]) {
+				required = append(required, artifactPointer("delegations.jsonl", base+"/constraints/budgets/"+strconv.Itoa(j)))
+			}
 			if record["expires_at"] != nil {
 				required = append(required, artifactPointer("delegations.jsonl", base+"/expires_at"))
 			}
@@ -231,7 +234,7 @@ func checkProvenance(index ProvenanceIndex, exemptions map[string]string, docs p
 // buildProvenance maps every enforced element the compiler emits from a
 // mandate to the mandate clause it came from. An emitted predicate with no
 // recorded source is an orphan and fails compilation (MD-E008).
-func buildProvenance(m *Mandate, constraints map[string]any, predicateSources []string) (ProvenanceIndex, error) {
+func buildProvenance(m *Mandate, constraints map[string]any, predicateSources, budgetSources []string) (ProvenanceIndex, error) {
 	index := ProvenanceIndex{}
 	if len(AsSlice(constraints["permissions"])) > 0 {
 		index[artifactPointer("delegations.jsonl", "/0/constraints/permissions")] = "/allow/permissions"
@@ -245,6 +248,16 @@ func buildProvenance(m *Mandate, constraints map[string]any, predicateSources []
 			return nil, fmt.Errorf("provenance: emitted predicate %d has no mandate source (MD-E008)", i)
 		}
 		index[artifactPointer("delegations.jsonl", "/0/constraints/predicates/"+strconv.Itoa(i))] = source
+	}
+	budgets := AsSlice(constraints["budgets"])
+	if len(budgets) != len(budgetSources) {
+		return nil, fmt.Errorf("provenance: %d emitted budgets but %d mandate sources (MD-E008)", len(budgets), len(budgetSources))
+	}
+	for i, source := range budgetSources {
+		if source == "" {
+			return nil, fmt.Errorf("provenance: emitted budget %d has no mandate source (MD-E008)", i)
+		}
+		index[artifactPointer("delegations.jsonl", "/0/constraints/budgets/"+strconv.Itoa(i))] = source
 	}
 	index[artifactPointer("delegations.jsonl", "/0/expires_at")] = "/expires_at"
 	for i := range m.RequireApproval {

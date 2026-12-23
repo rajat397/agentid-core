@@ -214,7 +214,7 @@ func TestProvenanceRejectsUnattributedPredicate(t *testing.T) {
 			map[string]any{"type": "eq", "path": "/attributes/x"},
 		},
 	}
-	if _, err := buildProvenance(mandate, constraints, []string{""}); err == nil {
+	if _, err := buildProvenance(mandate, constraints, []string{""}, nil); err == nil {
 		t.Fatal("predicate with no mandate source accepted")
 	}
 }
@@ -231,11 +231,11 @@ func TestProvenanceAttributesCapListAndEveryApproval(t *testing.T) {
 		},
 	})
 	tools := []ToolMapping{{Name: "buy", Action: "buy", System: "shop", BudgetKey: "k1", AllowedArgs: []string{"amount"}, Stage: StageSideEffect}}
-	_, constraints, sources, err := mandateConstraints(m, tools)
+	_, constraints, sources, budgetSources, err := mandateConstraints(m, tools)
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, err := buildProvenance(m, constraints, sources)
+	index, err := buildProvenance(m, constraints, sources, budgetSources)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,6 +245,9 @@ func TestProvenanceAttributesCapListAndEveryApproval(t *testing.T) {
 		if got := index[key]; got != clause {
 			t.Errorf("predicate %d provenance = %q, want %q", i, got, clause)
 		}
+	}
+	if got := index[artifactPointer("delegations.jsonl", "/0/constraints/budgets/0")]; got != "/allow/caps/0" {
+		t.Errorf("budget provenance = %q, want /allow/caps/0", got)
 	}
 }
 

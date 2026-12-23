@@ -23,7 +23,7 @@ func TestMandateExactGrantTuplesNeverWiden(t *testing.T) {
 		// Each dimension appears above, but this exact pair never does.
 		{Name: "delete-prod", Action: "delete", System: "prod-db"},
 	}
-	_, constraints, _, err := mandateConstraints(m, tools)
+	_, constraints, _, _, err := mandateConstraints(m, tools)
 	if err != nil {
 		t.Fatal(err)
 	}

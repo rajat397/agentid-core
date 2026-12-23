@@ -45,7 +45,7 @@ func TestCapsListCompilesToBudgetPredicate(t *testing.T) {
 		{Name: "b", Action: "buy", System: "ads", BudgetKey: "ads-budget", AllowedArgs: []string{"amount"}},
 		{Name: "s", Action: "scale", System: "cloud", BudgetKey: "cloud-budget", AllowedArgs: []string{"amount"}},
 	}
-	_, constraints, _, err := mandateConstraints(m, tools)
+	_, constraints, _, _, err := mandateConstraints(m, tools)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestCapsListValidation(t *testing.T) {
 		t.Error("mixed shapes: validateMandate accepted, want error")
 	}
 	unknownUnit := base([]any{map[string]any{"key": "k", "amount": 1, "unit": "XYZ"}})
-	if _, _, _, err := mandateConstraints(unknownUnit, []ToolMapping{{Name: "t", Action: "buy", System: "ads", BudgetKey: "k", AllowedArgs: []string{"amount"}}}); err == nil {
+	if _, _, _, _, err := mandateConstraints(unknownUnit, []ToolMapping{{Name: "t", Action: "buy", System: "ads", BudgetKey: "k", AllowedArgs: []string{"amount"}}}); err == nil {
 		t.Error("unknown cap unit accepted, want error")
 	}
 }

@@ -217,11 +217,11 @@ func (p MandatePack) mandateLineage() (int, string, ProvenanceIndex, error) {
 	// Constraints are derived on a copy: mandateConstraints stamps budget
 	// keys onto tools, and lineage must not mutate the pack.
 	tools := append([]ToolMapping(nil), p.Tools...)
-	_, constraints, sources, err := mandateConstraints(&mandate, tools)
+	_, constraints, sources, budgetSources, err := mandateConstraints(&mandate, tools)
 	if err != nil {
 		return 0, "", nil, err
 	}
-	index, err := buildProvenance(&mandate, constraints, sources)
+	index, err := buildProvenance(&mandate, constraints, sources, budgetSources)
 	if err != nil {
 		return 0, "", nil, err
 	}

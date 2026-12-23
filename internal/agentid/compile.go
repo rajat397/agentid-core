@@ -374,7 +374,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 			bundleTrustedKeys = append(bundleTrustedKeys, pubPath)
 		}
 	}
-	warnings, constraints, predicateSources, err := mandateConstraints(&mandate, tools)
+	warnings, constraints, predicateSources, budgetSources, err := mandateConstraints(&mandate, tools)
 	if err != nil {
 		return "", nil, err
 	}
@@ -419,7 +419,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	}
 	// P1-R04: every enforced element carries a pointer into a mandate clause,
 	// and an orphan fails compilation (MD-E008).
-	provIndex, err := buildProvenance(&mandate, constraints, predicateSources)
+	provIndex, err := buildProvenance(&mandate, constraints, predicateSources, budgetSources)
 	if err != nil {
 		return "", nil, err
 	}
@@ -589,12 +589,20 @@ func canonicalTools(tools []ToolMapping) ([]ToolMapping, error) {
 }
 
 // mandateConstraints derives delegation constraints from the mandate and
-// stamps budget keys onto tools when a monthly cap applies. Denied
+// stamps budget keys onto tools when a legacy money cap applies. Denied
 // actions lose their permission (calls still deny with receipts);
 // tools outside allow.systems get no permission either. predicateSources
-// carries one mandate JSON pointer per emitted predicate, in emission order,
-// so the provenance index can attribute every enforced predicate (P1-R04).
-func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[string]any, []string, error) {
+// carries one mandate JSON pointer per emitted predicate, and budgetSources
+// one per emitted P2 BudgetRef (both in emission order), so the provenance
+// index can attribute every enforced element (P1-R04).
+//
+// Caps compile twice on purpose (the predicates stay): the `max`/`sum_max`
+// predicates are the only cap enforcement when no budget store is configured,
+// and `max` is the only per-call bound. The P2 `budgets` entries feed the
+// durable hierarchical reservation store, which is the authoritative
+// pre-execution bound for hierarchical spend once it is configured: it is
+// atomic across processes, while the predicate reads the receipt ledger.
+func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[string]any, []string, []string, error) {
 	allowedSystems := map[string]bool{}
 	for _, s := range mandate.Allow.Systems {
 		allowedSystems[s] = true
@@ -697,8 +705,12 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 			seenPerm[key] = true
 			permissions = append(permissions, map[string]any{"action": tool.Action, "system": tool.System})
 		}
-		if mandate.Allow.Caps.MonthlySpendUSD != "" && tool.BudgetKey == "" {
-			tool.BudgetKey = mandate.AgentID
+		if tool.BudgetKey == "" && toolHasAmountArg(tool) &&
+			(mandate.Allow.Caps.MaxAmount != nil || mandate.Allow.Caps.MonthlySpendUSD != "") {
+			// The legacy money caps compile into a fixed hierarchical
+			// namespace; the tool reserves through its leaf so every
+			// synthesized cap is an ancestor of the reservation path.
+			tool.BudgetKey = legacyBudgetLeaf(mandate.AgentID)
 		}
 	}
 	sort.Slice(permissions, func(i, j int) bool {
@@ -752,7 +764,7 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 		if mandate.Allow.Caps.MonthlySpendUSD != "" {
 			predicates = append(predicates, map[string]any{
 				"type": "sum_max", "path": "/attributes/amount",
-				"max": mandate.Allow.Caps.MonthlySpendUSD, "key": mandate.AgentID,
+				"max": mandate.Allow.Caps.MonthlySpendUSD, "key": legacyBudgetLeaf(mandate.AgentID),
 				"period_seconds": 2592000, "actions": actionList(),
 			})
 			predicateSources = append(predicateSources, "/allow/caps/monthly_spend_usd")
@@ -760,7 +772,7 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 		for i, c := range mandate.Allow.Caps.List {
 			value, err := capMajorUnits(c)
 			if err != nil {
-				return nil, nil, nil, err
+				return nil, nil, nil, nil, err
 			}
 			actions := actionsForCap(c.Key)
 			if len(actions) == 0 {
@@ -795,14 +807,28 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 		if len(predicates) > 0 {
 			constraints["predicates"] = predicates
 		}
-		return warnings, constraints, predicateSources, nil
+		budgetRefs, budgetSources, err := mergedMandateBudgets(mandate)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		if len(budgetRefs) > 0 {
+			list := make([]any, len(budgetRefs))
+			for i, ref := range budgetRefs {
+				list[i] = map[string]any{
+					"key": ref.Key,
+					"cap": map[string]any{"amount": ref.Cap.Amount, "unit": ref.Cap.Unit},
+				}
+			}
+			constraints["budgets"] = list
+		}
+		return warnings, constraints, predicateSources, budgetSources, nil
 	} else if mandate.Allow.Caps.MaxAmount != nil || mandate.Allow.Caps.MonthlySpendUSD != "" {
 		warnings = append(warnings, "mandate caps ignored: no amount-bearing tools in allow.systems")
 	}
 	if len(constraints) == 1 && len(permissions) == 0 {
 		warnings = append(warnings, "mandate compiles to zero permissions — every call will deny")
 	}
-	return warnings, constraints, nil, nil
+	return warnings, constraints, nil, nil, nil
 }
 
 func validateMandate(m *Mandate) error {
@@ -942,6 +968,138 @@ func capMajorUnits(c Cap) (string, error) {
 		scale *= 10
 	}
 	return fmt.Sprintf("%d.%0*d", c.Amount/scale, decimals, c.Amount%scale), nil
+}
+
+func toolHasAmountArg(tool *ToolMapping) bool {
+	for _, arg := range tool.AllowedArgs {
+		if arg == "amount" {
+			return true
+		}
+	}
+	return false
+}
+
+// The legacy money caps compile into a fixed hierarchical namespace rooted at
+// the agent id (P2 §3 path-structured keys):
+//
+//	<agent_id>/max_amount
+//	<agent_id>/max_amount/monthly_spend_usd
+//	<agent_id>/max_amount/monthly_spend_usd/session   (reservation leaf)
+//
+// Every segment is always present in the leaf so a mandate's spend path does
+// not move when one legacy field is added or removed; a cap exists at a
+// segment only when its field does. The keys are opaque: the agent id is the
+// only identity in them and no personal data is added (P2 §7).
+func legacyBudgetKey(agentID string, segments ...string) string {
+	return strings.Join(append([]string{agentID}, segments...), "/")
+}
+
+func legacyMaxBudgetKey(agentID string) string {
+	return legacyBudgetKey(agentID, "max_amount")
+}
+
+func legacyMonthlyBudgetKey(agentID string) string {
+	return legacyBudgetKey(agentID, "max_amount", "monthly_spend_usd")
+}
+
+func legacyBudgetLeaf(agentID string) string {
+	return legacyBudgetKey(agentID, "max_amount", "monthly_spend_usd", "session")
+}
+
+// mandateBudget pairs an emitted BudgetRef with the mandate clause that set it.
+type mandateBudget struct {
+	ref    BudgetRef
+	source string
+}
+
+// mergedMandateBudgets compiles the mandate's caps into P2 BudgetRefs: the v1
+// list one-to-one (key as authored, amount already in minor units) and the
+// legacy max_amount/monthly_spend_usd into the fixed namespace above. The
+// per-call max compiles to a cumulative reservation, which is at least as
+// strict as the per-call bound (never wider); the `max` predicate stays the
+// per-call authority.
+//
+// One key keeps the strictest amount. A key declared with two units, or two
+// caps on one path with different units, is refused: a reservation could
+// never compare them (P2-R10). The result is sorted by key.
+func mergedMandateBudgets(mandate *Mandate) ([]BudgetRef, []string, error) {
+	var entries []mandateBudget
+	if cap := mandate.Allow.Caps.MaxAmount; cap != nil {
+		if cap.Currency == "" {
+			return nil, nil, errors.New("mandate: caps.max_amount needs a currency to compile into a budget (the unit is never guessed)")
+		}
+		amount, err := minorUnitsOf(cap.Value, cap.Currency)
+		if err != nil {
+			return nil, nil, fmt.Errorf("mandate: caps.max_amount: %w", err)
+		}
+		entries = append(entries, mandateBudget{
+			ref:    BudgetRef{Key: legacyMaxBudgetKey(mandate.AgentID), Cap: BudgetCap{Amount: amount, Unit: cap.Currency}},
+			source: "/allow/caps/max_amount",
+		})
+	}
+	if mandate.Allow.Caps.MonthlySpendUSD != "" {
+		amount, err := minorUnitsOf(mandate.Allow.Caps.MonthlySpendUSD, "USD")
+		if err != nil {
+			return nil, nil, fmt.Errorf("mandate: caps.monthly_spend_usd: %w", err)
+		}
+		entries = append(entries, mandateBudget{
+			ref:    BudgetRef{Key: legacyMonthlyBudgetKey(mandate.AgentID), Cap: BudgetCap{Amount: amount, Unit: "USD"}},
+			source: "/allow/caps/monthly_spend_usd",
+		})
+	}
+	for i, c := range mandate.Allow.Caps.List {
+		entries = append(entries, mandateBudget{
+			ref:    BudgetRef{Key: c.Key, Cap: BudgetCap{Amount: c.Amount, Unit: c.Unit}},
+			source: mandate.Allow.Caps.listPointer(i),
+		})
+	}
+	byKey := map[string]mandateBudget{}
+	for _, entry := range entries {
+		if _, err := budgetAncestorKeys(entry.ref.Key); err != nil {
+			return nil, nil, fmt.Errorf("mandate: budget key: %w", err)
+		}
+		if entry.ref.Cap.Amount < 0 || strings.TrimSpace(entry.ref.Cap.Unit) == "" {
+			return nil, nil, fmt.Errorf("mandate: budget %q needs a non-negative amount and a unit", entry.ref.Key)
+		}
+		previous, ok := byKey[entry.ref.Key]
+		if ok {
+			if previous.ref.Cap.Unit != entry.ref.Cap.Unit {
+				return nil, nil, fmt.Errorf("mandate: budget key %q is declared with units %q and %q",
+					entry.ref.Key, previous.ref.Cap.Unit, entry.ref.Cap.Unit)
+			}
+			if entry.ref.Cap.Amount >= previous.ref.Cap.Amount {
+				continue
+			}
+		}
+		byKey[entry.ref.Key] = entry
+	}
+	keys := make([]string, 0, len(byKey))
+	for key := range byKey {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	refs := make([]BudgetRef, len(keys))
+	sources := make([]string, len(keys))
+	for i, key := range keys {
+		entry := byKey[key]
+		ancestors, err := budgetAncestorKeys(key)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, ancestor := range ancestors[:len(ancestors)-1] {
+			other, ok := byKey[ancestor]
+			if !ok {
+				continue
+			}
+			if other.ref.Cap.Unit != entry.ref.Cap.Unit {
+				return nil, nil, fmt.Errorf("mandate: budget path %q mixes units %q and %q",
+					key, entry.ref.Cap.Unit, other.ref.Cap.Unit)
+			}
+		}
+		refs[i] = entry.ref
+		sources[i] = entry.source
+	}
+	return refs, sources, nil
 }
 
 // mandateV1Fields is the closed top-level field set of agentid-mandate/v1.
