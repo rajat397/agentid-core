@@ -1462,7 +1462,7 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		var baseline TrustBaseline
-		if err := json.Unmarshal(data, &baseline); err != nil {
+		if err := DecodeJSONInto(data, &baseline); err != nil {
 			fmt.Fprintf(stderr, "compile: trust baseline: %v\n", err)
 			return 1
 		}
@@ -1574,7 +1574,7 @@ func cmdMandate(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		var baseline TrustBaseline
-		if err := json.Unmarshal(data, &baseline); err != nil {
+		if err := DecodeJSONInto(data, &baseline); err != nil {
 			fmt.Fprintf(stderr, "mandate import: trust baseline: %v\n", err)
 			return 1
 		}
@@ -2235,7 +2235,7 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 			trustedKeys := map[string]string{}
-			if err := json.Unmarshal(keysJSON, &trustedKeys); err != nil {
+			if err := DecodeJSONInto(keysJSON, &trustedKeys); err != nil {
 				fmt.Fprintln(stderr, err)
 				return 1
 			}
@@ -2503,7 +2503,7 @@ func cmdClassify(args []string, stdout, stderr io.Writer) int {
 			return nil, err
 		}
 		var tools []ToolMapping
-		if err := json.Unmarshal(data, &tools); err != nil {
+		if err := DecodeJSONInto(data, &tools); err != nil {
 			return nil, fmt.Errorf("tools: %w", err)
 		}
 		return tools, nil
@@ -2558,7 +2558,7 @@ func cmdClassify(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		var report ClassificationReport
-		if err := json.Unmarshal(data, &report); err != nil {
+		if err := DecodeJSONInto(data, &report); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -2612,7 +2612,7 @@ func cmdClassify(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		var report ClassificationReport
-		if err := json.Unmarshal(data, &report); err != nil {
+		if err := DecodeJSONInto(data, &report); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}

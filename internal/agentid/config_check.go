@@ -1,7 +1,6 @@
 package agentid
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -24,7 +23,7 @@ func CheckMCPConfigFile(path string) (string, error) {
 		return "", fmt.Errorf("config invalid: config file: %w", err)
 	}
 	var file MCPConfigFile
-	if err := json.Unmarshal(data, &file); err != nil {
+	if err := DecodeJSONInto(data, &file); err != nil {
 		return "", fmt.Errorf("config invalid: config file: invalid JSON: %w", err)
 	}
 	mode := file.Mode

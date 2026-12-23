@@ -320,12 +320,11 @@ func verifyArchivedStatusToken(token string, keys map[string]string) error {
 	if err != nil {
 		return err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(payloadJSON))
-	decoder.UseNumber()
-	var payload map[string]any
-	if err := decoder.Decode(&payload); err != nil {
+	value, err := DecodeJSON(payloadJSON)
+	if err != nil {
 		return err
 	}
+	payload := AsMap(value)
 	iat := intValue(payload["iat"])
 	ttl := intValue(payload["ttl"])
 	if ttl <= 0 {
@@ -515,17 +514,23 @@ write a private key here. Verify the bundle digest in manifest.digest.
 // VerifyEvidenceBundleRequireAnchors verifies bundle + requires at least one anchor.
 func VerifyEvidenceBundleRequireAnchors(bundle EvidenceBundle) []string {
 	problems := VerifyEvidenceBundle(bundle)
-	if len(bundle.Anchors) == 0 { problems = append(problems, "no anchors; --require-anchors") }
+	if len(bundle.Anchors) == 0 {
+		problems = append(problems, "no anchors; --require-anchors")
+	}
 	return problems
 }
 
 // VerifyEvidenceBundleTrustedKeys verifies with external trusted keys instead
 // of self-supplied `SignerKeys`; rejects self-crafted bundle keys. NOT claiming
-// signed `Manifest`. 
+// signed `Manifest`.
 func VerifyEvidenceBundleTrustedKeys(bundle EvidenceBundle, trustedKeys map[string]string) []string {
 	trusted := map[string]string{}
-	for k, v := range trustedKeys { trusted[k] = v }
-	if len(trusted) == 0 { return []string{"trusted keys required"} }
+	for k, v := range trustedKeys {
+		trusted[k] = v
+	}
+	if len(trusted) == 0 {
+		return []string{"trusted keys required"}
+	}
 	// strict no-self-crafted: replace bundle keys with trusted
 	bundle.SignerKeys = trusted
 	return VerifyEvidenceBundle(bundle)

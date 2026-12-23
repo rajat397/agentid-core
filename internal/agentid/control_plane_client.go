@@ -170,6 +170,9 @@ func (c *ControlPlaneClient) fetch(ctx context.Context, agentID, etag string) (M
 // decodeStrictJSON rejects unknown fields: a control-plane pack is
 // trust-bearing, so a misspelled or future field fails loudly.
 func decodeStrictJSON(data []byte, value any) error {
+	if _, err := DecodeJSON(data); err != nil {
+		return err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	// UseNumber preserves integer tokens: canonical signing rejects
 	// float64, so a pack must never round-trip through it.

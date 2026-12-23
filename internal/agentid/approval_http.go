@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -87,7 +86,7 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 				Decision string `json:"decision"`
 				Notes    string `json:"notes"`
 			}
-			if json.Unmarshal(rawBody, &body) != nil {
+			if DecodeJSONInto(rawBody, &body) != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid review body"})
 				return
 			}
@@ -232,7 +231,7 @@ func (a *approvalSlack) handle(w http.ResponseWriter, r *http.Request) {
 			ID string `json:"id"`
 		} `json:"user"`
 	}
-	if err := json.Unmarshal([]byte(payloadRaw), &payload); err != nil || len(payload.Actions) == 0 {
+	if err := DecodeJSONInto([]byte(payloadRaw), &payload); err != nil || len(payload.Actions) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid slack payload"})
 		return
 	}

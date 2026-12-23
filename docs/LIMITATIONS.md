@@ -9,6 +9,9 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
   trusted-approver key registry, not SOC2/ISO/FedRAMP, no market validation.
 - no analytics/funnel telemetry collected; no published telemetry; optional OTel-compatible evidence output (not a proprietary SDK in core); shadow is trial.
 
+## P3 strict parsing and predicate vectors (2026-12-24)
+- Strict JSON (`DecodeJSON`) now rejects duplicate object keys, NaN/Infinity literals, trailing data and numbers the declared type cannot hold exactly at the mandate, envelope, delegation, receipt, hook-input and config trust boundaries, and the predicate truth tables and malformed-input corpus are published in `testdata/vectors.json` (`predicates`, schema documented in `docs/reference/p3-predicate-vectors.md`); **still NOT every parser** - external service response bodies (`aws_secrets`, `gcp_secrets`, `kms_signer`, the connector token endpoint, `secret_providers`), this tool's own durable approval store and downstream MCP discovery replies keep `json.Unmarshal`, nested re-decodes rely on the outer strict pass, and no second-language consumer reads the vectors yet, so **P3-R07 stays partial and P3-R10 is published-but-not-cross-verified**.
+
 ## F1 (consequential-action control) — production scoped, not global
 - **`stage=side_effect` needs valid approval only when `RequireApprovalForSideEffect`**;
   forced **on in production `Fleet=="production"`** (no opt-out in production),

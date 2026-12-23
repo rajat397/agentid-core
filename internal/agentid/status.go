@@ -122,17 +122,15 @@ func VerifyStatusToken(token string, publicKeys map[string]string,
 	if err != nil {
 		return nil, errors.New("malformed statuslist+jwt")
 	}
-	var header, payload map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(headerJSON))
-	decoder.UseNumber()
-	if err := decoder.Decode(&header); err != nil {
+	headerValue, err := DecodeJSON(headerJSON)
+	if err != nil {
 		return nil, errors.New("malformed statuslist+jwt")
 	}
-	decoder = json.NewDecoder(bytes.NewReader(payloadJSON))
-	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
+	payloadValue, err := DecodeJSON(payloadJSON)
+	if err != nil {
 		return nil, errors.New("malformed statuslist+jwt")
 	}
+	header, payload := AsMap(headerValue), AsMap(payloadValue)
 	if stringField(header, "typ") != "statuslist+jwt" || stringField(header, "alg") != "ES256" {
 		return nil, errors.New("unsupported statuslist+jwt header")
 	}

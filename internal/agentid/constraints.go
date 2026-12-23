@@ -86,7 +86,11 @@ func Normalize(constraints map[string]any) ([]Permission, []Atom, error) {
 			atom.Key = "budget"
 		}
 		if seconds, ok := raw["period_seconds"]; ok {
-			atom.PeriodSeconds = intValue(seconds)
+			n, err := ExactInt(seconds)
+			if err != nil {
+				return nil, nil, fmt.Errorf("budget period_seconds: %w", err)
+			}
+			atom.PeriodSeconds = n
 		}
 		atoms = append(atoms, atom)
 	}
@@ -171,7 +175,11 @@ func parseAtom(raw map[string]any) (Atom, error) {
 			atom.Key = "budget"
 		}
 		if seconds, ok := raw["period_seconds"]; ok {
-			atom.PeriodSeconds = intValue(seconds)
+			n, err := ExactInt(seconds)
+			if err != nil {
+				return Atom{}, fmt.Errorf("period_seconds: %w", err)
+			}
+			atom.PeriodSeconds = n
 		}
 	case "window":
 		atom.Start = stringField(raw, "start")
@@ -253,6 +261,9 @@ func Evaluate(atom Atom, view map[string]any) (bool, any, string) {
 	}
 }
 
+// toDecimal reads one decimal through the same exact grammar as the typed
+// evaluator (P3-R07): only JSON number spellings, never NaN, Infinity, hex,
+// rationals or a leading-dot form that big.Rat alone would accept.
 func toDecimal(value any) (*big.Rat, error) {
 	var text string
 	switch v := value.(type) {
@@ -269,11 +280,11 @@ func toDecimal(value any) (*big.Rat, error) {
 	default:
 		return nil, fmt.Errorf("not numeric: %T", value)
 	}
-	rat, ok := new(big.Rat).SetString(text)
-	if !ok {
-		return nil, fmt.Errorf("not numeric: %s", text)
+	parsed, err := parseNumberText(text)
+	if err != nil {
+		return nil, err
 	}
-	return rat, nil
+	return parsed.Num, nil
 }
 
 // AttenuationViolation returns a message if child widens parent, else "".

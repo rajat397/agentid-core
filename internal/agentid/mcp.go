@@ -1072,7 +1072,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		return nil, err
 	}
 	var file MCPConfigFile
-	if err := json.Unmarshal(data, &file); err != nil {
+	if err := DecodeJSONInto(data, &file); err != nil {
 		return nil, err
 	}
 	mode := file.Mode

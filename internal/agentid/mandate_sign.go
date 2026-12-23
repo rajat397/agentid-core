@@ -53,50 +53,57 @@ type CompileOptions struct {
 }
 
 // readMandateFile parses a mandate file (JSON, YAML subset, or signed
-// JSON envelope) into a Mandate plus its envelope when present.
+// JSON envelope) into a Mandate plus its envelope when present. The JSON path
+// goes through the one strict decoder (P3-R07): a duplicate key is refused,
+// never last-wins.
 func readMandateFile(path string, data []byte) (Mandate, *SignedMandateEnvelope, error) {
-	if !isYAMLMandate(path, data) {
-		var raw map[string]any
-		if err := json.Unmarshal(data, &raw); err == nil {
-			_, hasMandate := raw["mandate"]
-			_, hasSignatures := raw["signatures"]
-			if hasMandate {
-				if !hasSignatures {
-					return Mandate{}, nil, errors.New("signed mandate envelope: signatures is required")
-				}
-				if inner, ok := raw["mandate"].(map[string]any); ok {
-					if err := rejectUnknownV1MandateKeys(inner); err != nil {
-						return Mandate{}, nil, err
-					}
-				}
-				envRaw, _ := json.Marshal(raw)
-				var env SignedMandateEnvelope
-				if err := json.Unmarshal(envRaw, &env); err != nil {
-					return Mandate{}, nil, fmt.Errorf("signed mandate envelope: %w", err)
-				}
-				mandateRaw, err := json.Marshal(env.Mandate)
-				if err != nil {
-					return Mandate{}, nil, err
-				}
-				var mandate Mandate
-				if err := json.Unmarshal(mandateRaw, &mandate); err != nil {
-					return Mandate{}, nil, fmt.Errorf("mandate: %w", err)
-				}
-				return mandate, &env, nil
-			}
-			if err := rejectUnknownV1MandateKeys(raw); err != nil {
-				return Mandate{}, nil, err
-			}
-		}
-	}
-	var mandate Mandate
 	if isYAMLMandate(path, data) {
 		parsed, err := parseMandateYAML(data)
 		if err != nil {
 			return Mandate{}, nil, err
 		}
-		mandate = *parsed
-	} else if err := json.Unmarshal(data, &mandate); err != nil {
+		return *parsed, nil, nil
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		return Mandate{}, nil, fmt.Errorf("mandate: %w", err)
+	}
+	raw, ok := value.(map[string]any)
+	if !ok {
+		return Mandate{}, nil, errors.New("mandate: top level must be a JSON object")
+	}
+	if _, hasMandate := raw["mandate"]; hasMandate {
+		if _, hasSignatures := raw["signatures"]; !hasSignatures {
+			return Mandate{}, nil, errors.New("signed mandate envelope: signatures is required")
+		}
+		if inner, ok := raw["mandate"].(map[string]any); ok {
+			if err := rejectUnknownV1MandateKeys(inner); err != nil {
+				return Mandate{}, nil, err
+			}
+		}
+		envRaw, err := json.Marshal(raw)
+		if err != nil {
+			return Mandate{}, nil, err
+		}
+		var env SignedMandateEnvelope
+		if err := DecodeJSONInto(envRaw, &env); err != nil {
+			return Mandate{}, nil, fmt.Errorf("signed mandate envelope: %w", err)
+		}
+		mandateRaw, err := json.Marshal(env.Mandate)
+		if err != nil {
+			return Mandate{}, nil, err
+		}
+		var mandate Mandate
+		if err := DecodeJSONInto(mandateRaw, &mandate); err != nil {
+			return Mandate{}, nil, fmt.Errorf("mandate: %w", err)
+		}
+		return mandate, &env, nil
+	}
+	if err := rejectUnknownV1MandateKeys(raw); err != nil {
+		return Mandate{}, nil, err
+	}
+	var mandate Mandate
+	if err := DecodeJSONInto(data, &mandate); err != nil {
 		return Mandate{}, nil, fmt.Errorf("mandate: %w", err)
 	}
 	return mandate, nil, nil

@@ -328,7 +328,7 @@ func RotationStatus(dir string) (RotationStatusReport, error) {
 		}
 		if data, err := os.ReadFile(filepath.Join(retiredDir, kid+".rotation.json")); err == nil {
 			var record RotationRecord
-			if err := json.Unmarshal(data, &record); err != nil {
+			if err := DecodeJSONInto(data, &record); err != nil {
 				status.RecordError = err.Error()
 			} else {
 				status.SuccessorKid = record.SuccessorKid
@@ -517,7 +517,7 @@ func ApproveRotationRequest(keysDir, requestPath, approverKeyPath, approver stri
 		return err
 	}
 	var request RotationRequest
-	if err := json.Unmarshal(data, &request); err != nil {
+	if err := DecodeJSONInto(data, &request); err != nil {
 		return fmt.Errorf("rotate approve: %w", err)
 	}
 	if err := request.verify(); err != nil {

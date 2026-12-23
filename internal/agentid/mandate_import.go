@@ -1,7 +1,6 @@
 package agentid
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -63,7 +62,7 @@ func ImportLegacyDeployment(dir string, opts LegacyImportOptions) (*LegacyImport
 		return nil, fmt.Errorf("mandate import: %w", err)
 	}
 	var cfg MCPConfigFile
-	if err := json.Unmarshal(mcpData, &cfg); err != nil {
+	if err := DecodeJSONInto(mcpData, &cfg); err != nil {
 		return nil, fmt.Errorf("mandate import: %s: %w", legacyMCPFile, err)
 	}
 	tools, err := canonicalTools(append([]ToolMapping(nil), cfg.Tools...))

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -309,13 +308,11 @@ func LoadAnchors(path string) ([]map[string]any, error) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		var record map[string]any
-		decoder := json.NewDecoder(strings.NewReader(line))
-		decoder.UseNumber()
-		if err := decoder.Decode(&record); err != nil {
+		value, err := DecodeJSON([]byte(line))
+		if err != nil {
 			return nil, err
 		}
-		anchors = append(anchors, record)
+		anchors = append(anchors, AsMap(value))
 	}
 	return anchors, nil
 }

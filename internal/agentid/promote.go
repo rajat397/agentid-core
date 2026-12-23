@@ -65,6 +65,9 @@ type promotionShadowEvidence struct {
 // version 1, a known mandate stage, a non-empty artifact diff and
 // non-negative verdict counts.
 func parseShadowReport(data []byte) (*ShadowReport, error) {
+	if _, err := DecodeJSON(data); err != nil {
+		return nil, fmt.Errorf("shadow report: %w", err)
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var report ShadowReport

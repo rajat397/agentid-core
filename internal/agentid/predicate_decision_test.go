@@ -11,12 +11,13 @@ import (
 // decisionAction flattens the truth view into one action request: the
 // envelope's attributes are the non-reserved action keys, exactly as the MCP
 // path builds them.
-func decisionAction() map[string]any {
+func decisionAction(t *testing.T) map[string]any {
+	t.Helper()
 	action := map[string]any{
 		"action": "support.ticket.resolve", "system": "zendesk",
 		"resource_type": "ticket", "resource_id": "t1",
 	}
-	for key, value := range truthView()["attributes"].(map[string]any) {
+	for key, value := range truthView(t)["attributes"].(map[string]any) {
 		action[key] = value
 	}
 	return action
@@ -72,8 +73,8 @@ func decisionWithOnePredicate(t *testing.T, predicate map[string]any) Validation
 	if err != nil {
 		return ValidationResult{Outcome: "invalid", Reason: err.Error()}
 	}
-	return Validate([]Delegation{leaf}, decisionAction(), ExampleProfile(), pub,
-		ValidationOptions{At: stringValue(truthView()["time"])})
+	return Validate([]Delegation{leaf}, decisionAction(t), ExampleProfile(), pub,
+		ValidationOptions{At: stringValue(truthView(t)["time"])})
 }
 
 // expectedDecisionOutcome projects one truth-table row onto the decision
@@ -91,7 +92,7 @@ func expectedDecisionOutcome(t *testing.T, row truthRow) string {
 	case EvalFalse:
 		return "invalid"
 	}
-	local, _ := EvaluateAtom(row.atom, truthView())
+	local, _ := EvaluateAtom(row.atom, truthView(t))
 	switch local.Code {
 	case EvalCodeBudgetRequired:
 		return "valid" // under the cap, empty ledger
@@ -105,7 +106,7 @@ func expectedDecisionOutcome(t *testing.T, row truthRow) string {
 // row through the real validator: the typed outcome must survive the
 // permission-match element and the deny-overrides combination.
 func TestTruthTableVectorsHoldThroughTheDecisionPath(t *testing.T) {
-	for kind, rows := range predicateTruthTables {
+	for kind, rows := range loadPredicateVectors(t).kinds {
 		for _, row := range rows {
 			t.Run(kind+"/"+row.name, func(t *testing.T) {
 				result := decisionWithOnePredicate(t, rawPredicateOf(row.atom))
@@ -123,10 +124,10 @@ func TestTruthTableVectorsHoldThroughTheDecisionPath(t *testing.T) {
 // and it is a deny either way.
 func TestDecisionPathRejectsStringAsNumericBound(t *testing.T) {
 	predicate := map[string]any{"type": "max", "path": "/attributes/count", "value": "50"}
-	if result := validateWithAction(t, predicate, decisionAction()); result.Outcome != "valid" {
+	if result := validateWithAction(t, predicate, decisionAction(t)); result.Outcome != "valid" {
 		t.Fatalf("exact int count = %s (%s), want valid", result.Outcome, result.Reason)
 	}
-	asText := decisionAction()
+	asText := decisionAction(t)
 	asText["count"] = "5" // the same value, spelled as a string
 	if result := validateWithAction(t, predicate, asText); result.Outcome != "indeterminate" {
 		t.Fatalf("string count = %s (%s), want indeterminate", result.Outcome, result.Reason)
@@ -178,15 +179,15 @@ func TestDecisionPathMoneyInMinorUnits(t *testing.T) {
 		"type": "max", "path": "/attributes/amount", "value": "20000", "unit": "USD-minor"}
 	// The truth action's amount is a bare number: no currency, so the money
 	// bound cannot compare it.
-	if result := validateWithAction(t, predicate, decisionAction()); result.Outcome != "indeterminate" {
+	if result := validateWithAction(t, predicate, decisionAction(t)); result.Outcome != "indeterminate" {
 		t.Fatalf("unitless amount = %s (%s), want indeterminate", result.Outcome, result.Reason)
 	}
-	exact := decisionAction()
+	exact := decisionAction(t)
 	exact["amount"] = map[string]any{"kind": "int", "unit": "USD-minor", "value": "10000"}
 	if result := validateWithAction(t, predicate, exact); result.Outcome != "valid" {
 		t.Fatalf("exact money = %s (%s), want valid", result.Outcome, result.Reason)
 	}
-	partial := decisionAction()
+	partial := decisionAction(t)
 	partial["amount"] = map[string]any{"kind": "decimal", "unit": "USD-minor", "value": "0.5"}
 	if result := validateWithAction(t, predicate, partial); result.Outcome != "indeterminate" {
 		t.Fatalf("fractional minor unit = %s (%s), want indeterminate", result.Outcome, result.Reason)
@@ -207,5 +208,5 @@ func validateWithAction(t *testing.T, predicate, action map[string]any) Validati
 		t.Fatal(err)
 	}
 	return Validate([]Delegation{leaf}, action, ExampleProfile(), pub,
-		ValidationOptions{At: stringValue(truthView()["time"])})
+		ValidationOptions{At: stringValue(truthView(t)["time"])})
 }

@@ -59,7 +59,7 @@ func parseMandateYAML(data []byte) (*Mandate, error) {
 		return nil, err
 	}
 	var mandate Mandate
-	if err := json.Unmarshal(raw, &mandate); err != nil {
+	if err := DecodeJSONInto(raw, &mandate); err != nil {
 		return nil, fmt.Errorf("mandate YAML: %w", err)
 	}
 	return &mandate, nil
@@ -490,6 +490,9 @@ func (p *yamlParser) parseFlow(s string, lineNum int) (any, error) {
 			key, rest, ok := splitYAMLKey(strings.TrimSpace(part))
 			if !ok {
 				return nil, fmt.Errorf("mandate YAML: line %d: flow mapping entry %q has no ':'", lineNum, part)
+			}
+			if _, duplicate := out[key]; duplicate {
+				return nil, fmt.Errorf("mandate YAML: line %d: duplicate key %q", lineNum, key)
 			}
 			v, err := p.parseFlow(rest, lineNum)
 			if err != nil {

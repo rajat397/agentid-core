@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"sort"
 	"strconv"
@@ -186,15 +187,118 @@ func base64RawURL(data []byte) string {
 	return base64.RawURLEncoding.EncodeToString(data)
 }
 
-// DecodeJSON decodes JSON with json.Number preserving integer tokens.
+// DecodeJSON is the one strict JSON decoder for every trust boundary (P3-R07).
+// It decodes exactly one JSON value with json.Number preserving exact number
+// spellings, and it rejects what encoding/json silently accepts or loses:
+// duplicate object keys (PR-E002 - Go keeps the last one otherwise), NaN and
+// Infinity literals (PR-E003), and trailing data after the value.
 func DecodeJSON(data []byte) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
+	value, err := decodeJSONValue(decoder)
+	if err != nil {
 		return nil, err
 	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, errors.New("PR-E001: trailing data after the JSON value")
+	}
 	return value, nil
+}
+
+// decodeJSONValue reads one value token by token. Objects are built here, not
+// by the stdlib map decoder, so a repeated key is an error instead of a
+// last-wins overwrite at any nesting depth.
+func decodeJSONValue(decoder *json.Decoder) (any, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		// string, json.Number, bool or nil: already exact.
+		return token, nil
+	}
+	switch delim {
+	case '{':
+		object := map[string]any{}
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil {
+				return nil, err
+			}
+			key, ok := keyToken.(string)
+			if !ok {
+				return nil, errors.New("PR-E001: object key is not a string")
+			}
+			if _, duplicate := object[key]; duplicate {
+				return nil, fmt.Errorf("PR-E002: duplicate object key %q", key)
+			}
+			value, err := decodeJSONValue(decoder)
+			if err != nil {
+				return nil, err
+			}
+			object[key] = value
+		}
+		if _, err := decoder.Token(); err != nil { // consume '}'
+			return nil, err
+		}
+		return object, nil
+	case '[':
+		// Non-nil even when empty: a decoded [] must stay [] through
+		// CanonicalJSON, never become null.
+		list := []any{}
+		for decoder.More() {
+			value, err := decodeJSONValue(decoder)
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, value)
+		}
+		if _, err := decoder.Token(); err != nil { // consume ']'
+			return nil, err
+		}
+		return list, nil
+	}
+	return nil, fmt.Errorf("PR-E001: unexpected JSON delimiter %q", delim)
+}
+
+// DecodeJSONInto decodes one strict JSON document into target. The strict pass
+// rejects duplicate keys, non-finite literals and trailing data; the typed
+// pass keeps json.Number in interface fields and lets Go's checked
+// conversions refuse a number the declared type cannot hold exactly (an
+// exponent or fraction for an int, an overflow, a string for a number).
+func DecodeJSONInto(data []byte, target any) error {
+	if _, err := DecodeJSON(data); err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(target)
+}
+
+// ExactInt reads one decoded JSON value as an int without approximation: the
+// spelling must be a plain integer (an exponent or fraction is refused, never
+// truncated) and it must fit.
+func ExactInt(value any) (int, error) {
+	var text string
+	switch v := value.(type) {
+	case int:
+		return v, nil
+	case int64:
+		if int64(int(v)) != v {
+			return 0, fmt.Errorf("integer %d does not fit in int", v)
+		}
+		return int(v), nil
+	case jsonNumber:
+		text = v.String()
+	default:
+		return 0, fmt.Errorf("not an integer: %T", value)
+	}
+	n, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%q is not an exact integer: %v", text, err)
+	}
+	return int(n), nil
 }
 
 // AsMap coerces a decoded JSON value to a string-keyed map.

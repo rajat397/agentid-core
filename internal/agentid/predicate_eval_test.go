@@ -1,33 +1,12 @@
 package agentid
 
 import (
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
 	"time"
 )
-
-// truthView is the envelope every truth-table row resolves against. It holds
-// one value per tagged kind (and the malformed shapes a parser must refuse).
-func truthView() map[string]any {
-	return map[string]any{
-		"action": "support.ticket.resolve",
-		"system": "zendesk",
-		"attributes": map[string]any{
-			"region":      "eu",
-			"count":       5,
-			"count_text":  "5",
-			"amount":      500,
-			"amount_text": "2000",
-			"amount_usd":  map[string]any{"kind": "decimal", "unit": "USD", "value": "5.00"},
-			"amount_eur":  map[string]any{"kind": "decimal", "unit": "EUR", "value": "5.00"},
-			"flag":        true,
-			"frac":        1.5,
-			"naive_time":  "2026-12-24T12:00:00",
-		},
-		"time": "2026-12-24T12:00:00Z",
-	}
-}
 
 // truthClass says whether a row is a well-formed input or a malformed one.
 // The P3-R06 gate requires both per kind.
@@ -47,77 +26,133 @@ type truthRow struct {
 	want  EvalOutcome
 }
 
-// predicateTruthTables is the normative truth table per registered predicate
-// kind (P3-R06). Every row is exercised by TestPredicateTruthTableRows and the
-// gate below fails when a registered kind has no table.
-var predicateTruthTables = map[string][]truthRow{
-	"eq": {
-		{"string match", wellFormed, Atom{Type: "eq", Path: "/attributes/region", Value: "eu", Operand: "eu"}, EvalTrue},
-		{"string mismatch", wellFormed, Atom{Type: "eq", Path: "/attributes/region", Value: "us", Operand: "us"}, EvalFalse},
-		{"int operand matches int observation", wellFormed, Atom{Type: "eq", Path: "/attributes/count", Value: "5", Operand: 5}, EvalTrue},
-		{"int observation against string operand", malformed, Atom{Type: "eq", Path: "/attributes/count", Value: "5", Operand: "5"}, EvalIndeterminate},
-		{"missing attribute", malformed, Atom{Type: "eq", Path: "/attributes/absent", Value: "x", Operand: "x"}, EvalIndeterminate},
-		{"float attribute", malformed, Atom{Type: "eq", Path: "/attributes/frac", Value: "1.5", Operand: 1.5}, EvalIndeterminate},
-	},
-	"in": {
-		{"member", wellFormed, Atom{Type: "in", Path: "/attributes/region", Values: []any{"eu", "us"}}, EvalTrue},
-		{"non-member", wellFormed, Atom{Type: "in", Path: "/attributes/region", Values: []any{"apac", "us"}}, EvalFalse},
-		{"cross-kind candidate only", malformed, Atom{Type: "in", Path: "/attributes/count", Values: []any{"5"}}, EvalIndeterminate},
-		{"a true match wins over a cross-kind candidate", wellFormed, Atom{Type: "in", Path: "/attributes/count", Values: []any{"5", 5}}, EvalTrue},
-		{"missing attribute", malformed, Atom{Type: "in", Path: "/attributes/absent", Values: []any{"x"}}, EvalIndeterminate},
-		{"empty values list", malformed, Atom{Type: "in", Path: "/attributes/region"}, EvalIndeterminate},
-	},
-	"max": {
-		{"boundary satisfies", wellFormed, Atom{Type: "max", Path: "/attributes/amount", Value: "500"}, EvalTrue},
-		{"over bound", wellFormed, Atom{Type: "max", Path: "/attributes/amount", Value: "499"}, EvalFalse},
-		{"string never satisfies a numeric bound", malformed, Atom{Type: "max", Path: "/attributes/amount_text", Value: "3000"}, EvalIndeterminate},
-		{"unit mismatch", malformed, Atom{Type: "max", Path: "/attributes/amount_eur", Value: "5.00", Unit: "USD"}, EvalIndeterminate},
-		{"unit match", wellFormed, Atom{Type: "max", Path: "/attributes/amount_usd", Value: "5.00", Unit: "USD"}, EvalTrue},
-		{"bool is not numeric", malformed, Atom{Type: "max", Path: "/attributes/flag", Value: "1"}, EvalIndeterminate},
-		{"float attribute", malformed, Atom{Type: "max", Path: "/attributes/frac", Value: "2"}, EvalIndeterminate},
-		{"malformed bound", malformed, Atom{Type: "max", Path: "/attributes/amount", Value: "not-a-number"}, EvalIndeterminate},
-		{"missing attribute", malformed, Atom{Type: "max", Path: "/attributes/absent", Value: "1"}, EvalIndeterminate},
-	},
-	"min": {
-		{"boundary satisfies", wellFormed, Atom{Type: "min", Path: "/attributes/amount", Value: "500"}, EvalTrue},
-		{"below bound", wellFormed, Atom{Type: "min", Path: "/attributes/amount", Value: "501"}, EvalFalse},
-		{"string never satisfies a numeric bound", malformed, Atom{Type: "min", Path: "/attributes/amount_text", Value: "1"}, EvalIndeterminate},
-		{"missing attribute", malformed, Atom{Type: "min", Path: "/attributes/absent", Value: "1"}, EvalIndeterminate},
-	},
-	"window": {
-		{"inside half-open", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "2026-12-24T00:00:00Z", End: "2026-12-25T00:00:00Z"}, EvalTrue},
-		{"outside", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "2027-01-01T00:00:00Z", End: "2027-02-01T00:00:00Z"}, EvalFalse},
-		{"from is inclusive", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "2026-12-24T12:00:00Z", End: "2026-12-24T13:00:00Z"}, EvalTrue},
-		{"until is exclusive under half-open", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "2026-12-24T11:00:00Z", End: "2026-12-24T12:00:00Z"}, EvalFalse},
-		{"closed includes until", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowClosed, Start: "2026-12-24T11:00:00Z", End: "2026-12-24T12:00:00Z"}, EvalTrue},
-		{"offset bounds normalize to UTC", wellFormed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "2026-12-24T02:00:00+02:00", End: "2026-12-25T02:00:00+02:00"}, EvalTrue},
-		{"undeclared convention", malformed, Atom{Type: "window", Path: "/time", Start: "2026-12-01T00:00:00Z", End: "2027-01-01T00:00:00Z"}, EvalIndeterminate},
-		{"naive timestamp", malformed, Atom{Type: "window", Path: "/attributes/naive_time", Boundary: WindowHalfOpen, Start: "2026-12-01T00:00:00Z", End: "2027-01-01T00:00:00Z"}, EvalIndeterminate},
-		{"malformed bound", malformed, Atom{Type: "window", Path: "/time", Boundary: WindowHalfOpen, Start: "yesterday", End: "2027-01-01T00:00:00Z"}, EvalIndeterminate},
-		{"missing attribute", malformed, Atom{Type: "window", Path: "/attributes/absent", Boundary: WindowHalfOpen, Start: "2026-12-01T00:00:00Z", End: "2027-01-01T00:00:00Z"}, EvalIndeterminate},
-	},
-	"sum_max": {
-		{"under the cap needs the ledger", wellFormed, Atom{Type: "sum_max", Path: "/attributes/amount", Max: "500", Key: "k"}, EvalIndeterminate},
-		{"over the cap is false without any ledger", wellFormed, Atom{Type: "sum_max", Path: "/attributes/amount", Max: "400", Key: "k"}, EvalFalse},
-		{"string never satisfies a numeric bound", malformed, Atom{Type: "sum_max", Path: "/attributes/amount_text", Max: "3000", Key: "k"}, EvalIndeterminate},
-		{"missing attribute", malformed, Atom{Type: "sum_max", Path: "/attributes/absent", Max: "1", Key: "k"}, EvalIndeterminate},
-	},
-	"cosign_above": {
-		{"below the threshold is true", wellFormed, Atom{Type: "cosign_above", Path: "/attributes/amount", Value: "500"}, EvalTrue},
-		{"above the threshold needs approval", wellFormed, Atom{Type: "cosign_above", Path: "/attributes/amount", Value: "400"}, EvalIndeterminate},
-		{"string never satisfies a numeric bound", malformed, Atom{Type: "cosign_above", Path: "/attributes/amount_text", Value: "100"}, EvalIndeterminate},
-		{"missing attribute", malformed, Atom{Type: "cosign_above", Path: "/attributes/absent", Value: "1"}, EvalIndeterminate},
-	},
+// combineRow is one P3-R02 combination vector: the input outcomes and the one
+// combined outcome.
+type combineRow struct {
+	name   string
+	inputs []EvalOutcome
+	want   EvalOutcome
 }
 
-// TestEveryRegisteredPredicateKindHasATruthTable is the P3-R06 build gate. It
-// iterates the registry (never a hand-written kind list), so a new kind without
-// a table, an evaluator, or the well-formed/malformed split fails the build.
-func TestEveryRegisteredPredicateKindHasATruthTable(t *testing.T) {
+// malformedRow is one entry of the published malformed-input corpus. Stage
+// "json" carries a raw document the strict decoder must refuse; stage
+// "decimal" carries a decimal spelling the exact number parser must refuse.
+type malformedRow struct {
+	name     string
+	document string
+	input    string
+	reject   string
+}
+
+// predicateVectors is the decoded P3-R10 section of the shared vector file:
+// the envelope every row resolves against, the per-kind truth tables, the
+// combination vectors and the malformed-input corpus.
+type predicateVectors struct {
+	view      map[string]any
+	kinds     map[string][]truthRow
+	combine   []combineRow
+	malformed map[string][]malformedRow
+}
+
+// truthView is the envelope every truth-table row resolves against, read from
+// the published vectors so the corpus and the tests cannot disagree.
+func truthView(t *testing.T) map[string]any {
+	t.Helper()
+	return loadPredicateVectors(t).view
+}
+
+// loadPredicateVectors reads and shapes the P3-R10 section.
+func loadPredicateVectors(t *testing.T) predicateVectors {
+	t.Helper()
+	root := loadVectors(t)
+	section := AsMap(root["predicates"])
+	if section == nil {
+		t.Fatal("the vector file has no predicates section (P3-R10)")
+	}
+	if got := stringValue(section["schema"]); got != "agentid-predicates/v1" {
+		t.Fatalf("predicate vector schema = %q, want agentid-predicates/v1", got)
+	}
+	out := predicateVectors{
+		view:      AsMap(section["view"]),
+		kinds:     map[string][]truthRow{},
+		malformed: map[string][]malformedRow{},
+	}
+	if out.view == nil {
+		t.Fatal("predicate vectors have no shared view")
+	}
+	for kind, rawRows := range AsMap(section["kinds"]) {
+		for _, raw := range AsSlice(rawRows) {
+			out.kinds[kind] = append(out.kinds[kind], truthRowFromVector(t, raw))
+		}
+	}
+	for _, raw := range AsSlice(section["combine"]) {
+		entry := AsMap(raw)
+		row := combineRow{name: stringValue(entry["name"]), want: EvalOutcome(stringValue(entry["want"]))}
+		for _, input := range AsSlice(entry["inputs"]) {
+			row.inputs = append(row.inputs, EvalOutcome(stringValue(input)))
+		}
+		out.combine = append(out.combine, row)
+	}
+	for _, raw := range AsSlice(section["malformed_inputs"]) {
+		entry := AsMap(raw)
+		stage := stringValue(entry["stage"])
+		out.malformed[stage] = append(out.malformed[stage], malformedRow{
+			name:     stringValue(entry["name"]),
+			document: stringValue(entry["document"]),
+			input:    stringValue(entry["input"]),
+			reject:   stringValue(entry["reject"]),
+		})
+	}
+	return out
+}
+
+// truthRowFromVector shapes one published row into the Go table entry.
+func truthRowFromVector(t *testing.T, raw any) truthRow {
+	t.Helper()
+	entry := AsMap(raw)
+	atomRaw := AsMap(entry["atom"])
+	if atomRaw == nil {
+		t.Fatalf("vector row %q has no atom", entry["name"])
+	}
+	atom := Atom{
+		Type:     stringField(atomRaw, "type"),
+		Path:     stringField(atomRaw, "path"),
+		Value:    stringField(atomRaw, "value"),
+		Operand:  atomRaw["operand"],
+		Max:      stringField(atomRaw, "max"),
+		Key:      stringField(atomRaw, "key"),
+		Start:    stringField(atomRaw, "start"),
+		End:      stringField(atomRaw, "end"),
+		Boundary: stringField(atomRaw, "boundary"),
+		Unit:     stringField(atomRaw, "unit"),
+	}
+	if values, ok := atomRaw["values"].([]any); ok {
+		atom.Values = values
+	}
+	if seconds, present := atomRaw["period_seconds"]; present {
+		n, err := ExactInt(seconds)
+		if err != nil {
+			t.Fatalf("vector row %q period_seconds: %v", entry["name"], err)
+		}
+		atom.PeriodSeconds = n
+	}
+	return truthRow{
+		name:  stringValue(entry["name"]),
+		class: truthClass(stringValue(entry["class"])),
+		atom:  atom,
+		want:  EvalOutcome(stringValue(entry["want"])),
+	}
+}
+
+// predicateTruthTableProblems returns every P3-R06 violation in tables: a
+// registered kind without a table, a table without both input classes, a kind
+// without an evaluator, or a table for an unregistered kind.
+func predicateTruthTableProblems(tables map[string][]truthRow) []string {
+	var problems []string
 	for kind := range predicateTypes {
-		rows, ok := predicateTruthTables[kind]
+		rows, ok := tables[kind]
 		if !ok || len(rows) == 0 {
-			t.Errorf("predicate kind %q is registered but has no truth table (P3-R06)", kind)
+			problems = append(problems, fmt.Sprintf("predicate kind %q is registered but has no truth table (P3-R06)", kind))
 			continue
 		}
 		var well, bad int
@@ -128,30 +163,97 @@ func TestEveryRegisteredPredicateKindHasATruthTable(t *testing.T) {
 			case malformed:
 				bad++
 			default:
-				t.Errorf("%s/%s has no input class", kind, row.name)
+				problems = append(problems, fmt.Sprintf("%s/%s has no input class", kind, row.name))
 			}
 		}
 		if well == 0 || bad == 0 {
-			t.Errorf("predicate kind %q needs well-formed and malformed rows (have %d/%d)", kind, well, bad)
+			problems = append(problems, fmt.Sprintf("predicate kind %q needs well-formed and malformed rows (have %d/%d)", kind, well, bad))
 		}
 		if _, ok := predicateEvaluators[kind]; !ok {
-			t.Errorf("predicate kind %q is registered but has no evaluator", kind)
+			problems = append(problems, fmt.Sprintf("predicate kind %q is registered but has no evaluator", kind))
 		}
 	}
-	for kind := range predicateTruthTables {
+	for kind := range tables {
 		if !predicateTypes[kind] {
-			t.Errorf("truth table for unregistered predicate kind %q", kind)
+			problems = append(problems, fmt.Sprintf("truth table for unregistered predicate kind %q", kind))
+		}
+	}
+	return problems
+}
+
+// predicateVectorRowCounts pins how many rows each kind publishes. The vector
+// file is the only source of rows, so without a pin deleting a row would only
+// delete a subtest; with it a deletion fails a test and an addition is an
+// explicit update alongside the normative table change.
+var predicateVectorRowCounts = map[string]int{
+	"eq": 6, "in": 6, "max": 9, "min": 4, "window": 10, "sum_max": 4, "cosign_above": 4,
+}
+
+// predicateVectorCorpusCounts pins the combination vectors and each corpus
+// stage for the same reason.
+var predicateVectorCorpusCounts = map[string]int{"combine": 8, "json": 9, "decimal": 7}
+
+// TestEveryRegisteredPredicateKindHasATruthTable is the P3-R06 build gate over
+// the published vectors. It iterates the registry (never a hand-written kind
+// list), so a new kind without a table, an evaluator, or the well-formed/
+// malformed split fails the build; and it checks itself against mutated
+// tables so the gate cannot pass silently.
+func TestEveryRegisteredPredicateKindHasATruthTable(t *testing.T) {
+	tables := loadPredicateVectors(t).kinds
+	for _, problem := range predicateTruthTableProblems(tables) {
+		t.Error(problem)
+	}
+
+	mutated := map[string][]truthRow{}
+	for kind, rows := range tables {
+		mutated[kind] = rows
+	}
+	delete(mutated, "window")
+	mutated["eq"] = []truthRow{{name: "only well formed", class: wellFormed, atom: Atom{Type: "eq"}, want: EvalTrue}}
+	mutated["regex"] = []truthRow{
+		{name: "well formed", class: wellFormed, atom: Atom{Type: "regex"}, want: EvalTrue},
+		{name: "malformed", class: malformed, atom: Atom{Type: "regex"}, want: EvalIndeterminate},
+	}
+	problems := strings.Join(predicateTruthTableProblems(mutated), "\n")
+	for _, want := range []string{`"window"`, "needs well-formed and malformed", `"regex"`} {
+		if !strings.Contains(problems, want) {
+			t.Errorf("mutated tables: the gate did not report %q in:\n%s", want, problems)
 		}
 	}
 }
 
-// TestPredicateTruthTableRows exercises every row of every table, so a row
-// cannot exist without a test that runs it.
+// TestPredicateVectorRowCountsArePinned makes a deleted vector row a failure.
+func TestPredicateVectorRowCountsArePinned(t *testing.T) {
+	vectors := loadPredicateVectors(t)
+	for kind, want := range predicateVectorRowCounts {
+		if got := len(vectors.kinds[kind]); got != want {
+			t.Errorf("%s: %d vector rows, want %d (update the pin only with a normative table change)", kind, got, want)
+		}
+	}
+	if len(vectors.kinds) != len(predicateVectorRowCounts) {
+		t.Errorf("vector file has %d kinds, want %d", len(vectors.kinds), len(predicateVectorRowCounts))
+	}
+	if got := len(vectors.combine); got != predicateVectorCorpusCounts["combine"] {
+		t.Errorf("combine: %d vectors, want %d", got, predicateVectorCorpusCounts["combine"])
+	}
+	for stage, want := range predicateVectorCorpusCounts {
+		if stage == "combine" {
+			continue
+		}
+		if got := len(vectors.malformed[stage]); got != want {
+			t.Errorf("%s corpus: %d rows, want %d", stage, got, want)
+		}
+	}
+}
+
+// TestPredicateTruthTableRows exercises every published row, so a row cannot
+// exist without a test that runs it.
 func TestPredicateTruthTableRows(t *testing.T) {
-	for kind, rows := range predicateTruthTables {
+	vectors := loadPredicateVectors(t)
+	for kind, rows := range vectors.kinds {
 		for _, row := range rows {
 			t.Run(kind+"/"+row.name, func(t *testing.T) {
-				got, _ := EvaluateAtom(row.atom, truthView())
+				got, _ := EvaluateAtom(row.atom, vectors.view)
 				if got.Outcome != row.want {
 					t.Fatalf("outcome = %s (%s), want %s", got.Outcome, got.Reason, row.want)
 				}
@@ -163,7 +265,7 @@ func TestPredicateTruthTableRows(t *testing.T) {
 // TestUnregisteredPredicateKindIsIndeterminate pins that an unknown kind is
 // never the default-true branch.
 func TestUnregisteredPredicateKindIsIndeterminate(t *testing.T) {
-	got, _ := EvaluateAtom(Atom{Type: "regex", Path: "/attributes/region"}, truthView())
+	got, _ := EvaluateAtom(Atom{Type: "regex", Path: "/attributes/region"}, truthView(t))
 	if got.Outcome != EvalIndeterminate {
 		t.Fatalf("unregistered kind = %s, want indeterminate", got.Outcome)
 	}
@@ -241,28 +343,16 @@ func TestUnitMismatchIsIndeterminate(t *testing.T) {
 
 // TestCombinePredicatesDenyOverrides is P3-R02 exactly: any False denies, else
 // any Indeterminate denies, else all True allows, an empty set is a defect.
+// The vectors are the published ones (P3-R10).
 func TestCombinePredicatesDenyOverrides(t *testing.T) {
-	pass := evalTrue()
-	fail := evalFalse("max exceeded")
-	unknown := evalIndeterminate("unit mismatch")
-	cases := []struct {
-		name  string
-		input []EvalResult
-		want  EvalOutcome
-	}{
-		{"all true allows", []EvalResult{pass, pass}, EvalTrue},
-		{"false with true denies", []EvalResult{pass, fail}, EvalFalse},
-		{"false with indeterminate denies", []EvalResult{fail, unknown}, EvalFalse},
-		{"indeterminate before false still denies", []EvalResult{unknown, fail}, EvalFalse},
-		{"indeterminate with true denies", []EvalResult{pass, unknown}, EvalIndeterminate},
-		{"indeterminate before true denies", []EvalResult{unknown, pass}, EvalIndeterminate},
-		{"empty set is a defect that denies", nil, EvalIndeterminate},
-		{"unknown outcome denies", []EvalResult{{Outcome: EvalOutcome("maybe")}}, EvalIndeterminate},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := CombinePredicates(tc.input...); got.Outcome != tc.want {
-				t.Fatalf("outcome = %s, want %s", got.Outcome, tc.want)
+	for _, row := range loadPredicateVectors(t).combine {
+		t.Run(row.name, func(t *testing.T) {
+			inputs := make([]EvalResult, len(row.inputs))
+			for i, outcome := range row.inputs {
+				inputs[i] = EvalResult{Outcome: outcome}
+			}
+			if got := CombinePredicates(inputs...); got.Outcome != row.want {
+				t.Fatalf("outcome = %s, want %s", got.Outcome, row.want)
 			}
 		})
 	}

@@ -74,7 +74,7 @@ func BuildMandatePack(mandatePath, toolsPath, profilePath, projectionsPath strin
 		if err != nil {
 			return MandatePack{}, err
 		}
-		if err := json.Unmarshal(toolsData, &pack.Tools); err != nil {
+		if err := DecodeJSONInto(toolsData, &pack.Tools); err != nil {
 			return MandatePack{}, fmt.Errorf("pack tools: %w", err)
 		}
 	}
@@ -96,7 +96,7 @@ func BuildMandatePack(mandatePath, toolsPath, profilePath, projectionsPath strin
 		if err != nil {
 			return MandatePack{}, err
 		}
-		if err := json.Unmarshal(projectionsData, &pack.Projections); err != nil {
+		if err := DecodeJSONInto(projectionsData, &pack.Projections); err != nil {
 			return MandatePack{}, fmt.Errorf("pack projections: %w", err)
 		}
 	}
@@ -157,7 +157,7 @@ func (p MandatePack) Validate() error {
 		return err
 	}
 	var mandate Mandate
-	if err := json.Unmarshal(mandateRaw, &mandate); err != nil {
+	if err := DecodeJSONInto(mandateRaw, &mandate); err != nil {
 		return fmt.Errorf("pack mandate: %w", err)
 	}
 	if err := validateMandate(&mandate); err != nil {
@@ -208,7 +208,7 @@ func (p MandatePack) mandateLineage() (int, string, ProvenanceIndex, error) {
 		return 0, "", nil, err
 	}
 	var mandate Mandate
-	if err := json.Unmarshal(raw, &mandate); err != nil {
+	if err := DecodeJSONInto(raw, &mandate); err != nil {
 		return 0, "", nil, err
 	}
 	if err := validateMandate(&mandate); err != nil {

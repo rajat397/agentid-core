@@ -326,7 +326,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		if err != nil {
 			return "", nil, err
 		}
-		if err := json.Unmarshal(toolData, &tools); err != nil {
+		if err := DecodeJSONInto(toolData, &tools); err != nil {
 			return "", nil, fmt.Errorf("tools: %w", err)
 		}
 		tools, err = canonicalTools(tools)

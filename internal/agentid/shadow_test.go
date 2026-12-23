@@ -105,7 +105,9 @@ func TestShadowModeNeverExecutesDownstreamTwice(t *testing.T) {
 	wrapper.config.Mode = OperatorModeShadow
 	wrapper.config.Profile.RequireApprovalForSideEffect = false
 	proxy := NewMCPProxy(wrapper)
-	line := []byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":5000,"currency":"USD"}}}}`)
+	// The line is exactly one JSON value: the strict decoder (P3-R07) refuses
+	// the trailing brace the lenient one used to ignore.
+	line := []byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"amount":5000,"currency":"USD"}}}`)
 	forward, response := proxy.ProcessClient(context.Background(), line)
 	if forward {
 		t.Fatal("proxy forwarded a call HandleRPC already executed: downstream would run twice")

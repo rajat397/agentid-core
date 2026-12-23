@@ -129,7 +129,7 @@ func (b *LeaseBroker) loadPersisted() {
 		Leases  []persistedLease `json:"leases"`
 		Revoked []string         `json:"revoked_systems"`
 	}
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := DecodeJSONInto(data, &doc); err != nil {
 		return
 	}
 	for _, pl := range doc.Leases {

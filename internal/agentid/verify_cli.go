@@ -1,8 +1,6 @@
 package agentid
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"os"
 )
@@ -14,12 +12,11 @@ func VerifySignedArtifact(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var artifact map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&artifact); err != nil {
+	value, err := DecodeJSON(data)
+	if err != nil {
 		return nil, err
 	}
+	artifact := AsMap(value)
 	// Bundle-shaped input (receipts plus a manifest) is an evidence bundle,
 	// which verifies with `evidence verify`. A bare "receipts" key alone is
 	// not enough to redirect: future crosstest emitters may embed one.
