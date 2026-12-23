@@ -29,7 +29,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|mandate|doctor|receipts|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|template|pack|classify|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|mandate|doctor|receipts|budget|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|template|pack|classify|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -57,6 +57,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdDoctor(args[1:], stdout, stderr)
 	case "receipts":
 		return cmdReceipts(args[1:], stdout, stderr)
+	case "budget":
+		return cmdBudget(args[1:], stdout, stderr)
 	case "anchor":
 		return cmdAnchor(args[1:], stdout, stderr)
 	case "w5-demo":
@@ -3560,5 +3562,122 @@ func evidenceVerifyExitCode(hasFailure bool, pqPending int) int {
 	if pqPending > 0 {
 		return 3
 	}
+	return 0
+}
+
+// cmdBudget operates the hierarchical budget store (P2-R05): read the
+// reservation ledger, or resolve one abandoned reservation with a recorded
+// evidence reference. It never changes a row silently.
+func cmdBudget(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: agentid budget <status|reconcile> --store DIR ...")
+		return 2
+	}
+	switch args[0] {
+	case "status":
+		return cmdBudgetStatus(args[1:], stdout, stderr)
+	case "reconcile":
+		return cmdBudgetReconcile(args[1:], stdout, stderr)
+	default:
+		fmt.Fprintf(stderr, "unknown budget command %q\n", args[0])
+		return 2
+	}
+}
+
+// cmdBudgetStatus lists every reservation: agentid budget status --store DIR.
+func cmdBudgetStatus(args []string, stdout, stderr io.Writer) int {
+	storeDir := ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--store":
+			if i+1 < len(args) {
+				i++
+				storeDir = args[i]
+			}
+		default:
+			fmt.Fprintf(stderr, "unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if storeDir == "" {
+		fmt.Fprintln(stderr, "budget status requires --store <dir>")
+		return 2
+	}
+	store, err := OpenBudgetStore(storeDir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer store.Close()
+	rows, err := store.ReservationStatuses()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	for _, row := range rows {
+		fmt.Fprintf(stdout, "%s\t%s\t%s\t%d\t%s", row.Token, row.State, row.BudgetKey, row.Amount,
+			row.ExpiresAt.Format(timeLayout))
+		if row.Evidence != "" {
+			fmt.Fprintf(stdout, "\tevidence=%s", row.Evidence)
+		}
+		if row.ResolvedBy != "" {
+			fmt.Fprintf(stdout, "\tby=%s", row.ResolvedBy)
+		}
+		if row.ResolutionReason != "" {
+			fmt.Fprintf(stdout, "\treason=%s", row.ResolutionReason)
+		}
+		fmt.Fprintln(stdout)
+	}
+	count, err := store.UnresolvedCount()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "unresolved: %d (charged until resolved with evidence)\n", count)
+	return 0
+}
+
+// cmdBudgetReconcile resolves one abandoned reservation:
+// agentid budget reconcile --store DIR --token ID --outcome committed|released
+// --evidence REF [--operator WHO] [--reason TEXT].
+func cmdBudgetReconcile(args []string, stdout, stderr io.Writer) int {
+	values := map[string]string{}
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--store", "--token", "--outcome", "--evidence", "--operator", "--reason":
+			if i+1 >= len(args) {
+				fmt.Fprintf(stderr, "%s requires a value\n", args[i])
+				return 2
+			}
+			i++
+			values[args[i-1]] = args[i]
+		default:
+			fmt.Fprintf(stderr, "unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if values["--store"] == "" || values["--token"] == "" || values["--outcome"] == "" {
+		fmt.Fprintln(stderr, "budget reconcile requires --store, --token and --outcome")
+		return 2
+	}
+	operator := values["--operator"]
+	if operator == "" {
+		operator = os.Getenv("USER")
+	}
+	store, err := OpenBudgetStore(values["--store"])
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer store.Close()
+	if err := store.ResolveReservation(BudgetResolution{
+		Token: values["--token"], Outcome: values["--outcome"],
+		Evidence: values["--evidence"], Operator: operator, Reason: values["--reason"],
+	}); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "reservation %s resolved %s (evidence %s)\n",
+		values["--token"], values["--outcome"], values["--evidence"])
 	return 0
 }

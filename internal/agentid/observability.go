@@ -18,6 +18,7 @@ type Metrics struct {
 	reloadSuccesses      int64
 	reloadFailures       int64
 	anchorGaps           int64
+	budgetUnresolved     int64
 	adapterHealth        map[string]bool
 	latencySumSeconds    float64
 	latencyCount         int64
@@ -97,6 +98,17 @@ func (m *Metrics) SetAnchorGaps(count int64) {
 	m.anchorGaps = count
 }
 
+// SetBudgetUnresolved records holds kept charged without a decision: they are
+// neither committed nor released, so an operator must resolve them.
+func (m *Metrics) SetBudgetUnresolved(count int64) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.budgetUnresolved = count
+}
+
 func (m *Metrics) SetAdapterHealth(name string, healthy bool) {
 	if m == nil {
 		return
@@ -135,6 +147,7 @@ func (m *Metrics) Render() []byte {
 	fmt.Fprintf(&out, "agentid_config_reloads_total{result=\"success\"} %d\n", m.reloadSuccesses)
 	fmt.Fprintf(&out, "agentid_config_reloads_total{result=\"failure\"} %d\n", m.reloadFailures)
 	fmt.Fprintf(&out, "agentid_anchor_gaps %d\n", m.anchorGaps)
+	fmt.Fprintf(&out, "agentid_budget_unresolved %d\n", m.budgetUnresolved)
 
 	adapters := make([]string, 0, len(m.adapterHealth))
 	for adapter := range m.adapterHealth {

@@ -93,11 +93,10 @@ func budgetCapsFromChain(chain []Delegation) ([]BudgetRef, error) {
 // the original TTL still commits its real spend. The returned stop function is
 // idempotent and waits for the heartbeat to exit before a settle runs.
 //
-// Tradeoff: one goroutine and one short write per TTL/3 during the call, and a
-// process that stalls past the TTL (or dies) still loses the hold - nothing can
-// charge a spend whose process never observed the success. Abandoned holds are
-// still reclaimed by the TTL, which is why the hold is extended rather than
-// the TTL check removed from Commit.
+// Tradeoff: one goroutine and one short write per TTL/3 during the call. The
+// heartbeat only keeps a live call's hold current; a process that dies mid-call
+// stops extending, and the durable in_flight row stays charged (never
+// reclaimed by the TTL) until receipt evidence or an operator resolves it.
 func startBudgetHeartbeat(store *BudgetStore, reservation *BudgetReservation) func() {
 	if store == nil || reservation == nil {
 		return func() {}

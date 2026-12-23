@@ -113,6 +113,11 @@ func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
 	} else {
 		w.otelExporter = nil
 	}
+	if w.config.BudgetStore != nil {
+		if count, err := w.config.BudgetStore.UnresolvedCount(); err == nil {
+			w.metrics.SetBudgetUnresolved(count)
+		}
+	}
 	return nil
 }
 

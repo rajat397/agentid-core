@@ -18,14 +18,44 @@ import (
 // A budget key is path-structured (org/team/agent/session); consuming a child
 // budget reserves on EVERY ancestor key in one transaction, so total
 // consumption under any subtree can never exceed the ancestor cap (AT3).
-// A reservation token is single-use and bound to the envelope digest; it is
-// reserved -> committed | released, and a reservation whose TTL elapses
-// returns to available and can never commit.
+// A reservation token is single-use and bound to the envelope digest. Its
+// state machine is reserved -> in_flight -> committed | released, plus
+// unresolved: the move to in_flight is a durable write-ahead record made
+// BEFORE the downstream call, and a reservation that may have caused an
+// effect never returns to available. Only a `reserved` row that never went in
+// flight is reclaimed by the TTL (P2.4).
 
-// defaultBudgetTTL bounds how long a reservation holds budget without a
-// commit or an extension. The gate heartbeats (Extend) while a downstream call
-// runs, so a successful call is charged even past the original TTL; a crashed
-// or abandoned caller stops extending and the TTL reclaims the hold.
+// Reservation states (P2.4, extended for crash safety).
+const (
+	BudgetStateReserved   = "reserved"
+	BudgetStateInFlight   = "in_flight"
+	BudgetStateCommitted  = "committed"
+	BudgetStateReleased   = "released"
+	BudgetStateUnresolved = "unresolved"
+)
+
+// budgetSchemaVersion is the SQLite user_version of the reservation schema.
+// Version 2 added the in_flight/unresolved states and the resolution columns.
+const budgetSchemaVersion = 2
+
+const budgetReservationTableDDL = `CREATE TABLE IF NOT EXISTS budget_reservation (
+  token TEXT PRIMARY KEY,
+  budget_key TEXT NOT NULL,
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  envelope_digest TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('reserved','in_flight','committed','released','unresolved')),
+  expires_at INTEGER NOT NULL,
+  evidence TEXT NOT NULL DEFAULT '',
+  resolved_by TEXT NOT NULL DEFAULT '',
+  resolution_reason TEXT NOT NULL DEFAULT '',
+  resolved_at INTEGER NOT NULL DEFAULT 0
+)`
+
+// defaultBudgetTTL bounds how long a `reserved` hold lasts without a commit or
+// an extension. The gate heartbeats (Extend) while a downstream call runs, so a
+// successful call is charged even past the original TTL. Once a hold is
+// in_flight the TTL never reclaims it: a crashed caller leaves a charged hold
+// that is resolved from evidence or by an operator, never silently dropped.
 const defaultBudgetTTL = 5 * time.Minute
 
 // BudgetCap is one cap: an amount in integer minor units of one unit (P2 §3).
@@ -86,20 +116,17 @@ func OpenBudgetStore(dir string) (*BudgetStore, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := migrateBudgetStore(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
 CREATE TABLE IF NOT EXISTS budget_cap (
   key TEXT PRIMARY KEY,
   amount INTEGER NOT NULL CHECK (amount >= 0),
   unit TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS budget_reservation (
-  token TEXT PRIMARY KEY,
-  budget_key TEXT NOT NULL,
-  amount INTEGER NOT NULL CHECK (amount > 0),
-  envelope_digest TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('reserved','committed','released')),
-  expires_at INTEGER NOT NULL
-);
+` + budgetReservationTableDDL + `;
 CREATE TABLE IF NOT EXISTS budget_reservation_key (
   token TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -111,6 +138,46 @@ CREATE INDEX IF NOT EXISTS budget_reservation_state ON budget_reservation(state,
 		return nil, err
 	}
 	return &BudgetStore{db: db, Dir: dir, TTL: defaultBudgetTTL, now: time.Now}, nil
+}
+
+// migrateBudgetStore upgrades a store written before the in_flight state.
+// The reservation rows are durable budget consumption, so they are copied into
+// the new schema, never dropped: discarding them would reset every cap.
+func migrateBudgetStore(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version >= budgetSchemaVersion {
+		return nil
+	}
+	var existing string
+	err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='budget_reservation'`).Scan(&existing)
+	if err == sql.ErrNoRows {
+		_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, budgetSchemaVersion))
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, statement := range []string{
+		`ALTER TABLE budget_reservation RENAME TO budget_reservation_v1`,
+		budgetReservationTableDDL,
+		`INSERT INTO budget_reservation (token, budget_key, amount, envelope_digest, state, expires_at)
+   SELECT token, budget_key, amount, envelope_digest, state, expires_at FROM budget_reservation_v1`,
+		`DROP TABLE budget_reservation_v1`,
+		fmt.Sprintf(`PRAGMA user_version = %d`, budgetSchemaVersion),
+	} {
+		if _, err := tx.Exec(statement); err != nil {
+			return fmt.Errorf("budget store migration: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
 // Close releases the database handle.
@@ -232,14 +299,21 @@ ON CONFLICT(key) DO UPDATE SET amount=excluded.amount, unit=excluded.unit`,
 	return err
 }
 
-// consumedAt sums the active consumption attributed to one key: every
-// reservation whose path passed through it, whether committed or still
-// reserved and unexpired. Released and elapsed reservations count nothing.
-func consumedAt(conn *sql.Conn, key string, now int64) (int64, error) {
+// budgetQueryer is the subset of *sql.DB and *sql.Conn the ledger reads use.
+type budgetQueryer interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// consumedAt sums the active consumption attributed to one key: committed,
+// unresolved and in-flight rows always count (an in-flight row may already
+// have caused its effect, so age never returns it), and a reserved row counts
+// until its TTL elapses. Released rows count nothing.
+func consumedAt(q budgetQueryer, key string, now int64) (int64, error) {
 	var used int64
-	err := conn.QueryRowContext(context.Background(), `SELECT COALESCE(SUM(r.amount), 0)
+	err := q.QueryRowContext(context.Background(), `SELECT COALESCE(SUM(r.amount), 0)
 FROM budget_reservation r JOIN budget_reservation_key k ON k.token = r.token
-WHERE k.key = ? AND (r.state = 'committed' OR (r.state = 'reserved' AND r.expires_at > ?))`,
+WHERE k.key = ? AND (r.state IN ('committed','in_flight','unresolved')
+  OR (r.state = 'reserved' AND r.expires_at > ?))`,
 		key, now).Scan(&used)
 	return used, err
 }
@@ -319,18 +393,26 @@ func (s *BudgetStore) Reserve(budgetKey string, amount int64, envelopeDigest str
 	return reservation, nil
 }
 
-// Commit turns a live reservation into a consumption. It refuses a token that
-// is not reserved (single use), a different envelope digest, or an elapsed TTL
-// (which returns the reservation to available, never silently commits it).
+// Commit turns a hold into a consumption. It refuses a token that is already
+// settled (single use), a different envelope digest, and an elapsed `reserved`
+// TTL (which returns the reservation to available, never silently commits it).
+// An `in_flight` hold commits however late: its effect may already have
+// happened, so the TTL never applied to it.
 func (s *BudgetStore) Commit(token, envelopeDigest string) error {
-	return s.transition(token, envelopeDigest, "committed")
+	return s.transition(token, envelopeDigest, BudgetStateCommitted)
 }
 
-// Release returns a live reservation to available. Same guards as Commit.
+// Release returns a hold to available after a known failure. Same guards as
+// Commit, except that an in-flight hold is released on the caller's explicit
+// outcome, not on the TTL.
 func (s *BudgetStore) Release(token, envelopeDigest string) error {
-	return s.transition(token, envelopeDigest, "released")
+	return s.transition(token, envelopeDigest, BudgetStateReleased)
 }
 
+// transition settles a hold. From `reserved` the TTL still applies (an elapsed
+// hold returns to available). From `in_flight` it never does: the effect may
+// already have happened, so only an explicit commit or release settles it,
+// however late.
 func (s *BudgetStore) transition(token, envelopeDigest, next string) error {
 	if s == nil || s.db == nil {
 		return errors.New("budget: nil store")
@@ -343,11 +425,11 @@ func (s *BudgetStore) transition(token, envelopeDigest, next string) error {
 	}
 	var logical error
 	err := s.withTx(func(conn *sql.Conn) error {
-		var key, bound, state string
+		var bound, state string
 		var expires int64
 		err := conn.QueryRowContext(context.Background(),
-			`SELECT budget_key, envelope_digest, state, expires_at FROM budget_reservation WHERE token = ?`,
-			token).Scan(&key, &bound, &state, &expires)
+			`SELECT envelope_digest, state, expires_at FROM budget_reservation WHERE token = ?`,
+			token).Scan(&bound, &state, &expires)
 		if err == sql.ErrNoRows {
 			return fmt.Errorf("budget: unknown reservation token %q", token)
 		}
@@ -358,20 +440,24 @@ func (s *BudgetStore) transition(token, envelopeDigest, next string) error {
 			return fmt.Errorf("budget: reservation %s is bound to envelope digest %s, not %s",
 				token, bound, envelopeDigest)
 		}
-		if state != "reserved" {
+		switch state {
+		case BudgetStateReserved:
+			if expires <= s.clock().Unix() {
+				if _, err := conn.ExecContext(context.Background(),
+					`UPDATE budget_reservation SET state='released' WHERE token = ?`, token); err != nil {
+					return err
+				}
+				logical = fmt.Errorf("budget: reservation %s expired at %s and returned to available",
+					token, time.Unix(expires, 0).UTC().Format(timeLayout))
+				return nil
+			}
+		case BudgetStateInFlight:
+			// Never reclaimed by the TTL: the effect may already have happened.
+		default:
 			return fmt.Errorf("budget: reservation %s is already %s (single use)", token, state)
 		}
-		if expires <= s.clock().Unix() {
-			if _, err := conn.ExecContext(context.Background(),
-				`UPDATE budget_reservation SET state='released' WHERE token = ?`, token); err != nil {
-				return err
-			}
-			logical = fmt.Errorf("budget: reservation %s expired at %s and returned to available",
-				token, time.Unix(expires, 0).UTC().Format(timeLayout))
-			return nil
-		}
 		_, err = conn.ExecContext(context.Background(),
-			`UPDATE budget_reservation SET state = ? WHERE token = ? AND state = 'reserved'`, next, token)
+			`UPDATE budget_reservation SET state = ? WHERE token = ? AND state = ?`, next, token, state)
 		return err
 	})
 	if err != nil {
@@ -380,12 +466,62 @@ func (s *BudgetStore) transition(token, envelopeDigest, next string) error {
 	return logical
 }
 
-// Extend pushes a live reservation's expiry forward by the TTL. It is the
-// heartbeat a caller runs while its downstream call is in flight, so a
-// successful call that outlives the original TTL still commits its real spend
-// instead of losing the hold. It refuses a settled token, a token bound to a
-// different envelope digest, and an elapsed token (which returns the hold to
-// available, exactly as a commit would, and can never be resurrected).
+// MarkInFlight durably records that the hold is about to reach its downstream
+// effect (write-ahead). From then on the TTL never reclaims it: if the process
+// dies before settling, the spend stays charged until it is resolved from
+// evidence or by an operator. It refuses a settled token, a token bound to a
+// different envelope digest, and an elapsed reserved token (which returns to
+// available, so the call must not proceed unreserved).
+func (s *BudgetStore) MarkInFlight(token, envelopeDigest string) error {
+	if s == nil || s.db == nil {
+		return errors.New("budget: nil store")
+	}
+	if token == "" {
+		return errors.New("budget: empty reservation token")
+	}
+	if strings.TrimSpace(envelopeDigest) == "" {
+		return errors.New("budget: an envelope digest is required to mark a reservation in flight")
+	}
+	return s.withTx(func(conn *sql.Conn) error {
+		var bound, state string
+		var expires int64
+		err := conn.QueryRowContext(context.Background(),
+			`SELECT envelope_digest, state, expires_at FROM budget_reservation WHERE token = ?`,
+			token).Scan(&bound, &state, &expires)
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("budget: unknown reservation token %q", token)
+		}
+		if err != nil {
+			return err
+		}
+		if bound != envelopeDigest {
+			return fmt.Errorf("budget: reservation %s is bound to envelope digest %s, not %s",
+				token, bound, envelopeDigest)
+		}
+		if state != BudgetStateReserved {
+			return fmt.Errorf("budget: reservation %s is %s, not reserved (single use)", token, state)
+		}
+		if expires <= s.clock().Unix() {
+			if _, err := conn.ExecContext(context.Background(),
+				`UPDATE budget_reservation SET state='released' WHERE token = ?`, token); err != nil {
+				return err
+			}
+			return fmt.Errorf("budget: reservation %s expired at %s and returned to available",
+				token, time.Unix(expires, 0).UTC().Format(timeLayout))
+		}
+		_, err = conn.ExecContext(context.Background(),
+			`UPDATE budget_reservation SET state = 'in_flight' WHERE token = ? AND state = 'reserved'`, token)
+		return err
+	})
+}
+
+// Extend pushes a hold's expiry forward by the TTL. It is the heartbeat a caller
+// runs while its downstream call is in flight, so a successful call that
+// outlives the original TTL still commits its real spend instead of losing the
+// hold. It refuses a settled token and a token bound to a different envelope
+// digest; an elapsed `reserved` token returns to available, exactly as a commit
+// would, and can never be resurrected, while an `in_flight` token is extended
+// even past its window (it was never reclaimed).
 func (s *BudgetStore) Extend(token, envelopeDigest string) error {
 	if s == nil || s.db == nil {
 		return errors.New("budget: nil store")
@@ -415,21 +551,25 @@ func (s *BudgetStore) Extend(token, envelopeDigest string) error {
 			return fmt.Errorf("budget: reservation %s is bound to envelope digest %s, not %s",
 				token, bound, envelopeDigest)
 		}
-		if state != "reserved" {
+		switch state {
+		case BudgetStateReserved:
+			if current <= now.Unix() {
+				if _, err := conn.ExecContext(context.Background(),
+					`UPDATE budget_reservation SET state='released' WHERE token = ?`, token); err != nil {
+					return err
+				}
+				logical = fmt.Errorf("budget: reservation %s expired at %s and returned to available",
+					token, time.Unix(current, 0).UTC().Format(timeLayout))
+				return nil
+			}
+		case BudgetStateInFlight:
+			// Heartbeat: extend past the window, never reclaim.
+		default:
 			return fmt.Errorf("budget: reservation %s is already %s (single use)", token, state)
 		}
-		if current <= now.Unix() {
-			if _, err := conn.ExecContext(context.Background(),
-				`UPDATE budget_reservation SET state='released' WHERE token = ?`, token); err != nil {
-				return err
-			}
-			logical = fmt.Errorf("budget: reservation %s expired at %s and returned to available",
-				token, time.Unix(current, 0).UTC().Format(timeLayout))
-			return nil
-		}
 		_, err = conn.ExecContext(context.Background(),
-			`UPDATE budget_reservation SET expires_at = ? WHERE token = ? AND state = 'reserved'`,
-			expires, token)
+			`UPDATE budget_reservation SET expires_at = ? WHERE token = ? AND state = ?`,
+			expires, token, state)
 		return err
 	})
 	if err != nil {
@@ -457,10 +597,7 @@ func (s *BudgetStore) Available(key string) (remaining int64, capped bool, err e
 		return 0, false, err
 	}
 	var used int64
-	err = s.db.QueryRow(`SELECT COALESCE(SUM(r.amount), 0)
-FROM budget_reservation r JOIN budget_reservation_key k ON k.token = r.token
-WHERE k.key = ? AND (r.state = 'committed' OR (r.state = 'reserved' AND r.expires_at > ?))`,
-		key, s.clock().Unix()).Scan(&used)
+	used, err = consumedAt(s.db, key, s.clock().Unix())
 	if err != nil {
 		return 0, false, err
 	}

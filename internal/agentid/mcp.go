@@ -211,6 +211,11 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		if err := config.BudgetStore.RegisterChainCaps(config.Chain); err != nil {
 			return nil, fmt.Errorf("budget store: %w", err)
 		}
+		// On open, an abandoned hold is decided from receipt evidence; with no
+		// evidence it stays charged as unresolved (never returned).
+		if _, err := config.BudgetStore.ReconcileFromEvidence(budgetEvidenceFromLedger(ledger)); err != nil {
+			return nil, fmt.Errorf("budget store reconcile: %w", err)
+		}
 	}
 	if config.Metrics == nil {
 		// Every gate gets a metric surface: reload outcomes and bundle
@@ -220,6 +225,11 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	wrapper := &MCPWrapper{config: config, metrics: config.Metrics, ledger: ledger,
 		sessions:   map[string]string{},
 		httpClient: &http.Client{CheckRedirect: SafeRedirect}}
+	if config.BudgetStore != nil {
+		if count, err := config.BudgetStore.UnresolvedCount(); err == nil {
+			wrapper.metrics.SetBudgetUnresolved(count)
+		}
+	}
 	wrapper.setToolSnapshot(append([]ToolMapping(nil), config.Tools...))
 	if config.OTelEndpoint != "" {
 		wrapper.otelExporter = &OTLPExporter{Endpoint: config.OTelEndpoint}
@@ -507,6 +517,18 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 		}
 		return rpcError(id, -32000, "blocked: "+budgetErr.Error(), receipt.ID)
+	}
+	// Write-ahead: the durable in-flight transition happens before the
+	// downstream call, so a crash after the effect can never look untouched
+	// and let the TTL return a real spend to available. A hold that cannot be
+	// marked (it already elapsed) is a hard block, like a lost reservation.
+	if reservation != nil {
+		if err := w.config.BudgetStore.MarkInFlight(reservation.Token, reservation.EnvelopeDigest); err != nil {
+			if aerr := w.appendDownstreamResult(receipt, "not_executed", "budget_reservation_failed", false, false); aerr != nil {
+				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+			}
+			return rpcError(id, -32000, "blocked: "+err.Error(), receipt.ID)
+		}
 	}
 	// The heartbeat extends the reservation while the downstream runs, so a
 	// successful call past the TTL is still charged (settle stops it first).
@@ -1335,6 +1357,13 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if file.BudgetStoreDir != "" {
 		budgetStore, err = OpenBudgetStore(file.BudgetStoreDir)
 		if err != nil {
+			return nil, err
+		}
+		// Before the gate serves, an abandoned hold is decided from the
+		// durable receipt ledger when it is readable; anything unresolved
+		// stays charged and is exposed by the metric.
+		if _, err := reconcileBudgetFromSink(budgetStore, file.EvidenceDir); err != nil {
+			_ = budgetStore.Close()
 			return nil, err
 		}
 		config.BudgetStore = budgetStore
