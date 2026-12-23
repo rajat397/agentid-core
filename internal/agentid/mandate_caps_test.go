@@ -38,12 +38,12 @@ func TestCapsListCompilesToBudgetPredicate(t *testing.T) {
 				map[string]any{"effect": "spend", "action": "buy", "system": "ads"},
 				map[string]any{"effect": "spend", "action": "scale", "system": "cloud"},
 			},
-			"caps": []any{map[string]any{"key": "ads-budget", "amount": 50000, "unit": "USD"}},
+			"caps": []any{map[string]any{"key": "a/ads-budget", "amount": 50000, "unit": "USD"}},
 		},
 	})
 	tools := []ToolMapping{
-		{Name: "b", Action: "buy", System: "ads", BudgetKey: "ads-budget", AllowedArgs: []string{"amount"}},
-		{Name: "s", Action: "scale", System: "cloud", BudgetKey: "cloud-budget", AllowedArgs: []string{"amount"}},
+		{Name: "b", Action: "buy", System: "ads", BudgetKey: "a/ads-budget", AllowedArgs: []string{"amount"}},
+		{Name: "s", Action: "scale", System: "cloud", BudgetKey: "a/cloud-budget", AllowedArgs: []string{"amount"}},
 	}
 	_, constraints, _, _, err := mandateConstraints(m, tools)
 	if err != nil {
@@ -54,8 +54,8 @@ func TestCapsListCompilesToBudgetPredicate(t *testing.T) {
 		t.Fatalf("predicates = %v, want one sum_max", constraints["predicates"])
 	}
 	p := preds[0].(map[string]any)
-	if p["type"] != "sum_max" || p["max"] != "500.00" || p["key"] != "ads-budget" {
-		t.Fatalf("predicate = %v, want sum_max 500.00 key ads-budget", p)
+	if p["type"] != "sum_max" || p["max"] != "500.00" || p["key"] != "a/ads-budget" {
+		t.Fatalf("predicate = %v, want sum_max 500.00 key a/ads-budget", p)
 	}
 	actions, _ := p["actions"].([]any)
 	if len(actions) != 1 || actions[0] != "buy" {

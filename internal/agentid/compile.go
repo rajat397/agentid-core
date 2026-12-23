@@ -707,10 +707,18 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 		}
 		if tool.BudgetKey == "" && toolHasAmountArg(tool) &&
 			(mandate.Allow.Caps.MaxAmount != nil || mandate.Allow.Caps.MonthlySpendUSD != "") {
-			// The legacy money caps compile into a fixed hierarchical
-			// namespace; the tool reserves through its leaf so every
-			// synthesized cap is an ancestor of the reservation path.
+			// The legacy money caps compile into the agent spend root; the
+			// tool reserves through its leaf so every synthesized cap is an
+			// ancestor of the reservation path.
 			tool.BudgetKey = legacyBudgetLeaf(mandate.AgentID)
+		}
+		// The agent spend root must be an ancestor of every budget key the
+		// agent can use (P2-R05): a key outside <agent_id>/ would escape the
+		// agent-level cap, so it is refused at compile, never silently kept.
+		if tool.BudgetKey != "" && !strings.HasPrefix(tool.BudgetKey, mandate.AgentID+"/") {
+			return nil, nil, nil, nil, fmt.Errorf(
+				"tools: tool %q budget_key %q is outside the agent namespace %q: the agent spend root must be an ancestor of every budget key",
+				tool.Name, tool.BudgetKey, mandate.AgentID+"/")
 		}
 	}
 	sort.Slice(permissions, func(i, j int) bool {
@@ -979,31 +987,29 @@ func toolHasAmountArg(tool *ToolMapping) bool {
 	return false
 }
 
-// The legacy money caps compile into a fixed hierarchical namespace rooted at
-// the agent id (P2 §3 path-structured keys):
+// The legacy money caps compile into the agent spend root (P2 §3
+// path-structured keys):
 //
-//	<agent_id>/max_amount
-//	<agent_id>/max_amount/monthly_spend_usd
-//	<agent_id>/max_amount/monthly_spend_usd/session   (reservation leaf)
+//	<agent_id>          the agent spend root: one merged cap (strictest wins)
+//	<agent_id>/session  the reservation leaf of an unkeyed spending tool
 //
-// Every segment is always present in the leaf so a mandate's spend path does
-// not move when one legacy field is added or removed; a cap exists at a
-// segment only when its field does. The keys are opaque: the agent id is the
-// only identity in them and no personal data is added (P2 §7).
+// Earlier slices rooted the caps at <agent_id>/max_amount/monthly_spend_usd,
+// which left a tool with an explicit BudgetKey outside the agent-level cap.
+// The root is now <agent_id> itself, and mandateConstraints refuses any
+// explicit tool key that is not under <agent_id>/, so the agent cap is an
+// ancestor of every budget key the agent can use. The keys are opaque: the
+// agent id is the only identity in them and no personal data is added
+// (P2 §7).
 func legacyBudgetKey(agentID string, segments ...string) string {
 	return strings.Join(append([]string{agentID}, segments...), "/")
 }
 
-func legacyMaxBudgetKey(agentID string) string {
-	return legacyBudgetKey(agentID, "max_amount")
-}
-
-func legacyMonthlyBudgetKey(agentID string) string {
-	return legacyBudgetKey(agentID, "max_amount", "monthly_spend_usd")
-}
+// legacySpendRoot is where the legacy money caps register: the agent id
+// itself, never a leaf under it.
+func legacySpendRoot(agentID string) string { return agentID }
 
 func legacyBudgetLeaf(agentID string) string {
-	return legacyBudgetKey(agentID, "max_amount", "monthly_spend_usd", "session")
+	return legacyBudgetKey(agentID, "session")
 }
 
 // mandateBudget pairs an emitted BudgetRef with the mandate clause that set it.
@@ -1033,7 +1039,7 @@ func mergedMandateBudgets(mandate *Mandate) ([]BudgetRef, []string, error) {
 			return nil, nil, fmt.Errorf("mandate: caps.max_amount: %w", err)
 		}
 		entries = append(entries, mandateBudget{
-			ref:    BudgetRef{Key: legacyMaxBudgetKey(mandate.AgentID), Cap: BudgetCap{Amount: amount, Unit: cap.Currency}},
+			ref:    BudgetRef{Key: legacySpendRoot(mandate.AgentID), Cap: BudgetCap{Amount: amount, Unit: cap.Currency}},
 			source: "/allow/caps/max_amount",
 		})
 	}
@@ -1043,7 +1049,7 @@ func mergedMandateBudgets(mandate *Mandate) ([]BudgetRef, []string, error) {
 			return nil, nil, fmt.Errorf("mandate: caps.monthly_spend_usd: %w", err)
 		}
 		entries = append(entries, mandateBudget{
-			ref:    BudgetRef{Key: legacyMonthlyBudgetKey(mandate.AgentID), Cap: BudgetCap{Amount: amount, Unit: "USD"}},
+			ref:    BudgetRef{Key: legacySpendRoot(mandate.AgentID), Cap: BudgetCap{Amount: amount, Unit: "USD"}},
 			source: "/allow/caps/monthly_spend_usd",
 		})
 	}

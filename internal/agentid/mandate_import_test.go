@@ -28,7 +28,7 @@ func legacyToolsFixture() []ToolMapping {
 			AllowedArgs: []string{"account", "amount", "currency"},
 			Stage:       StageSideEffect, Effect: "spend", Provenance: ProvenanceTrusted,
 			CredentialEnv: "TEST_TOKEN", DownstreamURL: "http://127.0.0.1:19999/",
-			DownstreamMethod: "POST", BudgetKey: "ads-budget",
+			DownstreamMethod: "POST", BudgetKey: "support-agent/ads-budget",
 		},
 		{
 			Name: "export_customers", Action: "support.export_customers", System: "zendesk",
@@ -57,7 +57,7 @@ func legacyLeafFixture() map[string]any {
 			},
 			"stage":                         "side_effect",
 			"max_amount":                    map[string]any{"value": "250.00", "currency": "USD"},
-			"budget":                        map[string]any{"value": "500.00", "key": "ads-budget", "period_seconds": 2592000},
+			"budget":                        map[string]any{"value": "500.00", "key": "support-agent/ads-budget", "period_seconds": 2592000},
 			"requires_human_approval_above": map[string]any{"value": "100.00"},
 			"predicates": []any{
 				map[string]any{"type": "cosign_above", "path": "/attributes/amount",
@@ -251,8 +251,8 @@ func TestLegacyImportBuildsImportedV1Mandate(t *testing.T) {
 	if m.Allow.Caps.MaxAmount == nil || m.Allow.Caps.MaxAmount.Value != "250.00" {
 		t.Errorf("caps.max_amount = %+v, want the legacy max 250.00", m.Allow.Caps.MaxAmount)
 	}
-	if len(m.Allow.Caps.List) != 1 || m.Allow.Caps.List[0] != (Cap{Key: "ads-budget", Amount: 50000, Unit: "USD"}) {
-		t.Errorf("caps list = %+v, want ads-budget 50000 USD", m.Allow.Caps.List)
+	if len(m.Allow.Caps.List) != 1 || m.Allow.Caps.List[0] != (Cap{Key: "support-agent/ads-budget", Amount: 50000, Unit: "USD"}) {
+		t.Errorf("caps list = %+v, want support-agent/ads-budget 50000 USD", m.Allow.Caps.List)
 	}
 	approvals := map[string]bool{}
 	for _, rule := range m.RequireApproval {

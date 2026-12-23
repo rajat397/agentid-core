@@ -1,6 +1,9 @@
 package agentid
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"math/big"
 	"sort"
@@ -13,21 +16,35 @@ import (
 // about to reach its downstream reserves first, then commits on success or
 // releases on failure.
 
-// RegisterChainCaps merges the P2 `budgets` BudgetRefs carried by every hop of
-// the chain into the store. Caps are additive (a key removed from the chain is
-// not removed from the store), and one key declared more than once keeps the
-// strictest cap; a unit conflict is refused.
+// RegisterChainCaps reconciles the store's caps with the P2 `budgets`
+// BudgetRefs carried by every hop of the current signed chain, in one
+// transaction. A key the chain carries is registered (one key declared more
+// than once keeps the strictest cap; a unit conflict is refused), and a key
+// the chain no longer carries is retired: it stops applying to new
+// reservations, while its consumption history is kept, so restoring the key
+// later still counts everything spent under it in the meantime.
 func (s *BudgetStore) RegisterChainCaps(chain []Delegation) error {
+	if s == nil || s.db == nil {
+		return errors.New("budget: nil store")
+	}
 	refs, err := budgetCapsFromChain(chain)
 	if err != nil {
 		return err
 	}
-	for _, ref := range refs {
-		if err := s.SetCap(ref.Key, ref.Cap); err != nil {
+	return s.withTx(func(conn *sql.Conn) error {
+		// Retire first, then activate: the active set is exactly this chain.
+		if _, err := conn.ExecContext(context.Background(),
+			`UPDATE budget_cap SET active = 0`); err != nil {
 			return err
 		}
-	}
-	return nil
+		for _, ref := range refs {
+			if _, err := conn.ExecContext(context.Background(), budgetCapUpsert,
+				ref.Key, ref.Cap.Amount, ref.Cap.Unit); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // budgetCapsFromChain reads every hop's constraints.budgets and returns one

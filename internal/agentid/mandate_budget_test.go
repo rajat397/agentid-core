@@ -15,15 +15,17 @@ import (
 // This file proves the compiled half of P2-R05: a mandate's caps reach the
 // delegation as P2 `budgets` BudgetRefs, and the gate's hierarchical
 // reservation store enforces them on a chain the compiler produced (never a
-// hand-built one). The legacy money fields compile into a fixed namespace:
+// hand-built one). The legacy money fields compile into the agent spend root:
 //
-//	<agent_id>/max_amount
-//	<agent_id>/max_amount/monthly_spend_usd
-//	<agent_id>/max_amount/monthly_spend_usd/session   (reservation leaf)
+//	<agent_id>          the agent spend root (max_amount and monthly_spend_usd
+//	                    merge here, strictest amount wins)
+//	<agent_id>/session  the reservation leaf of an unkeyed spending tool
 //
-// The shape is fixed so a mandate's spend path does not move when one legacy
-// field is added or removed. It is opaque: the agent id is the only identity
-// in it and no personal data is added (P2 §7).
+// The root is the agent id itself so the agent cap is an ancestor of every
+// budget key the agent can use; an explicit tool key outside <agent_id>/ is
+// refused at compile. The shape is fixed so a mandate's spend path does not
+// move when one legacy field is added or removed. It is opaque: the agent id
+// is the only identity in it and no personal data is added (P2 §7).
 
 // compileBudgetDeployment writes a mandate and tools registry, compiles them,
 // and returns the output directory (and the compile error, if any).
@@ -150,7 +152,9 @@ func assertBudgetRefs(t *testing.T, got, want []BudgetRef) {
 }
 
 // A v1 caps list entry is one BudgetRef with the authored key, amount (already
-// minor units) and unit; max_amount is synthesized under the agent id.
+// minor units) and unit; max_amount is synthesized at the agent spend root.
+// Rewritten: the root used to be <agent_id>/max_amount, a leaf under the agent
+// id that an explicit tool key could sit outside of.
 func TestCompiledDelegationCarriesBudgetRefs(t *testing.T) {
 	out := mustCompileBudgetDeployment(t,
 		spendMandate("budget-agent", map[string]any{
@@ -160,24 +164,25 @@ func TestCompiledDelegationCarriesBudgetRefs(t *testing.T) {
 		spendTool("http://127.0.0.1:19999/", ""))
 	constraints := AsMap(readCompiledDelegation(t, out)["constraints"])
 	assertBudgetRefs(t, budgetRefsOf(t, constraints), []BudgetRef{
-		{Key: "budget-agent/max_amount", Cap: BudgetCap{Amount: 50000, Unit: "USD"}},
+		{Key: "budget-agent", Cap: BudgetCap{Amount: 50000, Unit: "USD"}},
 		{Key: "org/team", Cap: BudgetCap{Amount: 250000, Unit: "USD"}},
 	})
 }
 
-// monthly_spend_usd compiles into the fixed hierarchical namespace, the
-// sum_max predicate uses the same bucket as the reservation path (one
-// accounting identity, not two spellings), and an unkeyed spending tool
-// reserves through the leaf under the cap.
+// monthly_spend_usd compiles into the agent spend root, the sum_max predicate
+// uses the same leaf as the reservation path (one accounting identity, not two
+// spellings), and an unkeyed spending tool reserves through the leaf under the
+// cap. Rewritten: the caps used to live at <agent_id>/max_amount[/
+// monthly_spend_usd] with the leaf below them; they now sit at the root.
 func TestLegacyMonthlyCapCompilesIntoHierarchicalPath(t *testing.T) {
 	out := mustCompileBudgetDeployment(t,
 		spendMandate("legacy-agent", map[string]any{"monthly_spend_usd": "1000.00"}),
 		spendTool("http://127.0.0.1:19999/", ""))
 	constraints := AsMap(readCompiledDelegation(t, out)["constraints"])
 	assertBudgetRefs(t, budgetRefsOf(t, constraints), []BudgetRef{
-		{Key: "legacy-agent/max_amount/monthly_spend_usd", Cap: BudgetCap{Amount: 100000, Unit: "USD"}},
+		{Key: "legacy-agent", Cap: BudgetCap{Amount: 100000, Unit: "USD"}},
 	})
-	const leaf = "legacy-agent/max_amount/monthly_spend_usd/session"
+	const leaf = "legacy-agent/session"
 	predicates := AsSlice(constraints["predicates"])
 	if len(predicates) != 1 {
 		t.Fatalf("predicates = %v, want one sum_max", predicates)
@@ -196,6 +201,9 @@ func TestLegacyMonthlyCapCompilesIntoHierarchicalPath(t *testing.T) {
 
 // A key declared with two units - directly, or by two caps on one path - is
 // refused at compile: a reservation could never compare them (P2-R10).
+// Rewritten for the agent-root shape: max_amount and monthly_spend_usd now sit
+// at the same key, so that case reads "declared with units"; the ancestor-path
+// case uses a list cap below the root to keep the path check covered.
 func TestCompileRefusesBudgetUnitConflict(t *testing.T) {
 	cases := map[string]struct {
 		mandate map[string]any
@@ -204,14 +212,21 @@ func TestCompileRefusesBudgetUnitConflict(t *testing.T) {
 		"same key, two units": {
 			mandate: spendMandate("conflict-agent", map[string]any{
 				"max_amount": map[string]any{"value": "500.00", "currency": "USD"},
-				"budgets":    []any{map[string]any{"key": "conflict-agent/max_amount", "amount": 40000, "unit": "EUR"}},
+				"budgets":    []any{map[string]any{"key": "conflict-agent", "amount": 40000, "unit": "EUR"}},
 			}),
-			want: `budget key "conflict-agent/max_amount" is declared with units "USD" and "EUR"`,
+			want: `budget key "conflict-agent" is declared with units "USD" and "EUR"`,
 		},
-		"one path, two units": {
+		"legacy caps share the agent root": {
 			mandate: spendMandate("path-agent", map[string]any{
 				"max_amount":        map[string]any{"value": "500.00", "currency": "EUR"},
 				"monthly_spend_usd": "1000.00",
+			}),
+			want: `budget key "path-agent" is declared with units "EUR" and "USD"`,
+		},
+		"ancestor path, two units": {
+			mandate: spendMandate("ancestor-agent", map[string]any{
+				"max_amount": map[string]any{"value": "500.00", "currency": "USD"},
+				"budgets":    []any{map[string]any{"key": "ancestor-agent/team", "amount": 40000, "unit": "EUR"}},
 			}),
 			want: "mixes units",
 		},
@@ -287,11 +302,13 @@ func TestCompiledAncestorCapDeniesNextReservation(t *testing.T) {
 	}))
 	defer server.Close()
 	t.Setenv("BUDGET_COMPILE_CREDENTIAL", "compile-secret")
+	// Rewritten: the budget keys now sit under the agent namespace, because
+	// an explicit tool key outside <agent_id>/ is refused at compile.
 	wrapper := budgetDeploymentWrapper(t,
 		spendMandate("cap-agent", []any{
-			map[string]any{"key": "org/team/agent", "amount": 200000, "unit": "USD"},
+			map[string]any{"key": "cap-agent/org/team/agent", "amount": 200000, "unit": "USD"},
 		}),
-		spendTool(server.URL, "org/team/agent/session"))
+		spendTool(server.URL, "cap-agent/org/team/agent/session"))
 	buy := func() map[string]any {
 		return callCompiledTool(wrapper, "purchase_ad_credit",
 			map[string]any{"account": "acme", "amount": "2000.00", "currency": "USD"})
@@ -302,8 +319,8 @@ func TestCompiledAncestorCapDeniesNextReservation(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("downstream calls = %d, want 1", calls.Load())
 	}
-	if got := availableAt(t, wrapper.config.BudgetStore, "org/team/agent"); got != 0 {
-		t.Fatalf("org/team/agent available = %d, want 0", got)
+	if got := availableAt(t, wrapper.config.BudgetStore, "cap-agent/org/team/agent"); got != 0 {
+		t.Fatalf("cap-agent/org/team/agent available = %d, want 0", got)
 	}
 	resp := buy()
 	message := stringField(AsMap(resp["error"]), "message")
@@ -326,13 +343,15 @@ func TestCompiledThreeHopBudgetCannotSpendSixThousand(t *testing.T) {
 	}))
 	defer server.Close()
 	t.Setenv("BUDGET_COMPILE_CREDENTIAL", "compile-secret")
+	// Rewritten: the budget keys now sit under the agent namespace, because
+	// an explicit tool key outside <agent_id>/ is refused at compile.
 	wrapper := budgetDeploymentWrapper(t,
 		spendMandate("hop-agent", []any{
-			map[string]any{"key": "org", "amount": 200000, "unit": "USD"},
-			map[string]any{"key": "org/team", "amount": 200000, "unit": "USD"},
-			map[string]any{"key": "org/team/agent", "amount": 200000, "unit": "USD"},
+			map[string]any{"key": "hop-agent/org", "amount": 200000, "unit": "USD"},
+			map[string]any{"key": "hop-agent/org/team", "amount": 200000, "unit": "USD"},
+			map[string]any{"key": "hop-agent/org/team/agent", "amount": 200000, "unit": "USD"},
 		}),
-		spendTool(server.URL, "org/team/agent/session"))
+		spendTool(server.URL, "hop-agent/org/team/agent/session"))
 	won := 0
 	for hop := 1; hop <= 3; hop++ {
 		resp := callCompiledTool(wrapper, "purchase_ad_credit",
@@ -351,7 +370,60 @@ func TestCompiledThreeHopBudgetCannotSpendSixThousand(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("downstream calls = %d, want 1", calls.Load())
 	}
-	if got := availableAt(t, wrapper.config.BudgetStore, "org"); got != 0 {
-		t.Fatalf("org available = %d, want 0", got)
+	if got := availableAt(t, wrapper.config.BudgetStore, "hop-agent/org"); got != 0 {
+		t.Fatalf("hop-agent/org available = %d, want 0", got)
+	}
+}
+
+// The agent spend root must be an ancestor of every budget key the agent can
+// use. An explicit tool key outside <agent_id>/ would escape the agent-level
+// cap, so compile refuses it (clear error, fail closed); the same registry
+// inside the namespace compiles.
+func TestCompileRefusesToolBudgetKeyOutsideAgentNamespace(t *testing.T) {
+	_, err := compileBudgetDeployment(t,
+		spendMandate("ns-agent", map[string]any{
+			"budgets": []any{map[string]any{"key": "org/team", "amount": 100000, "unit": "USD"}},
+		}),
+		spendTool("http://127.0.0.1:19999/", "org/team/session"))
+	if err == nil {
+		t.Fatal("compile accepted an explicit tool budget key outside the agent namespace")
+	}
+	if !strings.Contains(err.Error(), `"ns-agent/"`) {
+		t.Fatalf("compile error = %v, want it to name the agent namespace %q", err, "ns-agent/")
+	}
+	if _, err := compileBudgetDeployment(t,
+		spendMandate("ns-agent", map[string]any{
+			"budgets": []any{map[string]any{"key": "ns-agent/team", "amount": 100000, "unit": "USD"}},
+		}),
+		spendTool("http://127.0.0.1:19999/", "ns-agent/team/session")); err != nil {
+		t.Fatalf("compile refused a tool budget key inside the agent namespace: %v", err)
+	}
+}
+
+// The agent spend cap sits at the agent root, so one reservation is charged
+// against it AND the tool's own explicit key: an explicit BudgetKey can never
+// step outside the agent-level cap.
+func TestExplicitBudgetKeyIsChargedAgainstAgentRootCap(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"order_id":"root1"}`))
+	}))
+	defer server.Close()
+	t.Setenv("BUDGET_COMPILE_CREDENTIAL", "compile-secret")
+	wrapper := budgetDeploymentWrapper(t,
+		spendMandate("root-agent", map[string]any{
+			"max_amount": map[string]any{"value": "500.00", "currency": "USD"},
+			"budgets":    []any{map[string]any{"key": "root-agent/spend/session", "amount": 100000, "unit": "USD"}},
+		}),
+		spendTool(server.URL, "root-agent/spend/session"))
+	resp := callCompiledTool(wrapper, "purchase_ad_credit",
+		map[string]any{"account": "acme", "amount": "200.00", "currency": "USD"})
+	if AsMap(resp["result"]) == nil {
+		t.Fatalf("call denied: %+v", resp)
+	}
+	if got := availableAt(t, wrapper.config.BudgetStore, "root-agent"); got != 30000 {
+		t.Fatalf("agent root available = %d, want 30000: the agent cap did not cover an explicit tool key", got)
+	}
+	if got := availableAt(t, wrapper.config.BudgetStore, "root-agent/spend/session"); got != 80000 {
+		t.Fatalf("tool key available = %d, want 80000: the tool's own cap was not charged", got)
 	}
 }

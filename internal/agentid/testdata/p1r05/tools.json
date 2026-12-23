@@ -21,7 +21,7 @@
     "allowed_args": ["account", "amount", "currency"],
     "stage": "side_effect",
     "provenance": "trusted",
-    "budget_key": "ads-budget",
+    "budget_key": "golden-agent/ads-budget",
     "credential_env": "TEST_TOKEN",
     "downstream_url": "http://127.0.0.1:19998/",
     "downstream_method": "POST"
@@ -35,7 +35,7 @@
     "allowed_args": ["invoice_id", "amount", "currency"],
     "stage": "side_effect",
     "provenance": "trusted",
-    "budget_key": "billing-budget",
+    "budget_key": "golden-agent/billing-budget",
     "credential_env": "TEST_TOKEN",
     "downstream_url": "http://127.0.0.1:19998/",
     "downstream_method": "POST"

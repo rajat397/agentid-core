@@ -17,8 +17,8 @@
       {"effect": "write", "action": "invoice.create", "system": "stripe"}
     ],
     "caps": [
-      {"key": "ads-budget", "amount": 250000, "unit": "USD"},
-      {"key": "billing-budget", "amount": 90000, "unit": "USD"}
+      {"key": "golden-agent/ads-budget", "amount": 250000, "unit": "USD"},
+      {"key": "golden-agent/billing-budget", "amount": 90000, "unit": "USD"}
     ],
     "windows": [
       {"from": "2099-01-01T00:00:00Z", "until": "2099-12-31T00:00:00Z", "tz": "UTC"}

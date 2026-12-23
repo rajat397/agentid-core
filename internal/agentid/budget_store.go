@@ -36,7 +36,9 @@ const (
 
 // budgetSchemaVersion is the SQLite user_version of the reservation schema.
 // Version 2 added the in_flight/unresolved states and the resolution columns.
-const budgetSchemaVersion = 2
+// Version 3 added the active flag to budget_cap: a cap follows the current
+// signed chain, and a retired cap keeps its row so its history survives.
+const budgetSchemaVersion = 3
 
 const budgetReservationTableDDL = `CREATE TABLE IF NOT EXISTS budget_reservation (
   token TEXT PRIMARY KEY,
@@ -124,7 +126,8 @@ func OpenBudgetStore(dir string) (*BudgetStore, error) {
 CREATE TABLE IF NOT EXISTS budget_cap (
   key TEXT PRIMARY KEY,
   amount INTEGER NOT NULL CHECK (amount >= 0),
-  unit TEXT NOT NULL
+  unit TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1
 );
 ` + budgetReservationTableDDL + `;
 CREATE TABLE IF NOT EXISTS budget_reservation_key (
@@ -140,9 +143,10 @@ CREATE INDEX IF NOT EXISTS budget_reservation_state ON budget_reservation(state,
 	return &BudgetStore{db: db, Dir: dir, TTL: defaultBudgetTTL, now: time.Now}, nil
 }
 
-// migrateBudgetStore upgrades a store written before the in_flight state.
-// The reservation rows are durable budget consumption, so they are copied into
-// the new schema, never dropped: discarding them would reset every cap.
+// migrateBudgetStore upgrades a store written by an earlier schema. The
+// reservation and cap rows are durable budget consumption and authority, so
+// they are copied or altered in place, never dropped: discarding them would
+// reset every cap.
 func migrateBudgetStore(db *sql.DB) error {
 	var version int
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
@@ -151,11 +155,27 @@ func migrateBudgetStore(db *sql.DB) error {
 	if version >= budgetSchemaVersion {
 		return nil
 	}
+	if version < 2 {
+		if err := migrateBudgetReservationsV2(db); err != nil {
+			return err
+		}
+	}
+	if version < 3 {
+		if err := migrateBudgetCapsV3(db); err != nil {
+			return err
+		}
+	}
+	_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, budgetSchemaVersion))
+	return err
+}
+
+// migrateBudgetReservationsV2 adds the in_flight/unresolved states and the
+// resolution columns to a pre-P2-F store.
+func migrateBudgetReservationsV2(db *sql.DB) error {
 	var existing string
 	err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='budget_reservation'`).Scan(&existing)
 	if err == sql.ErrNoRows {
-		_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, budgetSchemaVersion))
-		return err
+		return nil
 	}
 	if err != nil {
 		return err
@@ -171,13 +191,35 @@ func migrateBudgetStore(db *sql.DB) error {
 		`INSERT INTO budget_reservation (token, budget_key, amount, envelope_digest, state, expires_at)
    SELECT token, budget_key, amount, envelope_digest, state, expires_at FROM budget_reservation_v1`,
 		`DROP TABLE budget_reservation_v1`,
-		fmt.Sprintf(`PRAGMA user_version = %d`, budgetSchemaVersion),
 	} {
 		if _, err := tx.Exec(statement); err != nil {
 			return fmt.Errorf("budget store migration: %w", err)
 		}
 	}
 	return tx.Commit()
+}
+
+// migrateBudgetCapsV3 adds the active flag to budget_cap. Existing caps become
+// active (their chain is what registered them); the next chain registration
+// retires whatever the current chain no longer carries.
+func migrateBudgetCapsV3(db *sql.DB) error {
+	var existing string
+	err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='budget_cap'`).Scan(&existing)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var active int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('budget_cap') WHERE name = 'active'`).Scan(&active); err != nil {
+		return err
+	}
+	if active > 0 {
+		return nil
+	}
+	_, err = db.Exec(`ALTER TABLE budget_cap ADD COLUMN active INTEGER NOT NULL DEFAULT 1`)
+	return err
 }
 
 // Close releases the database handle.
@@ -282,7 +324,13 @@ func budgetAncestorKeys(key string) ([]string, error) {
 	return ancestors, nil
 }
 
-// SetCap registers (or replaces) the cap at one budget key.
+// budgetCapUpsert registers a cap at a key and marks it active. A cap is active
+// while the current signed chain carries it; a retired cap keeps its row (and
+// its reservation history) so restoring the key cannot launder past spend.
+const budgetCapUpsert = `INSERT INTO budget_cap (key, amount, unit, active) VALUES (?,?,?,1)
+ON CONFLICT(key) DO UPDATE SET amount=excluded.amount, unit=excluded.unit, active=1`
+
+// SetCap registers (or replaces) the cap at one budget key and makes it active.
 func (s *BudgetStore) SetCap(key string, cap BudgetCap) error {
 	if _, err := budgetAncestorKeys(key); err != nil {
 		return err
@@ -293,9 +341,7 @@ func (s *BudgetStore) SetCap(key string, cap BudgetCap) error {
 	if strings.TrimSpace(cap.Unit) == "" {
 		return fmt.Errorf("budget cap at %q needs a unit", key)
 	}
-	_, err := s.db.Exec(`INSERT INTO budget_cap (key, amount, unit) VALUES (?,?,?)
-ON CONFLICT(key) DO UPDATE SET amount=excluded.amount, unit=excluded.unit`,
-		key, cap.Amount, cap.Unit)
+	_, err := s.db.Exec(budgetCapUpsert, key, cap.Amount, cap.Unit)
 	return err
 }
 
@@ -349,7 +395,7 @@ func (s *BudgetStore) Reserve(budgetKey string, amount int64, envelopeDigest str
 			var capAmount int64
 			var unit string
 			err := conn.QueryRowContext(context.Background(),
-				`SELECT amount, unit FROM budget_cap WHERE key = ?`, ancestor).Scan(&capAmount, &unit)
+				`SELECT amount, unit FROM budget_cap WHERE key = ? AND active = 1`, ancestor).Scan(&capAmount, &unit)
 			if err == sql.ErrNoRows {
 				continue
 			}
@@ -579,7 +625,8 @@ func (s *BudgetStore) Extend(token, envelopeDigest string) error {
 }
 
 // Available reports what is left at key (cap minus active subtree
-// consumption). capped is false when the key has no registered cap.
+// consumption). capped is false when the key has no active cap: a cap retired
+// by a newer chain does not apply, though its consumption is still recorded.
 func (s *BudgetStore) Available(key string) (remaining int64, capped bool, err error) {
 	if s == nil || s.db == nil {
 		return 0, false, errors.New("budget: nil store")
@@ -589,7 +636,7 @@ func (s *BudgetStore) Available(key string) (remaining int64, capped bool, err e
 		return 0, false, err
 	}
 	var capAmount int64
-	err = s.db.QueryRow(`SELECT amount FROM budget_cap WHERE key = ?`, ancestors[len(ancestors)-1]).Scan(&capAmount)
+	err = s.db.QueryRow(`SELECT amount FROM budget_cap WHERE key = ? AND active = 1`, ancestors[len(ancestors)-1]).Scan(&capAmount)
 	if err == sql.ErrNoRows {
 		return 0, false, nil
 	}
@@ -604,8 +651,9 @@ func (s *BudgetStore) Available(key string) (remaining int64, capped bool, err e
 	return capAmount - used, true, nil
 }
 
-// PathUnit returns the unit shared by every cap on key's path (nearest first).
-// capped is false when no cap covers the path; a path mixing units is AT-E005.
+// PathUnit returns the unit shared by every active cap on key's path (nearest
+// first). capped is false when no active cap covers the path; a path mixing
+// units is AT-E005.
 func (s *BudgetStore) PathUnit(key string) (unit string, capped bool, err error) {
 	if s == nil || s.db == nil {
 		return "", false, errors.New("budget: nil store")
@@ -616,7 +664,7 @@ func (s *BudgetStore) PathUnit(key string) (unit string, capped bool, err error)
 	}
 	for i := len(ancestors) - 1; i >= 0; i-- {
 		var candidate string
-		err := s.db.QueryRow(`SELECT unit FROM budget_cap WHERE key = ?`, ancestors[i]).Scan(&candidate)
+		err := s.db.QueryRow(`SELECT unit FROM budget_cap WHERE key = ? AND active = 1`, ancestors[i]).Scan(&candidate)
 		if err == sql.ErrNoRows {
 			continue
 		}

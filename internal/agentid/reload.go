@@ -49,19 +49,44 @@ func (w *MCPWrapper) ReloadFrom(path string) error {
 		w.recordReload(false)
 		return fmt.Errorf("reload refused: %w", err)
 	}
+	// A candidate load already reconciled the shared budget store with the
+	// candidate chain (LoadMCPWrapper registers its caps), so from here on a
+	// refusal must put the serving chain back before returning.
+	refuse := func(err error) error {
+		if restoreErr := w.discardCandidate(candidate); restoreErr != nil {
+			return fmt.Errorf("reload refused: %w (restoring the serving chain's budget caps also failed: %v)", err, restoreErr)
+		}
+		w.recordReload(false)
+		return fmt.Errorf("reload refused: %w", err)
+	}
 	// Freshness gate (P1-R12): within TTL the last-good bundle may decide;
 	// a bundle already past its TTL would only serve denies, so it is not
 	// installed as the new configuration at all.
 	if bundleExpired(time.Now(), candidate.config.BundleIssuedAt, candidate.config.BundleTTL) {
-		w.recordReload(false)
-		return fmt.Errorf("reload refused: the new bundle (issued %s, ttl %s) is stale beyond its TTL",
-			candidate.config.BundleIssuedAt.Format(time.RFC3339), candidate.config.BundleTTL)
+		return refuse(fmt.Errorf("the new bundle (issued %s, ttl %s) is stale beyond its TTL",
+			candidate.config.BundleIssuedAt.Format(time.RFC3339), candidate.config.BundleTTL))
 	}
 	if err := w.applyReload(candidate); err != nil {
-		w.recordReload(false)
-		return fmt.Errorf("reload refused: %w", err)
+		return refuse(err)
 	}
 	w.recordReload(true)
+	return nil
+}
+
+// discardCandidate undoes what loading a candidate did to shared state when
+// the reload is then refused: the candidate's own budget store handle is
+// closed, and the serving chain's caps are registered again so a refused
+// reload never changes budget authority.
+func (w *MCPWrapper) discardCandidate(candidate *MCPWrapper) error {
+	if candidate == nil {
+		return nil
+	}
+	if store := candidate.config.BudgetStore; store != nil && store != w.config.BudgetStore {
+		_ = store.Close()
+	}
+	if w.config.BudgetStore != nil {
+		return w.config.BudgetStore.RegisterChainCaps(w.config.Chain)
+	}
 	return nil
 }
 

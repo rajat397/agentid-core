@@ -11,7 +11,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 | # | Point | Status | Slices | Next slice |
 |---|---|---|---|---|
 | P1 | The mandate is one signed, readable object | in progress | P1-A…P1-AA | - ; remaining MUSTs: R01 partial (full v1 field set not consumed end to end), R03 partial, R04 partial (no gate-side re-derivation), R05 partial (opaque tool_schema arrays), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R14 partial (import path exists; tool mappings are still a direct compile input); R13 SHOULD partial (promotion evidence enforced at the CLI; the shadow report is operator-authored and runtime shadow is not bounded per effect class) |
-| P2 | Delegation only narrows, provably | in progress | P2-A…P2-F | - ; remaining MUSTs: R05 partial (a reservation that may have caused an effect never returns to available: durable `in_flight`, reserved-only TTL reclaim, evidence reconciliation and operator resolution; remaining: caps are additive across reloads, and a hold with no receipt evidence needs an operator), R11 partial (constraints-level generators only) |
+| P2 | Delegation only narrows, provably | in progress | P2-A…P2-G | - ; remaining MUSTs: R05 partial (remaining: reconciliation runs at store open and by CLI, not continuously; the unresolved gauge refreshes at load/reload; the monthly `sum_max` predicate buckets only receipts reserved under the leaf; a hold with no receipt evidence needs an operator), R11 partial (constraints-level generators only) |
 | P3 | Typed predicates and budgets are exact | not started | - | - |
 | P4 | Authority has a lifecycle | not started | - | - |
 | P5 | Principal, agent and approver are distinct signed roles | not started | - | - |
@@ -481,6 +481,32 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 - **Verification:** `go test ./... -count=1` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
 - **Not done:** reconciliation runs at open and by CLI, not continuously, so a hold abandoned while the gate keeps running waits for the next open or an operator; the gauge is refreshed at load/reload, not per call; caps stay additive across reloads; a failed receipt that the gate never got to write leaves the hold unresolved (conservative, over-charged) until an operator supplies evidence.
 - **Today label:** `P2-R05` stays `partial` - the crash-after-effect hole is closed, but caps are additive across reloads.
+
+### P2-G - caps follow the chain; the spend root covers every budget key (2026-12-24)
+
+- **Spec:** `P2-R05`, the P2.3 path-structured `BudgetRef`, and the P1 floor (`P1-R06`, checked before the budget store is opened).
+- **RED:** new `budget_chain_caps_test.go` failed at "a cap removed by the newer chain still applies: capped=true"; new `budget_reload_test.go` failed at "the removed agent cap still applies after reload" and "a refused reload changed the caps: available = -20000, want 20000"; `mandate_budget_test.go` failed at "compile accepted an explicit tool budget key outside the agent namespace" and "available root-agent: key has no cap".
+- **GREEN:**
+  - **Caps follow the chain.** `RegisterChainCaps` now reconciles in one `BEGIN IMMEDIATE` transaction: every `budget_cap` row is retired (`active = 0`), then the current chain's BudgetRefs are upserted active. Cap readers (`Reserve`, `Available`, `PathUnit`) only see active caps. Reservation rows and path rows are never touched, so a retired key's consumption history is retained; restoring the key makes `consumedAt` sum the history spent in the meantime (no laundering by remove-and-restore). An empty chain retires everything and the next reservation is refused as unbounded (fail closed).
+  - **Refused reloads change nothing.** A candidate load already reconciles the shared store with the candidate chain, so `ReloadFrom` now re-registers the serving chain's caps (and closes the candidate's store handle) on every refusal after a successful load, joining a restore failure into the returned error.
+  - **The spend root covers every usable key.** The legacy money caps register at `<agent_id>` itself (`legacySpendRoot`), merged strictest-wins by the existing `mergedMandateBudgets` fold (the provenance source follows the winning clause); the unkeyed reservation leaf is `<agent_id>/session`. `mandateConstraints` refuses any granted tool whose explicit `budget_key` is not under `<agent_id>/` with a named error, so an explicit key can never escape the agent-level cap.
+- **Schema:** `budget_cap` gains `active` (`user_version` 2 -> 3). A v2 store is altered in place (`ALTER TABLE ... ADD COLUMN active ... DEFAULT 1`) and its rows are kept; a v1 store still runs the P2-F reservation migration first. Existing caps become active until the next chain registration reconciles them.
+- **Mutation controls (each restored afterwards):** with the retire `UPDATE` disabled, both chain tests fail; with `AND active = 1` removed from the `Reserve` cap lookup, both chain tests fail (the retired ancestor still blocks); with the namespace check disabled, the outside-key test fails; with `legacySpendRoot` reverted to `<agent_id>/max_amount`, the root-coverage test fails.
+- **Tests rewritten (all kept, none deleted):**
+  - `TestCompiledDelegationCarriesBudgetRefs` - the max cap is at `budget-agent`, not `budget-agent/max_amount`.
+  - `TestLegacyMonthlyCapCompilesIntoHierarchicalPath` - cap at `legacy-agent`, leaf `legacy-agent/session`.
+  - `TestCompileRefusesBudgetUnitConflict` - `max_amount`+`monthly_spend_usd` now share the root, so that case reads "declared with units"; the path-mixing case moved to a list cap below the root; the same-key case uses a list cap at the root.
+  - `TestCompiledAncestorCapDeniesNextReservation`, `TestCompiledThreeHopBudgetCannotSpendSixThousand` - budget keys moved under the agent id (`cap-agent/...`, `hop-agent/...`), because an explicit key outside `<agent_id>/` is now refused.
+  - `TestCompileBudgetPredicateCompiledAndEnforced` - tool budget key `spender/session`.
+  - `TestCapsListCompilesToBudgetPredicate` - cap and tool keys `a/...`.
+  - `TestProvenanceAttributesCapListAndEveryApproval` - cap and tool keys `support-agent/k1`.
+  - `TestV1MandateCompilesExactGrantsEndToEnd` - cap and tool keys `support-refund-agent/ads-budget`.
+  - Import fixtures (`legacyToolsFixture`, `legacyLeafFixture`, the caps assertion) - `support-agent/ads-budget`, the imported agent id.
+  - `testdata/p1r05` mandate/tools - `golden-agent/ads-budget`, `golden-agent/billing-budget`.
+- **Golden vector:** `11d91523…` bundle / `dc80eb40…` mandate (was `039bb8dd…` / `a5c920d1…`): intended, the fixture's cap keys changed; regenerated with `UPDATE_GOLDEN=1`.
+- **Verification:** `go test ./... -count=1` passes; `go vet ./internal/agentid` clean; `gofmt -l` empty on changed files.
+- **Not done:** reconciliation still runs at open/by CLI, not continuously; the unresolved gauge is refreshed at load/reload, not per call; the monthly `sum_max` predicate is keyed to the leaf, so receipts from an explicit tool key are covered by the store root but not by that predicate; a hold with no receipt evidence still needs an operator; `RegisterChainCaps` reconciles the whole store, so a store directory shared by two deployments would have them retire each other's caps (one store per deployment is the assumed topology).
+- **Today label:** the two named P2-R05 residuals are closed (the agent cap now bounds every usable key, and a removed cap no longer blocks). P2-R05 stays `partial` only for the operational items above; the P2 point stays `in progress` (R11 is still partial).
 
 
 ## Direction change (2026-12-22): no back-compatibility constraint

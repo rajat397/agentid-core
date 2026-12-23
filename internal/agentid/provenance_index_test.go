@@ -223,14 +223,14 @@ func TestProvenanceAttributesCapListAndEveryApproval(t *testing.T) {
 	m := v1MandateStruct(t, map[string]any{
 		"allow": map[string]any{
 			"permissions": []any{map[string]any{"effect": "spend", "action": "buy", "system": "shop"}},
-			"caps":        []any{map[string]any{"key": "k1", "amount": 100, "unit": "USD"}},
+			"caps":        []any{map[string]any{"key": "support-agent/k1", "amount": 100, "unit": "USD"}},
 		},
 		"require_approval": []any{
 			map[string]any{"system": "shop", "amount_above": map[string]any{"value": "5.00"}, "approver_role": "a"},
 			map[string]any{"system": "shop", "amount_above": map[string]any{"value": "9.00"}, "approver_role": "b"},
 		},
 	})
-	tools := []ToolMapping{{Name: "buy", Action: "buy", System: "shop", BudgetKey: "k1", AllowedArgs: []string{"amount"}, Stage: StageSideEffect}}
+	tools := []ToolMapping{{Name: "buy", Action: "buy", System: "shop", BudgetKey: "support-agent/k1", AllowedArgs: []string{"amount"}, Stage: StageSideEffect}}
 	_, constraints, sources, budgetSources, err := mandateConstraints(m, tools)
 	if err != nil {
 		t.Fatal(err)

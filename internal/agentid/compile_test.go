@@ -254,11 +254,12 @@ func TestCompileBudgetPredicateCompiledAndEnforced(t *testing.T) {
 	}
 	// Compiler must stamp the budget key onto tools: the sum_max predicate and
 	// the hierarchical reservation store share this leaf, so the receipt ledger
-	// and the reservation ledger agree on the key (P2-R05). Rewritten from
-	// `want spender`: the bare agent id is no longer the reservation key, the
-	// legacy caps compile into <agent_id>/max_amount[/monthly_spend_usd]/session.
-	if len(cfg.Tools) != 1 || cfg.Tools[0].BudgetKey != "spender/max_amount/monthly_spend_usd/session" {
-		t.Fatalf("compiled budget_key = %+v, want spender/max_amount/monthly_spend_usd/session", cfg.Tools)
+	// and the reservation ledger agree on the key (P2-R05). Rewritten again for
+	// the agent-root shape: the legacy caps register at <agent_id> and the
+	// leaf is <agent_id>/session (it used to be
+	// <agent_id>/max_amount/monthly_spend_usd/session).
+	if len(cfg.Tools) != 1 || cfg.Tools[0].BudgetKey != "spender/session" {
+		t.Fatalf("compiled budget_key = %+v, want spender/session", cfg.Tools)
 	}
 	call := func(amount string) map[string]any {
 		return wrapper.HandleRPC(context.Background(), map[string]any{
