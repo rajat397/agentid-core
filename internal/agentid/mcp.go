@@ -508,7 +508,11 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		return rpcError(id, -32000, "blocked: "+budgetErr.Error(), receipt.ID)
 	}
+	// The heartbeat extends the reservation while the downstream runs, so a
+	// successful call past the TTL is still charged (settle stops it first).
+	stopHeartbeat := startBudgetHeartbeat(w.config.BudgetStore, reservation)
 	settleBudget := func(succeeded bool) error {
+		stopHeartbeat()
 		if reservation == nil {
 			return nil
 		}

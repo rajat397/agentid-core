@@ -169,6 +169,12 @@ func randomConstraints(r *rand.Rand) Constraints {
 	if r.Intn(2) == 0 {
 		c.ExpiresAt = randomExpiry(r)
 	}
+	for _, key := range []string{"org", "org/team", "org/team/agent"} {
+		if r.Intn(2) == 0 {
+			c.Budgets = append(c.Budgets, BudgetRef{Key: key,
+				Cap: BudgetCap{Amount: int64(r.Intn(1000)), Unit: "USD"}})
+		}
+	}
 	c.Depth = r.Intn(DefaultDepthCap + 2)
 	if r.Intn(3) == 0 {
 		c.Audience = "rp1"
@@ -213,6 +219,37 @@ func narrowConstraints(r *rand.Rand, parent Constraints) Constraints {
 	if parent.ExpiresAt != "" {
 		if expiry, err := time.Parse(time.RFC3339, parent.ExpiresAt); err == nil {
 			child.ExpiresAt = expiry.Add(-time.Duration(r.Intn(100)) * time.Hour).Format(timeLayout)
+		}
+	}
+	// Every parent budget key is carried with an equal or smaller cap (a
+	// removed key would widen), and a child-only key is added under a capped
+	// path only when it respects every capped ancestor.
+	for _, ref := range parent.Budgets {
+		amount := int64(0)
+		if ref.Cap.Amount > 0 {
+			amount = r.Int63n(ref.Cap.Amount + 1)
+		}
+		child.Budgets = append(child.Budgets, BudgetRef{Key: ref.Key,
+			Cap: BudgetCap{Amount: amount, Unit: ref.Cap.Unit}})
+	}
+	if len(parent.Budgets) > 0 && r.Intn(2) == 0 {
+		base := parent.Budgets[r.Intn(len(parent.Budgets))]
+		tightest := base.Cap.Amount
+		ancestors, err := budgetAncestorKeys(base.Key)
+		if err == nil {
+			for _, ancestor := range ancestors {
+				for _, ref := range parent.Budgets {
+					if ref.Key == ancestor && ref.Cap.Amount < tightest {
+						tightest = ref.Cap.Amount
+					}
+				}
+			}
+			amount := int64(0)
+			if tightest > 0 {
+				amount = r.Int63n(tightest + 1)
+			}
+			child.Budgets = append(child.Budgets, BudgetRef{Key: base.Key + "/session",
+				Cap: BudgetCap{Amount: amount, Unit: base.Cap.Unit}})
 		}
 	}
 	child.Depth = r.Intn(DefaultDepthCap + 1)
@@ -344,6 +381,48 @@ func below(child, parent Constraints) []string {
 	}
 	if child.Depth > DefaultDepthCap || child.Depth < 0 {
 		problems = append(problems, "depth: over cap")
+	}
+	parentBudgets := map[string]BudgetCap{}
+	for _, ref := range parent.Budgets {
+		parentBudgets[ref.Key] = ref.Cap
+	}
+	childBudgets := map[string]BudgetCap{}
+	for _, ref := range child.Budgets {
+		childBudgets[ref.Key] = ref.Cap
+	}
+	for key, parentCap := range parentBudgets {
+		childCap, ok := childBudgets[key]
+		if !ok {
+			problems = append(problems, "budgets: removed parent key "+key)
+			continue
+		}
+		if childCap.Unit != parentCap.Unit {
+			problems = append(problems, "budgets: unit changed at "+key)
+			continue
+		}
+		if childCap.Amount > parentCap.Amount {
+			problems = append(problems, fmt.Sprintf("budgets: raised %s from %d to %d",
+				key, parentCap.Amount, childCap.Amount))
+		}
+	}
+	for key, childCap := range childBudgets {
+		if _, ok := parentBudgets[key]; ok {
+			continue
+		}
+		ancestors, err := budgetAncestorKeys(key)
+		if err != nil {
+			continue
+		}
+		for _, ancestor := range ancestors[:len(ancestors)-1] {
+			parentCap, ok := parentBudgets[ancestor]
+			if !ok {
+				continue
+			}
+			if childCap.Unit != parentCap.Unit || childCap.Amount > parentCap.Amount {
+				problems = append(problems, fmt.Sprintf(
+					"budgets: %s exceeds its ancestor %s", key, ancestor))
+			}
+		}
 	}
 	return problems
 }
@@ -500,5 +579,72 @@ func TestMutationHarnessCatchesSeparateListAttenuator(t *testing.T) {
 	}
 	if !pairCaught {
 		t.Fatalf("caught, but not on pair semantics: %v", caught)
+	}
+}
+
+// budgetBlindAttenuate is the mutation control for the budget dimension: it
+// ignores the parent's budgets, as if the dimension were not in the lattice.
+func budgetBlindAttenuate(parent, child Constraints) (Constraints, error) {
+	checked := parent
+	checked.Budgets = nil
+	out, err := Attenuate(checked, child)
+	if err != nil {
+		return Constraints{}, err
+	}
+	// The mutant behaves as if budgets were not a dimension: the child's
+	// budgets pass through unchecked.
+	out.Budgets = child.Budgets
+	return out, nil
+}
+
+// TestMutationHarnessCatchesBudgetBlindAttenuator is the [A] negative control:
+// for generated parents, a child that only widens a budget is rejected by the
+// real meet, accepted by the budget-blind mutant, and caught by the
+// independent oracle on the budget dimension specifically.
+func TestMutationHarnessCatchesBudgetBlindAttenuator(t *testing.T) {
+	r := rand.New(rand.NewSource(13))
+	checked, caught := 0, 0
+	for i := 0; i < 200; i++ {
+		parent := randomConstraints(r)
+		if len(parent.Budgets) == 0 {
+			continue
+		}
+		// Isolate the budget dimension: every other dimension is legal and
+		// identical in the child.
+		parent.Depth = r.Intn(DefaultDepthCap + 1)
+		widened := parent
+		widened.Budgets = append([]BudgetRef(nil), parent.Budgets...)
+		switch i % 3 {
+		case 0: // raise a cap
+			widened.Budgets[0].Cap.Amount++
+		case 1: // remove a parent key
+			widened.Budgets = widened.Budgets[:len(widened.Budgets)-1]
+		case 2: // add a key over a capped ancestor
+			widened.Budgets = append(widened.Budgets, BudgetRef{
+				Key: parent.Budgets[0].Key + "/session",
+				Cap: BudgetCap{Amount: parent.Budgets[0].Cap.Amount + 1, Unit: parent.Budgets[0].Cap.Unit}})
+		}
+		checked++
+		if _, err := Attenuate(parent, widened); err == nil {
+			t.Fatalf("the real meet accepted a widened budget: %+v over %+v",
+				widened.Budgets, parent.Budgets)
+		}
+		result, err := budgetBlindAttenuate(parent, widened)
+		if err != nil {
+			t.Fatalf("the mutant rejected on another dimension: %v", err)
+		}
+		for _, problem := range below(result, parent) {
+			if strings.HasPrefix(problem, "budgets:") {
+				t.Logf("caught the budget-blind attenuator: %s", problem)
+				caught++
+				break
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("the generator produced no parent with a budget")
+	}
+	if caught != checked {
+		t.Fatalf("the oracle caught %d of %d widened budgets", caught, checked)
 	}
 }

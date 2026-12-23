@@ -110,6 +110,7 @@ type Constraints struct {
 
 	Permissions []Permission
 	Predicates  []Atom
+	Budgets     []BudgetRef // hierarchical caps (P2 §3)
 	Obligations []ApprovalObligation
 	DataClasses []string // nil = the dimension is absent
 
@@ -176,6 +177,13 @@ func ParseConstraints(document map[string]any) (Constraints, error) {
 		}
 		view.Stage = stage
 	}
+	if raw, ok := document["budgets"]; ok {
+		budgets, err := parseBudgets(raw)
+		if err != nil {
+			return Constraints{}, err
+		}
+		view.Budgets = budgets
+	}
 	if raw, ok := document["obligations"]; ok {
 		obligations, err := parseObligations(raw)
 		if err != nil {
@@ -191,6 +199,47 @@ func ParseConstraints(document map[string]any) (Constraints, error) {
 		view.DataClasses = classes
 	}
 	return view, nil
+}
+
+// parseBudgets reads the P2 §3 `budgets` list: {key, cap: {amount, unit}}.
+// The key must be path-structured and appear once; the amount is exact
+// integer minor units; a missing unit or cap is malformed (indeterminate).
+func parseBudgets(raw any) ([]BudgetRef, error) {
+	items, isList := raw.([]any)
+	if !isList {
+		return nil, indeterminate("budgets", "budgets must be a list of {key, cap}")
+	}
+	seen := make(map[string]bool, len(items))
+	out := make([]BudgetRef, 0, len(items))
+	for i, item := range items {
+		m := AsMap(item)
+		if m == nil {
+			return nil, indeterminate("budgets", "budgets[%d] must be an object", i)
+		}
+		key := stringField(m, "key")
+		if _, err := budgetAncestorKeys(key); err != nil {
+			return nil, indeterminate("budgets", "budgets[%d]: %v", i, err)
+		}
+		if seen[key] {
+			return nil, indeterminate("budgets", "budgets[%d] repeats key %q", i, key)
+		}
+		seen[key] = true
+		capMap := AsMap(m["cap"])
+		if capMap == nil {
+			return nil, indeterminate("budgets", "budgets[%d] needs cap {amount, unit}", i)
+		}
+		amount, err := exactInt64(capMap["amount"])
+		if err != nil || amount < 0 {
+			return nil, indeterminate("budgets",
+				"budgets[%d]: cap amount must be non-negative integer minor units", i)
+		}
+		unit := stringField(capMap, "unit")
+		if unit == "" {
+			return nil, indeterminate("budgets", "budgets[%d]: cap unit is required", i)
+		}
+		out = append(out, BudgetRef{Key: key, Cap: BudgetCap{Amount: amount, Unit: unit}})
+	}
+	return out, nil
 }
 
 func parseObligations(raw any) ([]ApprovalObligation, error) {
@@ -262,6 +311,9 @@ func Attenuate(parent, child Constraints) (Constraints, error) {
 		return Constraints{}, err
 	}
 	if err := attenuatePredicates(parent.Predicates, child.Predicates); err != nil {
+		return Constraints{}, err
+	}
+	if err := attenuateBudgets(parent.Budgets, child.Budgets); err != nil {
 		return Constraints{}, err
 	}
 	if err := attenuateObligations(parent.Obligations, child.Obligations); err != nil {
@@ -341,6 +393,90 @@ func attenuateDataClasses(parent, child []string) error {
 			return attenuationViolation("data_classes",
 				"child data class %q is not allowed by the parent", class)
 		}
+	}
+	return nil
+}
+
+// attenuateBudgets is the budget dimension of P2-R03. A child may not raise a
+// cap, change a unit or remove a parent key, and a child-only key added under
+// a parent-capped path must respect every capped ancestor (its cap is at most
+// the tightest ancestor cap, in that ancestor's unit). A unit that cannot be
+// compared - different from the parent's, or outside the known unit registry -
+// is indeterminate, never allow (P2-R10).
+func attenuateBudgets(parent, child []BudgetRef) error {
+	parentCaps, err := budgetCapMap("parent", parent)
+	if err != nil {
+		return err
+	}
+	childCaps, err := budgetCapMap("child", child)
+	if err != nil {
+		return err
+	}
+	for key, parentCap := range parentCaps {
+		childCap, ok := childCaps[key]
+		if !ok {
+			return attenuationViolation("budgets",
+				"child removed the parent budget key %q", key)
+		}
+		if err := compareBudgetCaps(key, parentCap, childCap); err != nil {
+			return err
+		}
+	}
+	for key, childCap := range childCaps {
+		if _, ok := parentCaps[key]; ok {
+			continue
+		}
+		ancestors, err := budgetAncestorKeys(key)
+		if err != nil {
+			return indeterminate("budgets", "%v", err)
+		}
+		for _, ancestor := range ancestors[:len(ancestors)-1] {
+			parentCap, ok := parentCaps[ancestor]
+			if !ok {
+				continue
+			}
+			if err := compareBudgetCaps(key+" under "+ancestor, parentCap, childCap); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// budgetCapMap validates one side's budget entries and keys them by path. A
+// duplicate key is indeterminate (two caps at one key have no lattice order),
+// as is a negative amount or an unknown unit.
+func budgetCapMap(side string, refs []BudgetRef) (map[string]BudgetCap, error) {
+	caps := make(map[string]BudgetCap, len(refs))
+	for _, ref := range refs {
+		if _, err := budgetAncestorKeys(ref.Key); err != nil {
+			return nil, indeterminate("budgets", "%s: %v", side, err)
+		}
+		if _, exists := caps[ref.Key]; exists {
+			return nil, indeterminate("budgets", "%s declares key %q more than once", side, ref.Key)
+		}
+		if ref.Cap.Amount < 0 {
+			return nil, indeterminate("budgets", "%s cap at %q is negative", side, ref.Key)
+		}
+		if _, err := unitDecimals(ref.Cap.Unit); err != nil {
+			return nil, indeterminate("budgets", "%s: %v", side, err)
+		}
+		caps[ref.Key] = ref.Cap
+	}
+	return caps, nil
+}
+
+// compareBudgetCaps requires child <= parent in the same known unit.
+func compareBudgetCaps(label string, parentCap, childCap BudgetCap) error {
+	if childCap.Unit != parentCap.Unit {
+		return indeterminate("budgets",
+			"%s: child unit %q cannot be compared with the parent unit %q",
+			label, childCap.Unit, parentCap.Unit)
+	}
+	if childCap.Amount > parentCap.Amount {
+		return attenuationViolation("budgets",
+			"%s: child cap %d exceeds the parent cap %d",
+			label, childCap.Amount, parentCap.Amount)
 	}
 	return nil
 }

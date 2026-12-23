@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // budgetEntry is one P2 §3 BudgetRef in wire form: a path-structured key and a
@@ -68,9 +69,11 @@ func TestMCPBudgetBlocksSecondCallAtAncestorCap(t *testing.T) {
 	}))
 	defer server.Close()
 	store := openTestBudgetStore(t)
+	// A child hop must carry every parent budget key (attenuation), so the
+	// child repeats the ancestors at the same caps and adds its own.
 	wrapper := budgetWrapper(t, store, server.URL, [][]any{
 		{budgetEntry("org", 200000), budgetEntry("org/team", 200000)},
-		{budgetEntry("org/team/agent", 200000)},
+		{budgetEntry("org", 200000), budgetEntry("org/team", 200000), budgetEntry("org/team/agent", 200000)},
 	})
 
 	first := callRPC(wrapper, 1, map[string]any{"amount": "2000.00", "currency": "USD"})
@@ -113,9 +116,11 @@ func TestMCPBudgetReleasesWhenDownstreamFails(t *testing.T) {
 	}))
 	defer server.Close()
 	store := openTestBudgetStore(t)
+	// The child repeats the parent's key at the same cap (a removed key
+	// would be an attenuation violation).
 	wrapper := budgetWrapper(t, store, server.URL, [][]any{
 		{budgetEntry("org/team/agent", 100000)},
-		nil,
+		{budgetEntry("org/team/agent", 100000)},
 	})
 
 	first := callRPC(wrapper, 1, map[string]any{"amount": "500.00", "currency": "USD"})
@@ -131,6 +136,35 @@ func TestMCPBudgetReleasesWhenDownstreamFails(t *testing.T) {
 	}
 	if got := availableAt(t, store, "org/team/agent"); got != 50000 {
 		t.Fatalf("committed reservation not charged: available = %d, want 50000", got)
+	}
+}
+
+// A successful downstream that outlives the reservation TTL is still charged:
+// the heartbeat keeps the hold alive while the call runs (without it the TTL
+// reclaims the row and the real spend is lost).
+func TestMCPBudgetCountsSlowSuccessfulCallPastTTL(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		_, _ = w.Write([]byte(`{"order_id":"slow"}`))
+	}))
+	defer server.Close()
+	store := openTestBudgetStore(t)
+	store.TTL = 2 * time.Second
+	wrapper := budgetWrapper(t, store, server.URL, [][]any{
+		{budgetEntry("org/team/agent", 100000)},
+		{budgetEntry("org/team/agent", 100000)},
+	})
+	go func() {
+		time.Sleep(2500 * time.Millisecond) // past the reservation TTL
+		close(release)
+	}()
+	response := callRPC(wrapper, 1, map[string]any{"amount": "500.00", "currency": "USD"})
+	if AsMap(response["result"]) == nil {
+		t.Fatalf("a successful slow call was refused: %+v", response)
+	}
+	if got := availableAt(t, store, "org/team/agent"); got != 50000 {
+		t.Fatalf("available = %d, want 50000: the slow call's spend was not charged", got)
 	}
 }
 

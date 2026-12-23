@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"sync"
+	"time"
 )
 
 // This file wires the hierarchical budget store (budget_store.go) into the
@@ -84,6 +86,50 @@ func budgetCapsFromChain(chain []Delegation) ([]BudgetRef, error) {
 		refs = append(refs, BudgetRef{Key: key, Cap: merged[key]})
 	}
 	return refs, nil
+}
+
+// startBudgetHeartbeat keeps a reservation alive while a downstream call runs:
+// every TTL/3 it pushes the expiry forward, so a successful call that outlives
+// the original TTL still commits its real spend. The returned stop function is
+// idempotent and waits for the heartbeat to exit before a settle runs.
+//
+// Tradeoff: one goroutine and one short write per TTL/3 during the call, and a
+// process that stalls past the TTL (or dies) still loses the hold - nothing can
+// charge a spend whose process never observed the success. Abandoned holds are
+// still reclaimed by the TTL, which is why the hold is extended rather than
+// the TTL check removed from Commit.
+func startBudgetHeartbeat(store *BudgetStore, reservation *BudgetReservation) func() {
+	if store == nil || reservation == nil {
+		return func() {}
+	}
+	interval := store.ttl() / 3
+	if interval <= 0 {
+		interval = time.Second
+	}
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				// Best effort: a lost hold surfaces at the settle below as a
+				// commit/release failure, never as a silent pass.
+				_ = store.Extend(reservation.Token, reservation.EnvelopeDigest)
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(done)
+			<-finished
+		})
+	}
 }
 
 // reserveActionBudget reserves the action's spend against its budget key when

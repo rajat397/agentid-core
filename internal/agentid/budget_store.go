@@ -23,8 +23,9 @@ import (
 // returns to available and can never commit.
 
 // defaultBudgetTTL bounds how long a reservation holds budget without a
-// commit. A call that outlives it loses its hold (and its commit fails), so
-// the TTL must exceed the downstream timeout of the deployment.
+// commit or an extension. The gate heartbeats (Extend) while a downstream call
+// runs, so a successful call is charged even past the original TTL; a crashed
+// or abandoned caller stops extending and the TTL reclaims the hold.
 const defaultBudgetTTL = 5 * time.Minute
 
 // BudgetCap is one cap: an amount in integer minor units of one unit (P2 §3).
@@ -132,6 +133,17 @@ func (s *BudgetStore) ttl() time.Duration {
 		return defaultBudgetTTL
 	}
 	return s.TTL
+}
+
+// reservationExpiry is the unix-second expiry for a reservation taken at now.
+// The TTL rounds up to whole seconds: expires_at has second resolution, and a
+// sub-second TTL truncated to zero would expire instantly.
+func reservationExpiry(now time.Time, ttl time.Duration) int64 {
+	seconds := int64((ttl + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	return now.Unix() + seconds
 }
 
 // withTx runs fn inside one BEGIN IMMEDIATE transaction on one connection, so
@@ -256,6 +268,7 @@ func (s *BudgetStore) Reserve(budgetKey string, amount int64, envelopeDigest str
 		Token: "brv_" + randomToken16(), BudgetKey: budgetKey, Amount: amount,
 		EnvelopeDigest: envelopeDigest, ExpiresAt: now.Add(s.ttl()),
 	}
+	expiresAt := reservationExpiry(now, s.ttl())
 	err = s.withTx(func(conn *sql.Conn) error {
 		capped := 0
 		for _, ancestor := range ancestors {
@@ -288,7 +301,7 @@ func (s *BudgetStore) Reserve(budgetKey string, amount int64, envelopeDigest str
 		}
 		if _, err := conn.ExecContext(context.Background(), `INSERT INTO budget_reservation
 (token, budget_key, amount, envelope_digest, state, expires_at) VALUES (?,?,?,?,'reserved',?)`,
-			reservation.Token, budgetKey, amount, envelopeDigest, reservation.ExpiresAt.Unix()); err != nil {
+			reservation.Token, budgetKey, amount, envelopeDigest, expiresAt); err != nil {
 			return err
 		}
 		for _, ancestor := range ancestors {
@@ -359,6 +372,64 @@ func (s *BudgetStore) transition(token, envelopeDigest, next string) error {
 		}
 		_, err = conn.ExecContext(context.Background(),
 			`UPDATE budget_reservation SET state = ? WHERE token = ? AND state = 'reserved'`, next, token)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return logical
+}
+
+// Extend pushes a live reservation's expiry forward by the TTL. It is the
+// heartbeat a caller runs while its downstream call is in flight, so a
+// successful call that outlives the original TTL still commits its real spend
+// instead of losing the hold. It refuses a settled token, a token bound to a
+// different envelope digest, and an elapsed token (which returns the hold to
+// available, exactly as a commit would, and can never be resurrected).
+func (s *BudgetStore) Extend(token, envelopeDigest string) error {
+	if s == nil || s.db == nil {
+		return errors.New("budget: nil store")
+	}
+	if token == "" {
+		return errors.New("budget: empty reservation token")
+	}
+	if strings.TrimSpace(envelopeDigest) == "" {
+		return errors.New("budget: an envelope digest is required to extend a reservation")
+	}
+	now := s.clock()
+	expires := reservationExpiry(now, s.ttl())
+	var logical error
+	err := s.withTx(func(conn *sql.Conn) error {
+		var bound, state string
+		var current int64
+		err := conn.QueryRowContext(context.Background(),
+			`SELECT envelope_digest, state, expires_at FROM budget_reservation WHERE token = ?`,
+			token).Scan(&bound, &state, &current)
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("budget: unknown reservation token %q", token)
+		}
+		if err != nil {
+			return err
+		}
+		if bound != envelopeDigest {
+			return fmt.Errorf("budget: reservation %s is bound to envelope digest %s, not %s",
+				token, bound, envelopeDigest)
+		}
+		if state != "reserved" {
+			return fmt.Errorf("budget: reservation %s is already %s (single use)", token, state)
+		}
+		if current <= now.Unix() {
+			if _, err := conn.ExecContext(context.Background(),
+				`UPDATE budget_reservation SET state='released' WHERE token = ?`, token); err != nil {
+				return err
+			}
+			logical = fmt.Errorf("budget: reservation %s expired at %s and returned to available",
+				token, time.Unix(current, 0).UTC().Format(timeLayout))
+			return nil
+		}
+		_, err = conn.ExecContext(context.Background(),
+			`UPDATE budget_reservation SET expires_at = ? WHERE token = ? AND state = 'reserved'`,
+			expires, token)
 		return err
 	})
 	if err != nil {

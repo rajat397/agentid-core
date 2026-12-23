@@ -3,6 +3,7 @@ package agentid
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -185,6 +186,125 @@ func TestBudgetReservationTTLReturnsToAvailable(t *testing.T) {
 	}
 	if _, err := store.Reserve("org/team/agent", 1000, DigestSHA256([]byte("ttl-2"))); err != nil {
 		t.Fatalf("budget did not return to available: %v", err)
+	}
+}
+
+// A heartbeat keeps a slow call's reservation alive: a successful call that
+// outlives the original TTL is charged, not reclaimed.
+func TestBudgetHeartbeatKeepsSlowCallCharged(t *testing.T) {
+	store := openTestBudgetStore(t, BudgetRef{Key: "org", Cap: usd(1000)})
+	store.TTL = time.Minute
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return now }
+	digest := DigestSHA256([]byte("slow-call"))
+	reservation, err := store.Reserve("org/team", 400, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The heartbeat runs every TTL/3 while the downstream call is in flight.
+	for beat := 0; beat < 5; beat++ {
+		now = now.Add(30 * time.Second)
+		if err := store.Extend(reservation.Token, digest); err != nil {
+			t.Fatalf("heartbeat %d at %s: %v", beat, now.Format(timeLayout), err)
+		}
+	}
+	// 150s past the original 60s TTL, the call succeeds and commits.
+	if err := store.Commit(reservation.Token, digest); err != nil {
+		t.Fatalf("a successful call past the TTL lost its spend: %v", err)
+	}
+	if got := availableAt(t, store, "org"); got != 600 {
+		t.Fatalf("org available = %d, want 600 (the spend must be charged)", got)
+	}
+}
+
+// The mutation control for the heartbeat: the identical timeline without an
+// extension loses the hold to the TTL, so the commit fails (the old defect).
+func TestBudgetSlowCallWithoutHeartbeatIsReclaimed(t *testing.T) {
+	store := openTestBudgetStore(t, BudgetRef{Key: "org", Cap: usd(1000)})
+	store.TTL = time.Minute
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return now }
+	digest := DigestSHA256([]byte("slow-call-control"))
+	reservation, err := store.Reserve("org/team", 400, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(150 * time.Second)
+	if err := store.Commit(reservation.Token, digest); err == nil {
+		t.Fatal("an unextended reservation outlived its TTL and still committed")
+	}
+	if got := availableAt(t, store, "org"); got != 1000 {
+		t.Fatalf("org available = %d, want 1000 (an abandoned hold is reclaimed)", got)
+	}
+}
+
+// A late commit of an already-released row fails: the first late commit
+// releases the elapsed row, the second reports it settled, and a new
+// reservation can use the reclaimed budget.
+func TestBudgetLateCommitOfReleasedReservationFails(t *testing.T) {
+	store := openTestBudgetStore(t, BudgetRef{Key: "org", Cap: usd(1000)})
+	store.TTL = time.Minute
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return now }
+	digest := DigestSHA256([]byte("late"))
+	reservation, err := store.Reserve("org/team", 400, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	if _, err := store.Reserve("org/team", 1000, DigestSHA256([]byte("reclaimer"))); err != nil {
+		t.Fatalf("budget did not return to available after the TTL: %v", err)
+	}
+	if err := store.Commit(reservation.Token, digest); err == nil ||
+		!strings.Contains(err.Error(), "expired") {
+		t.Fatalf("late commit = %v, want an expired refusal", err)
+	}
+	if err := store.Commit(reservation.Token, digest); err == nil ||
+		!strings.Contains(err.Error(), "already released") {
+		t.Fatalf("second late commit = %v, want already released", err)
+	}
+	if err := store.Release(reservation.Token, digest); err == nil ||
+		!strings.Contains(err.Error(), "already released") {
+		t.Fatalf("late release = %v, want already released", err)
+	}
+}
+
+// Extend refuses a settled row, an elapsed row (releasing it) and a token
+// bound to a different envelope digest; a refusal changes no balance.
+func TestBudgetExtendGuards(t *testing.T) {
+	store := openTestBudgetStore(t, BudgetRef{Key: "org", Cap: usd(1000)})
+	store.TTL = time.Minute
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return now }
+	digest := DigestSHA256([]byte("extend"))
+	reservation, err := store.Reserve("org/team", 400, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Extend(reservation.Token, DigestSHA256([]byte("other"))); err == nil {
+		t.Fatal("extended a token bound to a different envelope digest")
+	}
+	if err := store.Commit(reservation.Token, digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Extend(reservation.Token, digest); err == nil {
+		t.Fatal("extended a committed token")
+	}
+	second, err := store.Reserve("org/team", 100, DigestSHA256([]byte("extend-2")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	if err := store.Extend(second.Token, second.EnvelopeDigest); err == nil ||
+		!strings.Contains(err.Error(), "expired") {
+		t.Fatalf("extend of an elapsed token = %v, want an expired refusal", err)
+	}
+	if err := store.Commit(second.Token, second.EnvelopeDigest); err == nil ||
+		!strings.Contains(err.Error(), "already released") {
+		t.Fatalf("commit after the failed extend = %v, want already released", err)
+	}
+	if got := availableAt(t, store, "org"); got != 600 {
+		t.Fatalf("org available = %d, want 600 (only the committed 400 is charged)", got)
 	}
 }
 

@@ -194,6 +194,59 @@ func TestAttenuatePredicateScopeCovered(t *testing.T) {
 	}
 }
 
+// TestAttenuateBudgetDimensions is the budget row of the P2-R03 table: a child
+// may not raise a cap, change a unit or remove a parent key, and a child key
+// added under a parent-capped path must respect every capped ancestor. A
+// unit that cannot be compared (different or unregistered) is indeterminate,
+// never allow (P2-R10).
+func TestAttenuateBudgetDimensions(t *testing.T) {
+	budget := func(key string, amount int64, unit string) BudgetRef {
+		return BudgetRef{Key: key, Cap: BudgetCap{Amount: amount, Unit: unit}}
+	}
+	cases := []struct {
+		name          string
+		parent, child []BudgetRef
+		wantCode      string // "" = accepted
+	}{
+		{"equal cap", []BudgetRef{budget("org/team", 1000, "USD")},
+			[]BudgetRef{budget("org/team", 1000, "USD")}, ""},
+		{"narrower cap", []BudgetRef{budget("org/team", 1000, "USD")},
+			[]BudgetRef{budget("org/team", 500, "USD")}, ""},
+		{"raised cap", []BudgetRef{budget("org/team", 1000, "USD")},
+			[]BudgetRef{budget("org/team", 1500, "USD")}, AttenuationViolationCode},
+		{"removed parent key", []BudgetRef{budget("org/team", 1000, "USD")},
+			[]BudgetRef{budget("org/team/agent", 10, "USD")}, AttenuationViolationCode},
+		{"changed unit", []BudgetRef{budget("org/team", 1000, "USD")},
+			[]BudgetRef{budget("org/team", 500, "EUR")}, IndeterminateCode},
+		{"unknown unit", []BudgetRef{budget("org/team", 1000, "bananas")},
+			[]BudgetRef{budget("org/team", 500, "bananas")}, IndeterminateCode},
+		{"child key below an ancestor cap", []BudgetRef{budget("org", 1000, "USD")},
+			[]BudgetRef{budget("org", 1000, "USD"), budget("org/team", 500, "USD")}, ""},
+		{"child key above an ancestor cap", []BudgetRef{budget("org", 1000, "USD")},
+			[]BudgetRef{budget("org", 1000, "USD"), budget("org/team", 1500, "USD")}, AttenuationViolationCode},
+		{"child key under an uncapped path", []BudgetRef{budget("org/other", 1000, "USD")},
+			[]BudgetRef{budget("org/other", 1000, "USD"), budget("org/team/agent", 5000, "USD")}, ""},
+		{"no parent budget", nil, []BudgetRef{budget("org", 10, "USD")}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Attenuate(Constraints{Budgets: tc.parent}, Constraints{Budgets: tc.child})
+			if tc.wantCode == "" {
+				if err != nil {
+					t.Fatalf("narrowing rejected: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("widening accepted")
+			}
+			if code := attenuationCode(t, err); code != tc.wantCode {
+				t.Fatalf("code = %q, want %q (%v)", code, tc.wantCode, err)
+			}
+		})
+	}
+}
+
 // TestAttenuateHopDimensions covers the non-predicate dimensions of P2-R03:
 // obligations (superset), data classes (subset), expiry (min) and depth (cap),
 // plus the existing audience and stage rules.
@@ -416,6 +469,9 @@ func TestParseConstraintsDimensions(t *testing.T) {
 		"stage":        StageRead,
 		"obligations":  []any{map[string]any{"approver_role": "owner", "dual": true, "reason": "spend"}},
 		"data_classes": []any{"pii"},
+		"budgets": []any{
+			map[string]any{"key": "org/team", "cap": map[string]any{"amount": 1000, "unit": "USD"}},
+		},
 	}
 	view := mustParseConstraints(t, document)
 	if len(view.Permissions) != 1 || view.Permissions[0] != pair("read", "prod-db") {
@@ -432,6 +488,10 @@ func TestParseConstraintsDimensions(t *testing.T) {
 	}
 	if len(view.DataClasses) != 1 || view.DataClasses[0] != "pii" {
 		t.Fatalf("data classes = %v", view.DataClasses)
+	}
+	if len(view.Budgets) != 1 || view.Budgets[0].Key != "org/team" ||
+		view.Budgets[0].Cap != (BudgetCap{Amount: 1000, Unit: "USD"}) {
+		t.Fatalf("budgets = %v", view.Budgets)
 	}
 	if view.Document == nil {
 		t.Fatal("the wire document was not kept")
@@ -450,6 +510,17 @@ func TestParseConstraintsDimensions(t *testing.T) {
 		{"data class not a string", map[string]any{"data_classes": []any{7}}},
 		{"aud not a string", map[string]any{"aud": []any{"rp1"}}},
 		{"unknown stage", map[string]any{"stage": "telepathy"}},
+		{"budgets not a list", map[string]any{"budgets": "org/team"}},
+		{"budget without a cap", map[string]any{"budgets": []any{map[string]any{"key": "org"}}}},
+		{"budget negative amount", map[string]any{"budgets": []any{
+			map[string]any{"key": "org", "cap": map[string]any{"amount": -1, "unit": "USD"}}}}},
+		{"budget without a unit", map[string]any{"budgets": []any{
+			map[string]any{"key": "org", "cap": map[string]any{"amount": 1}}}}},
+		{"budget invalid key", map[string]any{"budgets": []any{
+			map[string]any{"key": "org//team", "cap": map[string]any{"amount": 1, "unit": "USD"}}}}},
+		{"budget duplicate key", map[string]any{"budgets": []any{
+			map[string]any{"key": "org", "cap": map[string]any{"amount": 1, "unit": "USD"}},
+			map[string]any{"key": "org", "cap": map[string]any{"amount": 2, "unit": "USD"}}}}},
 	}
 	for _, tc := range malformed {
 		t.Run(tc.name, func(t *testing.T) {
