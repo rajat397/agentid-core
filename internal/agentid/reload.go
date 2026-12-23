@@ -84,6 +84,20 @@ func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
 	candidate.config.PolicyProvider = w.config.PolicyProvider
 	candidate.config.ApprovalWorkflow = w.config.ApprovalWorkflow
 	candidate.config.Broker = w.config.Broker
+	// The budget store is durable shared state like the approval workflow:
+	// keep the running handle (same directory, checked above) and register the
+	// new chain's caps into it before the swap.
+	if candidate.config.BudgetStore != w.config.BudgetStore {
+		if candidate.config.BudgetStore != nil {
+			_ = candidate.config.BudgetStore.Close()
+		}
+		candidate.config.BudgetStore = w.config.BudgetStore
+	}
+	if w.config.BudgetStore != nil {
+		if err := w.config.BudgetStore.RegisterChainCaps(candidate.config.Chain); err != nil {
+			return fmt.Errorf("budget store: %w", err)
+		}
+	}
 	candidate.ledger = w.ledger
 
 	w.mu.Lock()
@@ -116,7 +130,18 @@ func checkReloadableResources(current, next MCPWrapperConfig) error {
 	if brokerDir(current.Broker) != brokerDir(next.Broker) {
 		return errors.New("broker settings changed; the running broker keeps its leases (restart to change it)")
 	}
+	if budgetStoreDir(current.BudgetStore) != budgetStoreDir(next.BudgetStore) {
+		return errors.New("budget store settings changed; the running store keeps its reservations (restart to move it)")
+	}
 	return nil
+}
+
+// budgetStoreDir is the comparable identity of a budget store configuration.
+func budgetStoreDir(s *BudgetStore) string {
+	if s == nil {
+		return ""
+	}
+	return s.Dir
 }
 
 // ledgerSinks is the comparable identity of an evidence sink configuration.

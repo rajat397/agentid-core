@@ -82,9 +82,14 @@ type MCPWrapperConfig struct {
 	Approval                     map[string]any
 	// Bundle freshness (P1-R12). Zero issued_at (legacy config) or zero
 	// TTL disables the staleness check.
-	BundleIssuedAt   time.Time
-	BundleTTL        time.Duration
-	Ledger           *Ledger
+	BundleIssuedAt time.Time
+	BundleTTL      time.Duration
+	Ledger         *Ledger
+	// BudgetStore, when set, enforces hierarchical budget reservation
+	// (P2-R05): a spending call reserves on every ancestor key of its
+	// budget key before the downstream effect and commits or releases after.
+	// Its caps come from the chain's P2 `budgets` entries.
+	BudgetStore      *BudgetStore
 	Trace            *TraceContext
 	PolicyProvider   func() (Profile, error)
 	ApprovalWorkflow *ApprovalWorkflow
@@ -201,6 +206,11 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	ledger := config.Ledger
 	if ledger == nil {
 		ledger = &Ledger{}
+	}
+	if config.BudgetStore != nil {
+		if err := config.BudgetStore.RegisterChainCaps(config.Chain); err != nil {
+			return nil, fmt.Errorf("budget store: %w", err)
+		}
 	}
 	if config.Metrics == nil {
 		// Every gate gets a metric surface: reload outcomes and bundle
@@ -486,13 +496,38 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		return success
 	}
+	// P2-R05: a spending call reserves on every ancestor budget key before
+	// the downstream effect and settles after it - commit on success, release
+	// on failure. A lost reservation is a hard block in every mode (like
+	// S2-01): a budget race must never overspend just because the mode is
+	// shadow.
+	reservation, budgetErr := w.reserveActionBudget(action)
+	if budgetErr != nil {
+		if aerr := w.appendDownstreamResult(receipt, "not_executed", "budget_reservation_failed", false, false); aerr != nil {
+			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+		}
+		return rpcError(id, -32000, "blocked: "+budgetErr.Error(), receipt.ID)
+	}
+	settleBudget := func(succeeded bool) error {
+		if reservation == nil {
+			return nil
+		}
+		if succeeded {
+			return w.config.BudgetStore.Commit(reservation.Token, reservation.EnvelopeDigest)
+		}
+		return w.config.BudgetStore.Release(reservation.Token, reservation.EnvelopeDigest)
+	}
 	if mapping.Connector != nil {
 		responseBody, err := mapping.Connector.Call(ctx, action)
 		if err != nil {
+			_ = settleBudget(false)
 			if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil {
 				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 			}
 			return rpcError(id, -32000, "downstream call failed", receipt.ID)
+		}
+		if berr := settleBudget(true); berr != nil {
+			return rpcError(id, -32000, "budget commit failed: "+berr.Error(), receipt.ID)
 		}
 		if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
@@ -511,6 +546,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	}
 	credential := w.resolveCredential(mapping)
 	if credential == "" {
+		_ = settleBudget(false)
 		if aerr := w.appendDownstreamResult(receipt, "failed", "missing_credential", false, false); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 		}
@@ -518,10 +554,14 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	}
 	responseBody, err := w.callDownstream(ctx, mapping, action, credential)
 	if err != nil {
+		_ = settleBudget(false)
 		if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 		}
 		return rpcError(id, -32000, "downstream call failed", receipt.ID)
+	}
+	if berr := settleBudget(true); berr != nil {
+		return rpcError(id, -32000, "budget commit failed: "+berr.Error(), receipt.ID)
 	}
 	if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false); aerr != nil {
 		return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
@@ -871,6 +911,10 @@ type MCPConfigFile struct {
 	// BrokerDir persists broker lease metadata (never secrets) so
 	// leases/revocations survive restart (secrets re-resolve lazily).
 	BrokerDir string `json:"broker_dir,omitempty"`
+	// BudgetStoreDir, when set, installs the durable hierarchical budget
+	// store (P2-R05) at this directory. Caps are registered from the chain's
+	// P2 `budgets` entries; a spending call reserves on every ancestor key.
+	BudgetStoreDir string `json:"budget_store_dir,omitempty"`
 	// ApprovalWebhookURL installs a Slack webhook notifier for new
 	// approval requests (best-effort; see approval_notify.go).
 	ApprovalWebhookURL string `json:"approval_webhook_url,omitempty"`
@@ -1283,8 +1327,19 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		config.Approval = AsMap(value)
 	}
+	var budgetStore *BudgetStore
+	if file.BudgetStoreDir != "" {
+		budgetStore, err = OpenBudgetStore(file.BudgetStoreDir)
+		if err != nil {
+			return nil, err
+		}
+		config.BudgetStore = budgetStore
+	}
 	wrapper, err := NewMCPWrapper(config)
 	if err != nil {
+		if budgetStore != nil {
+			_ = budgetStore.Close()
+		}
 		return nil, err
 	}
 	wrapper.configPath = path

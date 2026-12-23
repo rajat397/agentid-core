@@ -1,0 +1,444 @@
+package agentid
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// This file is the hierarchical budget store of ideal-state P2 (P2-R05).
+// A budget key is path-structured (org/team/agent/session); consuming a child
+// budget reserves on EVERY ancestor key in one transaction, so total
+// consumption under any subtree can never exceed the ancestor cap (AT3).
+// A reservation token is single-use and bound to the envelope digest; it is
+// reserved -> committed | released, and a reservation whose TTL elapses
+// returns to available and can never commit.
+
+// defaultBudgetTTL bounds how long a reservation holds budget without a
+// commit. A call that outlives it loses its hold (and its commit fails), so
+// the TTL must exceed the downstream timeout of the deployment.
+const defaultBudgetTTL = 5 * time.Minute
+
+// BudgetCap is one cap: an amount in integer minor units of one unit (P2 §3).
+type BudgetCap struct {
+	Amount int64
+	Unit   string
+}
+
+// BudgetRef is one hierarchical budget bound: a path-structured key and the
+// cap that applies at it (P2 §3).
+type BudgetRef struct {
+	Key string
+	Cap BudgetCap
+}
+
+// BudgetReservation is the single-use token Reserve returns. EnvelopeDigest is
+// the envelope the token is bound to; Commit and Release require it again.
+type BudgetReservation struct {
+	Token          string
+	BudgetKey      string
+	Amount         int64
+	EnvelopeDigest string
+	ExpiresAt      time.Time
+}
+
+// BudgetError is a classified budget failure in the P2.5 taxonomy: AT-E004
+// when a reservation loses the race or would exceed a cap, AT-E005 when the
+// request is malformed or cannot be compared.
+type BudgetError struct {
+	Code   string
+	Detail string
+}
+
+func (e *BudgetError) Error() string { return e.Code + ": " + e.Detail }
+
+// BudgetStore is the durable reservation ledger. Caps are registered per key;
+// reservations are counted against every ancestor key of their path.
+type BudgetStore struct {
+	db *sql.DB
+	// Dir is the directory holding budgets.db (empty for an in-memory store).
+	Dir string
+	// TTL bounds a reservation's hold; zero means defaultBudgetTTL.
+	TTL time.Duration
+	// now is the clock (tests replace it); nil means time.Now.
+	now func() time.Time
+}
+
+// OpenBudgetStore opens (creating if needed) the durable budget store under
+// dir. WAL and full synchronous are attempted, as the receipt ledger does.
+func OpenBudgetStore(dir string) (*BudgetStore, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, errors.New("budget store: a directory is required")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "budgets.db"))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+CREATE TABLE IF NOT EXISTS budget_cap (
+  key TEXT PRIMARY KEY,
+  amount INTEGER NOT NULL CHECK (amount >= 0),
+  unit TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS budget_reservation (
+  token TEXT PRIMARY KEY,
+  budget_key TEXT NOT NULL,
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  envelope_digest TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('reserved','committed','released')),
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS budget_reservation_key (
+  token TEXT NOT NULL,
+  key TEXT NOT NULL,
+  PRIMARY KEY (token, key)
+);
+CREATE INDEX IF NOT EXISTS budget_reservation_key_key ON budget_reservation_key(key);
+CREATE INDEX IF NOT EXISTS budget_reservation_state ON budget_reservation(state, expires_at)`); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &BudgetStore{db: db, Dir: dir, TTL: defaultBudgetTTL, now: time.Now}, nil
+}
+
+// Close releases the database handle.
+func (s *BudgetStore) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+func (s *BudgetStore) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *BudgetStore) ttl() time.Duration {
+	if s.TTL <= 0 {
+		return defaultBudgetTTL
+	}
+	return s.TTL
+}
+
+// withTx runs fn inside one BEGIN IMMEDIATE transaction on one connection, so
+// the cap check and the reservation insert are serialized against every other
+// writer (in this process and others sharing the file). Busy is retried with a
+// bounded wait, as the receipt ledger does.
+func (s *BudgetStore) withTx(fn func(*sql.Conn) error) error {
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA busy_timeout=5000`); err != nil {
+		return err
+	}
+	var beginErr error
+	for attempt := 0; attempt < 200; attempt++ {
+		if _, beginErr = conn.ExecContext(ctx, `BEGIN IMMEDIATE`); beginErr == nil {
+			break
+		}
+		if !strings.Contains(beginErr.Error(), "SQLITE_BUSY") &&
+			!strings.Contains(beginErr.Error(), "database is locked") {
+			return beginErr
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if beginErr != nil {
+		return beginErr
+	}
+	if err := fn(conn); err != nil {
+		_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+		return err
+	}
+	return nil
+}
+
+// budgetAncestorKeys validates a path-structured budget key and returns every
+// ancestor prefix including the key itself, root first:
+// org/team/agent/session -> org, org/team, org/team/agent, org/team/agent/session.
+func budgetAncestorKeys(key string) ([]string, error) {
+	if key == "" {
+		return nil, errors.New("budget key is empty")
+	}
+	if strings.HasPrefix(key, "/") || strings.HasSuffix(key, "/") {
+		return nil, fmt.Errorf("budget key %q must not start or end with %q", key, "/")
+	}
+	segments := strings.Split(key, "/")
+	ancestors := make([]string, 0, len(segments))
+	current := ""
+	for _, segment := range segments {
+		if segment == "" {
+			return nil, fmt.Errorf("budget key %q has an empty path segment", key)
+		}
+		if segment == "." || segment == ".." {
+			return nil, fmt.Errorf("budget key %q has a relative path segment %q", key, segment)
+		}
+		if current == "" {
+			current = segment
+		} else {
+			current += "/" + segment
+		}
+		ancestors = append(ancestors, current)
+	}
+	return ancestors, nil
+}
+
+// SetCap registers (or replaces) the cap at one budget key.
+func (s *BudgetStore) SetCap(key string, cap BudgetCap) error {
+	if _, err := budgetAncestorKeys(key); err != nil {
+		return err
+	}
+	if cap.Amount < 0 {
+		return fmt.Errorf("budget cap at %q must not be negative, got %d", key, cap.Amount)
+	}
+	if strings.TrimSpace(cap.Unit) == "" {
+		return fmt.Errorf("budget cap at %q needs a unit", key)
+	}
+	_, err := s.db.Exec(`INSERT INTO budget_cap (key, amount, unit) VALUES (?,?,?)
+ON CONFLICT(key) DO UPDATE SET amount=excluded.amount, unit=excluded.unit`,
+		key, cap.Amount, cap.Unit)
+	return err
+}
+
+// consumedAt sums the active consumption attributed to one key: every
+// reservation whose path passed through it, whether committed or still
+// reserved and unexpired. Released and elapsed reservations count nothing.
+func consumedAt(conn *sql.Conn, key string, now int64) (int64, error) {
+	var used int64
+	err := conn.QueryRowContext(context.Background(), `SELECT COALESCE(SUM(r.amount), 0)
+FROM budget_reservation r JOIN budget_reservation_key k ON k.token = r.token
+WHERE k.key = ? AND (r.state = 'committed' OR (r.state = 'reserved' AND r.expires_at > ?))`,
+		key, now).Scan(&used)
+	return used, err
+}
+
+// Reserve atomically checks and charges amount (integer minor units) on every
+// ancestor key of budgetKey in one transaction. It fails with AT-E004 if any
+// ancestor would exceed its cap, and changes nothing in that case.
+func (s *BudgetStore) Reserve(budgetKey string, amount int64, envelopeDigest string) (*BudgetReservation, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("budget: nil store")
+	}
+	if strings.TrimSpace(envelopeDigest) == "" {
+		return nil, &BudgetError{Code: ChainErrIndeterminate,
+			Detail: "a reservation must be bound to an envelope digest"}
+	}
+	if amount <= 0 {
+		return nil, &BudgetError{Code: ChainErrIndeterminate,
+			Detail: fmt.Sprintf("reservation amount must be positive minor units, got %d", amount)}
+	}
+	ancestors, err := budgetAncestorKeys(budgetKey)
+	if err != nil {
+		return nil, &BudgetError{Code: ChainErrIndeterminate, Detail: err.Error()}
+	}
+	now := s.clock()
+	reservation := &BudgetReservation{
+		Token: "brv_" + randomToken16(), BudgetKey: budgetKey, Amount: amount,
+		EnvelopeDigest: envelopeDigest, ExpiresAt: now.Add(s.ttl()),
+	}
+	err = s.withTx(func(conn *sql.Conn) error {
+		capped := 0
+		for _, ancestor := range ancestors {
+			var capAmount int64
+			var unit string
+			err := conn.QueryRowContext(context.Background(),
+				`SELECT amount, unit FROM budget_cap WHERE key = ?`, ancestor).Scan(&capAmount, &unit)
+			if err == sql.ErrNoRows {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			capped++
+			used, err := consumedAt(conn, ancestor, now.Unix())
+			if err != nil {
+				return err
+			}
+			// No overflow: used >= 0 and capAmount >= 0, so the difference
+			// is bounded by capAmount.
+			if capAmount-used < amount {
+				return &BudgetError{Code: ChainErrBudget, Detail: fmt.Sprintf(
+					"budget %q would exceed its cap: %d used + %d requested > %d",
+					ancestor, used, amount, capAmount)}
+			}
+		}
+		if capped == 0 {
+			return &BudgetError{Code: ChainErrBudget, Detail: fmt.Sprintf(
+				"no cap covers budget key %q; refusing an unbounded reservation", budgetKey)}
+		}
+		if _, err := conn.ExecContext(context.Background(), `INSERT INTO budget_reservation
+(token, budget_key, amount, envelope_digest, state, expires_at) VALUES (?,?,?,?,'reserved',?)`,
+			reservation.Token, budgetKey, amount, envelopeDigest, reservation.ExpiresAt.Unix()); err != nil {
+			return err
+		}
+		for _, ancestor := range ancestors {
+			if _, err := conn.ExecContext(context.Background(),
+				`INSERT INTO budget_reservation_key (token, key) VALUES (?,?)`,
+				reservation.Token, ancestor); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return reservation, nil
+}
+
+// Commit turns a live reservation into a consumption. It refuses a token that
+// is not reserved (single use), a different envelope digest, or an elapsed TTL
+// (which returns the reservation to available, never silently commits it).
+func (s *BudgetStore) Commit(token, envelopeDigest string) error {
+	return s.transition(token, envelopeDigest, "committed")
+}
+
+// Release returns a live reservation to available. Same guards as Commit.
+func (s *BudgetStore) Release(token, envelopeDigest string) error {
+	return s.transition(token, envelopeDigest, "released")
+}
+
+func (s *BudgetStore) transition(token, envelopeDigest, next string) error {
+	if s == nil || s.db == nil {
+		return errors.New("budget: nil store")
+	}
+	if token == "" {
+		return errors.New("budget: empty reservation token")
+	}
+	if strings.TrimSpace(envelopeDigest) == "" {
+		return errors.New("budget: an envelope digest is required to settle a reservation")
+	}
+	var logical error
+	err := s.withTx(func(conn *sql.Conn) error {
+		var key, bound, state string
+		var expires int64
+		err := conn.QueryRowContext(context.Background(),
+			`SELECT budget_key, envelope_digest, state, expires_at FROM budget_reservation WHERE token = ?`,
+			token).Scan(&key, &bound, &state, &expires)
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("budget: unknown reservation token %q", token)
+		}
+		if err != nil {
+			return err
+		}
+		if bound != envelopeDigest {
+			return fmt.Errorf("budget: reservation %s is bound to envelope digest %s, not %s",
+				token, bound, envelopeDigest)
+		}
+		if state != "reserved" {
+			return fmt.Errorf("budget: reservation %s is already %s (single use)", token, state)
+		}
+		if expires <= s.clock().Unix() {
+			if _, err := conn.ExecContext(context.Background(),
+				`UPDATE budget_reservation SET state='released' WHERE token = ?`, token); err != nil {
+				return err
+			}
+			logical = fmt.Errorf("budget: reservation %s expired at %s and returned to available",
+				token, time.Unix(expires, 0).UTC().Format(timeLayout))
+			return nil
+		}
+		_, err = conn.ExecContext(context.Background(),
+			`UPDATE budget_reservation SET state = ? WHERE token = ? AND state = 'reserved'`, next, token)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return logical
+}
+
+// Available reports what is left at key (cap minus active subtree
+// consumption). capped is false when the key has no registered cap.
+func (s *BudgetStore) Available(key string) (remaining int64, capped bool, err error) {
+	if s == nil || s.db == nil {
+		return 0, false, errors.New("budget: nil store")
+	}
+	ancestors, err := budgetAncestorKeys(key)
+	if err != nil {
+		return 0, false, err
+	}
+	var capAmount int64
+	err = s.db.QueryRow(`SELECT amount FROM budget_cap WHERE key = ?`, ancestors[len(ancestors)-1]).Scan(&capAmount)
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	var used int64
+	err = s.db.QueryRow(`SELECT COALESCE(SUM(r.amount), 0)
+FROM budget_reservation r JOIN budget_reservation_key k ON k.token = r.token
+WHERE k.key = ? AND (r.state = 'committed' OR (r.state = 'reserved' AND r.expires_at > ?))`,
+		key, s.clock().Unix()).Scan(&used)
+	if err != nil {
+		return 0, false, err
+	}
+	return capAmount - used, true, nil
+}
+
+// PathUnit returns the unit shared by every cap on key's path (nearest first).
+// capped is false when no cap covers the path; a path mixing units is AT-E005.
+func (s *BudgetStore) PathUnit(key string) (unit string, capped bool, err error) {
+	if s == nil || s.db == nil {
+		return "", false, errors.New("budget: nil store")
+	}
+	ancestors, err := budgetAncestorKeys(key)
+	if err != nil {
+		return "", false, err
+	}
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		var candidate string
+		err := s.db.QueryRow(`SELECT unit FROM budget_cap WHERE key = ?`, ancestors[i]).Scan(&candidate)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if unit == "" {
+			unit = candidate
+			continue
+		}
+		if unit != candidate {
+			return "", false, &BudgetError{Code: ChainErrIndeterminate, Detail: fmt.Sprintf(
+				"budget path %q mixes units %q and %q", key, unit, candidate)}
+		}
+	}
+	return unit, unit != "", nil
+}
+
+// exactInt64 converts a decoded JSON integer (json.Number) or a Go integer to
+// int64 without a float round trip. A string or float is a type confusion and
+// is refused (P2-R10).
+func exactInt64(value any) (int64, error) {
+	switch v := value.(type) {
+	case jsonNumber:
+		return strconv.ParseInt(v.String(), 10, 64)
+	case int:
+		return int64(v), nil
+	case int64:
+		return v, nil
+	default:
+		return 0, fmt.Errorf("not an integer: %T", value)
+	}
+}

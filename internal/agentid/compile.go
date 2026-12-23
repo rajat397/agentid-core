@@ -933,11 +933,8 @@ const mandateSchemaV1 = "agentid-mandate/v1"
 // capMajorUnits converts a v1 cap (integer minor units) to the decimal string
 // budget predicates compare against. Unknown units are refused, not guessed.
 func capMajorUnits(c Cap) (string, error) {
-	var decimals int
-	switch c.Unit {
-	case "USD", "EUR", "GBP":
-		decimals = 2
-	default:
+	decimals, err := unitDecimals(c.Unit)
+	if err != nil {
 		return "", fmt.Errorf("mandate: cap unit %q has no known minor-unit scale", c.Unit)
 	}
 	scale := int64(1)

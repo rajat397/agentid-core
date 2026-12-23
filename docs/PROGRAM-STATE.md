@@ -121,3 +121,11 @@ TDD: `internal/agentid/s2_04_remaining_test.go` RED→GREEN; `go test ./... -cou
 - Completed: RED first (`attenuation_test.go`, `attenuation_property_test.go`), then `attenuation.go` plus the issuance/validation/facade routing; `go test ./... -count=1` green, `go vet ./internal/agentid` clean, `gofmt -l` empty on changed files; docs updated (`docs/ideal-state/IMPLEMENTATION.md`, `docs/LIMITATIONS.md`).
 - Pending: commit.
 - Resume pointers: `docs/ideal-state/IMPLEMENTATION.md` slice P2-A; the lattice in `internal/agentid/attenuation.go`; the rule table `predicateAttenuation`; issuance wiring in `internal/agentid/delegation.go`; use-time wiring in `internal/agentid/validator.go`.
+
+## P2-C checkpoint (2026-12-23)
+- Current task: ideal-state P2 slice P2-C - hierarchical budget reservation (`Reserve` charges every ancestor key atomically), wired into the MCP decision path around the downstream effect (TDD, smallest complete change).
+- Decisions: the store is a SQLite reservation ledger (`BEGIN IMMEDIATE`, busy retry as the receipt ledger) with caps registered per key and one path row per ancestor, so counter drift is impossible; tokens are single-use and envelope-digest-bound; TTL is evaluated from `expires_at`, so an elapsed hold is never counted and can never commit; caps come from the signed chain's P2 `budgets` (strictest wins), not from editable config; a lost reservation blocks in every mode.
+- Open questions: none blocking. The compiler does not emit `budgets` yet, so R05 stays partial.
+- Completed: RED first (`budget_store_test.go`, `budget_gate_test.go`), then `budget_store.go`, `budget_gate.go` and the `mcp.go`/`reload.go` wiring; `go test ./... -count=1` green, `go vet ./internal/agentid` clean, `gofmt -l` empty on changed files; docs updated.
+- Pending: commit.
+- Resume pointers: `docs/ideal-state/IMPLEMENTATION.md` slice P2-C; store in `internal/agentid/budget_store.go`; chain caps + amount conversion in `internal/agentid/budget_gate.go`; wiring in `internal/agentid/mcp.go` `handleRPC`.
