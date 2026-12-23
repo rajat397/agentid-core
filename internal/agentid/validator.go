@@ -235,14 +235,21 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			break
 		}
 	}
+	// The permission match is one element of the combined predicate set
+	// (P3-R02): an exact grant match is True, a non-match is False.
+	permissionResult := evalFalse("action/system not permitted by delegation")
+	if permitted {
+		permissionResult = evalTrue()
+	}
 	evaluated = append(evaluated, map[string]any{
 		"constraint": "permission", "pair": []any{want.Action, want.System},
 		"satisfied": permitted,
 	})
-	if !permitted {
-		return ValidationResult{Outcome: "invalid", Reason: "action/system not permitted by delegation",
+	if permissionResult.Outcome == EvalFalse {
+		return ValidationResult{Outcome: "invalid", Reason: permissionResult.Reason,
 			ConstraintsEvaluated: evaluated}
 	}
+	results := []EvalResult{permissionResult}
 	for _, atom := range atoms {
 		if !profile.AllowsPredicate(atom.Type) {
 			return ValidationResult{Outcome: "invalid",
@@ -361,6 +368,7 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 				"constraint": atom.Type, "path": atom.Path,
 				"satisfied": true, "scoped_out": envelope.Action,
 			})
+			results = append(results, evalTrue())
 			continue
 		}
 		observedValue, resolveErr := Resolve(view, atom.Path)
@@ -425,6 +433,7 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 						ChainErrBudget, total.FloatString(2), cap.FloatString(2), key),
 					ConstraintsEvaluated: evaluated}
 			}
+			results = append(results, evalTrue())
 			continue
 
 		case "cosign_above":
@@ -443,6 +452,7 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 				"observed": observed.FloatString(2), "satisfied": !needed,
 			})
 			if !needed {
+				results = append(results, evalTrue())
 				continue
 			}
 			ok, why := checkApproval(opts.Approval, leaf, action, atom, observed, now,
@@ -475,10 +485,18 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 				"observed": observed.FloatString(2), "status": "discharged",
 				"approval_id": approvalID,
 			})
+			results = append(results, evalTrue())
 			continue
 		}
 
-		satisfied, observed, _ := Evaluate(atom, view)
+		satisfied, observed, reason := Evaluate(atom, view)
+		result := evalTrue()
+		if !satisfied {
+			reason = fmt.Sprintf("%s %s predicate violated (observed %v)",
+				atom.Path, atom.Type, observed)
+			result = evalFalse(reason)
+		}
+		results = append(results, result)
 		bound := any(atom.Value)
 		if atom.Type == "in" {
 			bound = atom.Values
@@ -487,13 +505,19 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 		}
 		evaluated = append(evaluated, map[string]any{
 			"constraint": atom.Type, "path": atom.Path, "bound": bound,
-			"observed": observed, "satisfied": satisfied,
+			"observed": observed, "satisfied": result.Outcome == EvalTrue,
 		})
-		if !satisfied {
-			return ValidationResult{Outcome: "invalid",
-				Reason: fmt.Sprintf("%s %s predicate violated (observed %v)",
-					atom.Path, atom.Type, observed), ConstraintsEvaluated: evaluated}
+	}
+
+	// P3-R02 deny-overrides: any False denies, else any Indeterminate denies,
+	// else all True allows. The set always holds the permission match.
+	if verdict := CombinePredicates(results...); verdict.Outcome != EvalTrue {
+		outcome := "invalid"
+		if verdict.Outcome == EvalIndeterminate {
+			outcome = "indeterminate"
 		}
+		return ValidationResult{Outcome: outcome, Reason: verdict.Reason,
+			ConstraintsEvaluated: evaluated}
 	}
 
 	// drift already hard-failed above; this append is no-op for drift and

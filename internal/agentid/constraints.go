@@ -22,9 +22,13 @@ type Permission struct {
 
 // Atom is one predicate over an RFC 6901 pointer into the action envelope.
 type Atom struct {
-	Type          string
-	Path          string
-	Value         string
+	Type  string
+	Path  string
+	Value string
+	// Operand is the authored operand with its JSON kind preserved, so the
+	// evaluator never has to guess a type from text (P3-R01). Value stays the
+	// canonical text spelling for attenuation and display.
+	Operand       any
 	Values        []any
 	Max           string
 	Key           string
@@ -63,15 +67,17 @@ func Normalize(constraints map[string]any) ([]Permission, []Atom, error) {
 	var atoms []Atom
 	if raw, ok := constraints["max_amount"].(map[string]any); ok {
 		atoms = append(atoms, Atom{Type: "max", Path: "/attributes/amount",
-			Value: stringValue(raw["value"]), Legacy: "max_amount"})
+			Value: stringValue(raw["value"]), Operand: raw["value"], Legacy: "max_amount"})
 	}
 	if raw, ok := constraints["requires_human_approval_above"].(map[string]any); ok {
 		atoms = append(atoms, Atom{Type: "cosign_above", Path: "/attributes/amount",
-			Value: stringValue(raw["value"]), Legacy: "requires_human_approval_above"})
+			Value: stringValue(raw["value"]), Operand: raw["value"],
+			Legacy: "requires_human_approval_above"})
 	}
 	if raw, ok := constraints["budget"].(map[string]any); ok {
 		atom := Atom{Type: "sum_max", Path: "/attributes/amount",
-			Key: stringValue(raw["key"]), Max: stringValue(raw["value"]), Legacy: "budget"}
+			Key: stringValue(raw["key"]), Max: stringValue(raw["value"]),
+			Operand: raw["value"], Legacy: "budget"}
 		if atom.Key == "" {
 			atom.Key = "budget"
 		}
@@ -134,6 +140,7 @@ func parseAtom(raw map[string]any) (Atom, error) {
 			return Atom{}, fmt.Errorf("%s predicate needs a value", kind)
 		}
 		atom.Value = stringValue(raw["value"])
+		atom.Operand = raw["value"]
 		if _, err := toDecimal(atom.Value); err != nil && kind == "cosign_above" {
 			return Atom{}, err
 		}
@@ -142,6 +149,7 @@ func parseAtom(raw map[string]any) (Atom, error) {
 			return Atom{}, fmt.Errorf("%s predicate needs a value", kind)
 		}
 		atom.Value = stringValue(raw["value"])
+		atom.Operand = raw["value"]
 		if _, err := toDecimal(atom.Value); err != nil {
 			return Atom{}, err
 		}
@@ -150,6 +158,7 @@ func parseAtom(raw map[string]any) (Atom, error) {
 			return Atom{}, errors.New("sum_max predicate needs a max")
 		}
 		atom.Max = stringValue(raw["max"])
+		atom.Operand = raw["max"]
 		if _, err := toDecimal(atom.Max); err != nil {
 			return Atom{}, err
 		}
@@ -202,6 +211,9 @@ func Resolve(document any, pointer string) (any, error) {
 }
 
 // Evaluate returns (satisfied, observed, failure reason) for local predicates.
+// It is the decision path's legacy two-valued evaluation; the normative typed
+// evaluator is EvaluateAtom (predicate_eval.go), which the path adopts once the
+// envelope number representation is redesigned.
 func Evaluate(atom Atom, view map[string]any) (bool, any, string) {
 	observed, err := Resolve(view, atom.Path)
 	if err != nil {

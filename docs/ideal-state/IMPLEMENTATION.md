@@ -12,7 +12,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 |---|---|---|---|---|
 | P1 | The mandate is one signed, readable object | in progress | P1-A…P1-AA | - ; remaining MUSTs: R01 partial (full v1 field set not consumed end to end), R03 partial, R04 partial (no gate-side re-derivation), R05 partial (opaque tool_schema arrays), R06 partial, R07 partial, R08 partial, R09 partial, R10 partial (label committed by the mandate digest, not surfaced by the gate), R11 partial, R14 partial (import path exists; tool mappings are still a direct compile input); R13 SHOULD partial (promotion evidence enforced at the CLI; the shadow report is operator-authored and runtime shadow is not bounded per effect class) |
 | P2 | Delegation only narrows, provably | in progress | P2-A…P2-H | - ; remaining MUSTs: R05 partial (remaining: reconciliation runs at store open and by CLI, not continuously; the unresolved gauge refreshes at load/reload; the monthly `sum_max` predicate buckets only receipts reserved under the leaf; a hold with no receipt evidence needs an operator) |
-| P3 | Typed predicates and budgets are exact | not started | - | - |
+| P3 | Typed predicates and budgets are exact | in progress | P3-A | wire the typed evaluator into the decision path (needs the envelope number representation redesigned) |
 | P4 | Authority has a lifecycle | not started | - | - |
 | P5 | Principal, agent and approver are distinct signed roles | not started | - | - |
 | P6 | Agent identity is attested, not declared | not started | - | - |
@@ -538,3 +538,22 @@ Consequence for the P1 tail, in order:
 Rule for these slices: a failing test first, the smallest complete implementation, and the full Go suite green before each commit. Breaking a legacy test is allowed only when the spec says the legacy behaviour is superseded, and the test is rewritten to the v1 behaviour, never deleted to hide a regression.
 
 **Merge note (2026-12-22):** P1-W (R01/R04/R05) and P1-X (R08/R11 at the gate) were developed in parallel worktrees and merged. Both changed the signed bundle policy, so the golden vector was regenerated once more after integration: `18fbf4ff…` (the digests quoted inside the two entries above are their pre-merge branch values, kept as history).
+
+### P3-A - the total typed predicate evaluator and its truth tables (2026-12-24)
+
+- **Spec:** `P3-R01` (a typed predicate over a tagged value union, no implicit conversion), `P3-R02` (deny-overrides over three-valued logic; the permission match is one element; an empty set is a defect that denies), `P3-R03` (a string never satisfies a numeric bound; unit X never compares to unit Y; a cross-kind comparison is Indeterminate), `P3-R06` (a truth table per registered kind covering well-formed and malformed inputs; a kind without one fails the build).
+- **RED:** `predicate_eval_test.go` failed to build (`EvalOutcome`, `EvalResult`, `EvalTrue`/`EvalFalse`/`EvalIndeterminate`, `AttributeValueOf`, `EvaluateAtom`, `CombinePredicates`, `predicateEvaluators` and `Atom.Operand` undefined). The gate for a missing table was proven after GREEN by removing the `window` table: `predicate kind "window" is registered but has no truth table (P3-R06)`.
+- **GREEN:** `predicate_eval.go`:
+  - `AttributeValue` is the tagged union (`string | int | decimal | bool | time | set`; a unit only on the numeric kinds) and `AttributeValueOf` derives the kind from the exact representation: JSON numbers keep their spelling (an int tag rejects `1e3` and `1.5`), a Go float and any non-tagged object are refused, and the explicit JSON form `{kind, unit?, value}` is the only way a value carries a unit.
+  - `predicateEvaluators` holds one evaluator per registered kind; `EvaluateAtom` is total (an unregistered kind is Indeterminate, a missing attribute is Indeterminate) and has no default-True branch. `max`/`min` compare only numeric observations against a numeric bound; `eq`/`in` compare only equal kinds; `window` parses times in its own domain (a naive time is Indeterminate); `sum_max` is False over the cap and Indeterminate under it (the ledger decides); `cosign_above` is True at or below the threshold and Indeterminate above it (an approval decides).
+  - `CombinePredicates` is the R02 rule exactly: any False denies, else any Indeterminate denies, else all True allows, an unknown outcome denies, and an empty set is a defect that denies.
+  - `Atom.Operand` keeps the authored operand's JSON kind, so `eq` never guesses a type from text.
+  - The validator now collects the permission-match element plus every reached predicate into the set and combines it (the budget/approval kinds keep their dedicated deny-first paths).
+- **Truth-table coverage:** 7 kinds x 39 rows (eq 6, in 6, max 9, min 4, window 6, sum_max 4, cosign_above 4), each kind with at least one well-formed and one malformed row. The gate iterates `predicateTypes` (no hand list) and requires a non-empty table, both classes and a registered evaluator; `TestPredicateTruthTableRows` exercises every row.
+- **Mutation controls (each applied, observed, restored):**
+  - a coercing `compareValues` (a string observation parsed as a number) turns the max/min "string never satisfies a numeric bound" rows True: both fail.
+  - a default-True `typedObserved` on a conversion error fails the eq/max "float attribute" rows.
+  - an empty-set allow in `CombinePredicates` fails the R02 defect case.
+  - removing one registered kind's table fails the R06 gate.
+- **Not done:** the decision path's per-kind evaluation is still the legacy two-valued `Evaluate`: money is carried as decimal strings and some wire paths decode JSON numbers as float64, so wiring the strict evaluator end to end needs the envelope number representation redesigned first (and the fixtures migrated). The truth tables are Go tests, not published language-neutral vectors (`P3-R10`).
+- **Today label:** `P3-R06` is `shipped` at the evaluator layer (a registered kind without a table fails the build); `P3-R01`, `P3-R02` and `P3-R03` stay `partial` (the typed evaluator and the combination rule exist and are tested, but the decision path does not yet evaluate through them).
