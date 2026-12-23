@@ -321,8 +321,8 @@ func (l *Ledger) TotalFor(path, key, periodStart string, currency *string,
 			continue
 		}
 		if periodStart != "" {
-			if ps, err := time.Parse(timeLayout, periodStart); err == nil {
-				if issued, err2 := time.Parse(timeLayout, receipt.IssuedAt); err2 == nil {
+			if ps, err := parseRFC3339UTC(periodStart); err == nil {
+				if issued, err2 := parseRFC3339UTC(receipt.IssuedAt); err2 == nil {
 					if issued.Before(ps) {
 						continue
 					}
@@ -425,21 +425,29 @@ func durableConsume(dir, key string) bool {
 }
 
 // VerifyChainSkew verifies chain + issued_at not in future beyond maxClockSkew seconds
-// + issued_at valid + issued_at order. Additive (no schema change).
+// + issued_at valid + issued_at order. Every receipt time is normalized to UTC
+// (an offset or fractional spelling is the same instant, not an invalid one)
+// and the declared skew bounds both the future check and the ordering check
+// (P3-R04), the same skew band the predicate evaluator uses. Additive (no
+// schema change).
 func (l *Ledger) VerifyChainSkew(publicKeys map[string]string, maxClockSkew int) []string {
 	problems := l.VerifyChain(publicKeys)
 	now := time.Now().UTC()
+	skew := time.Duration(maxClockSkew) * time.Second
 	var last time.Time
 	for i, receipt := range l.Receipts {
-		ts, err := time.Parse(timeLayout, receipt.IssuedAt)
+		ts, err := parseRFC3339UTC(receipt.IssuedAt)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("receipt[%d] invalid issued_at %q", i, receipt.IssuedAt))
 			continue
 		}
-		if ts.After(now.Add(time.Duration(maxClockSkew) * time.Second)) {
+		if ts.After(now.Add(skew)) {
 			problems = append(problems, fmt.Sprintf("receipt[%d] issued_at too far in future", i))
 		}
-		if i > 0 && !last.IsZero() && ts.Before(last) {
+		// Within the skew two clocks are indistinguishable, so a reordering
+		// inside the band is not a problem; only a receipt earlier than the
+		// previous one beyond the band is.
+		if !last.IsZero() && ts.Add(skew).Before(last) {
 			problems = append(problems, fmt.Sprintf("receipt[%d] issued_at before previous", i))
 		}
 		last = ts

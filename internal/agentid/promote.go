@@ -148,7 +148,7 @@ func checkShadowStageSupport(reportStage, ceiling string) error {
 func countReceiptsInWindow(ledger *Ledger, from, to time.Time) (int, error) {
 	count := 0
 	for _, receipt := range ledger.Receipts {
-		issued, err := time.Parse(timeLayout, receipt.IssuedAt)
+		issued, err := parseRFC3339UTC(receipt.IssuedAt)
 		if err != nil {
 			return 0, fmt.Errorf("receipt %s has an unparseable issued_at %q", receipt.ID, receipt.IssuedAt)
 		}

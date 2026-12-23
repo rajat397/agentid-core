@@ -309,6 +309,12 @@ func compareValues(left, right AttributeValue, policy EvalPolicy) (int, EvalResu
 	if left.Kind == ValueString && right.Kind == ValueString {
 		return strings.Compare(left.Str, right.Str), EvalResult{}, true
 	}
+	if left.Kind == right.Kind {
+		// bool and set have equality (equalValues) but no order: a bound
+		// comparison over them is Indeterminate, not a cross-kind claim.
+		return 0, evalIndeterminate(fmt.Sprintf(
+			"PR-E004 %s values have no order (equality only)", left.Kind)), false
+	}
 	return 0, evalIndeterminate(fmt.Sprintf(
 		"PR-E004 cross-kind comparison: %s vs %s", left.Kind, right.Kind)), false
 }
@@ -319,11 +325,52 @@ func equalValues(left, right AttributeValue, policy EvalPolicy) (bool, EvalResul
 	if left.Kind == ValueBool && right.Kind == ValueBool {
 		return left.Bool == right.Bool, EvalResult{}, true
 	}
+	if left.Kind == ValueSet && right.Kind == ValueSet {
+		return equalSets(left.Items, right.Items, policy)
+	}
 	order, result, ok := compareValues(left, right, policy)
 	if !ok {
 		return false, result, false
 	}
 	return order == 0, EvalResult{}, true
+}
+
+// equalSets is set equality (P3-R04): the members decide, never the order and
+// never a duplicate count. Every member of one set must have an equal member
+// in the other, in both directions. A member that matches nothing but has an
+// incomparable counterpart is Indeterminate - inequality is never asserted
+// from a comparison that could not decide.
+func equalSets(left, right []AttributeValue, policy EvalPolicy) (bool, EvalResult, bool) {
+	hasMember := func(items []AttributeValue, want AttributeValue) (bool, *EvalResult) {
+		var unknown *EvalResult
+		for _, item := range items {
+			equal, result, ok := equalValues(want, item, policy)
+			if !ok {
+				if unknown == nil {
+					held := result
+					unknown = &held
+				}
+				continue
+			}
+			if equal {
+				return true, nil
+			}
+		}
+		return false, unknown
+	}
+	for _, pair := range [][2][]AttributeValue{{left, right}, {right, left}} {
+		for _, want := range pair[0] {
+			found, unknown := hasMember(pair[1], want)
+			if found {
+				continue
+			}
+			if unknown != nil {
+				return false, *unknown, false
+			}
+			return false, EvalResult{}, true
+		}
+	}
+	return true, EvalResult{}, true
 }
 
 // isMoneyUnit reports whether a numeric unit is an explicit currency minor
@@ -349,11 +396,11 @@ func moneyMinorUnits(value AttributeValue) (*big.Int, error) {
 // parseTimeText parses one time in the union's domain: RFC 3339 with an
 // explicit zone, normalized to UTC. A naive time has no zone and is refused.
 func parseTimeText(text string) (time.Time, error) {
-	parsed, err := time.Parse(time.RFC3339, text)
+	parsed, err := parseRFC3339UTC(text)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("PR-E001 naive or malformed time %q", text)
 	}
-	return parsed.UTC(), nil
+	return parsed, nil
 }
 
 // compareTimeText orders two times under the declared skew policy: within the

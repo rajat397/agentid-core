@@ -309,11 +309,14 @@ func TestCompiledAncestorCapDeniesNextReservation(t *testing.T) {
 			map[string]any{"key": "cap-agent/org/team/agent", "amount": 200000, "unit": "USD"},
 		}),
 		spendTool(server.URL, "cap-agent/org/team/agent/session"))
-	buy := func() map[string]any {
+	// Rewritten: the second call must be a DISTINCT action. An identical call
+	// shares the generated action nonce and is now denied earlier as a replay
+	// (P3-R05), which would mask the cap path this test is about.
+	buy := func(amount int) map[string]any {
 		return callCompiledTool(wrapper, "purchase_ad_credit",
-			map[string]any{"account": "acme", "amount": 2000, "currency": "USD"})
+			map[string]any{"account": "acme", "amount": amount, "currency": "USD"})
 	}
-	if resp := buy(); AsMap(resp["result"]) == nil {
+	if resp := buy(2000); AsMap(resp["result"]) == nil {
 		t.Fatalf("first $2,000 call denied: %+v", resp)
 	}
 	if calls.Load() != 1 {
@@ -322,7 +325,7 @@ func TestCompiledAncestorCapDeniesNextReservation(t *testing.T) {
 	if got := availableAt(t, wrapper.config.BudgetStore, "cap-agent/org/team/agent"); got != 0 {
 		t.Fatalf("cap-agent/org/team/agent available = %d, want 0", got)
 	}
-	resp := buy()
+	resp := buy(1900)
 	message := stringField(AsMap(resp["error"]), "message")
 	if !strings.Contains(message, ChainErrBudget) || !strings.Contains(message, "would exceed its cap") {
 		t.Fatalf("second call = %+v, want the store's %s over-cap denial", resp, ChainErrBudget)
@@ -353,9 +356,12 @@ func TestCompiledThreeHopBudgetCannotSpendSixThousand(t *testing.T) {
 		}),
 		spendTool(server.URL, "hop-agent/org/team/agent/session"))
 	won := 0
+	// Each hop is a DISTINCT action: an identical call shares the generated
+	// action nonce and is now denied earlier as a replay (P3-R05), which would
+	// mask the ancestor-cap path this test is about.
 	for hop := 1; hop <= 3; hop++ {
 		resp := callCompiledTool(wrapper, "purchase_ad_credit",
-			map[string]any{"account": "acme", "amount": 2000, "currency": "USD"})
+			map[string]any{"account": "acme", "amount": 2001 - hop, "currency": "USD"})
 		if AsMap(resp["result"]) != nil {
 			won++
 			continue

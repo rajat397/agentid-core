@@ -184,7 +184,10 @@ func (w *MCPWrapper) reserveActionBudget(action map[string]any) (*BudgetReservat
 	if err != nil {
 		return nil, err
 	}
-	return store.Reserve(key, amount, digest)
+	// P3-R05: the action nonce makes the consumption idempotent, so a retried
+	// call can never charge twice. mcp.go always stamps one on the action; an
+	// action without one is refused by the store rather than charged blindly.
+	return store.ReserveAction(key, amount, digest, stringField(action, "nonce"))
 }
 
 // minorUnitsOf converts a major-unit amount to integer minor units of unit,

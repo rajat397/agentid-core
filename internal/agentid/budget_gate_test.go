@@ -87,7 +87,11 @@ func TestMCPBudgetBlocksSecondCallAtAncestorCap(t *testing.T) {
 		t.Fatalf("org available = %d, want 0", got)
 	}
 
-	second := callRPC(wrapper, 2, map[string]any{"amount": 2000, "currency": "USD"})
+	// The second call must be a DISTINCT action: an identical call shares the
+	// generated action nonce and is denied earlier as a replay (P3-R05), which
+	// would mask the cap path this test is about. $1,900 still exceeds the $0
+	// left at every ancestor.
+	second := callRPC(wrapper, 2, map[string]any{"amount": 1900, "currency": "USD"})
 	errObject := AsMap(second["error"])
 	if errObject == nil || !strings.Contains(stringField(errObject, "message"), ChainErrBudget) {
 		t.Fatalf("second call = %+v, want an %s denial", second, ChainErrBudget)

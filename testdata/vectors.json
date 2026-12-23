@@ -2888,6 +2888,41 @@
           "class": "malformed",
           "name": "unknown tagged kind",
           "want": "indeterminate"
+        },
+        {
+          "atom": {
+            "operand": [
+              "us",
+              "eu"
+            ],
+            "path": "/attributes/tags",
+            "type": "eq"
+          },
+          "class": "well-formed",
+          "name": "set equality ignores order",
+          "want": "true"
+        },
+        {
+          "atom": {
+            "operand": [
+              "us"
+            ],
+            "path": "/attributes/tags",
+            "type": "eq"
+          },
+          "class": "well-formed",
+          "name": "set inequality by member",
+          "want": "false"
+        },
+        {
+          "atom": {
+            "operand": "eu",
+            "path": "/attributes/tags",
+            "type": "eq"
+          },
+          "class": "malformed",
+          "name": "set against scalar operand",
+          "want": "indeterminate"
         }
       ],
       "in": [
@@ -2962,6 +2997,24 @@
           "class": "malformed",
           "name": "empty values list",
           "want": "indeterminate"
+        },
+        {
+          "atom": {
+            "path": "/attributes/tags",
+            "type": "in",
+            "values": [
+              [
+                "br"
+              ],
+              [
+                "us",
+                "eu"
+              ]
+            ]
+          },
+          "class": "well-formed",
+          "name": "set membership ignores order",
+          "want": "true"
         }
       ],
       "max": [
@@ -3387,6 +3440,10 @@
         "flag": true,
         "naive_time": "2026-12-24T12:00:00",
         "region": "eu",
+        "tags": [
+          "eu",
+          "us"
+        ],
         "unknown_tagged": {
           "kind": "float",
           "value": "1.5"

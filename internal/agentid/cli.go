@@ -452,7 +452,7 @@ func cmdReceiptsMonitor(args []string, stdout, stderr io.Writer) int {
 	now := dateTimeNow()
 	var baseTotal, baseDenied, canaryTotal, canaryDenied int
 	for _, r := range ledger.Receipts {
-		issued, perr := time.Parse(timeLayout, r.IssuedAt)
+		issued, perr := parseRFC3339UTC(r.IssuedAt)
 		if perr != nil {
 			continue
 		}

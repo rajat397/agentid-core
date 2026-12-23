@@ -38,7 +38,9 @@ const (
 // Version 2 added the in_flight/unresolved states and the resolution columns.
 // Version 3 added the active flag to budget_cap: a cap follows the current
 // signed chain, and a retired cap keeps its row so its history survives.
-const budgetSchemaVersion = 3
+// Version 4 added the action nonce: one nonce is one action, so a retry is
+// idempotent instead of a second charge (P3-R05).
+const budgetSchemaVersion = 4
 
 const budgetReservationTableDDL = `CREATE TABLE IF NOT EXISTS budget_reservation (
   token TEXT PRIMARY KEY,
@@ -50,8 +52,16 @@ const budgetReservationTableDDL = `CREATE TABLE IF NOT EXISTS budget_reservation
   evidence TEXT NOT NULL DEFAULT '',
   resolved_by TEXT NOT NULL DEFAULT '',
   resolution_reason TEXT NOT NULL DEFAULT '',
-  resolved_at INTEGER NOT NULL DEFAULT 0
+  resolved_at INTEGER NOT NULL DEFAULT 0,
+  nonce TEXT NOT NULL DEFAULT ''
 )`
+
+// budgetNonceIndex makes one nonce one live reservation. A released hold is
+// excluded: it is no consumption, so a retry after a known failure may reserve
+// again. A committed or in-flight hold stays in the index forever: the token is
+// single use.
+const budgetNonceIndex = `CREATE UNIQUE INDEX IF NOT EXISTS budget_reservation_nonce
+  ON budget_reservation(nonce) WHERE nonce != '' AND state != 'released'`
 
 // defaultBudgetTTL bounds how long a `reserved` hold lasts without a commit or
 // an extension. The gate heartbeats (Extend) while a downstream call runs, so a
@@ -136,7 +146,8 @@ CREATE TABLE IF NOT EXISTS budget_reservation_key (
   PRIMARY KEY (token, key)
 );
 CREATE INDEX IF NOT EXISTS budget_reservation_key_key ON budget_reservation_key(key);
-CREATE INDEX IF NOT EXISTS budget_reservation_state ON budget_reservation(state, expires_at)`); err != nil {
+CREATE INDEX IF NOT EXISTS budget_reservation_state ON budget_reservation(state, expires_at);
+` + budgetNonceIndex); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -162,6 +173,11 @@ func migrateBudgetStore(db *sql.DB) error {
 	}
 	if version < 3 {
 		if err := migrateBudgetCapsV3(db); err != nil {
+			return err
+		}
+	}
+	if version < 4 {
+		if err := migrateBudgetNonceV4(db); err != nil {
 			return err
 		}
 	}
@@ -219,6 +235,31 @@ func migrateBudgetCapsV3(db *sql.DB) error {
 		return nil
 	}
 	_, err = db.Exec(`ALTER TABLE budget_cap ADD COLUMN active INTEGER NOT NULL DEFAULT 1`)
+	return err
+}
+
+// migrateBudgetNonceV4 adds the action nonce and its uniqueness index. The
+// nonce is empty on every existing row (a reservation made without an action
+// nonce is never idempotent), so the migration changes no consumption.
+func migrateBudgetNonceV4(db *sql.DB) error {
+	var existing string
+	err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='budget_reservation'`).Scan(&existing)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var column int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('budget_reservation') WHERE name = 'nonce'`).Scan(&column); err != nil {
+		return err
+	}
+	if column == 0 {
+		if _, err := db.Exec(`ALTER TABLE budget_reservation ADD COLUMN nonce TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	_, err = db.Exec(budgetNonceIndex)
 	return err
 }
 
@@ -366,8 +407,29 @@ WHERE k.key = ? AND (r.state IN ('committed','in_flight','unresolved')
 
 // Reserve atomically checks and charges amount (integer minor units) on every
 // ancestor key of budgetKey in one transaction. It fails with AT-E004 if any
-// ancestor would exceed its cap, and changes nothing in that case.
+// ancestor would exceed its cap, and changes nothing in that case. It carries
+// no action nonce, so it is not idempotent: use ReserveAction on the action
+// path.
 func (s *BudgetStore) Reserve(budgetKey string, amount int64, envelopeDigest string) (*BudgetReservation, error) {
+	return s.reserve(budgetKey, amount, envelopeDigest, "")
+}
+
+// ReserveAction is Reserve for one action: the action nonce makes the
+// consumption idempotent (P3-R05). The same nonce reserved twice charges once:
+// the second attempt returns the first hold while it is live, and is rejected
+// as a replay once the nonce is spent (in flight, committed or unresolved) or
+// bound to a different envelope digest. A released hold is no consumption, so
+// a retry after a known failure reserves again. The nonce is required: an
+// action that cannot be identified cannot be made idempotent.
+func (s *BudgetStore) ReserveAction(budgetKey string, amount int64, envelopeDigest, nonce string) (*BudgetReservation, error) {
+	if strings.TrimSpace(nonce) == "" {
+		return nil, &BudgetError{Code: ChainErrIndeterminate,
+			Detail: "an action nonce is required for an idempotent reservation"}
+	}
+	return s.reserve(budgetKey, amount, envelopeDigest, nonce)
+}
+
+func (s *BudgetStore) reserve(budgetKey string, amount int64, envelopeDigest, nonce string) (*BudgetReservation, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("budget: nil store")
 	}
@@ -389,7 +451,43 @@ func (s *BudgetStore) Reserve(budgetKey string, amount int64, envelopeDigest str
 		EnvelopeDigest: envelopeDigest, ExpiresAt: now.Add(s.ttl()),
 	}
 	expiresAt := reservationExpiry(now, s.ttl())
+	var idempotent *BudgetReservation
 	err = s.withTx(func(conn *sql.Conn) error {
+		if nonce != "" {
+			var existing BudgetReservation
+			var state string
+			var expires int64
+			err := conn.QueryRowContext(context.Background(),
+				`SELECT token, budget_key, amount, envelope_digest, state, expires_at
+FROM budget_reservation WHERE nonce = ? AND state != 'released'`, nonce).Scan(
+				&existing.Token, &existing.BudgetKey, &existing.Amount, &existing.EnvelopeDigest,
+				&state, &expires)
+			switch {
+			case err == nil:
+				if existing.EnvelopeDigest != envelopeDigest {
+					return &BudgetError{Code: ChainErrIndeterminate, Detail: fmt.Sprintf(
+						"action nonce %q is already bound to envelope digest %s, not %s",
+						nonce, existing.EnvelopeDigest, envelopeDigest)}
+				}
+				if state == BudgetStateReserved && expires <= now.Unix() {
+					// The TTL returns a never-in-flight hold to available
+					// (the same rule Commit applies): the retry may reserve.
+					if _, err := conn.ExecContext(context.Background(),
+						`UPDATE budget_reservation SET state='released' WHERE token = ?`, existing.Token); err != nil {
+						return err
+					}
+				} else if state == BudgetStateReserved {
+					existing.ExpiresAt = time.Unix(expires, 0).UTC()
+					idempotent = &existing
+					return nil
+				} else {
+					return &BudgetError{Code: ChainErrIndeterminate, Detail: fmt.Sprintf(
+						"action nonce %q is already %s: a reservation is single use", nonce, state)}
+				}
+			case err != sql.ErrNoRows:
+				return err
+			}
+		}
 		capped := 0
 		for _, ancestor := range ancestors {
 			var capAmount int64
@@ -420,8 +518,8 @@ func (s *BudgetStore) Reserve(budgetKey string, amount int64, envelopeDigest str
 				"no cap covers budget key %q; refusing an unbounded reservation", budgetKey)}
 		}
 		if _, err := conn.ExecContext(context.Background(), `INSERT INTO budget_reservation
-(token, budget_key, amount, envelope_digest, state, expires_at) VALUES (?,?,?,?,'reserved',?)`,
-			reservation.Token, budgetKey, amount, envelopeDigest, expiresAt); err != nil {
+(token, budget_key, amount, envelope_digest, state, expires_at, nonce) VALUES (?,?,?,?,'reserved',?,?)`,
+			reservation.Token, budgetKey, amount, envelopeDigest, expiresAt, nonce); err != nil {
 			return err
 		}
 		for _, ancestor := range ancestors {
@@ -435,6 +533,9 @@ func (s *BudgetStore) Reserve(budgetKey string, amount int64, envelopeDigest str
 	})
 	if err != nil {
 		return nil, err
+	}
+	if idempotent != nil {
+		return idempotent, nil
 	}
 	return reservation, nil
 }

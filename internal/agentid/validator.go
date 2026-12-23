@@ -12,6 +12,19 @@ import (
 
 const timeLayout = "2006-01-02T15:04:05Z"
 
+// parseRFC3339UTC reads one declared instant: RFC 3339 with an explicit zone,
+// an offset and fractional seconds included, normalized to UTC. A naive
+// timestamp has no instant and is refused. It is the one time parser for
+// receipt and evaluation times (P3-R04), so every consumer agrees on what a
+// time is.
+func parseRFC3339UTC(text string) (time.Time, error) {
+	parsed, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("not an RFC 3339 timestamp: %q", text)
+	}
+	return parsed.UTC(), nil
+}
+
 // ValidationOptions carries optional evidence into validation.
 type ValidationOptions struct {
 	SkipReplayConsume      bool
@@ -33,9 +46,13 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 	}
 	now := time.Now().UTC()
 	if opts.At != "" {
-		if parsed, err := time.Parse(timeLayout, opts.At); err == nil {
-			now = parsed
+		parsed, err := parseRFC3339UTC(opts.At)
+		if err != nil {
+			// A declared evaluation time that is no instant must not
+			// silently fall back to the host clock.
+			return ValidationResult{Outcome: "invalid", Reason: "invalid evaluation time: " + err.Error()}
 		}
+		now = parsed
 	}
 	nowISO := now.Format(timeLayout)
 	fail := func(reason string) ValidationResult {
