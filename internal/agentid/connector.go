@@ -3,7 +3,6 @@ package agentid
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -110,7 +109,7 @@ func (c *OAuthConnector) exchange(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("token endpoint HTTP %d", response.StatusCode)
 	}
 	var token oauthToken
-	if err := json.Unmarshal(body, &token); err != nil {
+	if err := DecodeJSONInto(body, &token); err != nil {
 		return "", errors.New("token endpoint returned invalid JSON")
 	}
 	if token.AccessToken == "" {

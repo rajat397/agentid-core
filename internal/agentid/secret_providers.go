@@ -2,9 +2,9 @@ package agentid
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -140,7 +140,11 @@ func VaultSecretProvider(opts VaultOptions) SecretProvider {
 				Data map[string]any `json:"data"`
 			} `json:"data"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return "", fmt.Errorf("vault get %s: %w", credentialEnv, err)
+		}
+		if err := DecodeJSONInto(respBody, &doc); err != nil {
 			return "", fmt.Errorf("vault get %s: invalid response: %w", credentialEnv, err)
 		}
 		raw, ok := doc.Data.Data[field]

@@ -2,7 +2,6 @@ package agentid
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -69,7 +68,7 @@ func (p GCPSecretManagerProvider) Resolve(credentialEnv string) (string, error) 
 			Data string `json:"data"`
 		} `json:"payload"`
 	}
-	if err := json.Unmarshal(body, &doc); err != nil {
+	if err := DecodeJSONInto(body, &doc); err != nil {
 		return "", fmt.Errorf("gcpsecretmanager get %s: invalid response: %w", credentialEnv, err)
 	}
 	if doc.Payload.Data == "" {

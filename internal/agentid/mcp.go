@@ -201,6 +201,21 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		if config.Mode == OperatorModeShadow {
 			return nil, errors.New("mode shadow is not allowed in production; shadow is trial-only")
 		}
+		// Founder decision 1 (P3-R08): production consequential spend REQUIRES
+		// a durable budget store. A spend-capable production gate (chain
+		// budget caps, a sum_max predicate, or a budget-key tool) without one
+		// fails closed at load instead of silently relying on predicates
+		// alone. Non-spend production gates and non-production fleets are
+		// unaffected.
+		if config.BudgetStore == nil {
+			authority, err := productionSpendAuthority(config)
+			if err != nil {
+				return nil, fmt.Errorf("budget store: %w", err)
+			}
+			if authority != "" {
+				return nil, fmt.Errorf("production spend requires a durable budget store: %s authorizes spend but no budget store is configured (PR-E006)", authority)
+			}
+		}
 
 	}
 	ledger := config.Ledger

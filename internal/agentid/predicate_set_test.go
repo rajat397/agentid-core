@@ -55,11 +55,21 @@ func TestSetMembershipInPredicate(t *testing.T) {
 }
 
 // A set has equality but no order: a bound comparison stays Indeterminate and
-// says so instead of pretending the kinds differ.
+// says so instead of pretending the kinds differ. Founder decision 4 makes
+// this explicit for bool too: equality only, ordering is Indeterminate.
 func TestSetHasNoOrder(t *testing.T) {
 	left := AttributeValue{Kind: ValueSet, Items: []AttributeValue{{Kind: ValueString, Str: "a"}}}
 	right := AttributeValue{Kind: ValueSet, Items: []AttributeValue{{Kind: ValueString, Str: "b"}}}
 	if _, result, ok := compareValues(left, right, EvalPolicy{}); ok || result.Outcome != EvalIndeterminate {
 		t.Fatalf("set ordering: ok = %v outcome = %s, want indeterminate", ok, result.Outcome)
+	}
+	boolLeft := AttributeValue{Kind: ValueBool, Bool: false}
+	boolRight := AttributeValue{Kind: ValueBool, Bool: true}
+	if _, result, ok := compareValues(boolLeft, boolRight, EvalPolicy{}); ok || result.Outcome != EvalIndeterminate {
+		t.Fatalf("bool ordering: ok = %v outcome = %s, want indeterminate", ok, result.Outcome)
+	}
+	// Equality still decides for both types.
+	if equal, _, ok := equalValues(boolLeft, AttributeValue{Kind: ValueBool, Bool: true}, EvalPolicy{}); !ok || equal {
+		t.Fatalf("bool equality: ok=%v equal=%v, want decided-unequal", ok, equal)
 	}
 }

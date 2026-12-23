@@ -403,6 +403,17 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			results = append(results, evalTrue())
 			continue
 		}
+		// Money synthesis (P3-R01, founder decision 2): when the envelope
+		// amount is tagged minor-unit money, a legacy dimensionless bound on
+		// the amount path is major units of the envelope currency and is
+		// converted to minor units for evaluation - exactly, or the atom is
+		// Indeterminate. Explicitly unit-tagged bounds are left as authored.
+		evalAtom := atom
+		if converted, convErr := moneyAdjustedAtom(atom, view); convErr != nil {
+			return denyLocal(atom.Path, atom.Type, evalIndeterminate(convErr.Error()))
+		} else {
+			evalAtom = converted
+		}
 		// A configured type profile is an application declaration; without
 		// one the typed evaluator owns type checking (it never coerces).
 		observedValue, resolveErr := Resolve(view, atom.Path)
@@ -418,16 +429,16 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			// (a string amount, a unit mismatch) from reaching the ledger as
 			// if they were numbers. A well-formed under-cap value is
 			// Indeterminate with the budget code: the ledger decides it.
-			local, _ := EvaluateAtomWithPolicy(atom, view, evalPolicy)
+			local, _ := EvaluateAtomWithPolicy(evalAtom, view, evalPolicy)
 			if local.Outcome == EvalIndeterminate && local.Code != EvalCodeBudgetRequired {
 				return denyLocal(atom.Path, atom.Type, local)
 			}
-			observed, err := toDecimalValue(Resolve(view, atom.Path))
+			observed, err := atomAmountMajor(view, atom.Path)
 			if err != nil {
 				return ValidationResult{Outcome: "invalid", Reason: "attribute " + atom.Path + " is missing",
 					ConstraintsEvaluated: evaluated}
 			}
-			cap, err := toDecimal(atom.Max)
+			cap, err := atomBoundMajor(atom, evalAtom)
 			if err != nil {
 				return fail("malformed sum_max cap")
 			}
@@ -482,16 +493,16 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			// As with sum_max: a malformed value denies before the approval
 			// path; a well-formed above-threshold value is Indeterminate with
 			// the approval code, which the approval evidence settles.
-			local, _ := EvaluateAtomWithPolicy(atom, view, evalPolicy)
+			local, _ := EvaluateAtomWithPolicy(evalAtom, view, evalPolicy)
 			if local.Outcome == EvalIndeterminate && local.Code != EvalCodeApprovalRequired {
 				return denyLocal(atom.Path, atom.Type, local)
 			}
-			observed, err := toDecimalValue(Resolve(view, atom.Path))
+			observed, err := atomAmountMajor(view, atom.Path)
 			if err != nil {
 				return ValidationResult{Outcome: "invalid", Reason: "attribute " + atom.Path + " is missing",
 					ConstraintsEvaluated: evaluated}
 			}
-			threshold, err := toDecimal(atom.Value)
+			threshold, err := atomBoundMajor(atom, evalAtom)
 			if err != nil {
 				return fail("malformed cosign threshold")
 			}
@@ -540,7 +551,7 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 
 		// The normative typed evaluator decides the local kinds (P3-R01):
 		// no coercion, no default-True branch, one outcome per input.
-		result, observed := EvaluateAtomWithPolicy(atom, view, evalPolicy)
+		result, observed := EvaluateAtomWithPolicy(evalAtom, view, evalPolicy)
 		results = append(results, result)
 		bound := any(atom.Value)
 		if atom.Type == "in" {
@@ -619,6 +630,139 @@ func toDecimalValue(value any, err error) (*big.Rat, error) {
 		return nil, err
 	}
 	return toDecimal(value)
+}
+
+// moneyUnitScale is the minor-per-major scale of a "<CCY>-minor" unit.
+func moneyUnitScale(unit string) (*big.Rat, error) {
+	currency, _ := strings.CutSuffix(unit, "-minor")
+	decimals, err := unitDecimals(currency)
+	if err != nil {
+		return nil, err
+	}
+	return new(big.Rat).SetInt(pow10Big(decimals)), nil
+}
+
+// majorToMinorText converts one major-unit bound spelling to the canonical
+// minor-unit integer spelling of currency, exactly or not at all (PR-E005).
+func majorToMinorText(text, currency string) (string, error) {
+	decimals, err := unitDecimals(currency)
+	if err != nil {
+		return "", err
+	}
+	amount, err := toDecimal(text)
+	if err != nil {
+		return "", fmt.Errorf("PR-E001 malformed bound %q: %v", text, err)
+	}
+	scaled := new(big.Rat).Mul(amount, new(big.Rat).SetInt(pow10Big(decimals)))
+	if !scaled.IsInt() {
+		return "", fmt.Errorf("PR-E005 bound %s is not a whole number of %s minor units", text, currency)
+	}
+	return scaled.Num().String(), nil
+}
+
+// moneyAdjustedAtom applies the envelope money synthesis to one atom: on the
+// amount path with a synthesized tagged amount and a dimensionless bound, the
+// bound is major units of the envelope currency and is rewritten to minor
+// units with the money unit attached. Every other atom is returned as
+// authored; the typed evaluator then decides match, mismatch or Indeterminate.
+func moneyAdjustedAtom(atom Atom, view map[string]any) (Atom, error) {
+	if atom.Path != "/attributes/amount" {
+		return atom, nil
+	}
+	switch atom.Type {
+	case "max", "min", "sum_max", "cosign_above":
+	default:
+		return atom, nil
+	}
+	if atom.Unit != "" {
+		return atom, nil
+	}
+	observed, err := Resolve(view, atom.Path)
+	if err != nil {
+		return atom, nil
+	}
+	tagged, ok := observed.(map[string]any)
+	if !ok {
+		return atom, nil
+	}
+	value, err := AttributeValueOf(tagged)
+	if err != nil || !isMoneyUnit(value.Unit) {
+		return atom, nil
+	}
+	currency, _ := strings.CutSuffix(value.Unit, "-minor")
+	boundText := atom.Value
+	if atom.Type == "sum_max" {
+		boundText = atom.Max
+	}
+	minorText, err := majorToMinorText(boundText, currency)
+	if err != nil {
+		return atom, err
+	}
+	atom.Unit = value.Unit
+	if atom.Type == "sum_max" {
+		atom.Max = minorText
+	} else {
+		atom.Value = minorText
+	}
+	return atom, nil
+}
+
+// atomBoundText is one atom's bound spelling (the cap for sum_max, the
+// value for every other bound kind).
+func atomBoundText(atom Atom) string {
+	if atom.Type == "sum_max" {
+		return atom.Max
+	}
+	return atom.Value
+}
+
+// atomBoundMajor resolves an atom's bound in major units: a money-unit bound
+// (already minor, authored or money-adjusted) divides by the exact currency
+// scale; a dimensionless bound is authored major units. The dedicated
+// budget/approval paths, the ledger sums and approval amounts all speak
+// major units, so every comparison stays in one scale.
+func atomBoundMajor(atom, evalAtom Atom) (*big.Rat, error) {
+	if isMoneyUnit(evalAtom.Unit) {
+		bound, err := toDecimal(atomBoundText(evalAtom))
+		if err != nil {
+			return nil, err
+		}
+		scale, err := moneyUnitScale(evalAtom.Unit)
+		if err != nil {
+			return nil, err
+		}
+		return new(big.Rat).Quo(bound, scale), nil
+	}
+	return toDecimal(atomBoundText(atom))
+}
+
+// atomAmountMajor resolves the observed amount in major units: a synthesized
+// tagged money amount divides by its exact currency scale; anything else
+// reads through the exact decimal grammar as authored.
+func atomAmountMajor(view map[string]any, path string) (*big.Rat, error) {
+	raw, err := Resolve(view, path)
+	if err != nil {
+		return nil, err
+	}
+	return decimalOfObserved(raw)
+}
+
+// decimalOfObserved reads one observed attribute as an exact decimal: plain
+// authored values through toDecimal, synthesized tagged money in minor units
+// converted to major units by the exact currency scale. Receipt evidence
+// written after money synthesis carries the tagged form; older receipts carry
+// the plain form, and both sum identically.
+func decimalOfObserved(raw any) (*big.Rat, error) {
+	if tagged, ok := raw.(map[string]any); ok {
+		if value, verr := AttributeValueOf(tagged); verr == nil && isMoneyUnit(value.Unit) {
+			scale, serr := moneyUnitScale(value.Unit)
+			if serr != nil {
+				return nil, serr
+			}
+			return new(big.Rat).Quo(value.Num, scale), nil
+		}
+	}
+	return toDecimal(raw)
 }
 
 // checkApprovalExpiry enforces a parseable, unexpired TTL on every approval.

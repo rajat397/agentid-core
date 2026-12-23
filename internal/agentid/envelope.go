@@ -2,6 +2,9 @@ package agentid
 
 import (
 	"errors"
+	"fmt"
+	"math/big"
+	"strings"
 )
 
 var reservedEnvelopeKeys = map[string]bool{
@@ -37,6 +40,9 @@ func BuildEnvelope(request map[string]any) (Envelope, error) {
 		}
 	}
 	stage, _ := request["stage"].(string)
+	if err := synthesizeMoney(attributes); err != nil {
+		return Envelope{}, err
+	}
 
 	return Envelope{
 		Action: action,
@@ -49,6 +55,90 @@ func BuildEnvelope(request map[string]any) (Envelope, error) {
 		Attributes: attributes,
 		Nonce:      request["nonce"],
 	}, nil
+}
+
+// synthesizeMoney turns the `amount` + `currency` envelope attributes into
+// the canonical tagged minor-unit money value (founder decision 2, P3-R01):
+// {"kind":"decimal","unit":"<CCY>-minor","value":"<integer minor units>"}.
+// It runs at the envelope boundary, so every consumer (predicate evaluation,
+// envelope digest, approvals bound to that digest) sees the same canonical
+// money value, while the authored `currency` attribute stays as evidence.
+//
+// Exactness is the whole rule: the amount must convert to a whole number of
+// minor units of a KNOWN currency (unitDecimals) through the exact decimal
+// grammar, never through a float. A fractional minor unit, an unknown or
+// non-string currency, a float, or any non-numeric amount is refused here —
+// the caller denies, nothing is rounded or guessed. An amount with NO
+// currency attribute is left exactly as authored (dimensionless): no
+// currency is ever invented for it, so a money predicate against it is a
+// unit mismatch downstream. An already-tagged money amount is canonicalized
+// (integer-minor spelling) and must agree with the currency attribute.
+func synthesizeMoney(attributes map[string]any) error {
+	raw, ok := attributes["amount"]
+	if !ok {
+		return nil
+	}
+	currencyRaw, hasCurrency := attributes["currency"]
+	if !hasCurrency {
+		return nil
+	}
+	currency, ok := currencyRaw.(string)
+	if !ok || currency == "" {
+		return fmt.Errorf("envelope amount currency must be a currency code string, got %T", currencyRaw)
+	}
+	if tagged, isMap := raw.(map[string]any); isMap {
+		value, err := AttributeValueOf(tagged)
+		if err != nil {
+			return fmt.Errorf("envelope amount: %w", err)
+		}
+		if value.Kind != ValueDecimal || !isMoneyUnit(value.Unit) {
+			return fmt.Errorf("envelope amount: tagged value is not minor-unit money (kind %s, unit %q)", value.Kind, value.Unit)
+		}
+		if err := checkMoneyCurrency(value, currency); err != nil {
+			return err
+		}
+		minor, err := moneyMinorUnits(value)
+		if err != nil {
+			return fmt.Errorf("envelope amount: %w", err)
+		}
+		attributes["amount"] = map[string]any{
+			"kind": "decimal", "unit": value.Unit, "value": minor.String(),
+		}
+		return nil
+	}
+	decimals, err := unitDecimals(currency)
+	if err != nil {
+		return fmt.Errorf("envelope amount: %w", err)
+	}
+	amount, err := toDecimal(raw)
+	if err != nil {
+		return fmt.Errorf("envelope amount: %w", err)
+	}
+	scale := new(big.Rat).SetInt(pow10Big(decimals))
+	scaled := new(big.Rat).Mul(amount, scale)
+	if !scaled.IsInt() {
+		return fmt.Errorf("envelope amount %s is not a whole number of %s minor units and cannot be represented exactly", amount.RatString(), currency)
+	}
+	attributes["amount"] = map[string]any{
+		"kind": "decimal", "unit": currency + "-minor", "value": scaled.Num().String(),
+	}
+	return nil
+}
+
+func checkMoneyCurrency(value AttributeValue, currency string) error {
+	taggedCurrency, _ := strings.CutSuffix(value.Unit, "-minor")
+	if taggedCurrency != currency {
+		return fmt.Errorf("envelope amount: money unit %q does not match the currency attribute %q", value.Unit, currency)
+	}
+	return nil
+}
+
+func pow10Big(n int) *big.Int {
+	out := big.NewInt(1)
+	for i := 0; i < n; i++ {
+		out.Mul(out, big.NewInt(10))
+	}
+	return out
 }
 
 // ToMap produces the exact structure hashed for envelope digests.
@@ -79,4 +169,10 @@ func EnvelopeDigest(request map[string]any) (string, error) {
 	return DigestSHA256(data), nil
 }
 
-func CanonicalJSONorEmpty(v any) string { b, err := CanonicalJSON(v); if err != nil { return "" }; return string(b) }
+func CanonicalJSONorEmpty(v any) string {
+	b, err := CanonicalJSON(v)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}

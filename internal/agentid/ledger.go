@@ -337,7 +337,7 @@ func (l *Ledger) TotalFor(path, key, periodStart string, currency *string,
 		if err != nil {
 			continue
 		}
-		value, err := toDecimal(observed)
+		value, err := decimalOfObserved(observed)
 		if err != nil {
 			continue
 		}

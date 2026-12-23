@@ -12,6 +12,24 @@ import (
 	"time"
 )
 
+// rpcID reads a JSON-RPC id from a strictly decoded message. Ids arrive as
+// exact json.Number (never float64); a fractional spelling is not an id.
+func rpcID(value any) (int, bool) {
+	switch n := value.(type) {
+	case jsonNumber:
+		i, err := strconv.Atoi(n.String())
+		return i, err == nil
+	case float64:
+		return int(n), true
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	default:
+		return 0, false
+	}
+}
+
 // FetchToolsList performs the MCP stdio handshake (initialize →
 // notifications/initialized → tools/list) over a stream pair and returns
 // the tools/list result. The caller owns the process and its lifetime;
@@ -30,11 +48,15 @@ func FetchToolsList(stdin io.Writer, stdout io.Reader) (map[string]any, error) {
 	}
 	readResponse := func(wantID int) (map[string]any, error) {
 		for scanner.Scan() {
-			var message map[string]any
-			if err := json.Unmarshal(scanner.Bytes(), &message); err != nil {
+			decoded, err := DecodeJSON(scanner.Bytes())
+			if err != nil {
 				return nil, fmt.Errorf("mcp: invalid server message: %w", err)
 			}
-			id, ok := message["id"].(float64)
+			message := AsMap(decoded)
+			if message == nil {
+				return nil, fmt.Errorf("mcp: invalid server message: not an object")
+			}
+			id, ok := rpcID(message["id"])
 			if method := stringField(message, "method"); method != "" && ok {
 				// Server-initiated request (e.g. ping): answer so the
 				// server is never left waiting on us.
@@ -136,11 +158,15 @@ func FetchToolsListHTTP(endpoint string, client *http.Client) (map[string]any, e
 		}
 		wantID, _ := strconv.Atoi(fmt.Sprint(id))
 		handle := func(raw []byte) (map[string]any, bool, error) {
-			var reply map[string]any
-			if err := json.Unmarshal(raw, &reply); err != nil {
+			decoded, err := DecodeJSON(raw)
+			if err != nil {
 				return nil, false, fmt.Errorf("mcp http: invalid server message: %w", err)
 			}
-			replyID, ok := reply["id"].(float64)
+			reply := AsMap(decoded)
+			if reply == nil {
+				return nil, false, fmt.Errorf("mcp http: invalid server message: not an object")
+			}
+			replyID, ok := rpcID(reply["id"])
 			if !ok || int(replyID) != wantID {
 				return nil, false, nil
 			}

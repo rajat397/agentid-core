@@ -8,6 +8,8 @@
 
 **Rev 2026-12-22 (round 3):** R02 states that the combined set is never empty once the permission match is an element; the empty-set deny is retained only as a defensive rule for an implementation defect (pass-3 P3-10).
 
+**Rev 2026-12-24 (round 4, founder decision):** `set` and `bool` are equality-only types. R04 no longer claims a total order for every type: an order is defined for `int`, `decimal` (money in minor units), `time` and `string`; an ordering comparison against a `set` or a `bool` is Indeterminate, never an invented order. `amount`+`currency` envelope attributes are synthesized into the tagged minor-unit money value at the envelope boundary (R01); ambiguous amounts are Indeterminate/denied (R04/R07). Production consequential spend requires a durable budget store (R08).
+
 **Impact:** supporting (load-bearing for P2 and P11). **Invariants touched:** I2, I7.
 
 ## P3.1 Scope and conformance target
@@ -23,11 +25,11 @@ Conformers: the **decision core** (gate evaluator), the **budget store**, and an
 | P3-R01 | MUST | Every constraint MUST be a typed predicate evaluated against the envelope, over a tagged value union with no implicit conversion between kinds. | I2 | T-P3-R01 | §B P3 §3 |
 | P3-R02 | MUST | Predicate combination MUST be deny-overrides over three-valued logic: any False ⇒ deny; else any Indeterminate ⇒ deny; else all True ⇒ allow. The permission match is one element of the combined set (P11-R02): an exact grant match is True, a non-match is False. Because that element is always present, the combined set is never empty; if an implementation ever combines an empty set it MUST deny - that is a defect, never an allow - and there is no boolean default. Consequently a bare grant with no predicates allows (its combined set is the single True permission-match element), while a request with no matching permission always denies. | I7 | T-P3-R02 | §B P3 §3 |
 | P3-R03 | MUST | A string MUST NOT satisfy a numeric bound; a value with unit X MUST NOT compare to unit Y; comparison across kinds MUST be Indeterminate. | I7 | T-P3-R03 | §B P3 §4 |
-| P3-R04 | MUST | A total order MUST be defined per type: time normalized to UTC with a skew policy; decimals in minor units with explicit currency. A naive time is Indeterminate. | I7 | T-P3-R04 | §B P3 §4 |
+| P3-R04 | MUST | An order MUST be defined for the ordered types: int and decimal compare in their exact rational order, money in integer minor units with an explicit currency (an `amount`+`currency` envelope pair is synthesized into that tagged value at the envelope boundary; a fractional-minor-unit, unknown-currency or otherwise unrepresentable amount is Indeterminate, never rounded or guessed); time normalized to UTC with a skew policy; string lexically. `set` and `bool` are equality-only types: they have equality and NO order, and an ordering comparison (`max`/`min`/bound) against them is Indeterminate. A naive time is Indeterminate. | I7 | T-P3-R04 | §B P3 §4 |
 | P3-R05 | MUST | Budget consumption MUST be idempotent per action nonce and atomic across ancestor keys; a budget token is single-use and bound to the envelope digest. | I2 | T-P3-R05 | §B P3 §3 |
 | P3-R06 | MUST | Every predicate kind MUST have a truth table covering well-formed and malformed inputs, and a predicate kind without one MUST fail the build. | I7 | T-P3-R06 | §B P3 §4 |
 | P3-R07 | MUST | Parsers MUST reject duplicate JSON object keys (never last-wins), NaN and Infinity in decimals, and any value that cannot be represented exactly in the declared type. | I7 | T-P3-R07 | §B P3 §6 |
-| P3-R08 | MUST | If the budget store is unavailable, consequential actions MUST be denied (fail closed); reads MAY proceed only as the mandate's read policy explicitly allows, and that policy MUST NOT reach a consequential effect. | I7 | T-P3-R08 | §B P3 §5 |
+| P3-R08 | MUST | If the budget store is unavailable, consequential actions MUST be denied (fail closed); reads MAY proceed only as the mandate's read policy explicitly allows, and that policy MUST NOT reach a consequential effect. Production consequential spend REQUIRES a durable budget store: a spend-capable production gate (chain budget caps, a `sum_max` predicate, or a budget-key tool) configured without one MUST fail closed (at load, and again at decision time for an actual spend) rather than silently rely on predicates alone. | I7 | T-P3-R08 | §B P3 §5 |
 | P3-R09 | MUST | Time-window evaluation MUST follow an explicitly declared boundary convention (half-open `[from, until)` recommended) in UTC; if the convention is not declared, the result MUST be Indeterminate. | I7 | T-P3-R09 | §B P3 §10 |
 | P3-R10 | SHOULD | The truth tables and malformed-input corpus SHOULD be published as language-neutral golden vectors consumable by any future implementation. | I6 | T-P3-R10 | §B P3 §8 |
 
@@ -51,7 +53,7 @@ Budget token
   key digest | amount | unit | envelope_digest | nonce | ttl | state
 ```
 
-Evaluation is total: for every (predicate, envelope) pair it returns exactly one EvalResult, including on malformed input.
+Evaluation is total: for every (predicate, envelope) pair it returns exactly one EvalResult, including on malformed input. `bool` and `set` have equality only (R04): `eq`/`in` over them decide by value/membership, and any ordering predicate over them is Indeterminate.
 
 ## P3.4 State machines
 
@@ -99,7 +101,7 @@ Attribute values can be sensitive (amounts, identifiers, resource names). Receip
 | R01 | Each kind evaluates over a matching envelope value. | A float where an int is declared is not coerced; it is Indeterminate. | A JSON number `1e3` against an int operand is rejected, not silently 1000. |
 | R02 | One False among Trues ⇒ deny; one Indeterminate among Trues ⇒ deny; all True ⇒ allow; a bare grant with no predicates ⇒ allow (the permission match is the one True element, P1-R03 vector). | An implementation with "default True" is caught by a no-predicates, no-matching-permission case that must deny (no allow by default). | False + Indeterminate ⇒ deny (never "Indeterminate wins as allow"); an all-True predicate set with no matching grant denies (the permission-match element is False); an implementation that treats an empty combined set as allow is caught by the defensive empty-set rule. |
 | R03 | `500` int satisfies `max 500`. | `"500"` string against `max 500` must be Indeterminate, never True. | `"USD-minor"` amount compared to `"USD"` unit is Indeterminate. |
-| R04 | UTC times compare correctly across offsets. | A naive timestamp is Indeterminate. | A time exactly at the skew boundary is decided by the declared policy, not by host clock. |
+| R04 | UTC times compare correctly across offsets; `amount`+`currency` synthesizes to tagged minor-unit money and compares in minor units. | A naive timestamp is Indeterminate; `max`/`min` over a `bool` or a `set` is Indeterminate (equality only, no order). | A time exactly at the skew boundary is decided by the declared policy, not by host clock; a fractional-minor-unit or unknown-currency amount is denied at the envelope boundary, never rounded. |
 | R05 | Same nonce consumed twice: second is rejected. | A non-atomic reserve allows two concurrent spends; test with N parallel reservations. | A token replayed against a different envelope digest is rejected. |
 | R06 | Table-driven test enumerates every registered kind and asserts a truth table exists. | A new kind added without a table fails the build. | A kind present in the registry but unreachable through the parser still needs a table. |
 | R07 | Strict parser accepts well-formed input. | `{"a":1,"a":2}` is rejected, not last-wins. | `NaN`, `Infinity`, `-0` in a decimal are rejected. |

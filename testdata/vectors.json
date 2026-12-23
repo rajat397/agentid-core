@@ -2691,11 +2691,15 @@
       }
     },
     {
-      "digest": "1839e5824a5738bf39552b01017a40bee08f700adec770db3b0195352c50853d",
+      "digest": "ec47efd971f7545523f14ebedfd62e4552a8f9d6c6fec3bb97445b2705d66b14",
       "envelope": {
         "action": "ad.credit.purchase",
         "attributes": {
-          "amount": "2000.00",
+          "amount": {
+            "kind": "decimal",
+            "unit": "USD-minor",
+            "value": "200000"
+          },
           "budget_key": "ads_q4",
           "currency": "USD"
         },
@@ -3109,6 +3113,26 @@
           "class": "malformed",
           "name": "missing attribute",
           "want": "indeterminate"
+        },
+        {
+          "atom": {
+            "path": "/attributes/tags",
+            "type": "max",
+            "value": "1"
+          },
+          "class": "malformed",
+          "name": "set has no order (equality only)",
+          "want": "indeterminate"
+        },
+        {
+          "atom": {
+            "path": "/attributes/flag",
+            "type": "max",
+            "value": "1"
+          },
+          "class": "malformed",
+          "name": "bool ordering is indeterminate (equality only)",
+          "want": "indeterminate"
         }
       ],
       "min": [
@@ -3150,6 +3174,26 @@
           },
           "class": "malformed",
           "name": "missing attribute",
+          "want": "indeterminate"
+        },
+        {
+          "atom": {
+            "path": "/attributes/tags",
+            "type": "min",
+            "value": "1"
+          },
+          "class": "malformed",
+          "name": "set has no order (equality only)",
+          "want": "indeterminate"
+        },
+        {
+          "atom": {
+            "path": "/attributes/flag",
+            "type": "min",
+            "value": "1"
+          },
+          "class": "malformed",
+          "name": "bool ordering is indeterminate (equality only)",
           "want": "indeterminate"
         }
       ],

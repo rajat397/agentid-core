@@ -88,7 +88,7 @@ func (p AWSSecretsManagerProvider) Resolve(credentialEnv string) (string, error)
 		SecretString string `json:"SecretString"`
 		SecretBinary string `json:"SecretBinary"`
 	}
-	if err := json.Unmarshal(respBody, &doc); err != nil {
+	if err := DecodeJSONInto(respBody, &doc); err != nil {
 		return "", fmt.Errorf("secretsmanager get %s: invalid response: %w", credentialEnv, err)
 	}
 	if doc.SecretString != "" {

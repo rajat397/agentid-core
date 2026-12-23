@@ -148,12 +148,63 @@ func startBudgetHeartbeat(store *BudgetStore, reservation *BudgetReservation) fu
 	}
 }
 
+// productionSpendAuthority reports whether a config authorizes consequential
+// spend through the cumulative budget machinery: the chain carries budget
+// caps (P2 BudgetRefs) or a sum_max predicate, or a tool mapping carries a
+// budget key (the reservation path). It is the spend-capable half of the
+// production gate rule (founder decision 1): a production gate with spend
+// authority and no durable store must not load, because the predicates alone
+// do not bound cumulative spend. The empty string means no spend authority,
+// so a non-spend production gate needs no store.
+func productionSpendAuthority(config MCPWrapperConfig) (string, error) {
+	refs, err := budgetCapsFromChain(config.Chain)
+	if err != nil {
+		return "", err
+	}
+	if len(refs) > 0 {
+		return "its delegation chain carries budget caps", nil
+	}
+	if len(config.Chain) > 0 {
+		if _, atoms, err := Normalize(config.Chain[len(config.Chain)-1].Constraints); err == nil {
+			for _, atom := range atoms {
+				if atom.Type == "sum_max" {
+					return "its delegation carries a sum_max predicate", nil
+				}
+			}
+		}
+	}
+	for _, tool := range config.Tools {
+		if tool.BudgetKey != "" {
+			return "a tool mapping carries a budget key", nil
+		}
+		for _, arg := range tool.AllowedArgs {
+			if arg == "amount" {
+				return "a tool mapping accepts an amount argument", nil
+			}
+		}
+	}
+	return "", nil
+}
+
 // reserveActionBudget reserves the action's spend against its budget key when
 // the gate has a store. A nil reservation means the action spends nothing
 // (no budget key, no amount, or a zero amount).
 func (w *MCPWrapper) reserveActionBudget(action map[string]any) (*BudgetReservation, error) {
 	store := w.config.BudgetStore
 	if store == nil {
+		// Decision-time backstop for founder decision 1: a production
+		// wrapper that somehow loaded without a store (hand-built config,
+		// reload race) still fails closed on an actual spend. Non-production
+		// fleets keep the local predicates-only path by existing semantics.
+		if w.config.Fleet == "production" {
+			if raw, ok := action["amount"]; ok && (stringField(action, "budget_key") != "" || stringField(action, "currency") != "") {
+				if amount, err := toDecimal(raw); err != nil || amount.Sign() != 0 {
+					return nil, &BudgetError{Code: ChainErrBudget, Detail: fmt.Sprintf(
+						"production spend requires a durable budget store; refusing spend on budget key %q without one (PR-E006)",
+						stringField(action, "budget_key"))}
+				}
+			}
+		}
 		return nil, nil
 	}
 	key := stringField(action, "budget_key")

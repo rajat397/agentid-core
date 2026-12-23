@@ -278,10 +278,11 @@ func taggedAttributeValue(m map[string]any) (AttributeValue, error) {
 
 func isNumericKind(kind ValueKind) bool { return kind == ValueInt || kind == ValueDecimal }
 
-// compareValues is the total order per type (P3-R04). The numeric family (int
-// and decimal share the exact rational order) compares exactly; money compares
-// in whole minor units of one explicit currency; time normalizes to UTC and
-// applies the declared skew; strings order lexically. Any other pair is a
+// compareValues is the order per type (P3-R04, founder decision 4): the
+// ordered types are int/decimal (exact rational order; money in whole minor
+// units of one explicit currency), time (UTC, declared skew) and string
+// (lexical). `set` and `bool` are equality-only: an ordering comparison
+// against them is Indeterminate, never an invented order. Any other pair is a
 // cross-kind comparison, which is Indeterminate (P3-R03 / PR-E004). Units must
 // agree exactly, including unitless versus unit-bearing.
 func compareValues(left, right AttributeValue, policy EvalPolicy) (int, EvalResult, bool) {

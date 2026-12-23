@@ -86,7 +86,7 @@ func NewAWSKMSSigner(keyID, endpoint, region string) (Signer, error) {
 			return nil, fmt.Errorf("aws kms %s: HTTP %d: %s", target, resp.StatusCode, strings.TrimSpace(string(respBody)))
 		}
 		var out map[string]any
-		if err := json.Unmarshal(respBody, &out); err != nil {
+		if err := DecodeJSONInto(respBody, &out); err != nil {
 			return nil, fmt.Errorf("aws kms %s: invalid response: %w", target, err)
 		}
 		return out, nil
@@ -175,7 +175,7 @@ func NewGCPKMSSigner(keyVersion, endpoint string) (Signer, error) {
 			return nil, fmt.Errorf("gcp kms %s: HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(respBody)))
 		}
 		var out map[string]any
-		if err := json.Unmarshal(respBody, &out); err != nil {
+		if err := DecodeJSONInto(respBody, &out); err != nil {
 			return nil, fmt.Errorf("gcp kms %s: invalid response: %w", path, err)
 		}
 		return out, nil
