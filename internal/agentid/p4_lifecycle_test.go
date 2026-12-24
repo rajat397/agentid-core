@@ -353,8 +353,10 @@ func TestP4RevocationBound(t *testing.T) {
 		t.Fatalf("bound = %v want %v", got, want)
 	}
 	profile.MaxStatusAge, profile.MaxClockSkew = 300, 60
-	if got, want := revocationBound(0, profile), 360*time.Second; got != want {
-		t.Fatalf("bound without bundle TTL = %v want %v", got, want)
+	// P4-C (F10): no bundle TTL means no finite bound can be claimed; 0 is the
+	// unbounded/undeclared sentinel rather than an advisory finite sum.
+	if got := revocationBound(0, profile); got != 0 {
+		t.Fatalf("bound without bundle TTL = %v want 0 (unbounded sentinel)", got)
 	}
 }
 
@@ -370,8 +372,8 @@ func TestP4StatusSkewBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrapper, _ := p4StatusWrapper(t, token, statusSigner, rootPub, rootSigner, leafSigner)
-	if got := wrapper.RevocationBound(); got != 90*time.Second {
-		t.Fatalf("wrapper revocation bound = %v, want 90s (no bundle TTL declared)", got)
+	if got := wrapper.RevocationBound(); got != 0 {
+		t.Fatalf("wrapper revocation bound = %v, want 0 (no bundle TTL declared, unbounded sentinel)", got)
 	}
 	// ExampleProfile skew is 30s: the 20s-future token loads and serves.
 	if resp := p4Call(wrapper); AsMap(resp["error"]) != nil {

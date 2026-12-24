@@ -50,6 +50,13 @@ type CompileOptions struct {
 	// distinct signers, because the gate refuses a widening bundle without
 	// them.
 	BundleSigners []Signer
+	// P4 lifecycle deployment config stamped into mcp.json. Lifecycle store
+	// directories require LifecycleTrustedKeys (JSON kid->public PEM) so the
+	// loader can pin every store's verification keys (fail closed).
+	KillSwitchDir        string
+	BreakGlassDir        string
+	RecertificationDir   string
+	LifecycleTrustedKeys string
 }
 
 // readMandateFile parses a mandate file (JSON, YAML subset, or signed

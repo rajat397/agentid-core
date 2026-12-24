@@ -1,0 +1,254 @@
+package agentid
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// P4-C (adversarial P2/F7): when a break-glass grant is consumed at the gate,
+// the signed receipt records the grant id, scope and role as an obligation so
+// the allowance is never silent.
+func TestP4CBreakGlassGateRecordsGrantInReceipt(t *testing.T) {
+	s1, _ := newSigner(t, "p4c_ev1")
+	s2, _ := newSigner(t, "p4c_ev2")
+	bg := NewBreakGlassStore("", p4cTrustedKeys(s1, s2))
+	grant := p4bGrant(t, bg, "bg-evidence", "system:meta-ads", time.Now().Add(time.Hour), s1, s2)
+	if _, err := bg.Activate(grant.ID); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	wrapper, _ := p4bWrapper(t, func(c *MCPWrapperConfig) {
+		c.MandateDigest = "digest-bg-ev"
+		c.MandateIssuedAt = now.Add(-48 * time.Hour)
+		c.RecertifyEvery = time.Hour
+		c.Recerts = NewRecertStore("", nil)
+		c.BreakGlass = bg
+		c.BreakGlassRule = &BreakGlassRule{Role: "oncall", Dual: true, ReviewRequired: true}
+	})
+	if resp := p4Call(wrapper); AsMap(resp["error"]) != nil {
+		t.Fatalf("break-glass allowed call failed: %v", resp["error"])
+	}
+	receipt := wrapper.ledger.Receipts[len(wrapper.ledger.Receipts)-1]
+	obligations := receipt.Decision["obligations"]
+	raw, err := CanonicalJSON(obligations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(raw); !containsAll(got, `"type":"break_glass"`, `"grant_id":"bg-evidence"`, `"scope":"system:meta-ads"`) {
+		t.Fatalf("receipt does not record break-glass use: %s", got)
+	}
+}
+
+func containsAll(s string, parts ...string) bool {
+	for _, p := range parts {
+		if !strings.Contains(s, p) {
+			return false
+		}
+	}
+	return true
+}
+
+func p4cWriteWrapper(t *testing.T, mutate func(*MCPWrapperConfig)) (*MCPWrapper, *int64) {
+	t.Helper()
+	t.Setenv("P4C_WRITE_SECRET", "p4c-secret")
+	var hits int64
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&hits, 1)
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(downstream.Close)
+	subject := map[string]any{"type": "human", "id": "usr_p4c"}
+	constraints := map[string]any{"permissions": []any{map[string]any{
+		"action": "support.ticket.update", "system": "zendesk"}}}
+	rootSigner, rootPub := newSigner(t, "p4c_w_root")
+	leafSigner, _ := newSigner(t, "p4c_w_leaf")
+	root, err := CreateDelegation(nil, subject, "root-agent", constraints, "2030-01-01T00:00:00Z",
+		DelegationOptions{Signer: rootSigner, NoPQ: true, ActorPublicPEM: leafPubBytes(t, leafSigner)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := CreateDelegation(nil, subject, "leaf-agent", constraints, "2030-01-01T00:00:00Z",
+		DelegationOptions{Signer: leafSigner, NoPQ: true, Parent: &root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := MCPWrapperConfig{
+		Tools: []ToolMapping{{
+			Name: "update_ticket", Action: "support.ticket.update", System: "zendesk",
+			ResourceType: "ticket", ResourceIDField: "ticket_id",
+			AllowedArgs: []string{"ticket_id"}, Stage: StageWrite,
+			Provenance: ProvenanceTrusted, DownstreamURL: downstream.URL,
+			DownstreamMethod: "POST", CredentialEnv: "P4C_WRITE_SECRET",
+		}},
+		Chain: []Delegation{root, leaf}, Profile: mcpTestProfile(), RootKeyPEM: rootPub,
+		Signer: leafSigner,
+	}
+	if mutate != nil {
+		mutate(&config)
+	}
+	wrapper, err := NewMCPWrapper(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wrapper, &hits
+}
+
+// P4-C (adversarial P2/F8): recertification gates every mutation stage
+// (write and side_effect), not only side_effect; reads stay ungated.
+func TestP4CWriteStageRequiresRecert(t *testing.T) {
+	now := time.Now().UTC()
+	wrapper, hits := p4cWriteWrapper(t, func(c *MCPWrapperConfig) {
+		c.MandateDigest = "digest-write"
+		c.MandateIssuedAt = now.Add(-48 * time.Hour)
+		c.RecertifyEvery = 24 * time.Hour
+	})
+	resp := wrapper.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "update_ticket",
+			"arguments": map[string]any{"ticket_id": "t1"}},
+	})
+	if AsMap(resp["error"]) == nil {
+		t.Fatal("write-stage mutation allowed past the recertification window")
+	}
+	if reason := lastReceiptReason(t, wrapper); !containsAll(reason, "recert_due") {
+		t.Fatalf("write-stage denial does not name recert_due: %s", reason)
+	}
+	if atomic.LoadInt64(hits) != 0 {
+		t.Fatal("write-stage mutation reached downstream past recertification window")
+	}
+}
+
+// P4-C (adversarial P2/F7): a break-glass grant is bounded and its role must
+// match the mandate's break-glass rule before the gate consumes it.
+func TestP4CBreakGlassRequestEnforcesMaxTTL(t *testing.T) {
+	s1, _ := newSigner(t, "p4c_ttl1")
+	s2, _ := newSigner(t, "p4c_ttl2")
+	store := NewBreakGlassStore("", p4cTrustedKeys(s1, s2))
+	now := time.Now()
+	if _, err := store.Request("bg-long", "system:meta-ads", "oncall", "incident", p4bPrincipal("req"),
+		now.Add(48*time.Hour)); err == nil || !strings.Contains(err.Error(), "maximum TTL") {
+		t.Fatalf("oversized break-glass TTL accepted: %v", err)
+	}
+	if _, err := store.Request("bg-ok", "system:meta-ads", "oncall", "incident", p4bPrincipal("req"),
+		now.Add(time.Hour)); err != nil {
+		t.Fatalf("in-bound break-glass TTL refused: %v", err)
+	}
+}
+
+func TestP4CBreakGlassGateRequiresMatchingRole(t *testing.T) {
+	s1, _ := newSigner(t, "p4c_role1")
+	s2, _ := newSigner(t, "p4c_role2")
+	bg := NewBreakGlassStore("", p4cTrustedKeys(s1, s2))
+	future := time.Now().Add(time.Hour)
+	req, err := bg.Request("bg-role", "system:meta-ads", "other-role", "incident", p4bPrincipal("req"), future)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig1, _ := BreakGlassSignatureFor(s1, "alice", req)
+	sig2, _ := BreakGlassSignatureFor(s2, "bob", req)
+	if _, err := bg.Grant("bg-role", []BreakGlassSignature{sig1, sig2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bg.Activate("bg-role"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	wrapper, hits := p4bWrapper(t, func(c *MCPWrapperConfig) {
+		c.MandateDigest = "digest-bg-role"
+		c.MandateIssuedAt = now.Add(-48 * time.Hour)
+		c.RecertifyEvery = time.Hour
+		c.Recerts = NewRecertStore("", nil)
+		c.BreakGlass = bg
+		c.BreakGlassRule = &BreakGlassRule{Role: "oncall", Dual: true, ReviewRequired: true}
+	})
+	if resp := p4Call(wrapper); AsMap(resp["error"]) == nil {
+		t.Fatal("break-glass grant with wrong role substituted recert re-approval")
+	}
+	if atomic.LoadInt64(hits) != 0 {
+		t.Fatal("wrong-role break-glass call reached downstream")
+	}
+}
+
+// P4-C (adversarial P3/F13): kill-switch verification against pinned keys
+// rejects a forged re-enable record signed by an unpinned carried key.
+func TestP4CKillSwitchPinnedRejectsForgedCarriedKeyRecord(t *testing.T) {
+	activator, _ := newSigner(t, "p4c_ks_pin")
+	attacker, _ := newSigner(t, "p4c_ks_attacker")
+	dir := t.TempDir()
+	pinned := NewKillSwitchStore(dir, p4cTrustedKeys(activator))
+	if _, err := pinned.Activate("fleet", p4bPrincipal("alice"), activator); err != nil {
+		t.Fatal(err)
+	}
+	attackerPub, err := attacker.PublicKey(attacker.Kid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := KillSwitchRecord{
+		Scope: "fleet", State: "re_enabled",
+		ActivatedBy: p4bPrincipal("alice"), ActivatedAt: time.Now().UTC(),
+		SignerPublic: attackerPub,
+	}
+	rec.Signature, err = attacker.Sign(rec.body())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.ReceiptID = killSwitchReceiptID(rec)
+	data, err := json.Marshal(killSwitchDoc{Records: []KillSwitchRecord{rec}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "kill-switches.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, hit, err := pinned.Check([]string{"agent"}, "digest"); err == nil || hit {
+		t.Fatalf("forged carried-key kill-switch record accepted: hit=%v err=%v", hit, err)
+	}
+}
+
+// P4-C (adversarial P0/F1): corrupt persisted break-glass state makes every
+// mutation fail closed instead of overwriting or trusting stale memory.
+func TestP4CBreakGlassCorruptStateFailsClosedOnMutation(t *testing.T) {
+	s1, _ := newSigner(t, "p4c_corrupt1")
+	s2, _ := newSigner(t, "p4c_corrupt2")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "break-glass.json")
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewBreakGlassStore(dir, p4cTrustedKeys(s1, s2))
+	if _, err := store.Request("bg-x", "system:meta-ads", "oncall", "incident", p4bPrincipal("req"),
+		time.Now().Add(time.Hour)); err == nil {
+		t.Fatal("Request succeeded over corrupt persisted state")
+	}
+	if _, err := store.Grant("bg-x", nil); err == nil {
+		t.Fatal("Grant succeeded over corrupt persisted state")
+	}
+	if _, err := store.Activate("bg-x"); err == nil {
+		t.Fatal("Activate succeeded over corrupt persisted state")
+	}
+}
+
+// P4-C (adversarial P1/F3): a break-glass signature must name a non-empty identity.
+func TestP4CBreakGlassRejectsEmptyIdentity(t *testing.T) {
+	s1, _ := newSigner(t, "p4c_empty1")
+	s2, _ := newSigner(t, "p4c_empty2")
+	store := NewBreakGlassStore("", p4cTrustedKeys(s1, s2))
+	grant, err := store.Request("bg-empty", "system:meta-ads", "oncall", "incident", p4bPrincipal("req"),
+		time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig1, _ := BreakGlassSignatureFor(s1, "", grant)
+	sig2, _ := BreakGlassSignatureFor(s2, "bob", grant)
+	if _, err := store.Grant("bg-empty", []BreakGlassSignature{sig1, sig2}); err == nil {
+		t.Fatal("break-glass grant accepted an empty identity")
+	}
+}

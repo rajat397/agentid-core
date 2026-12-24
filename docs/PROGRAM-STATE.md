@@ -4,6 +4,12 @@ Updated: 2026-12-02
 
 > Canonical cross-repo program state lives in `/home/rajat/agent-identity/docs/PROGRAM-STATE.md`. This file retains the historical UI/UX task record below.
 
+## Current task (ideal-state implementation, 2026-12-25)
+- Task: exhaustive implementation of every point from the ideal-state vision/design docs (`docs/ideal-state/`), one point at a time, TDD-first + Ponytail. Tracker: `docs/ideal-state/IMPLEMENTATION.md`.
+- Completed: P1-P3 slices; P4-A, P4-B, and P4-C (fixes all 13 P4-A/B adversarial findings: pinned `lifecycle_trusted_keys` for enabling transitions/loader/compile, break-glass re-verification + fail-closed state, authenticated dual-control distinctness, reload status-pin copy, separate `mandate_issued_at` recert anchor, MCP `Effect` stamp, break-glass role/TTL/receipt obligations, write-stage recert gating, offline status report corrections, unbounded `RevocationBound` sentinel, `agentid lifecycle` operator CLI, recert decision semantics, extra falsifier tests).
+- Open: P4-R02/R03/R04/R11 remain partial; P5-P21 not started.
+- Next move: commit P4-C, run adversarial review on P4-C, then continue to P5.
+
 ## Current task
 v0.2.0 released and installer-verified (see `docs/reference/funnel-check-evidence.md`); T29 live leg done. This file is a historical UI/UX record — canonical cross-repo state is in `agent-identity/docs/PROGRAM-STATE.md`.
 

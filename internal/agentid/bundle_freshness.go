@@ -12,16 +12,18 @@ import (
 const DefaultBundleTTL = 168 * time.Hour
 
 // revocationBound is the declared worst-case revocation bound (P4-R03):
-// bundle TTL + status max-age + clock skew. A zero bundle TTL means no bundle
-// cache bound is declared (the status components still bind). Push may shorten
-// the effective bound; pull is the floor. Each component is also enforced
-// individually at the gate (bundle TTL per call, live status max-age per
-// call), so no cache can extend a revocation past the sum.
+// bundle TTL + status max-age + clock skew. A non-positive bundle TTL returns
+// 0, the unbounded/undeclared sentinel: when the bundle cache has no bound,
+// no finite total bound may be claimed (the individual status components still
+// bind, but the sum is not finite). Push may shorten the effective bound; pull
+// is the floor. Each component is also enforced individually at the gate
+// (bundle TTL per call, live status max-age per call), so no cache can extend
+// a revocation past the sum when every component is declared.
 func revocationBound(bundleTTL time.Duration, profile Profile) time.Duration {
-	bound := bundleTTL
-	if bound < 0 {
-		bound = 0
+	if bundleTTL <= 0 {
+		return 0
 	}
+	bound := bundleTTL
 	if profile.MaxStatusAge > 0 {
 		bound += time.Duration(profile.MaxStatusAge) * time.Second
 	}

@@ -20,12 +20,15 @@ type ActOptions struct {
 	// signed synchronously, the receipt is marked pending_pq, and it is
 	// durably enqueued to PQQueueDir for a later drain. Applies to allowed
 	// receipts only; denied receipts sign synchronously as before.
-	PQAsync       bool
-	PQQueueDir    string
-	ExtraSigners  []Signer
-	StatusLookup  func(uri string, idx int) (int, error)
-	ExtraProfiles []Profile
-	Trace         *TraceContext
+	PQAsync      bool
+	PQQueueDir   string
+	ExtraSigners []Signer
+	// ExtraObligations are recorded in the signed receipt's decision
+	// obligations (e.g., break-glass grant consumption at the gate).
+	ExtraObligations []any
+	StatusLookup     func(uri string, idx int) (int, error)
+	ExtraProfiles    []Profile
+	Trace            *TraceContext
 }
 
 // Act validates an action, mints the receipt, and appends it to the ledger.
@@ -58,6 +61,9 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	}
 	if err != nil {
 		return nil, ValidationResult{}, err
+	}
+	if len(opts.ExtraObligations) > 0 {
+		result.Obligations = append(append([]any{}, result.Obligations...), opts.ExtraObligations...)
 	}
 
 	previous := "0000000000000000000000000000000000000000000000000000000000000000"

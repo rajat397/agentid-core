@@ -86,7 +86,8 @@ func errorText(t *testing.T, resp map[string]any) string {
 func TestP4BKillSwitchScopesAndDualControlReEnable(t *testing.T) {
 	activator, _ := newSigner(t, "p4b_activator")
 	other, _ := newSigner(t, "p4b_other")
-	store := NewKillSwitchStore("", nil)
+	// P4-C security fix: enabling transitions (re-enable) require pinned trusted keys.
+	store := NewKillSwitchStore("", p4cTrustedKeys(activator, other))
 	wrapper, hits := p4bWrapper(t, func(c *MCPWrapperConfig) {
 		c.KillSwitches = store
 		c.MandateDigest = "digest-p4b"
@@ -265,7 +266,7 @@ func TestP4BKillSwitchDeniesWhenSignerDown(t *testing.T) {
 
 func p4bGrant(t *testing.T, store *BreakGlassStore, id, scope string, expires time.Time, signers ...Signer) BreakGlassGrant {
 	t.Helper()
-	grant, err := store.Request(id, scope, "incident INC-1", p4bPrincipal("requester"), expires)
+	grant, err := store.Request(id, scope, "oncall", "incident INC-1", p4bPrincipal("requester"), expires)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,11 +292,12 @@ func p4bGrant(t *testing.T, store *BreakGlassStore, id, scope string, expires ti
 func TestP4BBreakGlassLifecycle(t *testing.T) {
 	s1, _ := newSigner(t, "p4b_bg1")
 	s2, _ := newSigner(t, "p4b_bg2")
-	store := NewBreakGlassStore("", nil)
+	// P4-C security fix: break-glass enabling transitions require pinned trusted keys.
+	store := NewBreakGlassStore("", p4cTrustedKeys(s1, s2))
 	future := time.Now().Add(time.Hour)
 
 	// One signature is refused with LC-E008.
-	grant, err := store.Request("bg1", "system:meta-ads", "incident", p4bPrincipal("req"), future)
+	grant, err := store.Request("bg1", "system:meta-ads", "oncall", "incident", p4bPrincipal("req"), future)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,16 +369,17 @@ func TestP4BBreakGlassLifecycle(t *testing.T) {
 	if closed.State != "closed" || closed.ReviewReceiptID != "rcp_review_1" {
 		t.Fatalf("closed grant malformed: %+v", closed)
 	}
-	// Structural requirements at request: scope, justification, expiry.
+	// Structural requirements at request: scope, role, justification, expiry.
 	for _, req := range []struct {
-		id, scope, just string
-		exp             time.Time
+		id, scope, role, just string
+		exp                   time.Time
 	}{
-		{"x1", "", "incident", future},
-		{"x2", "system:meta-ads", "", future},
-		{"x3", "system:meta-ads", "incident", time.Time{}},
+		{"x1", "", "oncall", "incident", future},
+		{"x2", "system:meta-ads", "", "incident", future},
+		{"x3", "system:meta-ads", "oncall", "", future},
+		{"x4", "system:meta-ads", "oncall", "incident", time.Time{}},
 	} {
-		if _, err := store.Request(req.id, req.scope, req.just, p4bPrincipal("req"), req.exp); err == nil {
+		if _, err := store.Request(req.id, req.scope, req.role, req.just, p4bPrincipal("req"), req.exp); err == nil {
 			t.Errorf("grant request %+v accepted", req)
 		}
 	}
@@ -390,7 +393,7 @@ func TestP4BBreakGlassLifecycle(t *testing.T) {
 func TestP4BBreakGlassGateConsumptionIsScoped(t *testing.T) {
 	s1, _ := newSigner(t, "p4b_gg1")
 	s2, _ := newSigner(t, "p4b_gg2")
-	bg := NewBreakGlassStore("", nil)
+	bg := NewBreakGlassStore("", p4cTrustedKeys(s1, s2))
 	grant := p4bGrant(t, bg, "bg-gate", "system:meta-ads", time.Now().Add(time.Hour), s1, s2)
 	if _, err := bg.Activate(grant.ID); err != nil {
 		t.Fatal(err)
@@ -444,7 +447,9 @@ func TestP4BBreakGlassGateConsumptionIsScoped(t *testing.T) {
 // wrong-digest record is rejected and does not clear the due state.
 func TestP4BRecertDueBlocksAndRecertRecordReallows(t *testing.T) {
 	now := time.Now().UTC()
-	recerts := NewRecertStore("", nil)
+	// signer created below; store is pinned after signer creation
+	deciderEarly, _ := newSigner(t, "p4b_recert_pinned")
+	recerts := NewRecertStore("", p4cTrustedKeys(deciderEarly))
 	wrapper, hits := p4bWrapper(t, func(c *MCPWrapperConfig) {
 		c.MandateDigest = "digest-recert"
 		c.MandateVersion = 1
@@ -461,13 +466,17 @@ func TestP4BRecertDueBlocksAndRecertRecordReallows(t *testing.T) {
 	if reason := lastReceiptReason(t, wrapper); !strings.Contains(reason, "recert_due") {
 		t.Fatalf("denial does not name recert_due: %s", reason)
 	}
-	decider, _ := newSigner(t, "p4b_recert")
+	decider := deciderEarly
 	// Wrong-digest record: rejected as evidence for this mandate.
 	wrong, err := recerts.Record("other-digest", 1, "recertified", p4bPrincipal("carol"), decider, now)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// P4-C: verification requires pinned trusted keys (nil fails closed).
 	if err := VerifyRecertification(wrong, "digest-recert", 1, nil); err == nil {
+		t.Fatal("wrong-digest recertification record verified with nil trusted keys")
+	}
+	if err := VerifyRecertification(wrong, "digest-recert", 1, p4cTrustedKeys(decider)); err == nil {
 		t.Fatal("wrong-digest recertification record verified for this mandate")
 	}
 	if resp := p4Call(wrapper); AsMap(resp["error"]) == nil {

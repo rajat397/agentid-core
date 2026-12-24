@@ -329,8 +329,11 @@ type OfflineStatusEntry struct {
 	ExpiresAt         int64
 	AgeSeconds        int64
 	MaxAgeSeconds     int
+	URI               string
 	ReferencedRevoked bool
 	AnyRevoked        bool
+	MissingReference  bool
+	RefIndex          int
 	Label             string
 }
 
@@ -342,15 +345,26 @@ type OfflineStatusEntry struct {
 // REVOKED (printed as revocation, never plain valid); revocations at
 // unreferenced indexes do not revoke the report for other subjects.
 func OfflineStatusReport(bundle EvidenceBundle, now time.Time) []OfflineStatusEntry {
-	referenced := map[int]bool{}
+	type statusRef struct {
+		URI string
+		Idx int
+	}
+	referenced := map[statusRef]bool{}
+	refs := []statusRef{}
 	for _, raw := range bundle.Delegations {
 		if sl := AsMap(AsMap(raw)["status_list"]); sl != nil {
-			referenced[intValue(sl["idx"])] = true
+			ref := statusRef{URI: stringField(sl, "uri"), Idx: intValue(sl["idx"])}
+			if !referenced[ref] {
+				referenced[ref] = true
+				refs = append(refs, ref)
+			}
 		}
 	}
 	profileMaxAge := intValue(bundle.Profile["max_status_age"])
+	skew := int64(intValue(bundle.Profile["max_clock_skew"]))
 	nowUnix := now.Unix()
 	entries := make([]OfflineStatusEntry, 0, len(bundle.StatusTokens))
+	seen := map[statusRef]bool{}
 	for i, token := range bundle.StatusTokens {
 		entry := OfflineStatusEntry{Index: i}
 		parts := splitToken(token)
@@ -374,10 +388,10 @@ func OfflineStatusReport(bundle EvidenceBundle, now time.Time) []OfflineStatusEn
 		payload := AsMap(value)
 		entry.IssuedAt = int64(intValue(payload["iat"]))
 		entry.ExpiresAt = int64(intValue(payload["exp"]))
+		entry.URI = stringField(payload, "sub")
+		// P4-C (F9): report the true signed age, never clamped. A future iat is
+		// labelled UNVERIFIABLE below.
 		entry.AgeSeconds = nowUnix - entry.IssuedAt
-		if entry.AgeSeconds < 0 {
-			entry.AgeSeconds = 0
-		}
 		effectiveMax := profileMaxAge
 		if ttl := intValue(payload["ttl"]); ttl > 0 && (effectiveMax == 0 || ttl < effectiveMax) {
 			effectiveMax = ttl
@@ -396,16 +410,20 @@ func OfflineStatusReport(bundle EvidenceBundle, now time.Time) []OfflineStatusEn
 			continue
 		}
 		for idx, status := range statuses {
+			seen[statusRef{URI: entry.URI, Idx: idx}] = true
 			if status != StatusValid {
 				entry.AnyRevoked = true
-				if referenced[idx] {
+				if referenced[statusRef{URI: entry.URI, Idx: idx}] {
 					entry.ReferencedRevoked = true
 				}
 			}
 		}
+		future := entry.IssuedAt > nowUnix+skew
 		switch {
 		case entry.ReferencedRevoked:
 			entry.Label = OfflineStatusRevoked
+		case future:
+			entry.Label = OfflineStatusUnverifiable
 		case effectiveMax <= 0 || entry.AgeSeconds > int64(effectiveMax) ||
 			(entry.ExpiresAt > 0 && nowUnix > entry.ExpiresAt):
 			entry.Label = OfflineStatusValidAtDecisionTime
@@ -413,6 +431,16 @@ func OfflineStatusReport(bundle EvidenceBundle, now time.Time) []OfflineStatusEn
 			entry.Label = OfflineStatusCurrent
 		}
 		entries = append(entries, entry)
+	}
+	// P4-C (F9): a delegation reference with no bundled token is reported as
+	// UNVERIFIABLE rather than silently omitted.
+	for _, ref := range refs {
+		if !seen[ref] {
+			entries = append(entries, OfflineStatusEntry{
+				Index: -1, URI: ref.URI, RefIndex: ref.Idx,
+				MissingReference: true, Label: OfflineStatusUnverifiable,
+			})
+		}
 	}
 	return entries
 }

@@ -29,7 +29,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|mandate|doctor|receipts|budget|anchor|w5-demo|evidence|verify-anchor|verify-signed|verify-tsa|pq|template|pack|classify|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|mandate|doctor|receipts|budget|anchor|w5-demo|evidence|lifecycle|verify-anchor|verify-signed|verify-tsa|pq|template|pack|classify|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -67,6 +67,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdVerifyAnchor(args[1:], stdout)
 	case "evidence":
 		return cmdEvidence(args[1:], stdout, stderr)
+	case "lifecycle":
+		return cmdLifecycle(args[1:], stdout, stderr)
 	case "serve":
 		return cmdServe(args[1:], stdout, stderr)
 	case "mcp-serve":
@@ -1373,10 +1375,11 @@ func cmdSign(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdCompile(args []string, stdout, stderr io.Writer) int {
-	const usage = "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--draft] [--require-signed] [--trusted-signer pub.pem]... [--bundle-signer key.pem]... [--predecessor PREV.json] [--trust-baseline BASELINE.json]"
+	const usage = "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--draft] [--require-signed] [--trusted-signer pub.pem]... [--bundle-signer key.pem]... [--predecessor PREV.json] [--trust-baseline BASELINE.json] [--kill-switch-dir D] [--break-glass-dir D] [--recertification-dir D] [--lifecycle-trusted-keys FILE]"
 	mandatePath, toolsPath, outDir := "", "", ""
 	predecessorPath := ""
 	trustBaselinePath := ""
+	killSwitchDir, breakGlassDir, recertificationDir, lifecycleTrustedKeys := "", "", "", ""
 	requireSigned := false
 	draft := false
 	var trustedSignerPaths []string
@@ -1424,6 +1427,34 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			trustBaselinePath = v
+		case "--kill-switch-dir":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			killSwitchDir = v
+		case "--break-glass-dir":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			breakGlassDir = v
+		case "--recertification-dir":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			recertificationDir = v
+		case "--lifecycle-trusted-keys":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			lifecycleTrustedKeys = v
 		case "--mandate":
 			v, ok := next()
 			if !ok {
@@ -1454,7 +1485,9 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	opts := CompileOptions{RequireSigned: requireSigned, PredecessorPath: predecessorPath, Draft: draft}
+	opts := CompileOptions{RequireSigned: requireSigned, PredecessorPath: predecessorPath, Draft: draft,
+		KillSwitchDir: killSwitchDir, BreakGlassDir: breakGlassDir,
+		RecertificationDir: recertificationDir, LifecycleTrustedKeys: lifecycleTrustedKeys}
 	if trustBaselinePath != "" {
 		data, err := os.ReadFile(trustBaselinePath)
 		if err != nil {
@@ -2262,24 +2295,44 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 		// revocation as valid. The historical record stays intact; only
 		// the authority-now claim is refused (exit 3, like a pending PQ leg).
 		statusAgeDowngrade := false
+		anyRevoked, anyUnverifiable := false, false
 		for _, entry := range OfflineStatusReport(bundle, time.Now()) {
-			fmt.Fprintf(stdout, "status_token[%d]: status_age=%ds max_age=%ds status_validity=%s iat=%d\n",
-				entry.Index, entry.AgeSeconds, entry.MaxAgeSeconds, entry.Label, entry.IssuedAt)
-			if entry.Label == OfflineStatusRevoked {
+			if entry.MissingReference {
+				fmt.Fprintf(stdout, "status_ref[%s#%d]: status_validity=%s (no bundled status token for referenced delegation index)\n",
+					entry.URI, entry.RefIndex, entry.Label)
+				statusAgeDowngrade = true
+				anyUnverifiable = true
+				continue
+			}
+			fmt.Fprintf(stdout, "status_token[%d]: status_age=%ds max_age=%ds status_validity=%s iat=%d uri=%s\n",
+				entry.Index, entry.AgeSeconds, entry.MaxAgeSeconds, entry.Label, entry.IssuedAt, entry.URI)
+			switch entry.Label {
+			case OfflineStatusRevoked:
 				fmt.Fprintf(stdout, "status_token[%d]: REVOKED at referenced delegation index; historical record intact, current authority refused\n", entry.Index)
 				statusAgeDowngrade = true
-			} else if entry.Label != OfflineStatusCurrent {
+				anyRevoked = true
+			case OfflineStatusUnverifiable:
+				statusAgeDowngrade = true
+				anyUnverifiable = true
+			case OfflineStatusCurrent:
+			default:
 				statusAgeDowngrade = true
 			}
 		}
 		verdict := "VERIFIED"
-		if pqPending > 0 {
+		switch {
+		case anyRevoked:
+			// P4-C (F9): a referenced revocation is its own verdict, never the
+			// stale VALID_AT_DECISION_TIME label.
+			verdict = "REVOKED"
+		case anyUnverifiable:
+			verdict = "UNVERIFIABLE"
+		case statusAgeDowngrade:
+			verdict = "VALID_AT_DECISION_TIME"
+		case pqPending > 0:
 			// Both legs reported distinctly; a declared pending PQ leg is
 			// never presented as plain valid (design §4.1/D3).
 			verdict = "VERIFIED_PRIMARY_PQ_PENDING"
-		}
-		if statusAgeDowngrade {
-			verdict = "VALID_AT_DECISION_TIME"
 		}
 		fmt.Fprintf(stdout, "evidence bundle %s (%d receipts, %d delegations, %d anchors, %d status tokens; pq legs: %d complete, %d pending)\n",
 			verdict, len(bundle.Receipts), len(bundle.Delegations), len(bundle.Anchors), len(bundle.StatusTokens), pqComplete, pqPending)

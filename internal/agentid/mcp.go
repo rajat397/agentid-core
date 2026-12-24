@@ -454,15 +454,17 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		manifestDrift = request.ToolManifestDigest != "" && request.ToolManifestDigest != stringField(action, "tool_manifest_digest")
 	}
 	// P4-R10: a mandate past its recertification window is recert_due and a
-	// consequential (side-effect) call requires a recorded re-approval — a
-	// valid signed recertification record, or an approved recertification
-	// approval request bound to this envelope. The one documented
-	// break-glass consumption (P4-R06): under a mandate break-glass rule
-	// (dual + review required), an active scoped grant substitutes for that
-	// re-approval only; it never bypasses permission, status, kill-switch,
+	// consequential (write or side-effect) call requires a recorded
+	// re-approval — a valid signed recertification record, or an approved
+	// recertification approval request bound to this envelope. The one
+	// documented break-glass consumption (P4-R06): under a mandate break-glass
+	// rule (dual + review required), an active scoped grant substitutes for
+	// that re-approval only; it never bypasses permission, status, kill-switch,
 	// budget or ordinary approval checks. An expired/unreviewed covering
-	// grant denies with LC-E005 in the reason.
-	if stringField(action, "stage") == StageSideEffect && w.recertificationDue() &&
+	// grant denies with LC-E005 in the reason. A consumed grant is recorded in
+	// the signed receipt's obligations (P4-C F7: never silent).
+	var breakGlassUsed *BreakGlassGrant
+	if isConsequentialMutationStage(action) && w.recertificationDue() &&
 		!w.recertificationSatisfied(action, approvalRequestID) {
 		grant, bgErr := w.breakGlassAllowance(action)
 		if grant == nil {
@@ -491,6 +493,15 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			}
 			return response
 		}
+		breakGlassUsed = grant
+	}
+	var extraObligations []any
+	if breakGlassUsed != nil {
+		extraObligations = append(extraObligations, map[string]any{
+			"type": "break_glass", "grant_id": breakGlassUsed.ID, "scope": breakGlassUsed.Scope,
+			"role": breakGlassUsed.Role, "expires_at": breakGlassUsed.ExpiresAt.UTC().Format(time.RFC3339),
+			"status": "used",
+		})
 	}
 	w.refreshStatusFileIfChanged()
 	statusLookup := w.currentStatusLookup()
@@ -507,9 +518,10 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			w.config.RootKeyPEM, ActOptions{
 				Fleet: w.config.Fleet, Signer: w.config.Signer, PQSigner: w.config.PQSigner,
 				PQAsync: w.config.PQAsync, PQQueueDir: w.config.PQQueueDir,
-				Approval:     firstApproval(approval, w.config.Approval),
-				StatusLookup: statusLookup,
-				Trace:        w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,
+				Approval:         firstApproval(approval, w.config.Approval),
+				StatusLookup:     statusLookup,
+				ExtraObligations: extraObligations,
+				Trace:            w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,
 				RequireTrustedApprover: w.config.RequireTrustedApprover, TrustedApproverKeys: w.config.TrustedApproverKeys,
 			})
 	}()
@@ -804,6 +816,9 @@ func (w *MCPWrapper) actionFrom(mapping ToolMapping, arguments map[string]any) (
 	action["system"] = mapping.System
 	action["resource_type"] = mapping.ResourceType
 	action["stage"] = mapping.Stage
+	if mapping.Effect != "" {
+		action["effect"] = mapping.Effect
+	}
 	if mapping.Provenance != "" {
 		action["provenance"] = mapping.Provenance
 	}
@@ -991,6 +1006,10 @@ type MCPConfigFile struct {
 	// pre-signature load path.
 	Bundle            string   `json:"bundle,omitempty"`
 	BundleTrustedKeys []string `json:"bundle_trusted_keys,omitempty"`
+	// MandateIssuedAt is the mandate's own issuance stamp, carried across
+	// recompiles of the same mandate digest and kept separate from the
+	// bundle freshness window. It is the recertification anchor (P4-R10).
+	MandateIssuedAt string `json:"mandate_issued_at,omitempty"`
 	// Installable records the draft state of a compiled config: false means
 	// the mandate is policy-valid but carries no installable trust, and the
 	// gate must refuse it (P1-R01). Absent means installable (legacy configs
@@ -1089,11 +1108,12 @@ type MCPConfigFile struct {
 	// P4-B lifecycle stores (R06/R07/R10): directories holding the signed
 	// kill-switch, break-glass and recertification records; recertify_every
 	// and break_glass are stamped by compile from the mandate.
-	KillSwitchDir      string          `json:"kill_switch_dir,omitempty"`
-	BreakGlassDir      string          `json:"break_glass_dir,omitempty"`
-	RecertificationDir string          `json:"recertification_dir,omitempty"`
-	RecertifyEvery     string          `json:"recertify_every,omitempty"`
-	BreakGlass         *BreakGlassRule `json:"break_glass,omitempty"`
+	KillSwitchDir        string          `json:"kill_switch_dir,omitempty"`
+	BreakGlassDir        string          `json:"break_glass_dir,omitempty"`
+	RecertificationDir   string          `json:"recertification_dir,omitempty"`
+	LifecycleTrustedKeys string          `json:"lifecycle_trusted_keys,omitempty"`
+	RecertifyEvery       string          `json:"recertify_every,omitempty"`
+	BreakGlass           *BreakGlassRule `json:"break_glass,omitempty"`
 }
 
 func readOptional(path string) ([]byte, error) {
@@ -1205,15 +1225,33 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		return nil, fmt.Errorf("mandate version %d digest %q is below the configured floor %d/%q",
 			file.MandateVersion, file.MandateDigest, file.MandateFloorVersion, file.MandateFloorDigest)
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: issuedAt, BreakGlassRule: file.BreakGlass}
+	mandateIssuedAt := issuedAt
+	if file.MandateIssuedAt != "" {
+		parsed, perr := time.Parse(time.RFC3339, file.MandateIssuedAt)
+		if perr != nil {
+			return nil, fmt.Errorf("mandate_issued_at: %w", perr)
+		}
+		mandateIssuedAt = parsed
+	}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass}
+	var lifecycleTrustedKeys map[string]string
+	if file.LifecycleTrustedKeys != "" {
+		lifecycleTrustedKeys, err = LoadLifecycleTrustedKeys(file.LifecycleTrustedKeys)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if (file.KillSwitchDir != "" || file.BreakGlassDir != "" || file.RecertificationDir != "") && len(lifecycleTrustedKeys) == 0 {
+		return nil, errors.New("lifecycle_trusted_keys is required when lifecycle stores are configured (fail closed)")
+	}
 	if file.KillSwitchDir != "" {
-		config.KillSwitches = NewKillSwitchStore(file.KillSwitchDir, nil)
+		config.KillSwitches = NewKillSwitchStore(file.KillSwitchDir, lifecycleTrustedKeys)
 	}
 	if file.BreakGlassDir != "" {
-		config.BreakGlass = NewBreakGlassStore(file.BreakGlassDir, nil)
+		config.BreakGlass = NewBreakGlassStore(file.BreakGlassDir, lifecycleTrustedKeys)
 	}
 	if file.RecertificationDir != "" {
-		config.Recerts = NewRecertStore(file.RecertificationDir, nil)
+		config.Recerts = NewRecertStore(file.RecertificationDir, lifecycleTrustedKeys)
 	}
 	if file.RecertifyEvery != "" {
 		recertEvery, err := time.ParseDuration(file.RecertifyEvery)
@@ -1586,7 +1624,8 @@ func statusAcceptance(payload map[string]any) (uint64, string, error) {
 }
 
 // RevocationBound is this gate's declared revocation bound (P4-R03) from its
-// loaded bundle TTL and profile max-age/skew.
+// loaded bundle TTL and profile max-age/skew. Zero means unbounded: no
+// bundle TTL is declared, so no finite total bound is claimed.
 func (w *MCPWrapper) RevocationBound() time.Duration {
 	return revocationBound(w.config.BundleTTL, w.config.Profile)
 }
@@ -1659,12 +1698,15 @@ func (w *MCPWrapper) recertificationDue() bool {
 	}
 	var last time.Time
 	if w.config.Recerts != nil {
-		latest, found, err := w.config.Recerts.LastRecertified(w.config.MandateDigest, w.config.MandateVersion)
+		latest, found, err := w.config.Recerts.LatestDecision(w.config.MandateDigest, w.config.MandateVersion)
 		if err != nil {
 			return true
 		}
 		if found {
-			last = latest
+			if latest.Decision != "recertified" {
+				return true
+			}
+			last = latest.DecidedAt
 		}
 	}
 	return RecertDue(w.config.MandateIssuedAt, last, w.config.RecertifyEvery, time.Now().UTC())
@@ -1692,8 +1734,24 @@ func (w *MCPWrapper) breakGlassAllowance(action map[string]any) (*BreakGlassGran
 	if rule == nil || !rule.Dual || !rule.ReviewRequired || w.config.BreakGlass == nil {
 		return nil, nil
 	}
-	return w.config.BreakGlass.ActiveFor(stringField(action, "action"), stringField(action, "system"),
+	grant, err := w.config.BreakGlass.ActiveFor(stringField(action, "action"), stringField(action, "system"),
 		w.chainAgentIDs(), w.config.MandateDigest)
+	if err != nil || grant == nil {
+		return grant, err
+	}
+	if rule.Role != "" && grant.Role != rule.Role {
+		return nil, fmt.Errorf("LC-E005: break-glass grant %q role %q does not match mandate break_glass role %q",
+			grant.ID, grant.Role, rule.Role)
+	}
+	return grant, nil
+}
+
+// isConsequentialMutationStage reports whether an action mutates state
+// (write or side_effect). Recertification and break-glass gate every such
+// stage, not only side_effect.
+func isConsequentialMutationStage(action map[string]any) bool {
+	rank, ok := stageRank[stringField(action, "stage")]
+	return ok && rank >= stageRank[StageWrite]
 }
 
 // Ledger returns the wrapper's receipt ledger for evidence export and anchoring.

@@ -398,6 +398,30 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	if err != nil {
 		return "", nil, err
 	}
+	mandateCanonical, mandateHash, err := canonicalMandateDigest(&mandate)
+	if err != nil {
+		return "", nil, err
+	}
+	// P4-C (F5): the bundle freshness window and the mandate's recertification
+	// anchor are separate. Recompiling the same mandate (same digest) keeps
+	// its original mandate_issued_at even though the bundle gets a fresh
+	// issued_at, so a routine refresh cannot silently reset recert_due.
+	bundleIssuedAt := time.Now().UTC()
+	mandateIssuedAt := bundleIssuedAt
+	if existingData, rerr := os.ReadFile(filepath.Join(absOut, "mcp.json")); rerr == nil {
+		var existing MCPConfigFile
+		if json.Unmarshal(existingData, &existing) == nil && existing.MandateDigest == mandateHash {
+			for _, raw := range []string{existing.MandateIssuedAt, existing.BundleIssuedAt} {
+				if raw == "" {
+					continue
+				}
+				if parsed, perr := time.Parse(time.RFC3339, raw); perr == nil {
+					mandateIssuedAt = parsed
+					break
+				}
+			}
+		}
+	}
 	config := MCPConfigFile{
 		Mode:        OperatorModeEnforce,
 		Tools:       tools,
@@ -410,12 +434,9 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		// deployment points this at the key it actually trusts. A widening
 		// compile trusts every distinct bundle signer instead.
 		BundleTrustedKeys: bundleTrustedKeys,
-		BundleIssuedAt:    time.Now().UTC().Format(time.RFC3339),
+		BundleIssuedAt:    bundleIssuedAt.Format(time.RFC3339),
+		MandateIssuedAt:   mandateIssuedAt.Format(time.RFC3339),
 		BundleTTL:         DefaultBundleTTL.String(),
-	}
-	mandateCanonical, mandateHash, err := canonicalMandateDigest(&mandate)
-	if err != nil {
-		return "", nil, err
 	}
 	// P1-R04: every enforced element carries a pointer into a mandate clause,
 	// and an orphan fails compilation (MD-E008).
@@ -452,6 +473,34 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	// to the gate (the lifecycle store directories are deployment config).
 	config.RecertifyEvery = mandate.RecertifyEvery
 	config.BreakGlass = mandate.BreakGlass
+	// P4-C (F11): lifecycle store deployment paths and pinned keys are stamped
+	// when supplied; any lifecycle dir without pinned keys is refused here the
+	// same way the loader refuses it (fail closed).
+	if opts.KillSwitchDir != "" || opts.BreakGlassDir != "" || opts.RecertificationDir != "" {
+		if opts.LifecycleTrustedKeys == "" {
+			return "", nil, errors.New("lifecycle store directories require lifecycle_trusted_keys (fail closed)")
+		}
+	}
+	if opts.KillSwitchDir != "" {
+		if abs, err := filepath.Abs(opts.KillSwitchDir); err == nil {
+			config.KillSwitchDir = abs
+		}
+	}
+	if opts.BreakGlassDir != "" {
+		if abs, err := filepath.Abs(opts.BreakGlassDir); err == nil {
+			config.BreakGlassDir = abs
+		}
+	}
+	if opts.RecertificationDir != "" {
+		if abs, err := filepath.Abs(opts.RecertificationDir); err == nil {
+			config.RecertificationDir = abs
+		}
+	}
+	if opts.LifecycleTrustedKeys != "" {
+		if abs, err := filepath.Abs(opts.LifecycleTrustedKeys); err == nil {
+			config.LifecycleTrustedKeys = abs
+		}
+	}
 	configData, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return "", nil, err

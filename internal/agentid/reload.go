@@ -161,6 +161,11 @@ func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
 	w.statusLookup = candidate.statusLookup
 	w.statusMod = candidate.statusMod
 	w.statusSize = candidate.statusSize
+	// P4-C (F4): advance the serving status pin on successful reload so an
+	// older token/list cannot be replayed after a forward reload.
+	w.statusVersion = candidate.statusVersion
+	w.statusVersionSet = candidate.statusVersionSet
+	w.statusDigest = candidate.statusDigest
 	if w.config.OTelEndpoint != "" {
 		w.otelExporter = candidate.otelExporter
 	} else {

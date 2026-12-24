@@ -12,16 +12,20 @@ import (
 	"time"
 )
 
-// P4-B lifecycle stores (P4-R06/R07/R10). Each store follows the broker's
-// persistence pattern: a JSON document in a caller-owned directory holding
-// signed records (never secrets), re-read at the gate so the next
-// consequential call sees the current state. Verification uses the store's
-// TrustedKeys when configured; otherwise the signer public key carried in
-// the record (the rotation-ceremony pattern: operator identity is
-// self-asserted by the supplied key, no IdP binding claimed). A record that
-// does not verify is corrupt state and fails closed at the gate.
+// P4-B/C lifecycle stores (P4-R06/R07/R10). Each store persists signed
+// records in a caller-owned directory and re-reads at the gate so the next
+// consequential call sees current state.
+//
+// P4-C trust rule: authority-ENABLING transitions (break-glass grant
+// consumption, kill-switch re-enable, recertification clearing due) verify
+// ONLY against pinned TrustedKeys; empty pins fail closed. A carried public
+// key is never trusted for enabling. Kill-switch ACTIVATION is fail-safe
+// (deny-only): when no pins are configured it may verify against the carried
+// key so a self-asserted forged activation can only deny, never enable.
 
-// verifyRecordSignature checks one carried signature over body.
+// verifyRecordSignature verifies against pinned keys when configured, else
+// falls back to the carried public key. Use only for fail-safe deny-side
+// records (kill activation). Never for enabling transitions.
 func verifyRecordSignature(sig Signature, carriedPublic string, trusted map[string]string, body any) error {
 	if sig.Value == "" || sig.Kid == "" {
 		return errors.New("record signature missing")
@@ -30,6 +34,9 @@ func verifyRecordSignature(sig Signature, carriedPublic string, trusted map[stri
 		pem, ok := trusted[sig.Kid]
 		if !ok {
 			return fmt.Errorf("record signer %q is not a trusted key", sig.Kid)
+		}
+		if carriedPublic != "" && carriedPublic != pem {
+			return errors.New("carried signer public key does not match pinned key")
 		}
 		if !VerifySignature(sig.Alg, pem, body, sig.Value) {
 			return errors.New("record signature invalid")
@@ -41,6 +48,88 @@ func verifyRecordSignature(sig Signature, carriedPublic string, trusted map[stri
 	}
 	if !VerifySignature(sig.Alg, carriedPublic, body, sig.Value) {
 		return errors.New("record signature invalid")
+	}
+	return nil
+}
+
+// verifyRecordSignaturePinned verifies ONLY against pinned trusted keys.
+// Empty pins or a missing/mismatched key fails closed.
+func verifyRecordSignaturePinned(sig Signature, carriedPublic string, trusted map[string]string, body any) error {
+	if sig.Value == "" || sig.Kid == "" {
+		return errors.New("record signature missing")
+	}
+	if len(trusted) == 0 {
+		return errors.New("no pinned trusted keys configured (fail closed)")
+	}
+	pem, ok := trusted[sig.Kid]
+	if !ok {
+		return fmt.Errorf("record signer %q is not a trusted key", sig.Kid)
+	}
+	if carriedPublic != "" && carriedPublic != pem {
+		return errors.New("carried signer public key does not match pinned key")
+	}
+	if !VerifySignature(sig.Alg, pem, body, sig.Value) {
+		return errors.New("record signature invalid")
+	}
+	return nil
+}
+
+func trustedSignerPublic(signer Signer, trusted map[string]string) (string, error) {
+	pub, err := signerPublicOf(signer)
+	if err != nil {
+		return "", err
+	}
+	if len(trusted) == 0 {
+		return "", errors.New("no pinned trusted keys configured (fail closed)")
+	}
+	pem, ok := trusted[signer.Kid()]
+	if !ok || pem != pub {
+		return "", fmt.Errorf("signer %q is not a pinned trusted key", signer.Kid())
+	}
+	return pub, nil
+}
+
+func verifyBreakGlassSignatures(sigs []BreakGlassSignature, body map[string]any, trusted map[string]string) error {
+	if len(trusted) == 0 {
+		return errors.New("no pinned trusted keys configured (fail closed)")
+	}
+	if len(sigs) < 2 {
+		return errors.New("LC-E008: break-glass grant requires two distinct signatures")
+	}
+	kids := map[string]bool{}
+	pubs := map[string]bool{}
+	idents := map[string]bool{}
+	for _, sig := range sigs {
+		if sig.Identity == "" {
+			return errors.New("LC-E008: break-glass signature missing identity")
+		}
+		authKid := sig.Signature.Kid
+		if authKid == "" {
+			return errors.New("LC-E008: break-glass signature missing authenticated kid")
+		}
+		if sig.Kid != "" && sig.Kid != authKid {
+			return fmt.Errorf("LC-E008: break-glass outer kid %q does not match signature kid %q", sig.Kid, authKid)
+		}
+		pem, ok := trusted[authKid]
+		if !ok {
+			return fmt.Errorf("LC-E008: break-glass signer %q is not a trusted key", authKid)
+		}
+		pub := sig.PublicKey
+		if pub == "" {
+			pub = pem
+		}
+		if pub != pem {
+			return fmt.Errorf("LC-E008: break-glass signer %q key does not match pinned key", authKid)
+		}
+		if kids[authKid] || pubs[pub] || idents[sig.Identity] {
+			return errors.New("LC-E008: break-glass signatures must be distinct keys and identities")
+		}
+		kids[authKid] = true
+		pubs[pub] = true
+		idents[sig.Identity] = true
+		if err := verifyRecordSignaturePinned(sig.Signature, pub, trusted, body); err != nil {
+			return fmt.Errorf("break-glass signature by %q invalid: %w", sig.Identity, err)
+		}
 	}
 	return nil
 }
@@ -216,8 +305,8 @@ func (s *KillSwitchStore) Activate(scope string, by PrincipalRef, signer Signer)
 
 // ReEnable clears an active switch. Dual control (rotation-ceremony pattern):
 // the re-enabler must be a distinct identity AND use a distinct key from the
-// activator. The re-enabler's signature covers the updated record, which
-// retains the activation fields.
+// activator. Re-enable is authority-enabling, so it requires pinned trusted
+// keys and a pinned signer (P4-C: no self-asserted carried keys).
 func (s *KillSwitchStore) ReEnable(scope string, by PrincipalRef, signer Signer) (KillSwitchRecord, error) {
 	if err := validateKillScope(scope); err != nil {
 		return KillSwitchRecord{}, err
@@ -225,7 +314,7 @@ func (s *KillSwitchStore) ReEnable(scope string, by PrincipalRef, signer Signer)
 	if err := by.validate(); err != nil {
 		return KillSwitchRecord{}, err
 	}
-	pub, err := signerPublicOf(signer)
+	pub, err := trustedSignerPublic(signer, s.TrustedKeys)
 	if err != nil {
 		return KillSwitchRecord{}, err
 	}
@@ -245,6 +334,9 @@ func (s *KillSwitchStore) ReEnable(scope string, by PrincipalRef, signer Signer)
 		return KillSwitchRecord{}, fmt.Errorf("kill switch %q is not active", scope)
 	}
 	rec := records[idx]
+	if err := verifyRecordSignaturePinned(rec.Signature, rec.SignerPublic, s.TrustedKeys, rec.body()); err != nil {
+		return KillSwitchRecord{}, fmt.Errorf("active kill-switch record unverifiable against pinned keys: %w", err)
+	}
 	if by.Subject == rec.ActivatedBy.Subject {
 		return KillSwitchRecord{}, errors.New("re-enable requires an actor distinct from the activator")
 	}
@@ -347,6 +439,7 @@ type BreakGlassSignature struct {
 type BreakGlassGrant struct {
 	ID              string                `json:"id"`
 	Scope           string                `json:"scope"`
+	Role            string                `json:"role,omitempty"`
 	Justification   string                `json:"justification"`
 	RequestedBy     PrincipalRef          `json:"requested_by"`
 	State           string                `json:"state"`
@@ -357,7 +450,7 @@ type BreakGlassGrant struct {
 
 func (g BreakGlassGrant) body() map[string]any {
 	return map[string]any{
-		"id": g.ID, "scope": g.Scope, "justification": g.Justification,
+		"id": g.ID, "scope": g.Scope, "role": g.Role, "justification": g.Justification,
 		"requested_by": principalBody(g.RequestedBy),
 		"expires_at":   g.ExpiresAt.Format(time.RFC3339),
 	}
@@ -380,10 +473,37 @@ func BreakGlassSignatureFor(signer Signer, identity string, grant BreakGlassGran
 	return BreakGlassSignature{Kid: sig.Kid, Identity: identity, PublicKey: pub, Signature: sig}, nil
 }
 
+// DefaultMaxBreakGlassTTL bounds how long one break-glass grant can stay
+// active. A grant longer than this is refused at request time; deployments
+// that need a different bound set BreakGlassStore.MaxTTL explicitly.
+const DefaultMaxBreakGlassTTL = 24 * time.Hour
+
+// LoadLifecycleTrustedKeys reads a JSON object mapping key id -> public PEM
+// (the same format used by mcp.json lifecycle_trusted_keys).
+func LoadLifecycleTrustedKeys(path string) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]string{}
+	for kid, material := range AsMap(value) {
+		keys[kid] = stringValue(material)
+	}
+	if len(keys) == 0 {
+		return nil, errors.New("lifecycle_trusted_keys must contain at least one key")
+	}
+	return keys, nil
+}
+
 // BreakGlassStore persists break-glass grants.
 type BreakGlassStore struct {
 	Dir         string
 	TrustedKeys map[string]string
+	MaxTTL      time.Duration
 
 	mu     sync.Mutex
 	now    func() time.Time
@@ -403,23 +523,30 @@ type breakGlassDoc struct {
 	Grants []BreakGlassGrant `json:"grants"`
 }
 
-func (s *BreakGlassStore) loadFromDiskLocked() {
+func (s *BreakGlassStore) loadFromDiskLocked() error {
 	if s.Dir == "" {
-		return
+		return nil
 	}
 	data, err := os.ReadFile(s.path())
+	if errors.Is(err, os.ErrNotExist) {
+		s.grants = map[string]*BreakGlassGrant{}
+		return nil
+	}
 	if err != nil {
-		return
+		s.grants = map[string]*BreakGlassGrant{}
+		return fmt.Errorf("break-glass state unreadable: %w", err)
 	}
 	var doc breakGlassDoc
 	if err := DecodeJSONInto(data, &doc); err != nil {
-		return
+		s.grants = map[string]*BreakGlassGrant{}
+		return fmt.Errorf("break-glass state unreadable: %w", err)
 	}
 	s.grants = map[string]*BreakGlassGrant{}
 	for i := range doc.Grants {
 		g := doc.Grants[i]
 		s.grants[g.ID] = &g
 	}
+	return nil
 }
 
 func (s *BreakGlassStore) saveLocked() error {
@@ -441,6 +568,20 @@ func (s *BreakGlassStore) saveLocked() error {
 	return os.WriteFile(s.path(), data, 0o600)
 }
 
+// Get returns one persisted grant by id (ops/CLI surface).
+func (s *BreakGlassStore) Get(id string) (BreakGlassGrant, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadFromDiskLocked(); err != nil {
+		return BreakGlassGrant{}, err
+	}
+	g, ok := s.grants[id]
+	if !ok {
+		return BreakGlassGrant{}, fmt.Errorf("unknown break-glass grant %q", id)
+	}
+	return *g, nil
+}
+
 // expireLocked applies the structural expiry transition. Caller holds mu.
 func (s *BreakGlassStore) expireLocked(g *BreakGlassGrant) {
 	if (g.State == "granted" || g.State == "active") && !s.now().Before(g.ExpiresAt) {
@@ -448,24 +589,34 @@ func (s *BreakGlassStore) expireLocked(g *BreakGlassGrant) {
 	}
 }
 
-// Request opens a grant in `requested`. Scope, justification and a future
-// structural expiry are all required.
-func (s *BreakGlassStore) Request(id, scope, justification string, by PrincipalRef, expiresAt time.Time) (BreakGlassGrant, error) {
-	if id == "" || scope == "" || justification == "" {
-		return BreakGlassGrant{}, errors.New("break-glass grant needs id, scope and justification")
+// Request opens a grant in `requested`. Scope, role, justification and a
+// future structural expiry within the maximum TTL are all required.
+func (s *BreakGlassStore) Request(id, scope, role, justification string, by PrincipalRef, expiresAt time.Time) (BreakGlassGrant, error) {
+	if id == "" || scope == "" || role == "" || justification == "" {
+		return BreakGlassGrant{}, errors.New("break-glass grant needs id, scope, role and justification")
 	}
 	if err := by.validate(); err != nil {
 		return BreakGlassGrant{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.loadFromDiskLocked(); err != nil {
+		return BreakGlassGrant{}, fmt.Errorf("LC-E005: break-glass state unverifiable: %w", err)
+	}
 	if expiresAt.IsZero() || !expiresAt.After(s.now()) {
 		return BreakGlassGrant{}, errors.New("LC-E005: break-glass grant needs a structural expiry in the future")
+	}
+	maxTTL := s.MaxTTL
+	if maxTTL <= 0 {
+		maxTTL = DefaultMaxBreakGlassTTL
+	}
+	if expiresAt.After(s.now().Add(maxTTL)) {
+		return BreakGlassGrant{}, fmt.Errorf("LC-E005: break-glass grant expiry exceeds maximum TTL %s", maxTTL)
 	}
 	if _, exists := s.grants[id]; exists {
 		return BreakGlassGrant{}, fmt.Errorf("break-glass grant %q already exists", id)
 	}
-	g := &BreakGlassGrant{ID: id, Scope: scope, Justification: justification,
+	g := &BreakGlassGrant{ID: id, Scope: scope, Role: role, Justification: justification,
 		RequestedBy: by, State: "requested", ExpiresAt: expiresAt.UTC()}
 	s.grants[id] = g
 	if err := s.saveLocked(); err != nil {
@@ -479,6 +630,9 @@ func (s *BreakGlassStore) Request(id, scope, justification string, by PrincipalR
 func (s *BreakGlassStore) Grant(id string, sigs []BreakGlassSignature) (BreakGlassGrant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.loadFromDiskLocked(); err != nil {
+		return BreakGlassGrant{}, fmt.Errorf("LC-E005: break-glass state unverifiable: %w", err)
+	}
 	g, ok := s.grants[id]
 	if !ok {
 		return BreakGlassGrant{}, fmt.Errorf("unknown break-glass grant %q", id)
@@ -487,18 +641,8 @@ func (s *BreakGlassStore) Grant(id string, sigs []BreakGlassSignature) (BreakGla
 	if g.State != "requested" {
 		return BreakGlassGrant{}, fmt.Errorf("break-glass grant %q is %q, not requested", id, g.State)
 	}
-	if len(sigs) < 2 {
-		return BreakGlassGrant{}, errors.New("LC-E008: break-glass grant requires two distinct signatures")
-	}
-	kids, identities := map[string]bool{}, map[string]bool{}
-	for _, sig := range sigs {
-		if kids[sig.Kid] || identities[sig.Identity] {
-			return BreakGlassGrant{}, errors.New("LC-E008: break-glass signatures must be distinct keys and identities")
-		}
-		kids[sig.Kid], identities[sig.Identity] = true, true
-		if err := verifyRecordSignature(sig.Signature, sig.PublicKey, s.TrustedKeys, g.body()); err != nil {
-			return BreakGlassGrant{}, fmt.Errorf("break-glass signature by %q invalid: %w", sig.Identity, err)
-		}
+	if err := verifyBreakGlassSignatures(sigs, g.body(), s.TrustedKeys); err != nil {
+		return BreakGlassGrant{}, err
 	}
 	g.Signatures = sigs
 	g.State = "granted"
@@ -513,6 +657,9 @@ func (s *BreakGlassStore) Grant(id string, sigs []BreakGlassSignature) (BreakGla
 func (s *BreakGlassStore) Activate(id string) (BreakGlassGrant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.loadFromDiskLocked(); err != nil {
+		return BreakGlassGrant{}, fmt.Errorf("LC-E005: break-glass state unverifiable: %w", err)
+	}
 	g, ok := s.grants[id]
 	if !ok {
 		return BreakGlassGrant{}, fmt.Errorf("unknown break-glass grant %q", id)
@@ -535,6 +682,9 @@ func (s *BreakGlassStore) Activate(id string) (BreakGlassGrant, error) {
 func (s *BreakGlassStore) BeginReview(id string) (BreakGlassGrant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.loadFromDiskLocked(); err != nil {
+		return BreakGlassGrant{}, fmt.Errorf("LC-E005: break-glass state unverifiable: %w", err)
+	}
 	g, ok := s.grants[id]
 	if !ok {
 		return BreakGlassGrant{}, fmt.Errorf("unknown break-glass grant %q", id)
@@ -555,6 +705,9 @@ func (s *BreakGlassStore) BeginReview(id string) (BreakGlassGrant, error) {
 func (s *BreakGlassStore) Close(id, reviewReceiptID string) (BreakGlassGrant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.loadFromDiskLocked(); err != nil {
+		return BreakGlassGrant{}, fmt.Errorf("LC-E005: break-glass state unverifiable: %w", err)
+	}
 	g, ok := s.grants[id]
 	if !ok {
 		return BreakGlassGrant{}, fmt.Errorf("unknown break-glass grant %q", id)
@@ -580,7 +733,9 @@ func (s *BreakGlassStore) Close(id, reviewReceiptID string) (BreakGlassGrant, er
 func (s *BreakGlassStore) ActiveFor(action, system string, agentIDs []string, mandateDigest string) (*BreakGlassGrant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.loadFromDiskLocked()
+	if err := s.loadFromDiskLocked(); err != nil {
+		return nil, fmt.Errorf("LC-E005: break-glass state unverifiable: %w", err)
+	}
 	ids := make([]string, 0, len(s.grants))
 	for id := range s.grants {
 		ids = append(ids, id)
@@ -595,6 +750,9 @@ func (s *BreakGlassStore) ActiveFor(action, system string, agentIDs []string, ma
 		}
 		switch g.State {
 		case "active":
+			if err := verifyBreakGlassSignatures(g.Signatures, g.body(), s.TrustedKeys); err != nil {
+				return nil, fmt.Errorf("LC-E005: break-glass grant %q signature verification failed: %w", g.ID, err)
+			}
 			out := *g
 			return &out, nil
 		case "expired", "review_pending":
@@ -670,20 +828,33 @@ func VerifyRecertification(rec RecertificationRecord, mandateDigest string, mand
 	if rec.MandateDigest != mandateDigest {
 		return fmt.Errorf("recertification record names mandate %q, want %q", rec.MandateDigest, mandateDigest)
 	}
-	if mandateVersion != 0 && rec.MandateVersion != mandateVersion {
+	if rec.MandateVersion != mandateVersion {
 		return fmt.Errorf("recertification record names mandate version %d, want %d", rec.MandateVersion, mandateVersion)
 	}
-	return verifyRecordSignature(rec.Signature, rec.SignerPublic, trustedKeys, rec.body())
+	return verifyRecordSignaturePinned(rec.Signature, rec.SignerPublic, trustedKeys, rec.body())
 }
+
+// DefaultRecertMaxFutureSkew is the tolerance for a recertification decision
+// timestamp slightly ahead of the local clock. A decision further in the
+// future is rejected at record time and fails closed at read time.
+const DefaultRecertMaxFutureSkew = 30 * time.Second
 
 // RecertificationStore persists signed recertification decisions.
 type RecertStore struct {
-	Dir         string
-	TrustedKeys map[string]string
+	Dir           string
+	TrustedKeys   map[string]string
+	MaxFutureSkew time.Duration
 
 	mu      sync.Mutex
 	now     func() time.Time
 	records []RecertificationRecord
+}
+
+func (s *RecertStore) maxFutureSkew() time.Duration {
+	if s.MaxFutureSkew > 0 {
+		return s.MaxFutureSkew
+	}
+	return DefaultRecertMaxFutureSkew
 }
 
 // NewRecertStore builds the store (also named RecertificationStore in prose).
@@ -750,12 +921,15 @@ func (s *RecertStore) Record(mandateDigest string, mandateVersion int, decision 
 	if err := by.validate(); err != nil {
 		return RecertificationRecord{}, err
 	}
-	pub, err := signerPublicOf(signer)
+	pub, err := trustedSignerPublic(signer, s.TrustedKeys)
 	if err != nil {
 		return RecertificationRecord{}, err
 	}
 	if at.IsZero() {
 		at = s.now()
+	}
+	if at.After(s.now().Add(s.maxFutureSkew())) {
+		return RecertificationRecord{}, errors.New("recertification decision timestamp is in the future beyond allowed clock skew")
 	}
 	rec := RecertificationRecord{MandateDigest: mandateDigest, MandateVersion: mandateVersion,
 		Decision: decision, DecidedBy: by, DecidedAt: at.UTC(), SignerPublic: pub}
@@ -777,31 +951,46 @@ func (s *RecertStore) Record(mandateDigest string, mandateVersion int, decision 
 	return rec, nil
 }
 
-// LastRecertified returns the latest verified "recertified" decision time
-// for the mandate. Records naming other digests are ignored (a shared store
-// may hold many mandates); a record naming this mandate whose signature
-// fails is an error (fail closed at the gate).
-func (s *RecertStore) LastRecertified(mandateDigest string, mandateVersion int) (time.Time, bool, error) {
+// LatestDecision returns the newest verified recertification decision for
+// the mandate. Records naming other digests are ignored (a shared store may
+// hold many mandates); a record naming this mandate whose signature fails or
+// is dated in the future beyond the allowed skew is an error (fail closed at
+// the gate).
+func (s *RecertStore) LatestDecision(mandateDigest string, mandateVersion int) (RecertificationRecord, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	records, err := s.loadFromDisk()
 	if err != nil {
-		return time.Time{}, false, err
+		return RecertificationRecord{}, false, err
 	}
-	var latest time.Time
+	var latest RecertificationRecord
 	found := false
 	for _, rec := range records {
 		if rec.MandateDigest != mandateDigest {
 			continue
 		}
 		if err := VerifyRecertification(rec, mandateDigest, mandateVersion, s.TrustedKeys); err != nil {
-			return time.Time{}, false, err
+			return RecertificationRecord{}, false, err
 		}
-		if rec.Decision == "recertified" && (!found || rec.DecidedAt.After(latest)) {
-			latest, found = rec.DecidedAt, true
+		if rec.DecidedAt.After(s.now().Add(s.maxFutureSkew())) {
+			return RecertificationRecord{}, false, errors.New("recertification record is dated in the future beyond allowed clock skew")
+		}
+		if !found || !rec.DecidedAt.Before(latest.DecidedAt) {
+			latest, found = rec, true
 		}
 	}
 	return latest, found, nil
+}
+
+// LastRecertified returns the latest verified "recertified" decision time
+// for the mandate only when the newest decision is "recertified"; a newer
+// "rejected" decision re-dues the mandate and yields found=false.
+func (s *RecertStore) LastRecertified(mandateDigest string, mandateVersion int) (time.Time, bool, error) {
+	latest, found, err := s.LatestDecision(mandateDigest, mandateVersion)
+	if err != nil || !found || latest.Decision != "recertified" {
+		return time.Time{}, false, err
+	}
+	return latest.DecidedAt, true, nil
 }
 
 // RecertDue reports whether a mandate is past its recertification window:
