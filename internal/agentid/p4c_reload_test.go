@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -128,5 +129,56 @@ func TestP4CApplyReloadRefusesStaleCandidateAfterStatusAdvance(t *testing.T) {
 	v3 := mustStatusToken(t, statusSigner, []int{StatusValid, StatusValid, StatusValid}, now, 3)
 	if err := w.RefreshStatus(v3, statusSigner.PublicKeys(), 300); err == nil {
 		t.Fatal("v3 refresh accepted after serving pin advanced to v4")
+	}
+}
+
+// P4-C (adversarial re-review finding 1): Reload and RefreshStatus racing must
+// not trip the race detector and must never end with a pin older than the
+// concurrently accepted refresh.
+func TestP4CReloadAndStatusRefreshConcurrent(t *testing.T) {
+	t.Setenv("TEST_TOKEN", "test-secret")
+	mandatePath, toolsPath := compileFixtures(t, reloadDownstream(t))
+	statusSigner, _ := newSigner(t, "p4c_race_status")
+	now := int(dateTimeNow().Unix())
+	for i := 0; i < 5; i++ {
+		dir := t.TempDir()
+		w := compileAndLoad(t, mandatePath, toolsPath, dir)
+		v2 := mustStatusToken(t, statusSigner, []int{StatusRevoked, StatusRevoked}, now, 2)
+		if err := w.RefreshStatus(v2, statusSigner.PublicKeys(), 300); err != nil {
+			t.Fatalf("iteration %d seed v2: %v", i, err)
+		}
+		tokenPath := filepath.Join(dir, "status.jwt")
+		if err := os.WriteFile(tokenPath, []byte(mustStatusToken(t, statusSigner, []int{StatusRevoked, StatusRevoked, StatusRevoked}, now, 3)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		keysPath := filepath.Join(dir, "status-keys.json")
+		keysJSON, _ := json.Marshal(statusSigner.PublicKeys())
+		if err := os.WriteFile(keysPath, keysJSON, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		configPath := filepath.Join(dir, "mcp.json")
+		doc := readJSONDoc(t, configPath)
+		doc["status_token"] = tokenPath
+		doc["status_keys"] = keysPath
+		writeJSONDoc(t, configPath, doc)
+
+		v4 := mustStatusToken(t, statusSigner, []int{StatusRevoked, StatusRevoked, StatusRevoked, StatusRevoked}, now, 4)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_ = w.Reload()
+		}()
+		go func() {
+			defer wg.Done()
+			_ = w.RefreshStatus(v4, statusSigner.PublicKeys(), 300)
+		}()
+		wg.Wait()
+		w.mu.RLock()
+		version := w.statusVersion
+		w.mu.RUnlock()
+		if version != 4 {
+			t.Fatalf("iteration %d: final status pin = %d, want 4 (concurrent reload rolled back refresh)", i, version)
+		}
 	}
 }

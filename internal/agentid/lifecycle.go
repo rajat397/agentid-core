@@ -35,7 +35,7 @@ func verifyRecordSignature(sig Signature, carriedPublic string, trusted map[stri
 		if !ok {
 			return fmt.Errorf("record signer %q is not a trusted key", sig.Kid)
 		}
-		if carriedPublic != "" && carriedPublic != pem {
+		if carriedPublic != "" && !SamePublicKey(carriedPublic, pem) {
 			return errors.New("carried signer public key does not match pinned key")
 		}
 		if !VerifySignature(sig.Alg, pem, body, sig.Value) {
@@ -65,7 +65,7 @@ func verifyRecordSignaturePinned(sig Signature, carriedPublic string, trusted ma
 	if !ok {
 		return fmt.Errorf("record signer %q is not a trusted key", sig.Kid)
 	}
-	if carriedPublic != "" && carriedPublic != pem {
+	if carriedPublic != "" && !SamePublicKey(carriedPublic, pem) {
 		return errors.New("carried signer public key does not match pinned key")
 	}
 	if !VerifySignature(sig.Alg, pem, body, sig.Value) {
@@ -83,7 +83,7 @@ func trustedSignerPublic(signer Signer, trusted map[string]string) (string, erro
 		return "", errors.New("no pinned trusted keys configured (fail closed)")
 	}
 	pem, ok := trusted[signer.Kid()]
-	if !ok || pem != pub {
+	if !ok || !SamePublicKey(pem, pub) {
 		return "", fmt.Errorf("signer %q is not a pinned trusted key", signer.Kid())
 	}
 	return pub, nil
@@ -118,14 +118,18 @@ func verifyBreakGlassSignatures(sigs []BreakGlassSignature, body map[string]any,
 		if pub == "" {
 			pub = pem
 		}
-		if pub != pem {
+		if !SamePublicKey(pub, pem) {
 			return fmt.Errorf("LC-E008: break-glass signer %q key does not match pinned key", authKid)
 		}
-		if kids[authKid] || pubs[pub] || idents[sig.Identity] {
+		fp, err := CanonicalPublicKeyFingerprint(pem)
+		if err != nil {
+			return fmt.Errorf("LC-E008: break-glass signer %q pinned key invalid: %w", authKid, err)
+		}
+		if kids[authKid] || pubs[fp] || idents[sig.Identity] {
 			return errors.New("LC-E008: break-glass signatures must be distinct keys and identities")
 		}
 		kids[authKid] = true
-		pubs[pub] = true
+		pubs[fp] = true
 		idents[sig.Identity] = true
 		if err := verifyRecordSignaturePinned(sig.Signature, pub, trusted, body); err != nil {
 			return fmt.Errorf("break-glass signature by %q invalid: %w", sig.Identity, err)
@@ -341,8 +345,14 @@ func (s *KillSwitchStore) ReEnable(scope string, by PrincipalRef, signer Signer)
 		return KillSwitchRecord{}, errors.New("re-enable requires an actor distinct from the activator")
 	}
 	// Distinctness is by authenticated key material as well as kid: two ids
-	// aliased to the same PEM are the same key and cannot satisfy dual control.
-	if signer.Kid() == rec.Signature.Kid || (rec.SignerPublic != "" && pub == rec.SignerPublic) {
+	// aliased to the same key (in any PEM encoding) are the same key and cannot
+	// satisfy dual control. The activator's key is derived from the pinned map
+	// by the authenticated signature kid, never from the nullable carried field.
+	activatorPEM, ok := s.TrustedKeys[rec.Signature.Kid]
+	if !ok {
+		return KillSwitchRecord{}, errors.New("active kill-switch record signer is not pinned")
+	}
+	if signer.Kid() == rec.Signature.Kid || SamePublicKey(pub, activatorPEM) {
 		return KillSwitchRecord{}, errors.New("re-enable requires a key distinct from the activator's key")
 	}
 	now := s.now().UTC()
@@ -500,10 +510,14 @@ func LoadLifecycleTrustedKeys(path string) (map[string]string, error) {
 		if kid == "" || pem == "" {
 			return nil, errors.New("lifecycle_trusted_keys entries need a non-empty key id and public PEM")
 		}
-		if other, dup := seen[pem]; dup {
+		fp, err := CanonicalPublicKeyFingerprint(pem)
+		if err != nil {
+			return nil, fmt.Errorf("lifecycle_trusted_keys entry %q is not a valid public key: %w", kid, err)
+		}
+		if other, dup := seen[fp]; dup {
 			return nil, fmt.Errorf("lifecycle_trusted_keys aliases one key under %q and %q", other, kid)
 		}
-		seen[pem] = kid
+		seen[fp] = kid
 		keys[kid] = pem
 	}
 	if len(keys) == 0 {

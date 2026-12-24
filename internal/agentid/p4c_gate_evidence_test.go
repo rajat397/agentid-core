@@ -56,7 +56,7 @@ func containsAll(s string, parts ...string) bool {
 	return true
 }
 
-func p4cWriteWrapper(t *testing.T, mutate func(*MCPWrapperConfig)) (*MCPWrapper, *int64) {
+func p4cWriteConfig(t *testing.T) (MCPWrapperConfig, *int64) {
 	t.Helper()
 	t.Setenv("P4C_WRITE_SECRET", "p4c-secret")
 	var hits int64
@@ -80,7 +80,7 @@ func p4cWriteWrapper(t *testing.T, mutate func(*MCPWrapperConfig)) (*MCPWrapper,
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := MCPWrapperConfig{
+	return MCPWrapperConfig{
 		Tools: []ToolMapping{{
 			Name: "update_ticket", Action: "support.ticket.update", System: "zendesk",
 			ResourceType: "ticket", ResourceIDField: "ticket_id",
@@ -90,7 +90,12 @@ func p4cWriteWrapper(t *testing.T, mutate func(*MCPWrapperConfig)) (*MCPWrapper,
 		}},
 		Chain: []Delegation{root, leaf}, Profile: mcpTestProfile(), RootKeyPEM: rootPub,
 		Signer: leafSigner,
-	}
+	}, &hits
+}
+
+func p4cWriteWrapper(t *testing.T, mutate func(*MCPWrapperConfig)) (*MCPWrapper, *int64) {
+	t.Helper()
+	config, hits := p4cWriteConfig(t)
 	if mutate != nil {
 		mutate(&config)
 	}
@@ -98,7 +103,7 @@ func p4cWriteWrapper(t *testing.T, mutate func(*MCPWrapperConfig)) (*MCPWrapper,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return wrapper, &hits
+	return wrapper, hits
 }
 
 // P4-C (adversarial P2/F8): recertification gates every mutation stage
@@ -319,5 +324,115 @@ func TestP4CMissingStageIsConsequentialAtGate(t *testing.T) {
 	}
 	if atomic.LoadInt64(hits) != 0 {
 		t.Fatal("missing-stage tool reached downstream past recertification window")
+	}
+}
+
+// P4-C (adversarial re-review finding 2): equivalent PEM encodings of the same
+// public key are the same key for trusted-key aliasing and break-glass dual
+// control.
+func TestP4CLifecycleTrustedKeysRejectEquivalentPEMEncodings(t *testing.T) {
+	_, pub := newSigner(t, "p4c_pem_alias")
+	variant := "leading comment before the block\n" + string(pub) + "\r\ntrailing text\n"
+	if variant == string(pub) {
+		t.Fatal("test setup: variant is identical")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "trusted.json")
+	data, err := json.Marshal(map[string]string{"k1": string(pub), "k2": variant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLifecycleTrustedKeys(path); err == nil {
+		t.Fatal("trusted keys with equivalent PEM encodings accepted")
+	}
+}
+
+func TestP4CBreakGlassRejectsEquivalentKeyAliases(t *testing.T) {
+	priv, pubPEM, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k1, err := NewDevSigner(priv, pubPEM, "k1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k2, err := NewDevSigner(priv, pubPEM, "k2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusted := map[string]string{"k1": string(pubPEM), "k2": "comment\n" + string(pubPEM)}
+	store := NewBreakGlassStore("", trusted)
+	req, err := store.Request("bg-alias", "system:meta-ads", "oncall", "incident", p4bPrincipal("req"), time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig1, err := BreakGlassSignatureFor(k1, "alice", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig2, err := BreakGlassSignatureFor(k2, "bob", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Grant("bg-alias", []BreakGlassSignature{sig1, sig2}); err == nil ||
+		!strings.Contains(err.Error(), "distinct") {
+		t.Fatalf("break-glass dual control accepted the same key under two kids/encodings: %v", err)
+	}
+}
+
+func TestP4CKillSwitchReEnableRejectsSameKeyAfterSignerPublicCleared(t *testing.T) {
+	priv, pubPEM, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k1, err := NewDevSigner(priv, pubPEM, "k1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k2, err := NewDevSigner(priv, pubPEM, "k2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	store := NewKillSwitchStore(dir, map[string]string{
+		"k1": string(pubPEM),
+		"k2": "comment\n" + string(pubPEM),
+	})
+	if _, err := store.Activate("fleet", p4bPrincipal("alice"), k1); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "kill-switches.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["records"].([]any)[0].(map[string]any)["signer_public"] = ""
+	cleared, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, cleared, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReEnable("fleet", p4bPrincipal("bob"), k2); err == nil ||
+		!strings.Contains(err.Error(), "distinct") {
+		t.Fatalf("re-enable accepted same key material after signer_public was cleared: %v", err)
+	}
+}
+
+// P4-C (adversarial re-review finding 3): NewMCPWrapper refuses an empty
+// break-glass role instead of treating it as a wildcard.
+func TestP4CProgrammaticWrapperRejectsEmptyBreakGlassRole(t *testing.T) {
+	cfg, _ := p4cWriteConfig(t)
+	cfg.BreakGlassRule = &BreakGlassRule{Role: "", Dual: true, ReviewRequired: true}
+	if _, err := NewMCPWrapper(cfg); err == nil || !strings.Contains(err.Error(), "role") {
+		t.Fatalf("NewMCPWrapper accepted empty break_glass.role: %v", err)
 	}
 }

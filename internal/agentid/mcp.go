@@ -208,6 +208,14 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	if config.Signer == nil {
 		return nil, errors.New("MCP wrapper needs a signer for receipts")
 	}
+	if config.BreakGlassRule != nil {
+		if strings.TrimSpace(config.BreakGlassRule.Role) == "" {
+			return nil, errors.New("break_glass.role is required when break_glass is configured")
+		}
+		if !config.BreakGlassRule.Dual || !config.BreakGlassRule.ReviewRequired {
+			return nil, errors.New("break_glass requires dual control and review_required")
+		}
+	}
 	if config.Fleet == "production" {
 		if _, ok := config.Signer.(*DevSigner); ok {
 			return nil, errors.New("dev keys not allowed in production: use ExternalSigner or RotatingSigner via key rotation")
@@ -1575,7 +1583,8 @@ func (w *MCPWrapper) refreshStatusFileIfChanged() {
 	if err != nil {
 		return
 	}
-	if err := w.RefreshStatus(strings.TrimSpace(string(data)), w.config.StatusKeys, w.config.Profile.MaxStatusAge); err != nil {
+	// Called from handleRPC while reloadMu.RLock is held.
+	if err := w.refreshStatusLocked(strings.TrimSpace(string(data)), w.config.StatusKeys, w.config.Profile.MaxStatusAge); err != nil {
 		return
 	}
 	w.mu.Lock()
@@ -1645,7 +1654,19 @@ func (w *MCPWrapper) RevocationBound() time.Duration {
 // revocations) keep serving. An equal-version refresh with identical content
 // is accepted.
 func (w *MCPWrapper) RefreshStatus(token string, keys map[string]string, maxAge int) error {
+	// Hold the reload read lock so a reload cannot swap the config/pin while
+	// this refresh verifies and publishes its lookup (same lock domain as
+	// HandleRPC). HandleRPC's internal refresh path uses refreshStatusLocked
+	// directly to avoid a recursive RLock.
+	w.reloadMu.RLock()
+	defer w.reloadMu.RUnlock()
+	return w.refreshStatusLocked(token, keys, maxAge)
+}
+
+func (w *MCPWrapper) refreshStatusLocked(token string, keys map[string]string, maxAge int) error {
+	w.mu.RLock()
 	skew := w.config.Profile.MaxClockSkew
+	w.mu.RUnlock()
 	payload, err := verifyStatusTokenLiveSkew(token, keys, maxAge, skew)
 	if err != nil {
 		return err
@@ -1682,7 +1703,13 @@ func (w *MCPWrapper) RefreshStatus(token string, keys map[string]string, maxAge 
 // cannot resurrect it. Core provides no network push listener or transport;
 // deployments that add one must feed this seam and no other path.
 func (w *MCPWrapper) IngestStatusPush(token string) error {
-	return w.RefreshStatus(token, w.config.StatusKeys, w.config.Profile.MaxStatusAge)
+	w.reloadMu.RLock()
+	defer w.reloadMu.RUnlock()
+	w.mu.RLock()
+	keys := w.config.StatusKeys
+	maxAge := w.config.Profile.MaxStatusAge
+	w.mu.RUnlock()
+	return w.refreshStatusLocked(token, keys, maxAge)
 }
 
 // chainAgentIDs lists every hop's actor id: a kill switch on a parent agent
@@ -1742,12 +1769,15 @@ func (w *MCPWrapper) breakGlassAllowance(action map[string]any) (*BreakGlassGran
 	if rule == nil || !rule.Dual || !rule.ReviewRequired || w.config.BreakGlass == nil {
 		return nil, nil
 	}
+	if strings.TrimSpace(rule.Role) == "" {
+		return nil, errors.New("LC-E005: mandate break_glass rule has no role (fail closed)")
+	}
 	grant, err := w.config.BreakGlass.ActiveFor(stringField(action, "action"), stringField(action, "system"),
 		w.chainAgentIDs(), w.config.MandateDigest)
 	if err != nil || grant == nil {
 		return grant, err
 	}
-	if rule.Role != "" && grant.Role != rule.Role {
+	if grant.Role != rule.Role {
 		return nil, fmt.Errorf("LC-E005: break-glass grant %q role %q does not match mandate break_glass role %q",
 			grant.ID, grant.Role, rule.Role)
 	}

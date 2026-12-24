@@ -1,10 +1,11 @@
 package agentid
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -99,11 +100,16 @@ func TestP4CBreakGlassConsumptionReverifiesPersistedGrant(t *testing.T) {
 	sig0 := sigs[0].(map[string]any)
 	sigMap := sig0["signature"].(map[string]any)
 	val := sigMap["value"].(string)
-	flipped := "A"
-	if strings.HasSuffix(val, "A") {
-		flipped = "B"
+	der, err := base64.RawURLEncoding.DecodeString(val)
+	if err != nil || len(der) == 0 {
+		t.Fatalf("test setup: cannot decode break-glass signature: %v", err)
 	}
-	sigMap["value"] = val[:len(val)-1] + flipped
+	tamperedDER := append([]byte{}, der...)
+	tamperedDER[len(tamperedDER)-1] ^= 0x01
+	if bytes.Equal(tamperedDER, der) {
+		t.Fatal("test setup: decoded signature was not altered")
+	}
+	sigMap["value"] = base64.RawURLEncoding.EncodeToString(tamperedDER)
 	tamperedSig, err := json.Marshal(doc3)
 	if err != nil {
 		t.Fatal(err)

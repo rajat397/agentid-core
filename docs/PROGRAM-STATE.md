@@ -1,6 +1,6 @@
 # PROGRAM STATE — agentid-core
 
-Updated: 2026-12-02
+Updated: 2026-12-25
 
 > Canonical cross-repo program state lives in `/home/rajat/agent-identity/docs/PROGRAM-STATE.md`. This file retains the historical UI/UX task record below.
 
@@ -9,7 +9,7 @@ Updated: 2026-12-02
 - Completed: P1-P3 slices; P4-A, P4-B, and P4-C (fixes all 13 P4-A/B adversarial findings: pinned `lifecycle_trusted_keys` for enabling transitions/loader/compile, break-glass re-verification + fail-closed state, authenticated dual-control distinctness, reload status-pin copy, separate `mandate_issued_at` recert anchor, MCP `Effect` stamp, break-glass role/TTL/receipt obligations, write-stage recert gating, offline status report corrections, unbounded `RevocationBound` sentinel, `agentid lifecycle` operator CLI, recert decision semantics, extra falsifier tests).
 - Open: P4-R02/R03/R04/R11 remain partial; P5-P21 not started.
 - Adversarial review of P4-C (commit 9d65a7e) found 1 P1 + 2 P2 + 4 P3 follow-ups (reload status-pin TOCTOU, kill-switch key-material distinctness, missing-stage bypass, docs wording, weak tests, empty break-glass role, stale pointer). All 7 were fixed in a follow-up commit; re-review pending.
-- Next move: re-run adversarial review on the P4-C follow-up, present findings to the operator, then continue to P5.
+- Re-review of the P4-C follow-up found 5 more items (status/config locking, canonical key material, programmatic break-glass role, signature test, stale P4-B doc lines); all fixed in a second follow-up commit. Next move: re-run adversarial review, then continue to P5.
 
 ## Current task
 v0.2.0 released and installer-verified (see `docs/reference/funnel-check-evidence.md`); T29 live leg done. This file is a historical UI/UX record — canonical cross-repo state is in `agent-identity/docs/PROGRAM-STATE.md`.

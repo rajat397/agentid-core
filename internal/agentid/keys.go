@@ -84,6 +84,29 @@ func KeyFingerprint(pemBytes []byte) string {
 	return "key_" + DigestSHA256(pemBytes)[:16]
 }
 
+// CanonicalPublicKeyFingerprint parses a public PEM and returns the SHA-256 of
+// its canonical PKIX DER encoding. Equivalent PEM encodings (leading comment,
+// CRLF, different line wrapping) of the same key yield the same fingerprint.
+func CanonicalPublicKeyFingerprint(raw string) (string, error) {
+	key, err := ParsePublicPEM([]byte(raw))
+	if err != nil {
+		return "", err
+	}
+	der, err := x509.MarshalPKIXPublicKey(key)
+	if err != nil {
+		return "", err
+	}
+	return DigestSHA256(der), nil
+}
+
+// SamePublicKey reports whether two PEM strings carry the same public key,
+// regardless of PEM formatting.
+func SamePublicKey(a, b string) bool {
+	fa, errA := CanonicalPublicKeyFingerprint(a)
+	fb, errB := CanonicalPublicKeyFingerprint(b)
+	return errA == nil && errB == nil && fa == fb
+}
+
 // SignRaw produces an unpadded base64url ES256 signature over exact bytes.
 // The signature is ASN.1 DER encoded, matching Python `cryptography`.
 func SignRaw(key *ecdsa.PrivateKey, data []byte) (string, error) {
