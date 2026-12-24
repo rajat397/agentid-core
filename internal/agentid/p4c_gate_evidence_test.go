@@ -436,3 +436,24 @@ func TestP4CProgrammaticWrapperRejectsEmptyBreakGlassRole(t *testing.T) {
 		t.Fatalf("NewMCPWrapper accepted empty break_glass.role: %v", err)
 	}
 }
+
+func TestP4CLifecycleTrustedKeysRejectInvalidAndEmptyEntries(t *testing.T) {
+	dir := t.TempDir()
+	for name, doc := range map[string]map[string]string{
+		"empty-pem": {"k1": ""},
+		"bad-pem":   {"k1": "not a pem block"},
+		"empty-kid": {"": "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----"},
+	} {
+		path := filepath.Join(dir, name+".json")
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadLifecycleTrustedKeys(path); err == nil {
+			t.Errorf("%s: invalid trusted keys accepted", name)
+		}
+	}
+}

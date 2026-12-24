@@ -365,6 +365,13 @@ func OfflineStatusReport(bundle EvidenceBundle, now time.Time) []OfflineStatusEn
 	nowUnix := now.Unix()
 	entries := make([]OfflineStatusEntry, 0, len(bundle.StatusTokens))
 	seen := map[statusRef]bool{}
+	markURISeen := func(uri string) {
+		for ref := range referenced {
+			if ref.URI == uri {
+				seen[ref] = true
+			}
+		}
+	}
 	for i, token := range bundle.StatusTokens {
 		entry := OfflineStatusEntry{Index: i}
 		parts := splitToken(token)
@@ -399,6 +406,7 @@ func OfflineStatusReport(bundle EvidenceBundle, now time.Time) []OfflineStatusEn
 		entry.MaxAgeSeconds = effectiveMax
 		if err := verifyArchivedStatusToken(token, bundle.SignerKeys); err != nil {
 			entry.Label = OfflineStatusUnverifiable
+			markURISeen(entry.URI)
 			entries = append(entries, entry)
 			continue
 		}
@@ -406,6 +414,7 @@ func OfflineStatusReport(bundle EvidenceBundle, now time.Time) []OfflineStatusEn
 		statuses, err := DecodeStatusList(AsMap(payload["status_list"]), count)
 		if err != nil {
 			entry.Label = OfflineStatusUnverifiable
+			markURISeen(entry.URI)
 			entries = append(entries, entry)
 			continue
 		}

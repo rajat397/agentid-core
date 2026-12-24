@@ -370,8 +370,15 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			w.metrics.RecordDecision(outcome)
 			w.metrics.RecordLatency(time.Since(started))
 		}
-		if w.otelExporter != nil {
-			go w.emitDecisionSpan(request, response, outcome)
+		w.mu.RLock()
+		exporter := w.otelExporter
+		var leaf Delegation
+		if len(w.config.Chain) > 0 {
+			leaf = w.config.Chain[len(w.config.Chain)-1]
+		}
+		w.mu.RUnlock()
+		if exporter != nil {
+			go w.emitDecisionSpan(exporter, request, response, outcome, leaf)
 		}
 	}()
 	id := request["id"]
@@ -1596,7 +1603,7 @@ func (w *MCPWrapper) refreshStatusFileIfChanged() {
 // emitDecisionSpan exports one OTLP span for a completed HandleRPC
 // decision (best-effort; exporter errors are deliberately dropped —
 // telemetry must never affect gate behavior, §4.12).
-func (w *MCPWrapper) emitDecisionSpan(request, response map[string]any, outcome string) {
+func (w *MCPWrapper) emitDecisionSpan(exporter *OTLPExporter, request, response map[string]any, outcome string, leaf Delegation) {
 	name := stringField(AsMap(request["params"]), "name")
 	if name == "" {
 		name = stringField(request, "method")
@@ -1609,8 +1616,7 @@ func (w *MCPWrapper) emitDecisionSpan(request, response map[string]any, outcome 
 		receiptID = stringField(AsMap(AsMap(response["error"])["data"]), "receipt_id")
 	}
 	attrs := AgentSpanAttributes{Operation: name, Decision: outcome}
-	if len(w.config.Chain) > 0 {
-		leaf := w.config.Chain[len(w.config.Chain)-1]
+	if stringField(leaf.Actor, "id") != "" {
 		attrs.AgentID = stringField(leaf.Actor, "id")
 		attrs.AgentName = attrs.AgentID
 		attrs.DelegationID = leaf.ID
@@ -1623,7 +1629,7 @@ func (w *MCPWrapper) emitDecisionSpan(request, response map[string]any, outcome 
 		return
 	}
 	trace.AuthorityHash = AuthorityHash(name, attrs.DelegationID, receiptID)
-	_ = w.otelExporter.ExportSpan(attrs, trace, receiptID)
+	_ = exporter.ExportSpan(attrs, trace, receiptID)
 }
 
 // statusAcceptance extracts the monotonic identity (version, content digest)
@@ -1644,7 +1650,10 @@ func statusAcceptance(payload map[string]any) (uint64, string, error) {
 // loaded bundle TTL and profile max-age/skew. Zero means unbounded: no
 // bundle TTL is declared, so no finite total bound is claimed.
 func (w *MCPWrapper) RevocationBound() time.Duration {
-	return revocationBound(w.config.BundleTTL, w.config.Profile)
+	w.mu.RLock()
+	bundleTTL, profile := w.config.BundleTTL, w.config.Profile
+	w.mu.RUnlock()
+	return revocationBound(bundleTTL, profile)
 }
 
 // RefreshStatus atomically swaps the PEP's status token. A stale or malformed
@@ -1772,14 +1781,10 @@ func (w *MCPWrapper) breakGlassAllowance(action map[string]any) (*BreakGlassGran
 	if strings.TrimSpace(rule.Role) == "" {
 		return nil, errors.New("LC-E005: mandate break_glass rule has no role (fail closed)")
 	}
-	grant, err := w.config.BreakGlass.ActiveFor(stringField(action, "action"), stringField(action, "system"),
-		w.chainAgentIDs(), w.config.MandateDigest)
+	grant, err := w.config.BreakGlass.ActiveForRole(stringField(action, "action"), stringField(action, "system"),
+		rule.Role, w.chainAgentIDs(), w.config.MandateDigest)
 	if err != nil || grant == nil {
 		return grant, err
-	}
-	if grant.Role != rule.Role {
-		return nil, fmt.Errorf("LC-E005: break-glass grant %q role %q does not match mandate break_glass role %q",
-			grant.ID, grant.Role, rule.Role)
 	}
 	return grant, nil
 }

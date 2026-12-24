@@ -758,6 +758,13 @@ func (s *BreakGlassStore) Close(id, reviewReceiptID string) (BreakGlassGrant, er
 // LC-E005 error when a covering grant exists but is expired/unreviewed.
 // Nil, nil means no covering grant.
 func (s *BreakGlassStore) ActiveFor(action, system string, agentIDs []string, mandateDigest string) (*BreakGlassGrant, error) {
+	return s.ActiveForRole(action, system, "", agentIDs, mandateDigest)
+}
+
+// ActiveForRole is ActiveFor restricted to a grant role (the mandate's
+// break_glass.role). With an empty role any active grant matches; otherwise a
+// role-mismatched active grant is skipped in favour of a matching active grant.
+func (s *BreakGlassStore) ActiveForRole(action, system, role string, agentIDs []string, mandateDigest string) (*BreakGlassGrant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadFromDiskLocked(); err != nil {
@@ -768,7 +775,7 @@ func (s *BreakGlassStore) ActiveFor(action, system string, agentIDs []string, ma
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	var stale *BreakGlassGrant
+	var stale, roleMismatch *BreakGlassGrant
 	for _, id := range ids {
 		g := s.grants[id]
 		s.expireLocked(g)
@@ -780,6 +787,10 @@ func (s *BreakGlassStore) ActiveFor(action, system string, agentIDs []string, ma
 			if err := verifyBreakGlassSignatures(g.Signatures, g.body(), s.TrustedKeys); err != nil {
 				return nil, fmt.Errorf("LC-E005: break-glass grant %q signature verification failed: %w", g.ID, err)
 			}
+			if role != "" && g.Role != role {
+				roleMismatch = g
+				continue
+			}
 			out := *g
 			return &out, nil
 		case "expired", "review_pending":
@@ -788,6 +799,10 @@ func (s *BreakGlassStore) ActiveFor(action, system string, agentIDs []string, ma
 	}
 	if stale != nil {
 		return nil, fmt.Errorf("LC-E005: break-glass grant %q (%s) is %s", stale.ID, stale.Scope, stale.State)
+	}
+	if roleMismatch != nil {
+		return nil, fmt.Errorf("LC-E005: break-glass grant %q role %q does not match mandate break_glass role %q",
+			roleMismatch.ID, roleMismatch.Role, role)
 	}
 	return nil, nil
 }
