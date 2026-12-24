@@ -73,7 +73,7 @@ func TestMiddleHopRevocationDeniesLeafWithReceipt(t *testing.T) {
 	})
 	lookup := func() func(uri string, idx int) (int, error) {
 		token, err := BuildStatusToken("https://example.invalid/status", statuses,
-			statusSigner, now, now+600, 300)
+			statusSigner, now, now+600, 300, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +165,7 @@ func TestStatusUnavailableDenies(t *testing.T) {
 	statusSigner, _ := newSigner(t, "status_age")
 	issued := int(time.Now().Unix())
 	token, err := BuildStatusToken("https://example.invalid/status", []int{StatusValid, StatusValid},
-		statusSigner, issued, issued+3600, 300)
+		statusSigner, issued, issued+3600, 300, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

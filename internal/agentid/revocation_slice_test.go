@@ -12,10 +12,13 @@ import (
 	"time"
 )
 
-func statusTokenFor(t *testing.T, signer Signer, bits int) string {
+// statusTokenFor builds one status list at an explicit monotonic version
+// (P4-R04): the refresh sequence in TestStatusFileRefreshRevokesWithoutRestart
+// is v1 (valid) then v2 (revoked), never an equal-version fork.
+func statusTokenFor(t *testing.T, signer Signer, bits int, version uint64) string {
 	t.Helper()
 	now := int(time.Now().Unix())
-	token, err := BuildStatusToken("https://example.invalid/status", []int{bits}, signer, now, now+600, 300)
+	token, err := BuildStatusToken("https://example.invalid/status", []int{bits}, signer, now, now+600, 300, version)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +44,7 @@ func statusFileWrapper(t *testing.T, hits *int64) (*MCPWrapper, Signer, string) 
 		t.Fatal(err)
 	}
 	tokenPath := filepath.Join(t.TempDir(), "status.token")
-	valid := statusTokenFor(t, signer, 0x00)
+	valid := statusTokenFor(t, signer, 0x00, 1)
 	if err := os.WriteFile(tokenPath, []byte(valid), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +92,7 @@ func TestStatusFileRefreshRevokesWithoutRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeToken(statusTokenFor(t, signer, 0x01), 2*time.Second)
+	writeToken(statusTokenFor(t, signer, 0x01, 2), 2*time.Second)
 	if resp := call(); AsMap(resp["error"]) == nil {
 		t.Fatalf("revoked status file not honored without restart: %v", resp)
 	}

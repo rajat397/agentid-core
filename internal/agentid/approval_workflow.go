@@ -52,6 +52,11 @@ func NewDurableApprovalWorkflow(dir string) *ApprovalWorkflow {
 	// Review / Consume approvals issued before the restart; restore the
 	// id counter past every persisted id to avoid collisions.
 	for _, req := range w.durable.LoadAllRequests() {
+		// Structural expiry at load (P4-R01): an expiry-less persisted
+		// request is not admitted back into the workflow.
+		if _, err := structuralExpiry(req.ExpiresAt); err != nil {
+			continue
+		}
 		r := req
 		w.requests[r.ID] = &r
 		if n := requestIDNumber(r.ID); n > w.counter {
@@ -174,6 +179,16 @@ func (w *ApprovalWorkflow) Review(id string, approve bool,
 		request.Status = "rejected"
 		w.persistLocked(request)
 		return request, nil
+	}
+	// Structural expiry at issue (P4-R01): never mint an approval over an
+	// expired or expiry-less request; approval expiry is enforced again at
+	// use by the validator.
+	expiry, expiryErr := structuralExpiry(request.ExpiresAt)
+	if expiryErr != nil {
+		return nil, fmt.Errorf("approval request expiry: %w", expiryErr)
+	}
+	if dateTimeNow().After(expiry) {
+		return nil, errors.New("approval request expired")
 	}
 	approval := map[string]any{
 		"id": "apr_" + request.ID, "delegation_id": request.DelegationID,

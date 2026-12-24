@@ -147,6 +147,20 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 	// invalidates the whole descendant chain, so time and status are checked
 	// on every hop, not only the leaf. Status that cannot be resolved denies.
 	evaluated := []any{}
+	statusObligations := []any{}
+	// statusUnavailableRead records the LC-E001 read-policy path (P4-R09): a
+	// pure read proceeds when status cannot be proven, under the exact grant
+	// the permission check below still requires. Revoked is never routed here.
+	statusUnavailableRead := func(hopNum int, cause string) {
+		evaluated = append(evaluated, map[string]any{
+			"constraint": "status", "hop": hopNum, "unavailable": true,
+			"read_policy": true, "cause": cause, "satisfied": true,
+		})
+		statusObligations = append(statusObligations, map[string]any{
+			"type": "status_unavailable_read", "hop": hopNum,
+			"status": "proceeded_under_read_policy", "cause": cause,
+		})
+	}
 	for i, hop := range chain {
 		expiry, err := time.Parse(timeLayout, hop.ExpiresAt)
 		if err != nil || expiry.Before(now) {
@@ -159,12 +173,20 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			continue
 		}
 		if opts.StatusLookup == nil {
+			if isStatusExemptRead(action) {
+				statusUnavailableRead(i+1, "no status lookup configured")
+				continue
+			}
 			return fail(fmt.Sprintf("%s: no status lookup configured for chain hop %d (fail closed)",
 				ChainErrStatusUnavailable, i+1))
 		}
 		idx := intValue(hop.StatusList["idx"])
 		status, err := opts.StatusLookup(stringField(hop.StatusList, "uri"), idx)
 		if err != nil {
+			if isStatusExemptRead(action) {
+				statusUnavailableRead(i+1, err.Error())
+				continue
+			}
 			return fail(fmt.Sprintf("%s: status unavailable for chain hop %d: %v",
 				ChainErrStatusUnavailable, i+1, err))
 		}
@@ -279,7 +301,7 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 	if err != nil {
 		return fail(err.Error())
 	}
-	obligations := []any{}
+	obligations := append([]any{}, statusObligations...)
 	pinnedAudience := stringField(leaf.Constraints, "aud")
 	actionAudience := stringValue(envelope.Attributes["aud"])
 	if pinnedAudience != "" && actionAudience != pinnedAudience {
@@ -763,6 +785,30 @@ func decimalOfObserved(raw any) (*big.Rat, error) {
 		}
 	}
 	return toDecimal(raw)
+}
+
+// isStatusExemptRead reports whether an action qualifies as a pure read for
+// the P4-R09 unavailable-status exception: stage read, a read effect when an
+// effect is declared, and no spend (no nonzero amount, no budget key). A
+// read-labelled spend never qualifies. The exact permission grant is still
+// required later, which is the mandate's explicit read policy.
+func isStatusExemptRead(action map[string]any) bool {
+	if stringField(action, "stage") != StageRead {
+		return false
+	}
+	if effect := stringField(action, "effect"); effect != "" && effect != "read" {
+		return false
+	}
+	if stringField(action, "budget_key") != "" {
+		return false
+	}
+	if raw, present := action["amount"]; present && raw != nil {
+		amount, err := toDecimal(raw)
+		if err != nil || amount.Sign() != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // checkApprovalExpiry enforces a parseable, unexpired TTL on every approval.

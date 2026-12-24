@@ -119,7 +119,7 @@ func newAdapterScenario(config adapterScenarioConfig) (*adapterScenario, error) 
 	}
 	if config.revoked {
 		now := int(time.Now().Unix())
-		token, err := BuildStatusToken(statusURI, []int{StatusRevoked}, rootSigner, now, now+300, 300)
+		token, err := BuildStatusToken(statusURI, []int{StatusRevoked}, rootSigner, now, now+300, 300, 1)
 		if err != nil {
 			return nil, err
 		}

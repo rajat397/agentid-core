@@ -17,7 +17,7 @@ func demoEvidenceBundle(t *testing.T) EvidenceBundle {
 	}
 	token, err := BuildStatusToken("https://example.invalid/status",
 		[]int{0x00, 0x01}, demo.signer,
-		int(dateTimeNow().Unix()), int(dateTimeNow().Unix())+600, 300)
+		int(dateTimeNow().Unix()), int(dateTimeNow().Unix())+600, 300, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

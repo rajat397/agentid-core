@@ -138,15 +138,21 @@ type MCPWrapper struct {
 	metrics      *Metrics
 	ledger       *Ledger
 	statusLookup func(uri string, idx int) (int, error)
-	statusMod    time.Time
-	statusSize   int64
-	sessionsMu   sync.Mutex
-	sessions     map[string]string
-	otelExporter *OTLPExporter
-	httpClient   *http.Client
-	mu           sync.RWMutex
-	authToken    string
-	pqMu         sync.Mutex
+	// statusVersion/statusDigest pin the last accepted status list
+	// (P4-R04): an older version, or the same version with different
+	// content, is rejected and the last-good list keeps serving.
+	statusVersion    uint64
+	statusVersionSet bool
+	statusDigest     string
+	statusMod        time.Time
+	statusSize       int64
+	sessionsMu       sync.Mutex
+	sessions         map[string]string
+	otelExporter     *OTLPExporter
+	httpClient       *http.Client
+	mu               sync.RWMutex
+	authToken        string
+	pqMu             sync.Mutex
 	// reloadMu guards the reloadable authority state (the config below and
 	// everything derived from it). Calls hold the read side for their whole
 	// decision; a reload swaps under the write side, so no call sees a
@@ -261,16 +267,21 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		}
 		token := config.StatusToken
 		keys := config.StatusKeys
-		wrapper.statusLookup = func(uri string, idx int) (int, error) {
-			return CheckStatus(token, idx, keys, config.Profile.MaxStatusAge, 0)
-		}
 		// Validate the token once at startup; stale tokens fail closed here.
-		if _, err := VerifyStatusTokenLive(token, keys,
-			config.Profile.MaxStatusAge); err != nil {
+		// The accepted version+content digest seeds the monotonic check.
+		payload, err := verifyStatusTokenLiveSkew(token, keys,
+			config.Profile.MaxStatusAge, config.Profile.MaxClockSkew)
+		if err != nil {
 			return nil, fmt.Errorf("status token unusable: %w", err)
 		}
+		version, digest, err := statusAcceptance(payload)
+		if err != nil {
+			return nil, fmt.Errorf("status token unusable: %w", err)
+		}
+		wrapper.statusVersion, wrapper.statusVersionSet, wrapper.statusDigest = version, true, digest
 		wrapper.statusLookup = func(uri string, idx int) (int, error) {
-			return CheckStatusLive(token, idx, keys, config.Profile.MaxStatusAge)
+			return checkStatusLiveSkew(token, idx, keys, config.Profile.MaxStatusAge,
+				config.Profile.MaxClockSkew)
 		}
 	}
 	return wrapper, nil
@@ -1467,17 +1478,58 @@ func (w *MCPWrapper) emitDecisionSpan(request, response map[string]any, outcome 
 	_ = w.otelExporter.ExportSpan(attrs, trace, receiptID)
 }
 
+// statusAcceptance extracts the monotonic identity (version, content digest)
+// a live consumer must pin before accepting a status list (P4-R04).
+func statusAcceptance(payload map[string]any) (uint64, string, error) {
+	version, ok := statusVersionOf(payload)
+	if !ok {
+		return 0, "", errors.New("LC-E003: status list missing monotonic version")
+	}
+	digest, err := statusContentDigest(payload)
+	if err != nil {
+		return 0, "", err
+	}
+	return version, digest, nil
+}
+
+// RevocationBound is this gate's declared revocation bound (P4-R03) from its
+// loaded bundle TTL and profile max-age/skew.
+func (w *MCPWrapper) RevocationBound() time.Duration {
+	return revocationBound(w.config.BundleTTL, w.config.Profile)
+}
+
 // RefreshStatus atomically swaps the PEP's status token. A stale or malformed
-// token is rejected without disturbing the running lookup.
+// token is rejected without disturbing the running lookup, and so is a
+// rolled-back list: a version older than the last accepted one, or the same
+// version with different content, is LC-E003 and the last-good list (and its
+// revocations) keep serving. An equal-version refresh with identical content
+// is accepted.
 func (w *MCPWrapper) RefreshStatus(token string, keys map[string]string, maxAge int) error {
-	if _, err := VerifyStatusTokenLive(token, keys, maxAge); err != nil {
+	skew := w.config.Profile.MaxClockSkew
+	payload, err := verifyStatusTokenLiveSkew(token, keys, maxAge, skew)
+	if err != nil {
+		return err
+	}
+	version, digest, err := statusAcceptance(payload)
+	if err != nil {
 		return err
 	}
 	lookup := func(uri string, idx int) (int, error) {
-		return CheckStatusLive(token, idx, keys, maxAge)
+		return checkStatusLiveSkew(token, idx, keys, maxAge, skew)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.statusVersionSet {
+		if version < w.statusVersion {
+			return fmt.Errorf("LC-E003: status version rollback: version %d older than last accepted %d",
+				version, w.statusVersion)
+		}
+		if version == w.statusVersion && digest != w.statusDigest {
+			return fmt.Errorf("LC-E003: status version %d with different content than the accepted list",
+				version)
+		}
+	}
+	w.statusVersion, w.statusVersionSet, w.statusDigest = version, true, digest
 	w.statusLookup = lookup
 	return nil
 }

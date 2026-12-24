@@ -4,9 +4,26 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/rajat397/agentid-core/attest"
 )
+
+// structuralExpiry parses a delegation expiry in the wire layout and refuses
+// a missing or zero-value instant as missing, never as the epoch (P4-R01).
+func structuralExpiry(text string) (time.Time, error) {
+	if strings.TrimSpace(text) == "" {
+		return time.Time{}, errors.New("missing expiry")
+	}
+	parsed, err := time.Parse(timeLayout, text)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("unparseable expiry %q", text)
+	}
+	if parsed.IsZero() {
+		return time.Time{}, errors.New("missing expiry (zero-value time)")
+	}
+	return parsed, nil
+}
 
 // DelegationOptions controls creation of one signed authority hop.
 type DelegationOptions struct {
@@ -34,6 +51,11 @@ func CreateDelegation(privatePEM []byte, subject map[string]any, actorID string,
 	}
 	if opts.Signer == nil && len(privatePEM) == 0 {
 		return Delegation{}, errors.New("a private_pem or a signer is required")
+	}
+	// Structural expiry at issue (P4-R01): an authority object that cannot
+	// name its expiry is never minted.
+	if _, err := structuralExpiry(expiresAt); err != nil {
+		return Delegation{}, fmt.Errorf("delegation expiry: %w", err)
 	}
 	var signerPublic []byte
 	var err error

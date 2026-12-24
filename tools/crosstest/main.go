@@ -35,7 +35,7 @@ func main() {
 		panic(err)
 	}
 	token, err := agentid.BuildStatusToken("https://example.invalid/status",
-		[]int{0x00, 0x01, 0x02}, signer, 1800000000, 1800000600, 300)
+		[]int{0x00, 0x01, 0x02}, signer, 1800000000, 1800000600, 300, 1)
 	if err != nil {
 		panic(err)
 	}

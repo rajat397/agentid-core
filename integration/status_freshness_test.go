@@ -14,7 +14,7 @@ func TestScenarioReplayedStatusTokenRejected(t *testing.T) {
 	w := NewWorld(t)
 
 	old, err := agentid.BuildStatusToken("https://example.invalid/status",
-		[]int{0x00}, w.signer, 1800000000, 1800000600, 300)
+		[]int{0x00}, w.signer, 1800000000, 1800000600, 300, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestScenarioReplayedStatusTokenRejected(t *testing.T) {
 
 	fresh, err := agentid.BuildStatusToken("https://example.invalid/status",
 		[]int{0x00}, w.signer,
-		int(time.Now().Unix()), int(time.Now().Add(time.Hour).Unix()), 300)
+		int(time.Now().Unix()), int(time.Now().Add(time.Hour).Unix()), 300, 2)
 	if err != nil {
 		t.Fatal(err)
 	}

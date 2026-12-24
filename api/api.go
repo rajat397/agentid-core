@@ -131,8 +131,8 @@ func ProfileFromMap(value map[string]any) (Profile, error) {
 	return agentid.ProfileFromMap(value)
 }
 
-func BuildStatusToken(uri string, statuses []int, signer Signer, iat, exp, ttl int) (string, error) {
-	return agentid.BuildStatusToken(uri, statuses, signer, iat, exp, ttl)
+func BuildStatusToken(uri string, statuses []int, signer Signer, iat, exp, ttl int, version uint64) (string, error) {
+	return agentid.BuildStatusToken(uri, statuses, signer, iat, exp, ttl, version)
 }
 
 func VerifySignature(alg, publicMaterial string, payload any, value string) bool {

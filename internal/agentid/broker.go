@@ -133,6 +133,11 @@ func (b *LeaseBroker) loadPersisted() {
 		return
 	}
 	for _, pl := range doc.Leases {
+		// Structural expiry at load (P4-R01): a persisted lease that cannot
+		// name its expiry is not admitted, rather than merely expiring at use.
+		if pl.ExpiresAt.IsZero() {
+			continue
+		}
 		rec := &leaseRecord{lease: pl.Lease, credentialEnv: pl.CredentialEnv}
 		b.leases[pl.ID] = rec
 	}

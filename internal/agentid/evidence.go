@@ -480,7 +480,7 @@ func ExportAuditBundle(dir string) error {
 		return err
 	}
 	token, err := BuildStatusToken("https://example.invalid/status", []int{0x00, 0x01},
-		demo.signer, int(dateTimeNow().Unix()), int(dateTimeNow().Unix())+600, 300)
+		demo.signer, int(dateTimeNow().Unix()), int(dateTimeNow().Unix())+600, 300, 1)
 	if err != nil {
 		return err
 	}

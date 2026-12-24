@@ -81,7 +81,7 @@ func NewWorld(t *testing.T) *World {
 	statuses := []int{0x00}
 	now := int(time.Now().Unix())
 	token, err := agentid.BuildStatusToken("https://example.invalid/status", statuses,
-		signer, now, now+300, 300)
+		signer, now, now+300, 300, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func (w *World) PublishStatusToken() {
 	w.t.Helper()
 	now := int(time.Now().Unix())
 	token, err := agentid.BuildStatusToken("https://example.invalid/status", w.statuses,
-		w.signer, now, now+300, 300)
+		w.signer, now, now+300, 300, 1)
 	if err != nil {
 		w.t.Fatal(err)
 	}

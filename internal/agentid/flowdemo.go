@@ -64,7 +64,7 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 	}
 	now := int(time.Now().Unix())
 	token, err := BuildStatusToken("https://example.invalid/status", []int{0x00},
-		signer, now, now+600, 300)
+		signer, now, now+600, 300, 1)
 	if err != nil {
 		return flowTrace{}, err
 	}

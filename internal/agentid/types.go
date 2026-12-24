@@ -61,6 +61,16 @@ func DelegationFromMap(raw map[string]any) (Delegation, error) {
 	if value, ok := raw["chain_depth"]; ok {
 		depth = intValue(value)
 	}
+	// Structural expiry at load (P4-R01), including the attestation's own
+	// validity bound when one is carried.
+	if _, err := structuralExpiry(stringField(raw, "expires_at")); err != nil {
+		return Delegation{}, fmt.Errorf("delegation load: %w", err)
+	}
+	if att := attestationFromMap(raw["attestation"]); att != nil {
+		if _, err := structuralExpiry(att.ValidUntil); err != nil {
+			return Delegation{}, fmt.Errorf("delegation load: attestation valid_until: %w", err)
+		}
+	}
 	return Delegation{
 		ID:                 stringField(raw, "id"),
 		Subject:            AsMap(raw["subject"]),
@@ -82,20 +92,20 @@ func DelegationFromMap(raw map[string]any) (Delegation, error) {
 // Receipt is the signed, hash-chained evidence artifact for one action.
 type Receipt struct {
 	SchemaVersion int
-	ID           string
-	IssuedAt     string
-	Fleet        string
-	Actor        map[string]any
-	DelegationID string
-	Action       string
-	Resource     map[string]any
-	Decision     map[string]any
-	Outcome      map[string]any
-	ActionType   string
-	PrevHash     string
-	SignatureAlg string
-	Signature    *Signature
-	Signatures   []Signature
+	ID            string
+	IssuedAt      string
+	Fleet         string
+	Actor         map[string]any
+	DelegationID  string
+	Action        string
+	Resource      map[string]any
+	Decision      map[string]any
+	Outcome       map[string]any
+	ActionType    string
+	PrevHash      string
+	SignatureAlg  string
+	Signature     *Signature
+	Signatures    []Signature
 }
 
 // Body is the signed payload (signatures are deliberately excluded).
@@ -115,7 +125,9 @@ func (r Receipt) Body() map[string]any {
 		"system":        r.ActionSystem(),
 		"nonce":         r.EnvelopeNonce(),
 	}
-	if r.SchemaVersion >= 2 { b["schema_version"] = r.SchemaVersion }
+	if r.SchemaVersion >= 2 {
+		b["schema_version"] = r.SchemaVersion
+	}
 	return b
 }
 
@@ -151,18 +163,18 @@ type ValidationResult struct {
 func ReceiptFromMap(raw map[string]any) Receipt {
 	receipt := Receipt{
 		SchemaVersion: intValue(raw["schema_version"]),
-		ID:           stringField(raw, "id"),
-		IssuedAt:     stringField(raw, "issued_at"),
-		Fleet:        stringField(raw, "fleet"),
-		Actor:        AsMap(raw["actor"]),
-		DelegationID: stringField(raw, "delegation_id"),
-		Action:       stringField(raw, "action"),
-		Resource:     AsMap(raw["resource"]),
-		Decision:     AsMap(raw["decision"]),
-		Outcome:      AsMap(raw["outcome"]),
-		ActionType:   stringField(raw, "action_type"),
-		PrevHash:     stringField(raw, "prev_hash"),
-		SignatureAlg: stringField(raw, "signature_alg"),
+		ID:            stringField(raw, "id"),
+		IssuedAt:      stringField(raw, "issued_at"),
+		Fleet:         stringField(raw, "fleet"),
+		Actor:         AsMap(raw["actor"]),
+		DelegationID:  stringField(raw, "delegation_id"),
+		Action:        stringField(raw, "action"),
+		Resource:      AsMap(raw["resource"]),
+		Decision:      AsMap(raw["decision"]),
+		Outcome:       AsMap(raw["outcome"]),
+		ActionType:    stringField(raw, "action_type"),
+		PrevHash:      stringField(raw, "prev_hash"),
+		SignatureAlg:  stringField(raw, "signature_alg"),
 	}
 	if signature := AsMap(raw["signature"]); signature != nil {
 		value := signatureFromMap(signature)
@@ -176,7 +188,7 @@ func ReceiptFromMap(raw map[string]any) Receipt {
 func (r Receipt) ToMap() map[string]any {
 	out := map[string]any{
 		"schema_version": r.SchemaVersion,
-		"id": r.ID, "issued_at": r.IssuedAt, "fleet": r.Fleet,
+		"id":             r.ID, "issued_at": r.IssuedAt, "fleet": r.Fleet,
 		"actor": r.Actor, "delegation_id": r.DelegationID, "action": r.Action,
 		"resource": r.Resource, "decision": r.Decision, "outcome": r.Outcome,
 		"action_type": r.ActionType, "prev_hash": r.PrevHash,
@@ -281,12 +293,16 @@ func attestationFromMap(value any) *attest.Attestation {
 
 // ActionSystem returns resource system or action system.
 func (r Receipt) ActionSystem() string {
-	if v := stringField(r.Resource, "system"); v != "" { return v }
+	if v := stringField(r.Resource, "system"); v != "" {
+		return v
+	}
 	return stringField(AsMap(r.Resource["attributes"]), "system")
 }
 
 // EnvelopeNonce returns recorded envelope nonce if present.
 func (r Receipt) EnvelopeNonce() string {
-	if v := stringField(r.Resource, "nonce"); v != "" { return v }
+	if v := stringField(r.Resource, "nonce"); v != "" {
+		return v
+	}
 	return stringField(AsMap(r.Resource["attributes"]), "nonce")
 }

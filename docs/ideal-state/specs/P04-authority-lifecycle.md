@@ -118,14 +118,14 @@ Revocation lists reveal targets if unhashed: subjects MUST be hashed/opaque. Bre
 | Requirement | Today | Source / gap |
 |---|---|---|
 | P4-R01 | `shipped` | Expiry is structural (point file §9; LIMITATIONS shows expiry checks as fail-closed behavior). |
-| P4-R02 | `partial` | Status-list revocation is partial with opt-in `status_file` mtime refresh (LIMITATIONS "Revocation file refresh"); not every object consults status per call. |
-| P4-R03 | `partial` | `MaxStatusAge`/clock skew are wired where the profile carries them (LIMITATIONS S2-18 partial: `VerifyChainSkew`; time policy remains incomplete); no combined bound is claimed (point file §9). |
-| P4-R04 | `target` | Monotonic version rejection is not recorded as shipped. |
+| P4-R02 | `partial` | The MCP gate consults live status per call and a revocation or stale status stops the next consequential call with a receipt; other authority paths still use their own object expiry/status checks rather than one uniform live-status contract. |
+| P4-R03 | `partial` | The declared bound is bundle TTL + status max-age + clock skew (`revocationBound`, exposed as `MCPWrapper.RevocationBound`) and its components are enforced at the gate; no push channel exists to shorten it, so pull remains the floor. |
+| P4-R04 | `partial` | The live MCP consumer pins the last accepted status version and content digest, rejects rollback and same-version forks, and accepts equal-version identical refreshes; stateless verification of archived tokens tolerates a missing version claim. |
 | P4-R05 | `shipped` | Rotation ceremony with signed records, overlap expiry, and dual control shipped 2026-12-13 (LIMITATIONS "Rotation ceremony"). KMS custody shipped (AWS/GCP KMS, signer command). Offline verification of historical receipts with caller-pinned keys ships (P14-R05) and is not bounded by the overlap. |
 | P4-R06 | `target` | Break-glass grants are not recorded as shipped. |
 | P4-R07 | `partial` | `RevokeSystem` kill-switch fails closed (LIMITATIONS "Broker leases MVP"); per-agent and per-mandate kill switches are target. |
 | P4-R08 | `partial` | Evidence verify prints PQ legs and verdicts (LIMITATIONS "PQ pending verdict"), but status-age reporting and the `VALID_AT_DECISION_TIME` distinction are target (C2 resolution is design). |
-| P4-R09 | `partial` | Fail-closed on policy unavailable ships (LIMITATIONS F1 scope); status-source-specific read policy is not recorded. |
+| P4-R09 | `shipped` | Validator status-unavailable/read policy: revoked status denies reads, unavailable/stale status denies write/spend, and a pure read (stage `read`, read effect when declared, no amount/budget key) may proceed under the exact grant; covered by `TestStatusUnavailableReadPolicy` and `TestP4StaleStatusStopsNextCall`. |
 | P4-R10 | `target` | Recertification workflow is not recorded as shipped. |
 | P4-R11 | `target` | Push channel is target (open question, owner control-plane). |
 

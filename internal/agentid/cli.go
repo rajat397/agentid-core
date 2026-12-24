@@ -2082,7 +2082,7 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 			delegations = []Delegation{bundle.delegation}
 			token, err := BuildStatusToken("https://example.invalid/status",
 				[]int{0x00, 0x01}, bundle.signer,
-				int(dateTimeNow().Unix()), int(dateTimeNow().Unix())+600, 300)
+				int(dateTimeNow().Unix()), int(dateTimeNow().Unix())+600, 300, 1)
 			if err != nil {
 				fmt.Fprintln(stderr, err)
 				return 1

@@ -78,16 +78,25 @@ func DecodeStatusList(statusList map[string]any, count int) ([]int, error) {
 	return out, nil
 }
 
-// BuildStatusToken returns a compact signed statuslist+jwt.
+// BuildStatusToken returns a compact signed statuslist+jwt. The issuer must
+// supply a structural expiry (exp, after iat) and a monotonic version
+// (P4-R01/R04): a list that cannot name its expiry or its place in the
+// version sequence is not built.
 func BuildStatusToken(uri string, statuses []int, signer Signer,
-	iat, exp, ttl int) (string, error) {
+	iat, exp, ttl int, version uint64) (string, error) {
+	if exp <= 0 || exp <= iat {
+		return "", fmt.Errorf("LC-E002: status token needs a structural expiry after issue (iat %d, exp %d)", iat, exp)
+	}
+	if version == 0 {
+		return "", errors.New("LC-E003: status token needs a monotonic version (>= 1)")
+	}
 	encoded, err := EncodeStatusList(statuses, 2)
 	if err != nil {
 		return "", err
 	}
 	header := map[string]any{"alg": "ES256", "typ": "statuslist+jwt", "kid": signer.Kid()}
 	payload := map[string]any{
-		"sub": uri, "iat": iat, "exp": exp, "ttl": ttl,
+		"sub": uri, "iat": iat, "exp": exp, "ttl": ttl, "version": version,
 		"status_list": encoded, "status_count": len(statuses),
 	}
 	headerJSON, err := json.Marshal(header)
@@ -110,6 +119,17 @@ func BuildStatusToken(uri string, statuses []int, signer Signer,
 // VerifyStatusToken checks signature, header and freshness; returns the payload.
 func VerifyStatusToken(token string, publicKeys map[string]string,
 	now, maxStatusAge int) (map[string]any, error) {
+	return verifyStatusToken(token, publicKeys, now, maxStatusAge, 0)
+}
+
+// verifyStatusToken is VerifyStatusToken with a declared clock-skew tolerance
+// (seconds): an issuer clock ahead of the gate by at most skew is accepted,
+// and freshness/exp bounds widen by the same declared amount (P4-R03).
+func verifyStatusToken(token string, publicKeys map[string]string,
+	now, maxStatusAge, skew int) (map[string]any, error) {
+	if skew < 0 {
+		skew = 0
+	}
 	parts := splitToken(token)
 	if len(parts) != 3 {
 		return nil, errors.New("malformed statuslist+jwt")
@@ -150,11 +170,17 @@ func VerifyStatusToken(token string, publicKeys map[string]string,
 	if ttl > maxStatusAge {
 		ttl = maxStatusAge
 	}
-	if now < issued || now-issued > ttl {
-		return nil, errors.New("stale statuslist+jwt")
+	if now < issued-skew || now-issued > ttl+skew {
+		return nil, errors.New("LC-E002: stale statuslist+jwt")
 	}
-	if expiry := intValue(payload["exp"]); expiry != 0 && now > expiry {
-		return nil, errors.New("stale statuslist+jwt (expired)")
+	// Structural expiry (P4-R01): a token that cannot name exp is rejected,
+	// never treated as never-expiring.
+	expiry := intValue(payload["exp"])
+	if expiry <= 0 {
+		return nil, errors.New("LC-E002: statuslist+jwt missing structural expiry (exp)")
+	}
+	if now > expiry+skew {
+		return nil, errors.New("LC-E002: stale statuslist+jwt (expired)")
 	}
 	if AsMap(payload["status_list"]) == nil || payload["status_count"] == nil {
 		return nil, errors.New("malformed statuslist+jwt (missing status fields)")
@@ -247,4 +273,52 @@ func VerifyStatusTokenLive(token string, publicKeys map[string]string,
 func CheckStatusLive(token string, idx int, publicKeys map[string]string,
 	maxStatusAge int) (int, error) {
 	return CheckStatus(token, idx, publicKeys, maxStatusAge, int(time.Now().Unix()))
+}
+
+// checkStatusLiveSkew is CheckStatusLive with the gate's declared clock skew.
+func checkStatusLiveSkew(token string, idx int, publicKeys map[string]string,
+	maxStatusAge, skew int) (int, error) {
+	payload, err := verifyStatusToken(token, publicKeys, int(time.Now().Unix()), maxStatusAge, skew)
+	if err != nil {
+		return 0, err
+	}
+	count := intValue(payload["status_count"])
+	if idx < 0 || idx >= count {
+		return 0, fmt.Errorf("status index %d out of range", idx)
+	}
+	return decodeStatusAt(payload, idx)
+}
+
+// verifyStatusTokenLiveSkew verifies wall-clock freshness with declared skew.
+func verifyStatusTokenLiveSkew(token string, publicKeys map[string]string,
+	maxStatusAge, skew int) (map[string]any, error) {
+	return verifyStatusToken(token, publicKeys, int(time.Now().Unix()), maxStatusAge, skew)
+}
+
+// statusVersionOf reads the monotonic version claim. Stateless verification
+// tolerates its absence (archived tokens predate it); the stateful live
+// consumer (MCPWrapper) requires it before accepting a list (P4-R04).
+func statusVersionOf(payload map[string]any) (uint64, bool) {
+	raw, ok := payload["version"]
+	if !ok || raw == nil {
+		return 0, false
+	}
+	v := intValue(raw)
+	if v <= 0 {
+		return 0, false
+	}
+	return uint64(v), true
+}
+
+// statusContentDigest pins a version's content: same version, same bitmap
+// and count is a refresh; same version, different content is a fork (LC-E003).
+func statusContentDigest(payload map[string]any) (string, error) {
+	data, err := CanonicalJSON(map[string]any{
+		"status_list":  AsMap(payload["status_list"]),
+		"status_count": payload["status_count"],
+	})
+	if err != nil {
+		return "", err
+	}
+	return DigestSHA256(data), nil
 }

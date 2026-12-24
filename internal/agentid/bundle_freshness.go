@@ -11,6 +11,26 @@ import (
 // is deliberately generous (7 days); shorten it once a reload path exists.
 const DefaultBundleTTL = 168 * time.Hour
 
+// revocationBound is the declared worst-case revocation bound (P4-R03):
+// bundle TTL + status max-age + clock skew. A zero bundle TTL means no bundle
+// cache bound is declared (the status components still bind). Push may shorten
+// the effective bound; pull is the floor. Each component is also enforced
+// individually at the gate (bundle TTL per call, live status max-age per
+// call), so no cache can extend a revocation past the sum.
+func revocationBound(bundleTTL time.Duration, profile Profile) time.Duration {
+	bound := bundleTTL
+	if bound < 0 {
+		bound = 0
+	}
+	if profile.MaxStatusAge > 0 {
+		bound += time.Duration(profile.MaxStatusAge) * time.Second
+	}
+	if profile.MaxClockSkew > 0 {
+		bound += time.Duration(profile.MaxClockSkew) * time.Second
+	}
+	return bound
+}
+
 // bundleExpired reports whether a bundle issued at issued is stale at now.
 // A zero issue time (legacy config) or a zero TTL disables the check.
 func bundleExpired(now, issued time.Time, ttl time.Duration) bool {

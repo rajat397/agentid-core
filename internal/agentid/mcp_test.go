@@ -130,7 +130,7 @@ func TestMCPWrapperHonorsStatusRevocation(t *testing.T) {
 	signer, pub := newSigner(t, "mcp_status_signer")
 	now := int(time.Now().Unix())
 	token, err := BuildStatusToken("https://example.invalid/status", []int{0x01},
-		signer, now, now+600, 300)
+		signer, now, now+600, 300, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
