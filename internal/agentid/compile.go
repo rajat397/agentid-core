@@ -448,6 +448,10 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	// The catch-all travels to the runtime gate: absent means an unknown
 	// effect class is denied there (P1-R03).
 	config.UnknownEffectRule = mandate.UnknownEffectRule
+	// P4-B: the mandate's recertification window and break-glass rule travel
+	// to the gate (the lifecycle store directories are deployment config).
+	config.RecertifyEvery = mandate.RecertifyEvery
+	config.BreakGlass = mandate.BreakGlass
 	configData, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return "", nil, err

@@ -127,7 +127,19 @@ type MCPWrapperConfig struct {
 	// StatusFile, when set, is re-read on change (mtime/size) at each
 	// HandleRPC call; a refreshed token replaces the lookup atomically.
 	// Malformed refreshes keep the last-good token.
-	StatusFile             string
+	StatusFile string
+	// P4-B lifecycle (R06/R07/R10): the mandate identity this gate enforces
+	// and the optional file-backed lifecycle stores. MandateIssuedAt is the
+	// recertification issuance anchor (compile stamps the bundle issuance);
+	// RecertifyEvery zero declares no recertification window.
+	MandateDigest          string
+	MandateVersion         int
+	MandateIssuedAt        time.Time
+	RecertifyEvery         time.Duration
+	KillSwitches           *KillSwitchStore
+	BreakGlass             *BreakGlassStore
+	BreakGlassRule         *BreakGlassRule
+	Recerts                *RecertStore
 	RequireTrustedApprover bool
 	TrustedApproverKeys    map[string]string
 }
@@ -387,6 +399,24 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			return rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
 		}
 	}
+	// P4-R07: a kill switch denies every tools/call beneath its scope at the
+	// next call, with a receipt naming the switch. Unreadable/corrupt switch
+	// state denies too (unknown state). When the receipt signer is down the
+	// denial stands and only the signed receipt is lost (P13-R01(a)).
+	if w.config.KillSwitches != nil {
+		rec, hit, kerr := w.config.KillSwitches.Check(w.chainAgentIDs(), w.config.MandateDigest)
+		msg := ""
+		switch {
+		case kerr != nil:
+			msg = fmt.Sprintf("LC-E006: kill switch state unreadable/corrupt: %v", kerr)
+		case hit:
+			msg = fmt.Sprintf("LC-E006: kill switch active scope=%s activated_by=%s activated_at=%s receipt=%s",
+				rec.Scope, rec.ActivatedBy.Subject, rec.ActivatedAt.Format(time.RFC3339), rec.ReceiptID)
+		}
+		if msg != "" {
+			return rpcError(id, -32000, "blocked: "+msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+		}
+	}
 	policy := w.config.Profile
 	if provider := w.policyProvider(); provider != nil {
 		resolved, err := provider()
@@ -422,6 +452,45 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		approval = request.Approval
 		schemaDrift = request.ToolSchemaDigest != "" && request.ToolSchemaDigest != stringField(action, "tool_schema_digest")
 		manifestDrift = request.ToolManifestDigest != "" && request.ToolManifestDigest != stringField(action, "tool_manifest_digest")
+	}
+	// P4-R10: a mandate past its recertification window is recert_due and a
+	// consequential (side-effect) call requires a recorded re-approval — a
+	// valid signed recertification record, or an approved recertification
+	// approval request bound to this envelope. The one documented
+	// break-glass consumption (P4-R06): under a mandate break-glass rule
+	// (dual + review required), an active scoped grant substitutes for that
+	// re-approval only; it never bypasses permission, status, kill-switch,
+	// budget or ordinary approval checks. An expired/unreviewed covering
+	// grant denies with LC-E005 in the reason.
+	if stringField(action, "stage") == StageSideEffect && w.recertificationDue() &&
+		!w.recertificationSatisfied(action, approvalRequestID) {
+		grant, bgErr := w.breakGlassAllowance(action)
+		if grant == nil {
+			reason := fmt.Sprintf("recert_due: mandate %s is past its recertification window and requires re-approval (P4-R10)", w.config.MandateDigest)
+			if bgErr != nil {
+				reason = bgErr.Error() + "; " + reason
+			}
+			msg := "blocked: " + reason
+			response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+			data := AsMap(AsMap(response["error"])["data"])
+			data["obligation"] = "recertification"
+			if w.config.ApprovalWorkflow != nil {
+				if digest, err := EnvelopeDigest(action); err == nil {
+					req, err := w.config.ApprovalWorkflow.RequestWithSchema(
+						stringField(action, "action"), stringField(action, "system"),
+						w.config.Chain[len(w.config.Chain)-1].ID, digest,
+						stringField(action, "tool_schema_digest"), stringField(action, "tool_manifest_digest"),
+						"recertification", reason)
+					if err == nil {
+						data["approval_request_id"] = req.ID
+						if w.config.ApprovalNotifier != nil {
+							_ = w.config.ApprovalNotifier.Notify(req)
+						}
+					}
+				}
+			}
+			return response
+		}
 	}
 	w.refreshStatusFileIfChanged()
 	statusLookup := w.currentStatusLookup()
@@ -1017,6 +1086,14 @@ type MCPConfigFile struct {
 	AutoRegisterTrustAnnotations bool `json:"auto_register_trust_annotations,omitempty"`
 	// StatusFile is a status-token file re-read on change at call time.
 	StatusFile string `json:"status_file,omitempty"`
+	// P4-B lifecycle stores (R06/R07/R10): directories holding the signed
+	// kill-switch, break-glass and recertification records; recertify_every
+	// and break_glass are stamped by compile from the mandate.
+	KillSwitchDir      string          `json:"kill_switch_dir,omitempty"`
+	BreakGlassDir      string          `json:"break_glass_dir,omitempty"`
+	RecertificationDir string          `json:"recertification_dir,omitempty"`
+	RecertifyEvery     string          `json:"recertify_every,omitempty"`
+	BreakGlass         *BreakGlassRule `json:"break_glass,omitempty"`
 }
 
 func readOptional(path string) ([]byte, error) {
@@ -1128,7 +1205,23 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		return nil, fmt.Errorf("mandate version %d digest %q is below the configured floor %d/%q",
 			file.MandateVersion, file.MandateDigest, file.MandateFloorVersion, file.MandateFloorDigest)
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: issuedAt, BreakGlassRule: file.BreakGlass}
+	if file.KillSwitchDir != "" {
+		config.KillSwitches = NewKillSwitchStore(file.KillSwitchDir, nil)
+	}
+	if file.BreakGlassDir != "" {
+		config.BreakGlass = NewBreakGlassStore(file.BreakGlassDir, nil)
+	}
+	if file.RecertificationDir != "" {
+		config.Recerts = NewRecertStore(file.RecertificationDir, nil)
+	}
+	if file.RecertifyEvery != "" {
+		recertEvery, err := time.ParseDuration(file.RecertifyEvery)
+		if err != nil || recertEvery <= 0 {
+			return nil, fmt.Errorf("recertify_every %q must be a positive duration", file.RecertifyEvery)
+		}
+		config.RecertifyEvery = recertEvery
+	}
 	if file.Broker {
 		provider, err := brokerSecretProvider(file.BrokerSecretSource, file.BrokerSecretDir, file.BrokerSecretCommand, file.BrokerSecretVaultAddr, file.BrokerSecretVaultPrefix, file.BrokerSecretVaultField, file.BrokerSecretAWSEndpoint, file.BrokerSecretGCPEndpoint)
 		if err != nil {
@@ -1532,6 +1625,75 @@ func (w *MCPWrapper) RefreshStatus(token string, keys map[string]string, maxAge 
 	w.statusVersion, w.statusVersionSet, w.statusDigest = version, true, digest
 	w.statusLookup = lookup
 	return nil
+}
+
+// IngestStatusPush is the deployment-provided push seam for status updates
+// (P4-R11): a control plane, webhook receiver or file watcher in the
+// deployment calls it with the pushed signed token. It is deliberately the
+// same contract as pull — RefreshStatus (signed, monotonic version, bounded
+// age) — so a pushed revocation shortens the bound and a later older pull
+// cannot resurrect it. Core provides no network push listener or transport;
+// deployments that add one must feed this seam and no other path.
+func (w *MCPWrapper) IngestStatusPush(token string) error {
+	return w.RefreshStatus(token, w.config.StatusKeys, w.config.Profile.MaxStatusAge)
+}
+
+// chainAgentIDs lists every hop's actor id: a kill switch on a parent agent
+// denies descendants because their chain contains the parent (P4-R07).
+func (w *MCPWrapper) chainAgentIDs() []string {
+	ids := make([]string, 0, len(w.config.Chain))
+	for _, hop := range w.config.Chain {
+		if id := stringField(hop.Actor, "id"); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// recertificationDue reports the P4-R10 due state from the issuance anchor
+// and the latest verified recertification record. A store error (corrupt
+// records for this mandate) is due: freshness cannot be proven.
+func (w *MCPWrapper) recertificationDue() bool {
+	if w.config.RecertifyEvery <= 0 {
+		return false
+	}
+	var last time.Time
+	if w.config.Recerts != nil {
+		latest, found, err := w.config.Recerts.LastRecertified(w.config.MandateDigest, w.config.MandateVersion)
+		if err != nil {
+			return true
+		}
+		if found {
+			last = latest
+		}
+	}
+	return RecertDue(w.config.MandateIssuedAt, last, w.config.RecertifyEvery, time.Now().UTC())
+}
+
+// recertificationSatisfied reports an approved workflow re-approval bound to
+// this envelope (the durable-record path is recertificationDue()==false).
+func (w *MCPWrapper) recertificationSatisfied(action map[string]any, approvalRequestID string) bool {
+	if approvalRequestID == "" || w.config.ApprovalWorkflow == nil {
+		return false
+	}
+	req, err := w.config.ApprovalWorkflow.Get(approvalRequestID)
+	if err != nil || req.Status != "approved" || req.Obligation != "recertification" {
+		return false
+	}
+	digest, err := EnvelopeDigest(action)
+	return err == nil && req.EnvelopeDigest == digest
+}
+
+// breakGlassAllowance is the narrow P4-R06 gate consumption: only under a
+// mandate break-glass rule declaring dual control and required review, and
+// only an active scoped grant. Without the rule a grant is inert here.
+func (w *MCPWrapper) breakGlassAllowance(action map[string]any) (*BreakGlassGrant, error) {
+	rule := w.config.BreakGlassRule
+	if rule == nil || !rule.Dual || !rule.ReviewRequired || w.config.BreakGlass == nil {
+		return nil, nil
+	}
+	return w.config.BreakGlass.ActiveFor(stringField(action, "action"), stringField(action, "system"),
+		w.chainAgentIDs(), w.config.MandateDigest)
 }
 
 // Ledger returns the wrapper's receipt ledger for evidence export and anchoring.

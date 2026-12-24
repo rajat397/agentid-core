@@ -2257,14 +2257,35 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 			receipts = append(receipts, ReceiptFromMap(AsMap(raw)))
 		}
 		pqComplete, pqPending := PQLegSummary(receipts)
+		// P4-R08: state the relied status age per token and never present
+		// past-max-age status as currently valid, nor a referenced
+		// revocation as valid. The historical record stays intact; only
+		// the authority-now claim is refused (exit 3, like a pending PQ leg).
+		statusAgeDowngrade := false
+		for _, entry := range OfflineStatusReport(bundle, time.Now()) {
+			fmt.Fprintf(stdout, "status_token[%d]: status_age=%ds max_age=%ds status_validity=%s iat=%d\n",
+				entry.Index, entry.AgeSeconds, entry.MaxAgeSeconds, entry.Label, entry.IssuedAt)
+			if entry.Label == OfflineStatusRevoked {
+				fmt.Fprintf(stdout, "status_token[%d]: REVOKED at referenced delegation index; historical record intact, current authority refused\n", entry.Index)
+				statusAgeDowngrade = true
+			} else if entry.Label != OfflineStatusCurrent {
+				statusAgeDowngrade = true
+			}
+		}
 		verdict := "VERIFIED"
 		if pqPending > 0 {
 			// Both legs reported distinctly; a declared pending PQ leg is
 			// never presented as plain valid (design §4.1/D3).
 			verdict = "VERIFIED_PRIMARY_PQ_PENDING"
 		}
+		if statusAgeDowngrade {
+			verdict = "VALID_AT_DECISION_TIME"
+		}
 		fmt.Fprintf(stdout, "evidence bundle %s (%d receipts, %d delegations, %d anchors, %d status tokens; pq legs: %d complete, %d pending)\n",
 			verdict, len(bundle.Receipts), len(bundle.Delegations), len(bundle.Anchors), len(bundle.StatusTokens), pqComplete, pqPending)
+		if statusAgeDowngrade {
+			return 3
+		}
 		return evidenceVerifyExitCode(false, pqPending)
 	default:
 		fmt.Fprintf(stderr, "unknown evidence command %q\n", args[0])

@@ -8,6 +8,8 @@
 
 **Rev 2026-12-22 (round 3):** R05 scopes the retired-key overlap to online current-authority checks (offline historical verification uses pinned published keys); R07 makes the kill-switch receipt subject to P13-R01(a) (pass-3 P2-3, P2-4).
 
+**Rev 2026-12-24 (P4-B):** R06/R07/R08/R10 implemented as scoped in §P4.10 (break-glass gate consumption is defined there); R11 audited — ingestion seam shipped, no network transport in core.
+
 **Impact:** supporting (load-bearing for P8's "why bother"). **Invariants touched:** I1, I6.
 
 ## P4.1 Scope and conformance target
@@ -122,12 +124,12 @@ Revocation lists reveal targets if unhashed: subjects MUST be hashed/opaque. Bre
 | P4-R03 | `partial` | The declared bound is bundle TTL + status max-age + clock skew (`revocationBound`, exposed as `MCPWrapper.RevocationBound`) and its components are enforced at the gate; no push channel exists to shorten it, so pull remains the floor. |
 | P4-R04 | `partial` | The live MCP consumer pins the last accepted status version and content digest, rejects rollback and same-version forks, and accepts equal-version identical refreshes; stateless verification of archived tokens tolerates a missing version claim. |
 | P4-R05 | `shipped` | Rotation ceremony with signed records, overlap expiry, and dual control shipped 2026-12-13 (LIMITATIONS "Rotation ceremony"). KMS custody shipped (AWS/GCP KMS, signer command). Offline verification of historical receipts with caller-pinned keys ships (P14-R05) and is not bounded by the overlap. |
-| P4-R06 | `target` | Break-glass grants are not recorded as shipped. |
-| P4-R07 | `partial` | `RevokeSystem` kill-switch fails closed (LIMITATIONS "Broker leases MVP"); per-agent and per-mandate kill switches are target. |
-| P4-R08 | `partial` | Evidence verify prints PQ legs and verdicts (LIMITATIONS "PQ pending verdict"), but status-age reporting and the `VALID_AT_DECISION_TIME` distinction are target (C2 resolution is design). |
+| P4-R06 | `shipped` | Grant lifecycle `requested -> granted -> active -> expired -> review_pending -> closed` (no other transitions, no reactivation); ≥2 distinct-key/distinct-identity signatures (`LC-E008`), structural expiry, closure requires a review receipt, expired/unreviewed denies (`LC-E005`). Gate consumption is narrow by design: only under a mandate `break_glass` rule (`dual` + `review_required`) does an active scoped grant substitute for the R10 recertification re-approval; it bypasses nothing else. |
+| P4-R07 | `shipped` | Signed kill-switch records for `agent:<id>` / `mandate:<digest>` / `fleet` (broker `RevokeSystem` system scope retained); every `tools/call` beneath the scope denies at the next call with an `LC-E006` receipt naming scope/activator/time (signer-down: denial stands, receipt lost per P13-R01(a)); parent agent scope denies descendants; corrupt/unreadable state denies; re-enable records `re_enabled_by/at` and requires a distinct actor and key. Gating is on the MCP tools/call path. |
+| P4-R08 | `shipped` | `OfflineStatusReport` + `evidence verify` print per-token `status_age`/`max_age` and label `CURRENT` / `VALID_AT_DECISION_TIME` (past max-age or exp, with age) / `REVOKED` (referenced index) / `UNVERIFIABLE`; past-max-age or referenced-revoked never prints plain `VERIFIED` (verdict `VALID_AT_DECISION_TIME`, exit 3). Archived verification is unchanged. |
 | P4-R09 | `shipped` | Validator status-unavailable/read policy: revoked status denies reads, unavailable/stale status denies write/spend, and a pure read (stage `read`, read effect when declared, no amount/budget key) may proceed under the exact grant; covered by `TestStatusUnavailableReadPolicy` and `TestP4StaleStatusStopsNextCall`. |
-| P4-R10 | `target` | Recertification workflow is not recorded as shipped. |
-| P4-R11 | `target` | Push channel is target (open question, owner control-plane). |
+| P4-R10 | `shipped` | Signed recertification records reference mandate digest+version (never mutate the signed mandate); anchor = max(bundle issuance, last verified `recertified` record); past `recertify_every` side-effect calls are `recert_due`-denied with a receipt until a valid record or an envelope-bound approved `recertification` workflow request (or the R06 allowance above) satisfies re-approval. Reads are not gated. |
+| P4-R11 | `partial` | Push audit (2026-12-24): ingestion paths are `RefreshStatus` (status-file/programmatic) and reload/SIGHUP config re-read. `IngestStatusPush` is the deployment seam over the same signed/monotonic/bounded contract, and reload now refuses a status-pin regression (`LC-E003`). No network push transport is provided by core; a deployment push sender/listener remains control-plane work. |
 
 ## P4.11 Open questions
 

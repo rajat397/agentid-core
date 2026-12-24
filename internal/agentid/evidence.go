@@ -311,6 +311,112 @@ func VerifyAnchorBinding(record map[string]any) []string {
 	return problems
 }
 
+// Offline status-age labels (P4-R08). VALID_AT_DECISION_TIME refuses only
+// the authority-now claim; it never invalidates the historical record.
+const (
+	OfflineStatusCurrent             = "CURRENT"
+	OfflineStatusValidAtDecisionTime = "VALID_AT_DECISION_TIME"
+	OfflineStatusRevoked             = "REVOKED"
+	OfflineStatusUnverifiable        = "UNVERIFIABLE"
+)
+
+// OfflineStatusEntry states, for one bundled status token, the age the
+// verification relies on and whether that reliance is current, historical
+// only, revoked now, or unverifiable.
+type OfflineStatusEntry struct {
+	Index             int
+	IssuedAt          int64
+	ExpiresAt         int64
+	AgeSeconds        int64
+	MaxAgeSeconds     int
+	ReferencedRevoked bool
+	AnyRevoked        bool
+	Label             string
+}
+
+// OfflineStatusReport derives each bundled token's relied status age at
+// `now`. The effective max-age is the bundle profile's max_status_age capped
+// by the token's ttl (the verifyStatusToken convention); a token past it —
+// or past its structural exp — is VALID_AT_DECISION_TIME with its age, never
+// current. A revocation at an index a bundled delegation references is
+// REVOKED (printed as revocation, never plain valid); revocations at
+// unreferenced indexes do not revoke the report for other subjects.
+func OfflineStatusReport(bundle EvidenceBundle, now time.Time) []OfflineStatusEntry {
+	referenced := map[int]bool{}
+	for _, raw := range bundle.Delegations {
+		if sl := AsMap(AsMap(raw)["status_list"]); sl != nil {
+			referenced[intValue(sl["idx"])] = true
+		}
+	}
+	profileMaxAge := intValue(bundle.Profile["max_status_age"])
+	nowUnix := now.Unix()
+	entries := make([]OfflineStatusEntry, 0, len(bundle.StatusTokens))
+	for i, token := range bundle.StatusTokens {
+		entry := OfflineStatusEntry{Index: i}
+		parts := splitToken(token)
+		if len(parts) != 3 {
+			entry.Label = OfflineStatusUnverifiable
+			entries = append(entries, entry)
+			continue
+		}
+		payloadJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err != nil {
+			entry.Label = OfflineStatusUnverifiable
+			entries = append(entries, entry)
+			continue
+		}
+		value, err := DecodeJSON(payloadJSON)
+		if err != nil {
+			entry.Label = OfflineStatusUnverifiable
+			entries = append(entries, entry)
+			continue
+		}
+		payload := AsMap(value)
+		entry.IssuedAt = int64(intValue(payload["iat"]))
+		entry.ExpiresAt = int64(intValue(payload["exp"]))
+		entry.AgeSeconds = nowUnix - entry.IssuedAt
+		if entry.AgeSeconds < 0 {
+			entry.AgeSeconds = 0
+		}
+		effectiveMax := profileMaxAge
+		if ttl := intValue(payload["ttl"]); ttl > 0 && (effectiveMax == 0 || ttl < effectiveMax) {
+			effectiveMax = ttl
+		}
+		entry.MaxAgeSeconds = effectiveMax
+		if err := verifyArchivedStatusToken(token, bundle.SignerKeys); err != nil {
+			entry.Label = OfflineStatusUnverifiable
+			entries = append(entries, entry)
+			continue
+		}
+		count := intValue(payload["status_count"])
+		statuses, err := DecodeStatusList(AsMap(payload["status_list"]), count)
+		if err != nil {
+			entry.Label = OfflineStatusUnverifiable
+			entries = append(entries, entry)
+			continue
+		}
+		for idx, status := range statuses {
+			if status != StatusValid {
+				entry.AnyRevoked = true
+				if referenced[idx] {
+					entry.ReferencedRevoked = true
+				}
+			}
+		}
+		switch {
+		case entry.ReferencedRevoked:
+			entry.Label = OfflineStatusRevoked
+		case effectiveMax <= 0 || entry.AgeSeconds > int64(effectiveMax) ||
+			(entry.ExpiresAt > 0 && nowUnix > entry.ExpiresAt):
+			entry.Label = OfflineStatusValidAtDecisionTime
+		default:
+			entry.Label = OfflineStatusCurrent
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
 func verifyArchivedStatusToken(token string, keys map[string]string) error {
 	parts := splitToken(token)
 	if len(parts) != 3 {

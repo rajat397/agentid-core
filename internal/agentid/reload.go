@@ -66,10 +66,38 @@ func (w *MCPWrapper) ReloadFrom(path string) error {
 		return refuse(fmt.Errorf("the new bundle (issued %s, ttl %s) is stale beyond its TTL",
 			candidate.config.BundleIssuedAt.Format(time.RFC3339), candidate.config.BundleTTL))
 	}
+	// P4-R11/R04: a reload is a pull, and pull must not roll back a pushed or
+	// pulled revocation. The candidate's status pin must not regress below
+	// the serving pin (LC-E003), or a reloaded configuration carrying an
+	// older valid list would resurrect revoked authority.
+	if err := w.checkStatusPinNotRegressed(candidate); err != nil {
+		return refuse(err)
+	}
 	if err := w.applyReload(candidate); err != nil {
 		return refuse(err)
 	}
 	w.recordReload(true)
+	return nil
+}
+
+// checkStatusPinNotRegressed refuses a reload whose status list regresses
+// the serving monotonic pin (P4-R04/R11): older version, same version with
+// different content, or no list at all when the serving gate has one.
+func (w *MCPWrapper) checkStatusPinNotRegressed(candidate *MCPWrapper) error {
+	if !w.statusVersionSet {
+		return nil
+	}
+	if !candidate.statusVersionSet {
+		return fmt.Errorf("LC-E003: reload carries no status list; serving pin version %d would be erased", w.statusVersion)
+	}
+	if candidate.statusVersion < w.statusVersion {
+		return fmt.Errorf("LC-E003: status version rollback on reload: version %d older than serving %d",
+			candidate.statusVersion, w.statusVersion)
+	}
+	if candidate.statusVersion == w.statusVersion && candidate.statusDigest != w.statusDigest {
+		return fmt.Errorf("LC-E003: status version %d with different content than the serving list on reload",
+			candidate.statusVersion)
+	}
 	return nil
 }
 
@@ -162,6 +190,15 @@ func checkReloadableResources(current, next MCPWrapperConfig) error {
 	}
 	if budgetStoreDir(current.BudgetStore) != budgetStoreDir(next.BudgetStore) {
 		return errors.New("budget store settings changed; the running store keeps its reservations (restart to move it)")
+	}
+	if killSwitchDir(current.KillSwitches) != killSwitchDir(next.KillSwitches) {
+		return errors.New("kill switch settings changed; the running store keeps its state (restart to change it)")
+	}
+	if breakGlassDir(current.BreakGlass) != breakGlassDir(next.BreakGlass) {
+		return errors.New("break-glass settings changed; the running store keeps its grants (restart to change it)")
+	}
+	if recertDir(current.Recerts) != recertDir(next.Recerts) {
+		return errors.New("recertification settings changed; the running store keeps its records (restart to change it)")
 	}
 	return nil
 }
