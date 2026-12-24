@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,11 +58,20 @@ func TestP4CBreakGlassConsumptionReverifiesPersistedGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Extended expiry in persisted file must not be accepted (signature covers expires_at).
-	tampered := []byte(strings.Replace(string(raw), `"state":"active"`, `"state":"active","expires_at":"2099-01-01T00:00:00Z"`, 1))
-	if tampered == nil || string(tampered) == string(raw) {
-		// fallback: replace the existing expires_at value
-		tampered = []byte(strings.Replace(string(raw), future.UTC().Format(time.RFC3339Nano), "2099-01-01T00:00:00Z", 1))
+	// Extended expiry in persisted file must not be accepted (signature covers
+	// expires_at). Mutate the existing JSON value (no duplicate key, so this
+	// exercises signature verification, not the duplicate-key parser).
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	grants := doc["grants"].([]any)
+	originalGrant := grants[0].(map[string]any)
+	originalExpiry := originalGrant["expires_at"]
+	originalGrant["expires_at"] = "2099-01-01T00:00:00Z"
+	tampered, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if string(tampered) == string(raw) {
 		t.Fatal("test setup: could not tamper expires_at in persisted grant")
@@ -73,6 +83,38 @@ func TestP4CBreakGlassConsumptionReverifiesPersistedGrant(t *testing.T) {
 		t.Fatalf("tampered extended-expiry grant accepted: g=%+v err=%v", g, err)
 	}
 
+	// A flipped signature byte must also fail closed.
+	originalGrant["expires_at"] = originalExpiry
+	doc2 := map[string]any{"grants": []any{originalGrant}}
+	rawDoc2, err := json.Marshal(doc2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc3 map[string]any
+	if err := json.Unmarshal(rawDoc2, &doc3); err != nil {
+		t.Fatal(err)
+	}
+	g0 := doc3["grants"].([]any)[0].(map[string]any)
+	sigs := g0["signatures"].([]any)
+	sig0 := sigs[0].(map[string]any)
+	sigMap := sig0["signature"].(map[string]any)
+	val := sigMap["value"].(string)
+	flipped := "A"
+	if strings.HasSuffix(val, "A") {
+		flipped = "B"
+	}
+	sigMap["value"] = val[:len(val)-1] + flipped
+	tamperedSig, err := json.Marshal(doc3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, tamperedSig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := store.ActiveFor("ad.credit.purchase", "meta-ads", nil, ""); err == nil || g != nil {
+		t.Fatalf("tampered-signature grant accepted: g=%+v err=%v", g, err)
+	}
+
 	// Restored valid file works again.
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
@@ -81,8 +123,16 @@ func TestP4CBreakGlassConsumptionReverifiesPersistedGrant(t *testing.T) {
 		t.Fatalf("restored grant rejected: g=%+v err=%v", g, err)
 	}
 
-	// Removed signatures must fail closed.
-	noSigs := []byte(`{"grants":[{"id":"bg-tamper","scope":"system:meta-ads","justification":"incident","requested_by":{"kind":"human","issuer":"https://accounts.example.com","subject":"req"},"requested_at":"2026-01-01T00:00:00Z","expires_at":"2030-01-01T00:00:00Z","state":"active","signatures":[]}]}`)
+	// Removed signatures must fail closed (valid JSON, signed body otherwise intact).
+	var docNoSigs map[string]any
+	if err := json.Unmarshal(raw, &docNoSigs); err != nil {
+		t.Fatal(err)
+	}
+	docNoSigs["grants"].([]any)[0].(map[string]any)["signatures"] = []any{}
+	noSigs, err := json.Marshal(docNoSigs)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, noSigs, 0o600); err != nil {
 		t.Fatal(err)
 	}

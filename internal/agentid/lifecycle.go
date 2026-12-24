@@ -340,7 +340,9 @@ func (s *KillSwitchStore) ReEnable(scope string, by PrincipalRef, signer Signer)
 	if by.Subject == rec.ActivatedBy.Subject {
 		return KillSwitchRecord{}, errors.New("re-enable requires an actor distinct from the activator")
 	}
-	if signer.Kid() == rec.Signature.Kid {
+	// Distinctness is by authenticated key material as well as kid: two ids
+	// aliased to the same PEM are the same key and cannot satisfy dual control.
+	if signer.Kid() == rec.Signature.Kid || (rec.SignerPublic != "" && pub == rec.SignerPublic) {
 		return KillSwitchRecord{}, errors.New("re-enable requires a key distinct from the activator's key")
 	}
 	now := s.now().UTC()
@@ -478,8 +480,10 @@ func BreakGlassSignatureFor(signer Signer, identity string, grant BreakGlassGran
 // that need a different bound set BreakGlassStore.MaxTTL explicitly.
 const DefaultMaxBreakGlassTTL = 24 * time.Hour
 
-// LoadLifecycleTrustedKeys reads a JSON object mapping key id -> public PEM
-// (the same format used by mcp.json lifecycle_trusted_keys).
+// LoadLifecycleTrustedKeys reads a JSON file mapping key id -> public PEM
+// (the path named by mcp.json lifecycle_trusted_keys). Empty ids/materials and
+// aliasing one key under two ids are rejected: distinctness is by key
+// material, so an alias must never satisfy dual control.
 func LoadLifecycleTrustedKeys(path string) (map[string]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -490,8 +494,17 @@ func LoadLifecycleTrustedKeys(path string) (map[string]string, error) {
 		return nil, err
 	}
 	keys := map[string]string{}
+	seen := map[string]string{}
 	for kid, material := range AsMap(value) {
-		keys[kid] = stringValue(material)
+		pem := stringValue(material)
+		if kid == "" || pem == "" {
+			return nil, errors.New("lifecycle_trusted_keys entries need a non-empty key id and public PEM")
+		}
+		if other, dup := seen[pem]; dup {
+			return nil, fmt.Errorf("lifecycle_trusted_keys aliases one key under %q and %q", other, kid)
+		}
+		seen[pem] = kid
+		keys[kid] = pem
 	}
 	if len(keys) == 0 {
 		return nil, errors.New("lifecycle_trusted_keys must contain at least one key")

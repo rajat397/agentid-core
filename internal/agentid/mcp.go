@@ -1205,6 +1205,14 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if mode != OperatorModeEnforce && mode != OperatorModeShadow {
 		return nil, errors.New("mode must be enforce or shadow")
 	}
+	for i, tool := range file.Tools {
+		if !StageIsValid(tool.Stage) {
+			return nil, fmt.Errorf("tools[%d] (%s): stage must be one of plan, read, write, side_effect", i, tool.Name)
+		}
+	}
+	if file.BreakGlass != nil && strings.TrimSpace(file.BreakGlass.Role) == "" {
+		return nil, errors.New("break_glass.role is required when break_glass is configured")
+	}
 	if file.Installable != nil && !*file.Installable {
 		return nil, errors.New("mcp config is a draft that is not installable (installable: false): add trust and compile without --draft")
 	}
@@ -1748,10 +1756,14 @@ func (w *MCPWrapper) breakGlassAllowance(action map[string]any) (*BreakGlassGran
 
 // isConsequentialMutationStage reports whether an action mutates state
 // (write or side_effect). Recertification and break-glass gate every such
-// stage, not only side_effect.
+// stage, not only side_effect. An unknown/missing stage is consequential
+// (fail closed): a mapping cannot dodge the gate by omitting the stage.
 func isConsequentialMutationStage(action map[string]any) bool {
-	rank, ok := stageRank[stringField(action, "stage")]
-	return ok && rank >= stageRank[StageWrite]
+	stage := stringField(action, "stage")
+	if !StageIsValid(stage) {
+		return true
+	}
+	return stageRank[stage] >= stageRank[StageWrite]
 }
 
 // Ledger returns the wrapper's receipt ledger for evidence export and anchoring.

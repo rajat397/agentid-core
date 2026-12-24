@@ -630,6 +630,9 @@ func canonicalTools(tools []ToolMapping) ([]ToolMapping, error) {
 		}
 	}
 	for i := range tools {
+		if !StageIsValid(tools[i].Stage) {
+			return nil, fmt.Errorf("tools: tool %q stage must be one of plan, read, write, side_effect", tools[i].Name)
+		}
 		args := tools[i].AllowedArgs
 		sort.Strings(args)
 		for j := 1; j < len(args); j++ {

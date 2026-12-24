@@ -252,3 +252,72 @@ func TestP4CBreakGlassRejectsEmptyIdentity(t *testing.T) {
 		t.Fatal("break-glass grant accepted an empty identity")
 	}
 }
+
+// P4-C (adversarial review finding 2): trusted-key aliasing (one PEM under two
+// kids) and re-enable with the same key material under a new kid are rejected.
+func TestP4CLifecycleTrustedKeysRejectDuplicateMaterial(t *testing.T) {
+	_, pub := newSigner(t, "p4c_alias")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "trusted.json")
+	doc := map[string]string{"k1": string(pub), "k2": string(pub)}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLifecycleTrustedKeys(path); err == nil {
+		t.Fatal("trusted keys aliasing one PEM under two kids accepted")
+	}
+}
+
+func TestP4CKillSwitchReEnableRejectsSameKeyNewKid(t *testing.T) {
+	priv, pubPEM, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k1, err := NewDevSigner(priv, pubPEM, "kid-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k2, err := NewDevSigner(priv, pubPEM, "kid-two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusted := map[string]string{"kid-one": string(pubPEM), "kid-two": string(pubPEM)}
+	store := NewKillSwitchStore("", trusted)
+	if _, err := store.Activate("fleet", p4bPrincipal("alice"), k1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReEnable("fleet", p4bPrincipal("bob"), k2); err == nil ||
+		!strings.Contains(err.Error(), "distinct") {
+		t.Fatalf("re-enable accepted same key material under a different kid: %v", err)
+	}
+}
+
+// P4-C (adversarial review finding 3): a tool mapping with a missing/unknown
+// stage is treated as consequential by the recertification gate (fail closed).
+func TestP4CMissingStageIsConsequentialAtGate(t *testing.T) {
+	now := time.Now().UTC()
+	wrapper, hits := p4cWriteWrapper(t, func(c *MCPWrapperConfig) {
+		c.Tools[0].Stage = ""
+		c.MandateDigest = "digest-missing-stage"
+		c.MandateIssuedAt = now.Add(-48 * time.Hour)
+		c.RecertifyEvery = 24 * time.Hour
+	})
+	resp := wrapper.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "update_ticket",
+			"arguments": map[string]any{"ticket_id": "t1"}},
+	})
+	if AsMap(resp["error"]) == nil {
+		t.Fatal("tool with missing stage bypassed the recertification gate")
+	}
+	if reason := lastReceiptReason(t, wrapper); !strings.Contains(reason, "recert_due") {
+		t.Fatalf("missing-stage denial does not name recert_due: %s", reason)
+	}
+	if atomic.LoadInt64(hits) != 0 {
+		t.Fatal("missing-stage tool reached downstream past recertification window")
+	}
+}

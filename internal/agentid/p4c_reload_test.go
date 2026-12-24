@@ -67,4 +67,66 @@ func TestP4CReloadAdvancesStatusPin(t *testing.T) {
 	if err := w.RefreshStatus(v2Replay, statusSigner.PublicKeys(), 300); err == nil || !strings.Contains(err.Error(), "LC-E003") {
 		t.Fatalf("RefreshStatus replay to v2 accepted after v3 reload: %v", err)
 	}
+	// Same-version fork of the reloaded v3 must also be refused.
+	v3Fork := mustStatusToken(t, statusSigner, []int{StatusValid, StatusValid, StatusValid}, now, 3)
+	if err := w.RefreshStatus(v3Fork, statusSigner.PublicKeys(), 300); err == nil || !strings.Contains(err.Error(), "LC-E003") {
+		t.Fatalf("same-version v3 fork accepted after reload: %v", err)
+	}
+}
+
+// P4-C (adversarial review finding 1): the status-pin check and swap must be
+// atomic with RefreshStatus. A status refresh that advances the serving pin
+// after the candidate was loaded must make applyReload refuse (LC-E003), never
+// overwrite the newer pin/lookup with the older candidate.
+func TestP4CApplyReloadRefusesStaleCandidateAfterStatusAdvance(t *testing.T) {
+	t.Setenv("TEST_TOKEN", "test-secret")
+	mandatePath, toolsPath := compileFixtures(t, reloadDownstream(t))
+	dir := t.TempDir()
+	w := compileAndLoad(t, mandatePath, toolsPath, dir)
+
+	statusSigner, _ := newSigner(t, "p4c_reload_race")
+	now := int(dateTimeNow().Unix())
+	v2 := mustStatusToken(t, statusSigner, []int{StatusRevoked, StatusRevoked}, now, 2)
+	if err := w.RefreshStatus(v2, statusSigner.PublicKeys(), 300); err != nil {
+		t.Fatalf("seed v2 pin: %v", err)
+	}
+
+	// Candidate config carries v3.
+	tokenPath := filepath.Join(dir, "status.jwt")
+	if err := os.WriteFile(tokenPath, []byte(mustStatusToken(t, statusSigner, []int{StatusRevoked, StatusRevoked, StatusRevoked}, now, 3)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keysPath := filepath.Join(dir, "status-keys.json")
+	keysJSON, _ := json.Marshal(statusSigner.PublicKeys())
+	if err := os.WriteFile(keysPath, keysJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, "mcp.json")
+	doc := readJSONDoc(t, configPath)
+	doc["status_token"] = tokenPath
+	doc["status_keys"] = keysPath
+	writeJSONDoc(t, configPath, doc)
+	candidate, err := LoadMCPWrapper(configPath)
+	if err != nil {
+		t.Fatalf("load candidate v3: %v", err)
+	}
+
+	// A concurrent refresh advances the serving pin to v4 (revoked) between
+	// the candidate load and the apply.
+	v4 := mustStatusToken(t, statusSigner, []int{StatusRevoked, StatusRevoked, StatusRevoked, StatusRevoked}, now, 4)
+	if err := w.RefreshStatus(v4, statusSigner.PublicKeys(), 300); err != nil {
+		t.Fatalf("advance to v4: %v", err)
+	}
+
+	if err := w.applyReload(candidate); err == nil || !strings.Contains(err.Error(), "LC-E003") {
+		t.Fatalf("applyReload accepted a candidate older than the advanced serving pin: %v", err)
+	}
+	if w.statusVersion != 4 {
+		t.Fatalf("serving pin rolled back to %d after refused applyReload (want 4)", w.statusVersion)
+	}
+	// The newer list still serves: a v3-configured refresh is refused.
+	v3 := mustStatusToken(t, statusSigner, []int{StatusValid, StatusValid, StatusValid}, now, 3)
+	if err := w.RefreshStatus(v3, statusSigner.PublicKeys(), 300); err == nil {
+		t.Fatal("v3 refresh accepted after serving pin advanced to v4")
+	}
 }

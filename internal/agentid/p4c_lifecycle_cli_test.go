@@ -138,3 +138,50 @@ func TestP4CLifecycleCLIRequiresTrustedKeysForEnable(t *testing.T) {
 		t.Fatalf("re-enable refusal did not name the pin requirement: %s", stderr)
 	}
 }
+
+// P4-C (adversarial review finding 5): the CLI covers the expired ->
+// review_pending -> closed transitions with a review receipt.
+func TestP4CLifecycleCLIBreakGlassReviewClose(t *testing.T) {
+	dir := t.TempDir()
+	signers, trustedPath := p4cMakeCLISigners(t, dir, "k1", "k2")
+	storeDir := filepath.Join(dir, "lifecycle")
+	expires := time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339)
+
+	for _, args := range [][]string{
+		{"lifecycle", "break-glass", "request", "--dir", storeDir, "--id", "bg-close",
+			"--scope", "system:meta-ads", "--role", "oncall", "--justification", "incident",
+			"--expires-at", expires,
+			"--by-kind", "human", "--by-issuer", "https://accounts.example.com", "--by-subject", "requester"},
+		{"lifecycle", "break-glass", "grant", "--dir", storeDir, "--id", "bg-close",
+			"--trusted-keys", trustedPath,
+			"--signer", signers[0].privPath, "--signer-kid", signers[0].kid, "--identity", "alice",
+			"--signer", signers[1].privPath, "--signer-kid", signers[1].kid, "--identity", "bob"},
+		{"lifecycle", "break-glass", "activate", "--dir", storeDir, "--id", "bg-close",
+			"--trusted-keys", trustedPath},
+	} {
+		if stdout, stderr, code := runCLI(t, args...); code != 0 {
+			t.Fatalf("CLI %v exit %d stdout=%s stderr=%s", args, code, stdout, stderr)
+		}
+	}
+	time.Sleep(2200 * time.Millisecond)
+	if stdout, stderr, code := runCLI(t, "lifecycle", "break-glass", "begin-review",
+		"--dir", storeDir, "--id", "bg-close", "--trusted-keys", trustedPath); code != 0 {
+		t.Fatalf("begin-review exit %d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if stdout, stderr, code := runCLI(t, "lifecycle", "break-glass", "close",
+		"--dir", storeDir, "--id", "bg-close", "--trusted-keys", trustedPath,
+		"--review-receipt", "rcp_review_1"); code != 0 {
+		t.Fatalf("close exit %d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	trusted, err := LoadLifecycleTrustedKeys(trustedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := NewBreakGlassStore(storeDir, trusted).Get("bg-close")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grant.State != "closed" || grant.ReviewReceiptID != "rcp_review_1" {
+		t.Fatalf("grant after CLI close = %+v", grant)
+	}
+}

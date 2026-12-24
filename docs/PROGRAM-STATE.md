@@ -8,7 +8,8 @@ Updated: 2026-12-02
 - Task: exhaustive implementation of every point from the ideal-state vision/design docs (`docs/ideal-state/`), one point at a time, TDD-first + Ponytail. Tracker: `docs/ideal-state/IMPLEMENTATION.md`.
 - Completed: P1-P3 slices; P4-A, P4-B, and P4-C (fixes all 13 P4-A/B adversarial findings: pinned `lifecycle_trusted_keys` for enabling transitions/loader/compile, break-glass re-verification + fail-closed state, authenticated dual-control distinctness, reload status-pin copy, separate `mandate_issued_at` recert anchor, MCP `Effect` stamp, break-glass role/TTL/receipt obligations, write-stage recert gating, offline status report corrections, unbounded `RevocationBound` sentinel, `agentid lifecycle` operator CLI, recert decision semantics, extra falsifier tests).
 - Open: P4-R02/R03/R04/R11 remain partial; P5-P21 not started.
-- Next move: commit P4-C, run adversarial review on P4-C, then continue to P5.
+- Adversarial review of P4-C (commit 9d65a7e) found 1 P1 + 2 P2 + 4 P3 follow-ups (reload status-pin TOCTOU, kill-switch key-material distinctness, missing-stage bypass, docs wording, weak tests, empty break-glass role, stale pointer). All 7 were fixed in a follow-up commit; re-review pending.
+- Next move: re-run adversarial review on the P4-C follow-up, present findings to the operator, then continue to P5.
 
 ## Current task
 v0.2.0 released and installer-verified (see `docs/reference/funnel-check-evidence.md`); T29 live leg done. This file is a historical UI/UX record — canonical cross-repo state is in `agent-identity/docs/PROGRAM-STATE.md`.

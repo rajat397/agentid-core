@@ -83,7 +83,18 @@ func (w *MCPWrapper) ReloadFrom(path string) error {
 // checkStatusPinNotRegressed refuses a reload whose status list regresses
 // the serving monotonic pin (P4-R04/R11): older version, same version with
 // different content, or no list at all when the serving gate has one.
+// The pin is read under w.mu (the same lock RefreshStatus writes it under).
 func (w *MCPWrapper) checkStatusPinNotRegressed(candidate *MCPWrapper) error {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.statusPinRegressionLocked(candidate)
+}
+
+// statusPinRegressionLocked is the pin regression check. Caller holds w.mu
+// (read or write) so the check can be performed atomically with the swap in
+// applyReload: a concurrent RefreshStatus/IngestStatusPush can never advance
+// the pin between the check and the publication.
+func (w *MCPWrapper) statusPinRegressionLocked(candidate *MCPWrapper) error {
 	if !w.statusVersionSet {
 		return nil
 	}
@@ -155,6 +166,12 @@ func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// Re-check the status pin under the lock that serializes RefreshStatus /
+	// IngestStatusPush writes: a refresh that advanced the serving pin after
+	// the early check must make this reload refuse rather than roll back.
+	if err := w.statusPinRegressionLocked(candidate); err != nil {
+		return err
+	}
 	w.config = candidate.config
 	w.setToolSnapshot(candidate.toolSnapshot())
 	w.bundlePolicy = candidate.bundlePolicy
