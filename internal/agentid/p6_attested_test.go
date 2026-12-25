@@ -1198,3 +1198,69 @@ func TestP6AppendFailureAfterCommitBurnsBinding(t *testing.T) {
 		t.Fatalf("append failure left %d pending bindings", pending)
 	}
 }
+
+// P6-R05 (adversarial round-6 finding 2): a PQ-deferred commit failure
+// removes the queued PQ leg so a later drain cannot attest a missing receipt.
+func TestP6PQCommitFailureRemovesQueuedLeg(t *testing.T) {
+	agentSigner, _ := newSigner(t, "p6_agent_pq")
+	actorKey := subPubBytes(t, agentSigner)
+	att := p6Attestation(t, "spire", "example.trust", actorKey, time.Hour)
+	chain, pub := p6Chain(t, att, actorKey)
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	profile := mcpTestProfile()
+	profile.PQSign = true
+	queueDir := t.TempDir()
+	_, _, err := Act(&Ledger{}, chain, testAction(), profile, pub, ActOptions{
+		Signer: wrapper.config.Signer, PQAsync: true, PQQueueDir: queueDir,
+		AttestationBind: func([]AttestationBinding) error { return nil },
+		AttestationCommit: func([]AttestationBinding) error {
+			return errors.New("commit failed")
+		},
+		AttestationRelease: func([]AttestationBinding) error { return nil },
+	})
+	if err == nil || !strings.Contains(err.Error(), "commit attestation binding") {
+		t.Fatalf("commit failure error = %v", err)
+	}
+	entries, err := os.ReadDir(queueDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		data, rerr := os.ReadFile(filepath.Join(queueDir, entry.Name()))
+		if rerr == nil && strings.Contains(string(data), `"receipt_id"`) {
+			t.Fatalf("queued PQ leg for missing receipt remains: %s", entry.Name())
+		}
+	}
+}
+
+// P6-R05 (adversarial round-6 finding 3): a partial write followed by a
+// truncate restores the original file content byte-for-byte.
+func TestP6WriteAttestationBatchPartialWriteTruncates(t *testing.T) {
+	orig := []byte("existing\n")
+	w := &p6PartialWriter{buf: append([]byte{}, orig...)}
+	if err := writeAttestationBatch(w, []byte("new-line-partial"), int64(len(orig))); err == nil {
+		t.Fatal("partial write unexpectedly succeeded")
+	}
+	if !w.truncated || string(w.buf) != string(orig) {
+		t.Fatalf("partial write not rolled back: %q truncated=%v", w.buf, w.truncated)
+	}
+}
+
+type p6PartialWriter struct {
+	buf       []byte
+	truncated bool
+}
+
+func (w *p6PartialWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p[:len(p)/2]...)
+	return 0, errors.New("partial write failed")
+}
+func (w *p6PartialWriter) Sync() error { return nil }
+func (w *p6PartialWriter) Truncate(size int64) error {
+	w.truncated = true
+	if int(size) < len(w.buf) {
+		w.buf = w.buf[:size]
+	}
+	return nil
+}
+func (w *p6PartialWriter) Close() error { return nil }

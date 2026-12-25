@@ -2178,9 +2178,11 @@ type attestationBatchWriter interface {
 }
 
 // writeAttestationBatch writes one whole batch, then syncs. On any
-// write/sync failure it truncates back to the pre-append size (and syncs the
-// truncation) before reporting the error, so no partial batch persists. A
-// Close error after a successful Sync is ignored: the batch is durable.
+// write/sync failure it best-effort truncates back to the pre-append size
+// (and syncs the truncation) before reporting the error; if truncation
+// itself fails the file may retain a torn line, which fails startup closed
+// (see loadAttestationBindings) until an operator repairs it. A Close error
+// after a successful Sync is ignored: the batch is durable.
 func writeAttestationBatch(f attestationBatchWriter, buf []byte, origSize int64) error {
 	if _, err := f.Write(buf); err != nil {
 		_ = f.Truncate(origSize)

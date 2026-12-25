@@ -338,6 +338,9 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	// burns the committed binding until expiry — fail-closed, documented.)
 	if len(reservedBindings) > 0 && opts.AttestationCommit != nil {
 		if err := opts.AttestationCommit(reservedBindings); err != nil {
+			if pqDeferred {
+				_ = RemovePQLeg(opts.PQQueueDir, receipt.ID)
+			}
 			releaseReserved()
 			return nil, ValidationResult{}, fmt.Errorf("commit attestation binding: %w", err)
 		}
