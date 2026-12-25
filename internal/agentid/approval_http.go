@@ -104,7 +104,17 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 				// Record the verified identity next to the reviewer key.
 				notes = strings.TrimSpace(notes + " [oidc:" + oidcSubject + "]")
 			}
-			updated, err := wf.Review(id, approve, wrapper.config.ApprovalReviewer, notes)
+			var updated *ApprovalRequest
+			var err error
+			if oidcSubject != "" {
+				assertion := map[string]any{
+					"source": "oidc", "issuer": wrapper.config.ApprovalOIDC.Issuer,
+					"subject": oidcSubject,
+				}
+				updated, err = wf.ReviewWithAssertion(id, approve, wrapper.config.ApprovalReviewer, notes, assertion)
+			} else {
+				updated, err = wf.Review(id, approve, wrapper.config.ApprovalReviewer, notes)
+			}
 			if err != nil {
 				writeApprovalError(w, err)
 				return

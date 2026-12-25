@@ -4,13 +4,76 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"sort"
 	"strings"
 )
 
+// reservedEnvelopeKeys are structural envelope fields that are never copied
+// into attributes (their values live on the Envelope itself).
 var reservedEnvelopeKeys = map[string]bool{
 	"action": true, "system": true, "resource_type": true,
 	"resource_id": true, "nonce": true, "external_ref": true,
 	"stage": true, "approval_request_id": true,
+	// identity/authority fields that are never envelope attributes; the gate
+	// sets the actor from the session/chain and never from payload.
+	"principal": true, "approver": true, "actor": true,
+	"delegation_id": true, "caps": true, "policy_digest": true,
+	"resource": true,
+}
+
+// reservedAuthorityKeys is the single normative reserved-key list (P10 §3
+// plus the gate's own authority fields): agent input can never map to any of
+// these. P5-R02/P10-R02. The gate's own action map may still carry legitimate
+// authority values (provenance, effect, budget_key, sensitivity_tier,
+// tool digests); these are excluded from agent input, not from the envelope's
+// attributes when the gate stamps them from operator config.
+var reservedAuthorityKeys = map[string]bool{
+	"action": true, "system": true, "resource": true,
+	"resource_type": true, "resource_id": true,
+	"delegation_id": true, "actor": true, "principal": true,
+	"approver": true, "caps": true, "stage": true, "nonce": true,
+	"external_ref": true, "approval_request_id": true,
+	"policy_digest": true, "tool_schema_digest": true,
+	"tool_manifest_digest": true, "provenance": true,
+	"effect": true, "budget_key": true, "sensitivity_tier": true,
+}
+
+// impliedActsForKeys are agent-supplied stand-ins for a delegation link.
+// They are never authority: an attempt is denied (ID-E006).
+var impliedActsForKeys = map[string]bool{
+	"acts_for": true, "on_behalf_of": true, "acting_as": true, "delegated_by": true,
+}
+
+// IsReservedAuthorityKey reports whether key is reserved authority input.
+func IsReservedAuthorityKey(key string) bool { return reservedAuthorityKeys[key] }
+
+// ReservedKeyAttempts returns the sorted reserved authority keys present in
+// agent input.
+func ReservedKeyAttempts(input map[string]any) []string {
+	attempts := []string{}
+	for key := range input {
+		if reservedAuthorityKeys[key] {
+			attempts = append(attempts, key)
+		}
+	}
+	sort.Strings(attempts)
+	return attempts
+}
+
+// ImpliedActsForKey returns the first implied acts-for key present in input,
+// or empty when none is present.
+func ImpliedActsForKey(input map[string]any) string {
+	keys := make([]string, 0)
+	for key := range input {
+		if impliedActsForKeys[key] {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sort.Strings(keys)
+	return keys[0]
 }
 
 // Envelope is the canonical unit of approval, validation and receipt.

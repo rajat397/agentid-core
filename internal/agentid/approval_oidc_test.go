@@ -265,6 +265,20 @@ func TestApprovalHTTPOIDCBearer(t *testing.T) {
 	if !strings.Contains(got.Notes, "operator@acme") {
 		t.Fatalf("verified OIDC subject not recorded in notes: %q", got.Notes)
 	}
+	// P5-R06: the verified OIDC assertion is a signed field of the approval.
+	assertion := AsMap(got.Approval["approver_assertion"])
+	if assertion["source"] != "oidc" || assertion["issuer"] != "https://idp.example.com" ||
+		assertion["subject"] != "operator@acme" {
+		t.Fatalf("approver assertion not recorded in approval: %v", got.Approval["approver_assertion"])
+	}
+	if err := VerifyApprovalSignature(got.Approval); err != nil {
+		t.Fatalf("signed approval with OIDC assertion does not verify: %v", err)
+	}
+	// Tampering with the assertion invalidates the signed approval.
+	assertion["subject"] = "someone-else"
+	if err := VerifyApprovalSignature(got.Approval); err == nil {
+		t.Fatal("tampered OIDC assertion still verified")
+	}
 }
 
 func TestApprovalHTTPOIDCRejectsBadToken(t *testing.T) {

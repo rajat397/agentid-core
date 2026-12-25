@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -30,6 +31,8 @@ type ValidationOptions struct {
 	SkipReplayConsume      bool
 	RequireTrustedApprover bool
 	TrustedApproverKeys    map[string]string
+	ApproverRoles          map[string]string
+	ReservedKeyAttempts    []string
 	Ledger                 *Ledger
 	Approval               map[string]any
 	At                     string
@@ -301,11 +304,23 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 		}
 	}
 
+	if implied := ImpliedActsForKey(action); implied != "" {
+		return fail(fmt.Sprintf("ID-E006: implied acts-for key %q is not authority; use a signed delegation link", implied))
+	}
+	reservedAttempts := append([]string{}, opts.ReservedKeyAttempts...)
+	for _, key := range []string{"principal", "approver", "actor", "delegation_id", "caps", "policy_digest", "resource"} {
+		if _, present := action[key]; present {
+			reservedAttempts = append(reservedAttempts, key)
+		}
+	}
 	envelope, err := BuildEnvelope(action)
 	if err != nil {
 		return fail(err.Error())
 	}
 	obligations := append([]any{}, statusObligations...)
+	if len(reservedAttempts) > 0 {
+		obligations = append(obligations, reservedKeyObligation(reservedAttempts))
+	}
 	pinnedAudience := stringField(leaf.Constraints, "aud")
 	actionAudience := stringValue(envelope.Attributes["aud"])
 	if pinnedAudience != "" && actionAudience != pinnedAudience {
@@ -543,6 +558,9 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			}
 			ok, why := checkApproval(opts.Approval, leaf, action, atom, observed, now,
 				profile.RequireSignedApprovals)
+			if ok && atom.ApproverRole != "" {
+				ok, why = checkApproverRole(opts.Approval, atom.ApproverRole, opts.ApproverRoles)
+			}
 			approvalID := ""
 			if opts.Approval != nil {
 				approvalID = stringField(opts.Approval, "id")
@@ -852,6 +870,9 @@ func checkApproval(approval map[string]any, leaf Delegation, action map[string]a
 	if stringField(approval, "approver") == "" {
 		return false, "approval has no approver identity"
 	}
+	if ok, why := checkApprovalNotAgent(approval, leaf); !ok {
+		return false, why
+	}
 	if stringField(approval, "nonce") == "" {
 		return false, "approval has no nonce"
 	}
@@ -899,6 +920,9 @@ func checkUntrustedApproval(approval map[string]any, leaf Delegation,
 	}
 	if stringField(approval, "approver") == "" || stringField(approval, "nonce") == "" {
 		return false, "approval lacks approver or nonce"
+	}
+	if ok, why := checkApprovalNotAgent(approval, leaf); !ok {
+		return false, why
 	}
 	if approval["acknowledges_untrusted"] != true {
 		return false, "approval does not acknowledge untrusted provenance"
@@ -977,6 +1001,72 @@ func approvalNonceKey(approval map[string]any) string {
 	return "nonce:" + nonce
 }
 
+// checkApprovalNotAgent enforces the unconditional part of P5-R04: the
+// approver identity is not the actor and the approval signing key is not the
+// agent's verification key.
+func checkApprovalNotAgent(approval map[string]any, leaf Delegation) (bool, string) {
+	approver := stringField(approval, "approver")
+	actorID := stringField(leaf.Actor, "id")
+	if approver != "" && actorID != "" && approver == actorID {
+		return false, "approval approver must not equal actor"
+	}
+	actorKey := stringField(leaf.Actor, "verification_key")
+	if actorKey == "" {
+		return true, ""
+	}
+	sig := AsMap(approval["signature"])
+	keys := AsMap(approval["approver_keys"])
+	material := stringValue(keys[stringField(sig, "kid")])
+	if material == "" {
+		material = stringValue(keys[approver])
+	}
+	if material != "" && SamePublicKey(material, actorKey) {
+		return false, "approval key must not equal the agent key"
+	}
+	return true, ""
+}
+
+// reservedKeyObligation records stripped agent authority input as an ignored
+// obligation in the signed receipt (P5-R02 / P10-R02, ID-E001 / EN-E002).
+func reservedKeyObligation(keys []string) map[string]any {
+	unique := map[string]bool{}
+	out := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if key != "" && !unique[key] {
+			unique[key] = true
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	return map[string]any{
+		"type": "reserved_key_ignored", "code": "ID-E001", "keys": out, "status": "ignored",
+	}
+}
+
+// checkApproverRole enforces P5-R04: when the mandate approval rule names an
+// approver_role, the approver must hold that role in the runtime registry and
+// any role claim on the approval must match it.
+func checkApproverRole(approval map[string]any, requiredRole string, approverRoles map[string]string) (bool, string) {
+	if approval == nil {
+		return false, "no approval supplied"
+	}
+	approver := stringField(approval, "approver")
+	if approver == "" {
+		return false, "approval has no approver identity"
+	}
+	if claimed := stringField(approval, "approver_role"); claimed != "" && claimed != requiredRole {
+		return false, fmt.Sprintf("approval claims role %q but the mandate requires %q", claimed, requiredRole)
+	}
+	role, ok := approverRoles[approver]
+	if !ok || role == "" {
+		return false, fmt.Sprintf("approver %q has no registered role", approver)
+	}
+	if role != requiredRole {
+		return false, fmt.Sprintf("approver %q holds role %q, required %q", approver, role, requiredRole)
+	}
+	return true, "approver holds required role"
+}
+
 // checkTrustedApprover (S2-06): external pinned trusted key registry +
 // approver != actor; approval-embedded keys are not trust.
 func checkTrustedApprover(approval map[string]any, leaf Delegation, trustedApproverKeys map[string]string) (bool, string) {
@@ -994,6 +1084,10 @@ func checkTrustedApprover(approval map[string]any, leaf Delegation, trustedAppro
 	trustedKey, ok := trustedApproverKeys[approver]
 	if !ok || trustedKey == "" {
 		return false, "approver key is not trusted"
+	}
+	actorKey := stringField(leaf.Actor, "verification_key")
+	if actorKey != "" && SamePublicKey(trustedKey, actorKey) {
+		return false, "approval key must not equal the agent key"
 	}
 	sig := AsMap(approval["signature"])
 	kid := stringField(sig, "kid")

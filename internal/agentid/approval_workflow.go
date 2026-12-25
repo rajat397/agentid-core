@@ -166,6 +166,14 @@ func (w *ApprovalWorkflow) List(status string) []ApprovalRequest {
 // artifact bound to the request and the action envelope digest.
 func (w *ApprovalWorkflow) Review(id string, approve bool,
 	reviewer Signer, notes string) (*ApprovalRequest, error) {
+	return w.ReviewWithAssertion(id, approve, reviewer, notes, nil)
+}
+
+// ReviewWithAssertion is Review plus an optional approver assertion (for
+// example the verified OIDC issuer+subject). The assertion is part of the
+// signed approval body (P5-R06), never unsigned notes.
+func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
+	reviewer Signer, notes string, assertion map[string]any) (*ApprovalRequest, error) {
 	if approve && reviewer == nil {
 		return nil, errors.New("approval requires a reviewer signer")
 	}
@@ -207,6 +215,9 @@ func (w *ApprovalWorkflow) Review(id string, approve bool,
 	}
 	if request.Obligation == "cosign_untrusted" {
 		approval["acknowledges_untrusted"] = true
+	}
+	if len(assertion) > 0 {
+		approval["approver_assertion"] = assertion
 	}
 	signed, err := SignApproval(approval, reviewer)
 	if err != nil {

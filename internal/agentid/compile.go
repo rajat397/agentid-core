@@ -882,10 +882,17 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 				warnings = append(warnings, "approval rule matches no amount-bearing allowed tool")
 				continue
 			}
-			predicates = append(predicates, map[string]any{
+			predicate := map[string]any{
 				"type": "cosign_above", "path": "/attributes/amount",
 				"value": value, "actions": actions,
-			})
+			}
+			if entry.ApproverRole != "" {
+				predicate["approver_role"] = entry.ApproverRole
+			}
+			if entry.Dual {
+				predicate["dual"] = true
+			}
+			predicates = append(predicates, predicate)
 			predicateSources = append(predicateSources, fmt.Sprintf("/require_approval/%d", i))
 		}
 		if len(predicates) > 0 {

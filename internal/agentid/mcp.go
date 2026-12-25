@@ -142,6 +142,10 @@ type MCPWrapperConfig struct {
 	Recerts                *RecertStore
 	RequireTrustedApprover bool
 	TrustedApproverKeys    map[string]string
+	// ApproverRoles maps an approver identity to its authorized role (from the
+	// pinned approver registry or a configured roles file); cosign_above rules
+	// carrying approver_role require an exact match (P5-R04).
+	ApproverRoles map[string]string
 }
 
 // MCPWrapper is the policy enforcement point for an MCP tool surface.
@@ -410,7 +414,13 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	if !ok {
 		return rpcError(id, -32601, "unknown tool: "+name, w.appendDenialReceipt(name, "", "unknown tool: "+name))
 	}
-	action, err := w.actionFrom(mapping, AsMap(params["arguments"]))
+	arguments := AsMap(params["arguments"])
+	if implied := ImpliedActsForKey(arguments); implied != "" {
+		msg := fmt.Sprintf("ID-E006: implied acts-for key %q is not authority; use a signed delegation link", implied)
+		return rpcError(id, -32000, "blocked: "+msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+	}
+	reservedAttempts := ReservedKeyAttempts(arguments)
+	action, err := w.actionFrom(mapping, arguments)
 	if err != nil {
 		return rpcError(id, -32602, "invalid arguments: "+err.Error(), w.appendDenialReceipt(mapping.Action, mapping.System, "invalid arguments: "+err.Error()))
 	}
@@ -545,11 +555,13 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			w.config.RootKeyPEM, ActOptions{
 				Fleet: w.config.Fleet, Signer: w.config.Signer, PQSigner: w.config.PQSigner,
 				PQAsync: w.config.PQAsync, PQQueueDir: w.config.PQQueueDir,
-				Approval:         firstApproval(approval, w.config.Approval),
-				StatusLookup:     statusLookup,
-				ExtraObligations: extraObligations,
-				Trace:            w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,
+				Approval:            firstApproval(approval, w.config.Approval),
+				StatusLookup:        statusLookup,
+				ExtraObligations:    extraObligations,
+				ReservedKeyAttempts: reservedAttempts,
+				Trace:               w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,
 				RequireTrustedApprover: w.config.RequireTrustedApprover, TrustedApproverKeys: w.config.TrustedApproverKeys,
+				ApproverRoles: w.config.ApproverRoles,
 			})
 	}()
 	if err != nil {
@@ -827,6 +839,9 @@ func (w *MCPWrapper) actionFrom(mapping ToolMapping, arguments map[string]any) (
 		action["resource_id"] = arguments[mapping.ResourceIDField]
 	}
 	for _, key := range mapping.AllowedArgs {
+		if reservedAuthorityKeys[key] {
+			continue
+		}
 		if value, ok := arguments[key]; ok {
 			action[key] = value
 		}
@@ -1035,6 +1050,12 @@ type MCPConfigFile struct {
 	// document ({id, version, entries}); its canonical SHA-256 must equal the
 	// mandate's pinned approver_registry digest (P1-R11).
 	ApproverRegistrySource string `json:"approver_registry_source,omitempty"`
+	// RequireTrustedApprover enables the P5-R04 trusted-approver checks.
+	RequireTrustedApprover bool `json:"require_trusted_approver,omitempty"`
+	// TrustedApproverKeys names a JSON map of approver identity -> public PEM.
+	TrustedApproverKeys string `json:"trusted_approver_keys,omitempty"`
+	// TrustedApproverRoles names a JSON map of approver identity -> role.
+	TrustedApproverRoles string `json:"trusted_approver_roles,omitempty"`
 	// Bundle is the signed compiled bundle this deployment enforces and
 	// BundleTrustedKeys are the PEM public key files whose bundle signatures
 	// are trusted (P1-R06). A config without a bundle keeps the
@@ -1276,7 +1297,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover}
 	var lifecycleTrustedKeys map[string]string
 	if file.LifecycleTrustedKeys != "" {
 		lifecycleTrustedKeys, err = LoadLifecycleTrustedKeys(file.LifecycleTrustedKeys)
@@ -1478,6 +1499,34 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 			return nil, err
 		}
 	}
+	// P5-R04: approver identities, keys and roles from the pinned registry or
+	// explicit files. Explicit files win over registry-derived values.
+	if file.ApproverRegistrySource != "" {
+		roles, regKeys, rerr := approverRegistryEntries(file.ApproverRegistrySource)
+		if rerr != nil {
+			return nil, rerr
+		}
+		config.ApproverRoles = roles
+		config.TrustedApproverKeys = regKeys
+	}
+	if file.TrustedApproverKeys != "" {
+		keys, kerr := loadStringMapFile(file.TrustedApproverKeys)
+		if kerr != nil {
+			return nil, kerr
+		}
+		config.TrustedApproverKeys = keys
+	}
+	if file.TrustedApproverRoles != "" {
+		roles, rerr := loadStringMapFile(file.TrustedApproverRoles)
+		if rerr != nil {
+			return nil, rerr
+		}
+		config.ApproverRoles = roles
+	}
+	if len(config.TrustedApproverKeys) > 0 {
+		config.RequireTrustedApprover = true
+	}
+
 	if file.SignerKMSProvider != "" || file.SignerCommand != "" {
 		// Custody backends: the private key never enters this process.
 		if file.SignerKey != "" {

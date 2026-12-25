@@ -8,6 +8,8 @@
 
 **Rev 2026-12-22 (round 3):** §3 no longer repeats the reserved-key list; it points at P10 §3 as the single derived list (pass-3 P2-8).
 
+**Rev 2026-12-25 (P5-A):** implementation slice shipped: reserved authority keys are stripped from agent input and flagged in the signed receipt (ID-E001), actor/principal stay chain/session-bound, approvals enforce approver != actor and key distinct from the agent key unconditionally, role-scoped cosign_above rules enforce `approver_role` against the pinned approver registry, and a verified OIDC approver assertion is signed into the approval body.
+
 **Impact:** supporting (load-bearing for approval integrity). **Invariants touched:** I3, I4.
 
 ## P5.1 Scope and conformance target
@@ -90,13 +92,13 @@ Principal/agent references in receipts are pseudonymous by default (issuer+subje
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P5-R01 | `target` | The companion standards matrix reports role separation, but that source is outside this repo's today ledger (LIMITATIONS/HLD §9), so no today label is claimed. |
-| P5-R02 | `target` | Reserved-key stripping is not recorded as shipped. |
-| P5-R03 | `partial` | Actor is session-derived in MCP paths; the full reserved-key guarantee is not evidenced. |
-| P5-R04 | `partial` | `checkTrustedApprover` is opt-in and production-wired for MCP only; it adds key presence + match + `approver != actor`, but approval-embedded `approver_keys` are not trusted (LIMITATIONS S2-06). |
-| P5-R05 | `partial` | Principal in mandate chain exists; per-call override rejection is not specifically recorded. |
-| P5-R06 | `partial` | OIDC operator identity on approval endpoints (RS256/ES256, JWKS file or URL, iss/aud/exp/nbf enforced, `none`/HMAC rejected) ships (LIMITATIONS "OIDC operator identity"). Gap named in the same source: the OIDC subject authenticates the HTTP caller and is not a signed approval field, so the approver-assertion extension is target (LIMITATIONS "OIDC operator identity", 2026-12-13). |
-| P5-R07 | `partial` | Signed delegation is current mandate authoring (LIMITATIONS "Public value surfaces", 2026-12-09 round 5: authoring fragmented across signed delegation, profile and tool mappings); an explicit prohibition of implied headers is not recorded. |
+| P5-R01 | `shipped` | Three roles are structurally separate: the principal is the mandate chain's `PrincipalRef`/subject, the actor is the leaf delegation actor (attestation carried; mechanics owned by P6), and the approver is a separately signed approval whose identity must differ from the actor and whose key must differ from the agent verification key. Agent input cannot map to principal/approver/actor (reserved-key stripping). |
+| P5-R02 | `shipped` | Single reserved authority list (`reservedAuthorityKeys` in `envelope.go`, P10 §3 plus gate authority fields). Top-level agent arguments are scanned before action construction; `actionFrom` refuses to copy reserved `allowed_args`; `BuildEnvelope` keeps identity/authority fields out of attributes; the signed receipt records `{type: reserved_key_ignored, code: ID-E001, keys: [...], status: ignored}`. Direct `Act`/`Validate` also flags `principal`, `approver`, `actor`, `delegation_id`, `caps`, `policy_digest`, `resource` in the action map. Nested reserved-looking keys inside an ordinary argument remain ordinary argument data and are never interpreted as authority (P10-R02). |
+| P5-R03 | `shipped` | The receipt actor is built from the leaf delegation/session chain, never from payload; reserved `actor` input is stripped and flagged (`TestP5ReservedKeysIgnoredAndFlaggedOnMCPPath`, `TestP5DirectActFlagsPrincipalActorAndKeepsChainPrincipal`). |
+| P5-R04 | `shipped` | Unconditionally, an approval fails unless `approver != actor` and the approval signing key differs from the leaf actor's `verification_key` (checked in `checkApproval`/`checkUntrustedApproval` and `checkTrustedApprover`). Compiled `require_approval` rules with `amount_above` carry `approver_role` into the signed `cosign_above` predicate; `checkApproverRole` requires the approver's registry role to equal it (and any claimed `approver_role` to match). The pinned `approver_registry_source` supplies id→role and optional `public_key`; `trusted_approver_keys`/`trusted_approver_roles` files override; `require_trusted_approver` is implied when trusted keys exist. |
+| P5-R05 | `shipped` | The principal is the chain's subject; a per-call `principal` assertion is stripped, never changes the chain subject or receipt actor, and is flagged in the receipt (`TestP5DirectActFlagsPrincipalActorAndKeepsChainPrincipal`). |
+| P5-R06 | `shipped` | `OIDCVerifier` enforces `iss`, `aud`/`azp`, `exp`, `nbf`, RS256/ES256 only (never `none`/HMAC), pinned JWKS file or https URL with last-good keys, and unknown `kid` denies. The verified OIDC issuer+subject is now recorded as `approver_assertion {source: oidc, issuer, subject}` inside the signed approval body (`TestApprovalHTTPOIDCBearer`), so it is covered by the approval signature. |
+| P5-R07 | `shipped` | Parent delegation linkage is explicit and signed (`parent_delegation_id` checked by `chainGraphProblems` at validation and issuance); implied acts-for keys (`acts_for`, `on_behalf_of`, `acting_as`, `delegated_by`) are denied with `ID-E006` on the MCP path and in direct `Validate` (`TestP5ImpliedActsForDenied`). No HTTP header or naming convention can assert authority. |
 
 ## P5.11 Open questions
 

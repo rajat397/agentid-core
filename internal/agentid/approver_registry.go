@@ -94,3 +94,57 @@ func checkApproverRegistryPin(pinned *RegistryRef, sourcePath string) error {
 	}
 	return nil
 }
+
+// approverRegistryEntries reads the runtime approver registry document
+// ({id, version, entries}) into identity -> role and identity -> public key.
+// Entries without a role still count as a known identity with no role.
+func approverRegistryEntries(path string) (map[string]string, map[string]string, error) {
+	doc, err := loadApproverRegistryFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	roles := map[string]string{}
+	keys := map[string]string{}
+	for _, raw := range AsSlice(doc["entries"]) {
+		entry := AsMap(raw)
+		id := stringField(entry, "id")
+		if id == "" {
+			continue
+		}
+		if role := stringField(entry, "role"); role != "" {
+			roles[id] = role
+		}
+		if key := stringField(entry, "public_key"); key != "" {
+			keys[id] = key
+		}
+	}
+	return roles, keys, nil
+}
+
+// loadStringMapFile reads a JSON object of string values (approver key/role maps).
+func loadStringMapFile(path string) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	doc := AsMap(value)
+	if doc == nil {
+		return nil, fmt.Errorf("%s: the document must be a JSON object", path)
+	}
+	out := map[string]string{}
+	for key, raw := range doc {
+		text, ok := raw.(string)
+		if !ok || key == "" || text == "" {
+			return nil, fmt.Errorf("%s: every entry needs a non-empty string key and value", path)
+		}
+		out[key] = text
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s: must contain at least one entry", path)
+	}
+	return out, nil
+}

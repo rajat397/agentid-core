@@ -47,6 +47,10 @@ type Atom struct {
 	// Empty means unconditional (legacy behavior). A scoped-out atom is
 	// skipped by the validator and recorded as satisfied/scoped_out.
 	Actions []string
+	// ApproverRole and Dual are the mandate's approval rule carried on a
+	// cosign_above predicate (P5-R04 role-scoped approval).
+	ApproverRole string
+	Dual         bool
 }
 
 // Normalize translates constraints into permissions and predicate atoms.
@@ -151,6 +155,14 @@ func parseAtom(raw map[string]any) (Atom, error) {
 		atom.Operand = raw["value"]
 		if _, err := toDecimal(atom.Value); err != nil && kind == "cosign_above" {
 			return Atom{}, err
+		}
+		if kind == "cosign_above" {
+			if role, ok := raw["approver_role"].(string); ok {
+				atom.ApproverRole = role
+			}
+			if dual, ok := raw["dual"].(bool); ok {
+				atom.Dual = dual
+			}
 		}
 	case "max", "min":
 		if _, ok := raw["value"]; !ok {

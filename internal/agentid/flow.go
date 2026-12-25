@@ -10,6 +10,8 @@ type ActOptions struct {
 	SkipReplayConsume      bool
 	RequireTrustedApprover bool
 	TrustedApproverKeys    map[string]string
+	ApproverRoles          map[string]string
+	ReservedKeyAttempts    []string
 	Fleet                  string
 	Approval               map[string]any
 	At                     string
@@ -41,6 +43,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		Ledger: ledger, Approval: opts.Approval, At: opts.At,
 		Revoked: opts.Revoked, StatusLookup: opts.StatusLookup, SkipReplayConsume: opts.SkipReplayConsume,
 		RequireTrustedApprover: opts.RequireTrustedApprover, TrustedApproverKeys: opts.TrustedApproverKeys,
+		ApproverRoles: opts.ApproverRoles, ReservedKeyAttempts: opts.ReservedKeyAttempts,
 	}
 	if opts.Signer != nil {
 		validationOpts.PublicKeys = opts.Signer.PublicKeys()
