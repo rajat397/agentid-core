@@ -8,18 +8,28 @@ verified fact by binding it to a credential issued after workload inspection.
 ```go
 type Attestor interface { Attest() (Attestation, error) }
 type Attestation struct {
-    SPIFFEID, CredentialDigest, TrustDomain, ValidUntil, Evidence string
+    Method string // dev|spire|mtls|sw-attest, stamped by the attestor
+    SPIFFEID, CredentialDigest, TrustDomain, VerifiedAt, ValidUntil, Evidence string
 }
 ```
 
 `CreateDelegation` accepts an `Attestor`, signs the attestation into the
 delegation body, and overrides `actor.spiffe_id` with the attested identity.
-The validator checks, before any action:
+The validator checks, before any action, every attested hop:
 
 1. attested SPIFFE ID equals the actor's SPIFFE ID;
-2. attestation has not expired;
+2. attestation has not expired, and (when `max_attestation_age_seconds` is
+   configured) its `verified_at` age is within bounds;
 3. credential digest equals the actor key's SHA-256 (the key pinned by the
-   parent, or the caller's root key for hop 1).
+   parent, or the caller's root key for hop 1);
+4. its trust domain is in the gate's `trust_domain_allowlist` (when set);
+5. in production, the attestation method is not `dev` (startup refuses dev
+   attestations with `WA-E005`).
+
+The wrapper additionally binds each attestation digest to the first
+delegation that presented it; presenting the same attestation under a
+different delegation is denied (`WA-E004`), while reuse under the same
+delegation is idempotent.
 
 Receipts record `actor.attestation_digest`, so audits can distinguish an
 attested agent from a self-labeled one.
@@ -28,11 +38,14 @@ attested agent from a self-labeled one.
 
 - `attest.DevAttestor` — local, deterministic, labeled **NOT FOR PRODUCTION**:
   it binds an ID + key for demos and cold clones but verifies no workload.
+  It stamps `method=dev`; production gates refuse it at startup.
 - `optional/spire` — separate Go module importing `go-spiffe/v2`; its
   `Attestor` fetches an X509-SVID from a SPIRE agent's Workload API, checks
   the expected trust domain, and projects the certificate's public key and
-  `NotAfter` into an attestation. The core module stays stdlib-only; this
-  adapter is opt-in and requires a running SPIRE agent.
+  `NotAfter` into an attestation (`method=spire`). The core module stays
+  stdlib-only; this adapter is opt-in and requires a running SPIRE agent.
+  **This is the documented production default attestor.** mTLS and cloud
+  workload-identity attestors are future optional modules, not claimed.
 
 ## Limits
 
@@ -40,7 +53,9 @@ Dev attestations assert, they do not verify. SPIRE adapter builds are not part
 of the core CI target; they live in `optional/spire` with their own `go.mod`.
 This does not yet provide continuous re-attestation mid-delegation — the
 attestation is checked at validation time and expires with its declared
-`ValidUntil`.
+`ValidUntil` (plus the optional `verified_at` max-age). A deployment that
+needs attestation must refresh delegations (re-issue) or push fresh tokens
+before expiry.
 
 ## Falsifier
 

@@ -30,6 +30,13 @@ These changes are on `main` after the P4 implementation and are breaking where n
 - `compile` refuses `require_approval` rules without an `amount_above` threshold (it previously dropped them silently), and compiled delegations now carry `actor.verification_key` (the agent's public key) so approvals signed with the agent key are rejected.
 - `require_approval` rules with `amount_above` now sign `approver_role` (and `dual` when set) into the `cosign_above` predicate; configure approver roles through the pinned `approver_registry_source` or `trusted_approver_roles`, and keys through `trusted_approver_keys` or `public_key` registry entries.
 
+## Unreleased: P6 attested identity changes
+
+- Attestations carry `method` and `verified_at` (both omitted for legacy attestations). `compile` output now includes them via the dev attestor.
+- Production gates (`fleet: production`) refuse to start when any delegation carries a dev attestation (`WA-E005`). Use the SPIRE adapter (`optional/spire`) or another real attestor in production, and set `trust_domain_allowlist` in `mcp.json` to pin the accepted trust domains.
+- New optional `mcp.json` fields: `trust_domain_allowlist`, `require_attestation`, `max_attestation_age_seconds`.
+- The wrapper binds each attestation digest to the first delegation that presented it; reusing one attestation under a different delegation is denied (`WA-E004`).
+
 ## Upgrade procedure
 
 1. Verify the target release by signature and SHA-256 before deploying.

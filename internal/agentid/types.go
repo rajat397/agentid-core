@@ -271,13 +271,20 @@ func (d Delegation) ToMap() map[string]any {
 		out["draft"] = true
 	}
 	if d.Attestation != nil {
-		out["attestation"] = map[string]any{
+		attestation := map[string]any{
 			"spiffe_id":         d.Attestation.SPIFFEID,
 			"credential_digest": d.Attestation.CredentialDigest,
 			"trust_domain":      d.Attestation.TrustDomain,
 			"valid_until":       d.Attestation.ValidUntil,
 			"evidence":          d.Attestation.Evidence,
 		}
+		if d.Attestation.Method != "" {
+			attestation["method"] = d.Attestation.Method
+		}
+		if d.Attestation.VerifiedAt != "" {
+			attestation["verified_at"] = d.Attestation.VerifiedAt
+		}
+		out["attestation"] = attestation
 	}
 	if d.Signatures != nil {
 		out["signatures"] = signaturesToMap(d.Signatures)
@@ -294,9 +301,11 @@ func attestationFromMap(value any) *attest.Attestation {
 		return nil
 	}
 	return &attest.Attestation{
+		Method:           stringField(raw, "method"),
 		SPIFFEID:         stringField(raw, "spiffe_id"),
 		CredentialDigest: stringField(raw, "credential_digest"),
 		TrustDomain:      stringField(raw, "trust_domain"),
+		VerifiedAt:       stringField(raw, "verified_at"),
 		ValidUntil:       stringField(raw, "valid_until"),
 		Evidence:         stringField(raw, "evidence"),
 	}

@@ -125,6 +125,10 @@ type MCPWrapperConfig struct {
 	// deliberately separate from the MCP client auth token so an agent that can
 	// call tools cannot approve its own requests (P5-R01).
 	ApprovalAuthToken string
+	// P6 attestation gate configuration.
+	TrustDomainAllowlist     []string
+	RequireAttestation       bool
+	MaxAttestationAgeSeconds int
 	// ApprovalOIDC, when set, also accepts verified OIDC bearer JWTs
 	// on the approval endpoints and records the subject.
 	ApprovalOIDC *OIDCVerifier
@@ -168,10 +172,14 @@ type MCPWrapper struct {
 	statusSize       int64
 	sessionsMu       sync.Mutex
 	sessions         map[string]string
-	otelExporter     *OTLPExporter
-	httpClient       *http.Client
-	mu               sync.RWMutex
-	authToken        string
+	// attested binds an attestation digest to the delegation/session that
+	// first presented it (P6-R05 replay prevention).
+	attMu        sync.Mutex
+	attested     map[string]string
+	otelExporter *OTLPExporter
+	httpClient   *http.Client
+	mu           sync.RWMutex
+	authToken    string
 	// approvalAuthTokenOverride is a process-level approval credential (set
 	// via SetApprovalAuthToken, e.g. mcp-serve --approval-auth-token-env);
 	// applyReload preserves it across configuration reloads.
@@ -232,6 +240,12 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		if _, ok := config.Signer.(*DevSigner); ok {
 			return nil, errors.New("dev keys not allowed in production: use ExternalSigner or RotatingSigner via key rotation")
 		}
+		// P6-R01: production refuses dev attestations at startup.
+		for _, hop := range config.Chain {
+			if hop.Attestation != nil && hop.Attestation.IsDev() {
+				return nil, errors.New("WA-E005: production refuses dev attestation")
+			}
+		}
 
 		if config.Profile.AllowUnapprovedSideEffect {
 			return nil, errors.New("allow_unapproved_side_effect is not allowed in production")
@@ -255,6 +269,16 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			}
 		}
 
+	}
+	for _, domain := range config.TrustDomainAllowlist {
+		if strings.TrimSpace(domain) == "" {
+			return nil, errors.New("trust_domain_allowlist entries must be non-empty")
+		}
+	}
+	if config.RequireAttestation {
+		if len(config.Chain) == 0 || config.Chain[len(config.Chain)-1].Attestation == nil {
+			return nil, errors.New("WA-E001: attestation required but none is bound to the leaf delegation")
+		}
 	}
 	ledger := config.Ledger
 	if ledger == nil {
@@ -580,7 +604,11 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				ReservedKeyAttempts: reservedAttempts,
 				Trace:               w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,
 				RequireTrustedApprover: w.config.RequireTrustedApprover, TrustedApproverKeys: w.config.TrustedApproverKeys,
-				ApproverRoles: w.config.ApproverRoles,
+				ApproverRoles:            w.config.ApproverRoles,
+				TrustDomainAllowlist:     w.config.TrustDomainAllowlist,
+				MaxAttestationAgeSeconds: w.config.MaxAttestationAgeSeconds,
+				RequireAttestation:       w.config.RequireAttestation,
+				AttestationReplay:        w.bindAttestation,
 			})
 	}()
 	if err != nil {
@@ -1145,6 +1173,10 @@ type MCPConfigFile struct {
 	// ApprovalAuthTokenEnv names the env var with the approval-endpoint bearer
 	// token (separate from the MCP client auth token).
 	ApprovalAuthTokenEnv string `json:"approval_auth_token_env,omitempty"`
+	// P6 attestation gate configuration.
+	TrustDomainAllowlist     []string `json:"trust_domain_allowlist,omitempty"`
+	RequireAttestation       bool     `json:"require_attestation,omitempty"`
+	MaxAttestationAgeSeconds int      `json:"max_attestation_age_seconds,omitempty"`
 	// OIDC operator identity for approval endpoints (all three required
 	// together): JWT bearer verified against the pinned issuer, audience,
 	// and JWKS file.
@@ -1319,7 +1351,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds}
 	var lifecycleTrustedKeys map[string]string
 	if file.LifecycleTrustedKeys != "" {
 		lifecycleTrustedKeys, err = LoadLifecycleTrustedKeys(file.LifecycleTrustedKeys)
@@ -1945,6 +1977,21 @@ func (w *MCPWrapper) SetAuthToken(token string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.authToken = token
+}
+
+// bindAttestation records the first delegation/session an attestation digest
+// was bound to and rejects replay under a different delegation (P6-R05).
+func (w *MCPWrapper) bindAttestation(digest, delegationID string) error {
+	w.attMu.Lock()
+	defer w.attMu.Unlock()
+	if w.attested == nil {
+		w.attested = map[string]string{}
+	}
+	if prior, ok := w.attested[digest]; ok && prior != delegationID {
+		return errAttestationReplay
+	}
+	w.attested[digest] = delegationID
+	return nil
 }
 
 // SetApprovalAuthToken configures the approval-endpoint bearer credential.

@@ -49,10 +49,12 @@ func (a Attestor) Attest() (attest.Attestation, error) {
 		validUntil = time.Now().UTC().Add(a.ValidFor).Format("2006-01-02T15:04:05Z")
 	}
 	return attest.Attestation{
-		SPIFFEID:        spiffeID,
+		Method:           "spire",
+		SPIFFEID:         spiffeID,
 		CredentialDigest: attest.CredentialDigest(credentialDER),
-		TrustDomain:     strings.TrimSuffix(domain, "/"),
-		ValidUntil:      validUntil,
-		Evidence:        "SPIRE X509-SVID via Workload API (trust domain " + domain + ")",
+		TrustDomain:      strings.TrimSuffix(domain, "/"),
+		VerifiedAt:       time.Now().UTC().Format(time.RFC3339),
+		ValidUntil:       validUntil,
+		Evidence:         "SPIRE X509-SVID via Workload API (trust domain " + domain + ")",
 	}, nil
 }

@@ -18,7 +18,7 @@ var reservedEnvelopeKeys = map[string]bool{
 	// sets the actor from the session/chain and never from payload.
 	"principal": true, "approver": true, "actor": true,
 	"delegation_id": true, "caps": true, "policy_digest": true,
-	"resource": true,
+	"resource": true, "attestation": true,
 }
 
 // reservedAuthorityKeys is the single normative reserved-key list (P10 §3
@@ -36,6 +36,7 @@ var reservedAuthorityKeys = map[string]bool{
 	"policy_digest": true, "tool_schema_digest": true,
 	"tool_manifest_digest": true, "provenance": true,
 	"effect": true, "budget_key": true, "sensitivity_tier": true,
+	"attestation": true,
 }
 
 // impliedActsForKeys are agent-supplied stand-ins for a delegation link.

@@ -4,6 +4,8 @@
 
 **Rev 2026-12-22:** R01 is the canonical dev signer/attestor rejection rule (cross-referenced by P8-R04, P17-R06, P19-R01); the SHOULD R06 now has its §8 vector row (adversarial review findings 7, 20, 21).
 
+**Rev 2026-12-25 (P6-A):** implemented: attestations carry a stamped `method` and `verified_at`; the gate verifies every attested hop at decision time (SPIFFE binding, expiry/max-age, trust-domain allowlist, credential digest), production startup refuses dev attestations (`WA-E005`), receipts bind `attestation_digest`, and the wrapper prevents cross-delegation attestation replay (`WA-E004`). SPIRE is the documented production default (optional module).
+
 **Impact:** supporting. **Invariants touched:** I3.
 
 ## P6.1 Scope and conformance target
@@ -80,12 +82,12 @@ Attestation evidence is recorded as a digest in the receipt, never raw evidence.
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P6-R01 | `partial` | Production rejects `*DevSigner` (LIMITATIONS F1), so the rejection mechanism ships for signers; dev attestor rejection is not recorded in LIMITATIONS/HLD §9 and remains target. The same label applies to P8-R04, P17-R06 and P19-R01. |
-| P6-R02 | `target` | No production attestor is the default (point file §9). |
-| P6-R03 | `target` | Attestation digest in receipts is not recorded as shipped. |
-| P6-R04 | `target` | The companion agent-identity matrix reports a SPIFFE ID verifier; that source is outside this repo's today ledger, so no today label is claimed. SPIRE attestation is target. |
-| P6-R05 | `target` | Replay prevention at attestation level is not recorded. |
-| P6-R06 | `target` | Default production attestor is an open question (owner platform). |
+| P6-R01 | `shipped` | `NewMCPWrapper` in production fleet refuses any chain whose attestation `IsDev()` (method `dev` stamped by `DevAttestor`, or legacy dev evidence label) with `WA-E005`, alongside the existing `*DevSigner` rejection. The method is stamped by the attestor implementation, not by caller fields, so renaming dev evidence cannot downgrade it. |
+| P6-R02 | `shipped` | The validator verifies every attested hop at decision time: SPIFFE ID binds the actor, `valid_until` is enforced, and when `max_attestation_age_seconds` is configured the `verified_at` age is enforced (`WA-E002`). Payload attestation input is stripped as a reserved key and never consulted. |
+| P6-R03 | `shipped` | `Act` records `actor.attestation_digest` (SHA-256 of the canonical attestation) in the signed receipt; tampering breaks ledger verification (`TestP6ReceiptBindsAttestationDigest`). |
+| P6-R04 | `shipped` | `trust_domain_allowlist` is gate-owned configuration (`mcp.json` / `MCPWrapperConfig`); a hop whose attestation trust domain is not listed is denied (`WA-E003`). The agent cannot choose the attestor or domain: attestation is issued by the (operator-configured) delegation attestor and verified against gate config. |
+| P6-R05 | `shipped` | The wrapper binds each attestation digest to the first delegation that presented it; the same attestation under a different delegation is denied (`WA-E004`), reuse under the same delegation is idempotent, and attestations are short-lived (`valid_until` + optional max age). Direct `Validate` callers supply the same hook via `ValidationOptions.AttestationReplay`. |
+| P6-R06 | `shipped` | Documented default production attestor: SPIRE via `optional/spire` (Workload API X509-SVID, stamps `method=spire` + `verified_at`). mTLS/cloud workload identity adapters are future modules and are not claimed. |
 
 ## P6.11 Open questions
 

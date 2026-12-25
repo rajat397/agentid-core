@@ -12,12 +12,17 @@ type ActOptions struct {
 	TrustedApproverKeys    map[string]string
 	ApproverRoles          map[string]string
 	ReservedKeyAttempts    []string
-	Fleet                  string
-	Approval               map[string]any
-	At                     string
-	Revoked                map[string]bool
-	Signer                 Signer
-	PQSigner               Signer
+	// P6 attestation gate configuration.
+	TrustDomainAllowlist     []string
+	MaxAttestationAgeSeconds int
+	RequireAttestation       bool
+	AttestationReplay        func(digest, delegationID string) error
+	Fleet                    string
+	Approval                 map[string]any
+	At                       string
+	Revoked                  map[string]bool
+	Signer                   Signer
+	PQSigner                 Signer
 	// PQAsync defers the PQ signature (design §4.1/D3): the primary leg is
 	// signed synchronously, the receipt is marked pending_pq, and it is
 	// durably enqueued to PQQueueDir for a later drain. Applies to allowed
@@ -44,6 +49,11 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		Revoked: opts.Revoked, StatusLookup: opts.StatusLookup, SkipReplayConsume: opts.SkipReplayConsume,
 		RequireTrustedApprover: opts.RequireTrustedApprover, TrustedApproverKeys: opts.TrustedApproverKeys,
 		ApproverRoles: opts.ApproverRoles, ReservedKeyAttempts: opts.ReservedKeyAttempts,
+		Production:               opts.Fleet == "production",
+		TrustDomainAllowlist:     opts.TrustDomainAllowlist,
+		MaxAttestationAgeSeconds: opts.MaxAttestationAgeSeconds,
+		RequireAttestation:       opts.RequireAttestation,
+		AttestationReplay:        opts.AttestationReplay,
 	}
 	if opts.Signer != nil {
 		validationOpts.PublicKeys = opts.Signer.PublicKeys()

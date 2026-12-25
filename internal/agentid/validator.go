@@ -33,13 +33,23 @@ type ValidationOptions struct {
 	TrustedApproverKeys    map[string]string
 	ApproverRoles          map[string]string
 	ReservedKeyAttempts    []string
-	Ledger                 *Ledger
-	Approval               map[string]any
-	At                     string
-	Revoked                map[string]bool
-	PublicKeys             map[string]string
-	StatusLookup           func(uri string, idx int) (int, error)
+	// P6 attestation gate configuration.
+	Production               bool
+	TrustDomainAllowlist     []string
+	MaxAttestationAgeSeconds int
+	RequireAttestation       bool
+	AttestationReplay        func(digest, delegationID string) error
+	Ledger                   *Ledger
+	Approval                 map[string]any
+	At                       string
+	Revoked                  map[string]bool
+	PublicKeys               map[string]string
+	StatusLookup             func(uri string, idx int) (int, error)
 }
+
+// errAttestationReplay is returned when an attestation is replayed under a
+// different delegation/session (P6-R05, WA-E004).
+var errAttestationReplay = fmt.Errorf("WA-E004: attestation replayed under a different session")
 
 // Validate is the deterministic validator split from RP policy evaluation.
 // Reserved-key attempts are added to the obligations of EVERY result (valid,
@@ -122,7 +132,7 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 	// 1. Signatures — hop 1 uses the caller's root key, later hops the key
 	// pinned in their parent's signed body (offline chain of custody).
 	versionDrift := []any{}
-	var leafKeyPEM []byte
+	verifiedKeyPEMs := make([]string, len(chain))
 	for i, delegation := range chain {
 		alg := delegation.Signature.Alg
 		if !profile.AllowsAlgorithm(alg) {
@@ -155,9 +165,7 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 				keyPEM = []byte(pinned)
 			}
 		}
-		if i == len(chain)-1 {
-			leafKeyPEM = keyPEM
-		}
+		verifiedKeyPEMs[i] = string(keyPEM)
 		key, err := ParsePublicPEM(keyPEM)
 		if err != nil || !Verify(key, delegation.UnsignedBody(), delegation.Signature.Value) {
 			return fail(fmt.Sprintf("invalid signature at chain hop %d", i+1))
@@ -282,23 +290,69 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 		}
 	}
 
-	// 4. Leaf attestation.
+	// 4. Attestation (P6): every attested hop is verified at decision time.
+	// Payload attestation is stripped earlier and never consulted.
 	leaf := chain[len(chain)-1]
-	if att := leaf.Attestation; att != nil {
-		if stringField(leaf.Actor, "spiffe_id") != att.SPIFFEID {
+	if opts.RequireAttestation && leaf.Attestation == nil {
+		return fail("WA-E001: attestation required but none is bound to the delegation")
+	}
+	for i, hop := range chain {
+		att := hop.Attestation
+		if att == nil {
+			continue
+		}
+		if opts.Production && att.IsDev() {
+			return fail("WA-E005: production refuses dev attestation")
+		}
+		if stringField(hop.Actor, "spiffe_id") != att.SPIFFEID {
 			return fail("attestation does not bind the actor identity")
 		}
 		validUntil, err := time.Parse(timeLayout, att.ValidUntil)
 		if err != nil || validUntil.Before(now) {
-			return fail("attestation expired")
+			return fail("WA-E002: attestation expired")
 		}
-		actorKey := stringField(leaf.Actor, "verification_key")
+		if att.VerifiedAt != "" {
+			verifiedAt, verr := time.Parse(timeLayout, att.VerifiedAt)
+			if verr != nil {
+				return fail("WA-E002: attestation verified_at is invalid")
+			}
+			skew := time.Duration(profile.MaxClockSkew) * time.Second
+			if verifiedAt.After(now.Add(skew)) {
+				return fail("WA-E002: attestation verified_at is in the future")
+			}
+			if opts.MaxAttestationAgeSeconds > 0 &&
+				now.Sub(verifiedAt) > time.Duration(opts.MaxAttestationAgeSeconds)*time.Second {
+				return fail("WA-E002: attestation stale beyond max age")
+			}
+		}
+		if len(opts.TrustDomainAllowlist) > 0 {
+			allowed := false
+			for _, domain := range opts.TrustDomainAllowlist {
+				if domain == att.TrustDomain {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				return fail(fmt.Sprintf("WA-E003: trust domain %q is not allowlisted", att.TrustDomain))
+			}
+		}
+		actorKey := stringField(hop.Actor, "verification_key")
 		if actorKey == "" {
-			actorKey = string(leafKeyPEM)
+			actorKey = verifiedKeyPEMs[i]
 		}
 		if att.CredentialDigest != "" &&
 			att.CredentialDigest != attest.CredentialDigest([]byte(actorKey)) {
 			return fail("attestation credential digest mismatch")
+		}
+	}
+	if opts.AttestationReplay != nil && leaf.Attestation != nil {
+		attestationJSON, err := CanonicalJSON(leaf.Attestation)
+		if err != nil {
+			return fail("WA-E001: attestation unverifiable")
+		}
+		if err := opts.AttestationReplay(DigestSHA256(attestationJSON), leaf.ID); err != nil {
+			return fail(err.Error())
 		}
 	}
 	permissions, atoms, err := Normalize(leaf.Constraints)
