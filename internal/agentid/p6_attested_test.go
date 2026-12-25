@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -726,7 +727,9 @@ func TestP6PreP6MapSignedDelegationStillVerifies(t *testing.T) {
 			}
 		}
 	}
-	// Re-sign the exact wire body with the issuer key (pre-P6 signer shape).
+	// The signature was minted over the pre-P6-shaped body (CreateDelegation
+	// signs the attestation struct; omitempty canonicalization omits the new
+	// empty fields), so the map round trip below verifies those exact bytes.
 	rebuilt, err := DelegationFromMap(wire)
 	if err != nil {
 		t.Fatal(err)
@@ -735,5 +738,40 @@ func TestP6PreP6MapSignedDelegationStillVerifies(t *testing.T) {
 		PublicKeys: rebuilt.SignerKeys,
 	}); result.Outcome != "valid" {
 		t.Fatalf("pre-P6 map-form delegation no longer verifies: %+v", result)
+	}
+}
+
+// P6-R02/R05 (adversarial final P3s): the DevAttestor error path and the
+// batch seen-map are pinned by direct unit tests.
+func TestP6DevAttestorRejectsNonPEMKey(t *testing.T) {
+	if _, err := (attest.DevAttestor{SPIFFEID: "spiffe://example.trust/agent/bad", PublicKey: []byte("not a pem")}).Attest(); err == nil {
+		t.Fatal("DevAttestor accepted a non-PEM public key")
+	}
+}
+
+func TestP6BindAttestationsRejectsIntraBatchDuplicate(t *testing.T) {
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	expires := time.Now().Add(time.Hour)
+	// Intra-batch duplicate: same digest+nonce under two delegation IDs.
+	// Nothing may be recorded.
+	err := wrapper.bindAttestations([]AttestationBinding{
+		{Digest: "digest-batch", Nonce: "n1", DelegationID: "dlg_one", ExpiresAt: expires},
+		{Digest: "digest-batch", Nonce: "n1", DelegationID: "dlg_two", ExpiresAt: expires},
+	})
+	if !errors.Is(err, errAttestationReplay) {
+		t.Fatalf("intra-batch duplicate error = %v, want replay", err)
+	}
+	wrapper.attMu.Lock()
+	bound := len(wrapper.attested)
+	wrapper.attMu.Unlock()
+	if bound != 0 {
+		t.Fatalf("rejected batch recorded %d bindings", bound)
+	}
+	// A consistent batch records every entry.
+	if err := wrapper.bindAttestations([]AttestationBinding{
+		{Digest: "digest-a", Nonce: "n1", DelegationID: "dlg_one", ExpiresAt: expires},
+		{Digest: "digest-b", Nonce: "n2", DelegationID: "dlg_one", ExpiresAt: expires},
+	}); err != nil {
+		t.Fatalf("valid batch refused: %v", err)
 	}
 }
