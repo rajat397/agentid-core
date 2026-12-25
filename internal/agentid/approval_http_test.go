@@ -26,6 +26,7 @@ func approvalHTTPWrapper(t *testing.T, downstreamURL string, reviewer Signer) *M
 		t.Fatal(err)
 	}
 	rebuilt.SetAuthToken("t0ken")
+	rebuilt.config.ApprovalAuthToken = "approval-token"
 	return rebuilt
 }
 
@@ -46,7 +47,7 @@ func approvalPost(t *testing.T, url, body string, auth bool) (int, map[string]an
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if auth {
-		req.Header.Set("Authorization", "Bearer t0ken")
+		req.Header.Set("Authorization", "Bearer approval-token")
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -95,7 +96,7 @@ func TestApprovalHTTPFullLoop(t *testing.T) {
 	}
 	// 3. Authenticated GET → pending.
 	req, _ := http.NewRequest(http.MethodGet, server.URL+"/v1/approvals/"+reqID, nil)
-	req.Header.Set("Authorization", "Bearer t0ken")
+	req.Header.Set("Authorization", "Bearer approval-token")
 	getResp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -245,4 +246,48 @@ func TestApprovalReviewerKeyConfigLoads(t *testing.T) {
 		t.Fatalf("reviewer kid = %q, want approver", wrapper.config.ApprovalReviewer.Kid())
 	}
 	_ = bytes.MinRead
+}
+
+// P5-R01: the MCP client bearer token cannot read or approve approval
+// requests; approval auth is a separate credential.
+func TestApprovalHTTPMCPTokenCannotApprove(t *testing.T) {
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	wrapper := approvalHTTPWrapper(t, downstream.URL, durableReviewer(t))
+	server := httptest.NewServer(approvalMux(wrapper))
+	defer server.Close()
+
+	resp := wrapper.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 1500, "currency": "USD"}},
+	})
+	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
+	if reqID == "" {
+		t.Fatalf("no approval request: %v", resp)
+	}
+	request := func(method, token, body string) int {
+		t.Helper()
+		req, err := http.NewRequest(method, server.URL+"/v1/approvals/"+reqID+"/review", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+	// The MCP client token ("t0ken") is not an approval credential.
+	if code := request(http.MethodPost, "t0ken", `{"decision":"approve"}`); code != http.StatusUnauthorized {
+		t.Fatalf("MCP token review status = %d want 401", code)
+	}
+	// The separate approval token works.
+	if code := request(http.MethodPost, "approval-token", `{"decision":"approve"}`); code != http.StatusOK {
+		t.Fatalf("approval token review status = %d want 200", code)
+	}
 }

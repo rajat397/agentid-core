@@ -2385,7 +2385,7 @@ func serveError(err error) int {
 }
 
 func cmdMCPServe(args []string, stdout, stderr io.Writer) int {
-	configPath, addr, authEnv := "", "127.0.0.1:8090", ""
+	configPath, addr, authEnv, approvalAuthEnv := "", "127.0.0.1:8090", "", ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--config":
@@ -2402,6 +2402,11 @@ func cmdMCPServe(args []string, stdout, stderr io.Writer) int {
 			if i+1 < len(args) {
 				i++
 				authEnv = args[i]
+			}
+		case "--approval-auth-token-env":
+			if i+1 < len(args) {
+				i++
+				approvalAuthEnv = args[i]
 			}
 		}
 	}
@@ -2420,6 +2425,14 @@ func cmdMCPServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	wrapper.SetAuthToken(authToken)
+	if approvalAuthEnv != "" {
+		approvalToken := os.Getenv(approvalAuthEnv)
+		if approvalToken == "" {
+			fmt.Fprintf(stderr, "environment variable %s is not set\n", approvalAuthEnv)
+			return 2
+		}
+		wrapper.config.ApprovalAuthToken = approvalToken
+	}
 	installReloadSignal(wrapper, stderr)
 	fmt.Fprintf(stdout, "MCP wrapper mounted on %s (authenticated; credentials held by wrapper; approvals at /v1/approvals; SIGHUP reloads the configuration)\n", addr)
 	mux := http.NewServeMux()

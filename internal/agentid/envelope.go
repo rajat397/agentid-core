@@ -48,11 +48,12 @@ var impliedActsForKeys = map[string]bool{
 func IsReservedAuthorityKey(key string) bool { return reservedAuthorityKeys[key] }
 
 // ReservedKeyAttempts returns the sorted reserved authority keys present in
-// agent input.
+// agent input. approval_request_id is excluded: it is a recognised reference
+// consumed by the approval lookup, not an ignored authority field.
 func ReservedKeyAttempts(input map[string]any) []string {
 	attempts := []string{}
 	for key := range input {
-		if reservedAuthorityKeys[key] {
+		if reservedAuthorityKeys[key] && key != "approval_request_id" {
 			attempts = append(attempts, key)
 		}
 	}

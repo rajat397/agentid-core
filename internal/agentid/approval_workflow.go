@@ -206,11 +206,18 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 	if dateTimeNow().After(expiry) {
 		return nil, errors.New("approval request expired")
 	}
+	// P5-R01/R04/R06: when a verified OIDC assertion is present, the human
+	// subject is the approver identity (not the shared server-side reviewer
+	// key id), so approver != actor and role lookup use the verified identity.
+	approverID := reviewer.Kid()
+	if subject := stringField(assertion, "subject"); subject != "" {
+		approverID = subject
+	}
 	approval := map[string]any{
 		"id": "apr_" + request.ID, "delegation_id": request.DelegationID,
 		"action": request.Action, "envelope_digest": request.EnvelopeDigest,
 		"tool_schema_digest": request.ToolSchemaDigest, "tool_manifest_digest": request.ToolManifestDigest,
-		"approver": reviewer.Kid(), "nonce": request.ID,
+		"approver": approverID, "nonce": request.ID,
 		"approves_request_id": request.ID, "expires_at": request.ExpiresAt,
 	}
 	if request.Obligation == "cosign_untrusted" {

@@ -130,11 +130,11 @@ func generateMandateApprovals(r *rand.Rand) mandateFragment {
 		if r.Intn(2) == 0 {
 			rule["effect"] = randomChoice(r, []string{"read", "write", "spend"})
 		}
-		if r.Intn(2) == 0 {
-			rule["amount_above"] = map[string]any{
-				"value":    fmt.Sprintf("%d.00", r.Intn(500)),
-				"currency": "USD",
-			}
+		// P5-A: compile refuses approval rules with no amount threshold rather
+		// than silently dropping them, so generated mandates always carry one.
+		rule["amount_above"] = map[string]any{
+			"value":    fmt.Sprintf("%d.00", r.Intn(500)),
+			"currency": "USD",
 		}
 		rules = append(rules, rule)
 	}

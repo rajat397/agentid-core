@@ -144,7 +144,9 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 // It reads the wrapper configuration without locking: callers hold the
 // reload read lock for the whole request.
 func approvalAuth(wrapper *MCPWrapper, w http.ResponseWriter, r *http.Request, body []byte) (bool, string) {
-	token := wrapper.currentAuthToken()
+	// P5-R01: approval authentication is separate from the MCP client token;
+	// the agent-facing bearer token never authorizes an approval.
+	token := wrapper.config.ApprovalAuthToken
 	authorization := r.Header.Get("Authorization")
 	if token != "" && subtle.ConstantTimeCompare([]byte(authorization), []byte("Bearer "+token)) == 1 {
 		return true, ""
@@ -172,8 +174,8 @@ func approvalAuth(wrapper *MCPWrapper, w http.ResponseWriter, r *http.Request, b
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return false, ""
 	}
-	if token == "" && wrapper.config.ApprovalOIDC == nil {
-		http.Error(w, "MCP auth token not configured", http.StatusServiceUnavailable)
+	if token == "" && wrapper.config.ApprovalOIDC == nil && wrapper.config.ApprovalHMACSecret == "" {
+		http.Error(w, "approval auth not configured", http.StatusServiceUnavailable)
 		return false, ""
 	}
 	http.Error(w, "unauthorized", http.StatusUnauthorized)

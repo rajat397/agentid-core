@@ -23,6 +23,13 @@ These changes are on `main` after the P4 implementation and are breaking where n
 - `MCPWrapper.RevocationBound()` returns 0 (unbounded sentinel) when no bundle TTL is declared.
 - `NewMCPHandler` and `MCPStreamableHTTPGateway` fail closed (HTTP 503) for non-`/healthz` routes when no bearer auth token is configured.
 
+## Unreleased: P5 role separation changes
+
+- Approval HTTP endpoints no longer accept the MCP client bearer token. Configure a separate approval credential with `approval_auth_token_env` in `mcp.json` (or `mcp-serve --approval-auth-token-env NAME`), or use OIDC/HMAC. With none configured the approval endpoints return 503 (fail closed).
+- `mcp-serve` and the approval endpoints: the agent that can call tools can no longer approve its own requests.
+- `compile` refuses `require_approval` rules without an `amount_above` threshold (it previously dropped them silently), and compiled delegations now carry `actor.verification_key` (the agent's public key) so approvals signed with the agent key are rejected.
+- `require_approval` rules with `amount_above` now sign `approver_role` (and `dual` when set) into the `cosign_above` predicate; configure approver roles through the pinned `approver_registry_source` or `trusted_approver_roles`, and keys through `trusted_approver_keys` or `public_key` registry entries.
+
 ## Upgrade procedure
 
 1. Verify the target release by signature and SHA-256 before deploying.

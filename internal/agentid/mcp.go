@@ -121,6 +121,10 @@ type MCPWrapperConfig struct {
 	// ApprovalHMACSecret, when set, accepts HMAC-signed approval
 	// callbacks (X-Agentid-Timestamp/Signature) as alternate auth.
 	ApprovalHMACSecret string
+	// ApprovalAuthToken is the bearer token for the approval endpoints. It is
+	// deliberately separate from the MCP client auth token so an agent that can
+	// call tools cannot approve its own requests (P5-R01).
+	ApprovalAuthToken string
 	// ApprovalOIDC, when set, also accepts verified OIDC bearer JWTs
 	// on the approval endpoints and records the subject.
 	ApprovalOIDC *OIDCVerifier
@@ -415,14 +419,20 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		return rpcError(id, -32601, "unknown tool: "+name, w.appendDenialReceipt(name, "", "unknown tool: "+name))
 	}
 	arguments := AsMap(params["arguments"])
+	reservedAttempts := ReservedKeyAttempts(arguments)
+	var denialObligations []any
+	if len(reservedAttempts) > 0 {
+		denialObligations = append(denialObligations, reservedKeyObligation(reservedAttempts))
+	}
 	if implied := ImpliedActsForKey(arguments); implied != "" {
 		msg := fmt.Sprintf("ID-E006: implied acts-for key %q is not authority; use a signed delegation link", implied)
-		return rpcError(id, -32000, "blocked: "+msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+		return rpcError(id, -32000, "blocked: "+msg,
+			w.appendDenialReceipt(mapping.Action, mapping.System, msg, denialObligations...))
 	}
-	reservedAttempts := ReservedKeyAttempts(arguments)
 	action, err := w.actionFrom(mapping, arguments)
 	if err != nil {
-		return rpcError(id, -32602, "invalid arguments: "+err.Error(), w.appendDenialReceipt(mapping.Action, mapping.System, "invalid arguments: "+err.Error()))
+		return rpcError(id, -32602, "invalid arguments: "+err.Error(),
+			w.appendDenialReceipt(mapping.Action, mapping.System, "invalid arguments: "+err.Error(), denialObligations...))
 	}
 	if w.config.BundleTTL > 0 && !w.config.BundleIssuedAt.IsZero() {
 		age := time.Since(w.config.BundleIssuedAt)
@@ -449,7 +459,8 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				rec.Scope, rec.ActivatedBy.Subject, rec.ActivatedAt.Format(time.RFC3339), rec.ReceiptID)
 		}
 		if msg != "" {
-			return rpcError(id, -32000, "blocked: "+msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+			return rpcError(id, -32000, "blocked: "+msg,
+				w.appendDenialReceipt(mapping.Action, mapping.System, msg, denialObligations...))
 		}
 	}
 	policy := w.config.Profile
@@ -457,7 +468,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		resolved, err := provider()
 		if err != nil {
 			w.recordVerificationFailure()
-			return rpcError(id, -32000, "policy unavailable: "+err.Error(), w.appendDenialReceipt(stringField(action, "action"), mapping.System, "policy unavailable: "+err.Error()))
+			return rpcError(id, -32000, "policy unavailable: "+err.Error(), w.appendDenialReceipt(stringField(action, "action"), mapping.System, "policy unavailable: "+err.Error(), denialObligations...))
 		}
 		policy = resolved
 	}
@@ -472,7 +483,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	}
 	// The unknown-effect catch-all is decided on a fresh bundle with an
 	// available policy: a stale bundle must not route requests to review.
-	if response, decided := w.gateUnknownEffect(id, mapping, action, AsMap(params["arguments"])); decided {
+	if response, decided := w.gateUnknownEffect(id, mapping, action, AsMap(params["arguments"]), denialObligations...); decided {
 		return response
 	}
 	var approval map[string]any
@@ -510,7 +521,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				reason = bgErr.Error() + "; " + reason
 			}
 			msg := "blocked: " + reason
-			response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+			response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg, denialObligations...))
 			data := AsMap(AsMap(response["error"])["data"])
 			data["obligation"] = "recertification"
 			if w.config.ApprovalWorkflow != nil {
@@ -763,7 +774,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 // until the effect is classified into a known class (P16) or a newer mandate
 // schema grants it. decided=false means the effect is known (or
 // unclassified) and the normal decision path continues.
-func (w *MCPWrapper) gateUnknownEffect(id any, mapping ToolMapping, action, arguments map[string]any) (map[string]any, bool) {
+func (w *MCPWrapper) gateUnknownEffect(id any, mapping ToolMapping, action, arguments map[string]any, obligations ...any) (map[string]any, bool) {
 	effect := strings.TrimSpace(mapping.Effect)
 	if effect == "" || mandateEffects[effect] {
 		return nil, false
@@ -771,7 +782,7 @@ func (w *MCPWrapper) gateUnknownEffect(id any, mapping ToolMapping, action, argu
 	reason := fmt.Sprintf("effect class %q is not known to %s", effect, mandateSchemaV1)
 	if w.config.UnknownEffectRule == nil {
 		return rpcError(id, -32000, "blocked: "+reason+"; the mandate has no unknown_effect_rule",
-			w.appendDenialReceipt(mapping.Action, mapping.System, reason)), true
+			w.appendDenialReceipt(mapping.Action, mapping.System, reason, obligations...)), true
 	}
 	if requestID := stringField(arguments, "approval_request_id"); requestID != "" {
 		status := "unknown"
@@ -781,12 +792,12 @@ func (w *MCPWrapper) gateUnknownEffect(id any, mapping ToolMapping, action, argu
 			}
 		}
 		msg := fmt.Sprintf("blocked: %s; approval request %s is %s and an approval does not grant an unknown effect class", reason, requestID, status)
-		response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+		response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg, obligations...))
 		AsMap(AsMap(response["error"])["data"])["approval_request_id"] = requestID
 		return response, true
 	}
 	msg := "approval required: " + reason
-	response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+	response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg, obligations...))
 	data := AsMap(AsMap(response["error"])["data"])
 	data["obligation"] = "unknown_effect_class"
 	if w.config.ApprovalWorkflow != nil {
@@ -1123,6 +1134,9 @@ type MCPConfigFile struct {
 	// ApprovalHMACSecretEnv names the env var with the shared HMAC
 	// secret for ticket/IdP webhook review callbacks.
 	ApprovalHMACSecretEnv string `json:"approval_hmac_secret_env,omitempty"`
+	// ApprovalAuthTokenEnv names the env var with the approval-endpoint bearer
+	// token (separate from the MCP client auth token).
+	ApprovalAuthTokenEnv string `json:"approval_auth_token_env,omitempty"`
 	// OIDC operator identity for approval endpoints (all three required
 	// together): JWT bearer verified against the pinned issuer, audience,
 	// and JWKS file.
@@ -1347,6 +1361,12 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if file.ApprovalHMACSecretEnv != "" {
 		config.ApprovalHMACSecret = os.Getenv(file.ApprovalHMACSecretEnv)
 	}
+	if file.ApprovalAuthTokenEnv != "" {
+		config.ApprovalAuthToken = os.Getenv(file.ApprovalAuthTokenEnv)
+		if config.ApprovalAuthToken == "" {
+			return nil, errors.New("approval_auth_token_env names an unset or empty variable (approvals fail closed)")
+		}
+	}
 	if file.ApprovalOIDCIssuer != "" || file.ApprovalOIDCAudience != "" || file.ApprovalOIDCJWKSFile != "" || file.ApprovalOIDCJWKSURL != "" {
 		if file.ApprovalOIDCIssuer == "" || file.ApprovalOIDCAudience == "" {
 			return nil, errors.New("approval_oidc_issuer and approval_oidc_audience are required with a JWKS source")
@@ -1488,10 +1508,16 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 			return nil, err
 		}
 		// P1-R11: when a runtime registry is configured, it must be the one
-		// the mandate pinned by digest.
-		if err := checkApproverRegistryPin(bundlePolicy.ApproverRegistry, file.ApproverRegistrySource); err != nil {
+		// the mandate pinned by digest. The same verified bytes supply the
+		// P5-R04 approver roles and optional public keys (single read, no
+		// check-then-reload window).
+		registryRoles, registryKeys, err := loadVerifiedApproverRegistry(
+			bundlePolicy.ApproverRegistry, file.ApproverRegistrySource)
+		if err != nil {
 			return nil, err
 		}
+		config.ApproverRoles = registryRoles
+		config.TrustedApproverKeys = registryKeys
 		// P1-R09: the deployed lineage must be the signed one, and the
 		// signed mandate - not the unsigned copy - must satisfy the floor.
 		if err := checkLineageAgainstBundle(file.MandateVersion, file.MandateDigest, file.ProvenanceIndex,
@@ -1499,16 +1525,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 			return nil, err
 		}
 	}
-	// P5-R04: approver identities, keys and roles from the pinned registry or
-	// explicit files. Explicit files win over registry-derived values.
-	if file.ApproverRegistrySource != "" {
-		roles, regKeys, rerr := approverRegistryEntries(file.ApproverRegistrySource)
-		if rerr != nil {
-			return nil, rerr
-		}
-		config.ApproverRoles = roles
-		config.TrustedApproverKeys = regKeys
-	}
+	// P5-R04: explicit approver key/role files win over registry-derived values.
 	if file.TrustedApproverKeys != "" {
 		keys, kerr := loadStringMapFile(file.TrustedApproverKeys)
 		if kerr != nil {
@@ -2086,7 +2103,7 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 // Returns the receipt id, or "" when minting itself fails (chain remains
 // untouched in that case). Receipt-mint failures inside Act remain
 // unreceipted by necessity — there is no signed artifact to chain from.
-func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string) string {
+func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obligations ...any) string {
 	if len(w.config.Chain) == 0 || w.config.Signer == nil {
 		return ""
 	}
@@ -2105,6 +2122,10 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string) stri
 	if fleet == "" {
 		fleet = "marketing"
 	}
+	decision := map[string]any{"result": "denied", "outcome": "invalid", "reason": reason}
+	if len(obligations) > 0 {
+		decision["obligations"] = obligations
+	}
 	receipt := &Receipt{
 		IssuedAt:     time.Now().UTC().Format(timeLayout),
 		Fleet:        fleet,
@@ -2112,7 +2133,7 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string) stri
 		DelegationID: leaf.ID,
 		Action:       actionName,
 		Resource:     map[string]any{"system": system},
-		Decision:     map[string]any{"result": "denied", "outcome": "invalid", "reason": reason},
+		Decision:     decision,
 		Outcome:      map[string]any{"status": "blocked", "blocked": true},
 		ActionType:   "observed",
 		PrevHash:     previous,

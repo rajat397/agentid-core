@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 )
 
 // loadApproverRegistryFile reads a runtime approver registry document
@@ -70,55 +71,72 @@ func registryRefFromDoc(raw any) (*RegistryRef, error) {
 	return &ref, nil
 }
 
+// loadVerifiedApproverRegistry reads the runtime approver registry document
+// ONCE, verifies its canonical digest against the mandate pin (P1-R11), and
+// returns identity -> role and identity -> public key from the verified bytes.
+// Every malformed entry fails closed. With no source it returns nil maps.
+func loadVerifiedApproverRegistry(pinned *RegistryRef, sourcePath string) (map[string]string, map[string]string, error) {
+	if sourcePath == "" {
+		return nil, nil, nil
+	}
+	doc, err := loadApproverRegistryFile(sourcePath)
+	if err != nil {
+		return nil, nil, err
+	}
+	digest, err := approverRegistryDigest(doc)
+	if err != nil {
+		return nil, nil, err
+	}
+	if pinned == nil {
+		return nil, nil, fmt.Errorf("approver registry %s is configured but the mandate pins no approver_registry (P1-R11)", sourcePath)
+	}
+	if digest != pinned.Digest {
+		return nil, nil, fmt.Errorf("approver registry digest mismatch: %s digests to %s but the mandate pins %s for %s version %d (P1-R11)", sourcePath, digest, pinned.Digest, pinned.ID, pinned.Version)
+	}
+	roles := map[string]string{}
+	keys := map[string]string{}
+	seen := map[string]bool{}
+	for i, raw := range AsSlice(doc["entries"]) {
+		entry := AsMap(raw)
+		if entry == nil {
+			return nil, nil, fmt.Errorf("approver registry %s: entries[%d] must be an object", sourcePath, i)
+		}
+		id, ok := entry["id"].(string)
+		if !ok || strings.TrimSpace(id) == "" {
+			return nil, nil, fmt.Errorf("approver registry %s: entries[%d].id is required", sourcePath, i)
+		}
+		if seen[id] {
+			return nil, nil, fmt.Errorf("approver registry %s: duplicate entry id %q", sourcePath, id)
+		}
+		seen[id] = true
+		if roleRaw, present := entry["role"]; present && roleRaw != nil {
+			role, ok := roleRaw.(string)
+			if !ok || strings.TrimSpace(role) == "" {
+				return nil, nil, fmt.Errorf("approver registry %s: entries[%d].role must be a non-empty string", sourcePath, i)
+			}
+			roles[id] = role
+		}
+		if keyRaw, present := entry["public_key"]; present && keyRaw != nil {
+			key, ok := keyRaw.(string)
+			if !ok || strings.TrimSpace(key) == "" {
+				return nil, nil, fmt.Errorf("approver registry %s: entries[%d].public_key must be a non-empty string", sourcePath, i)
+			}
+			if _, err := ParsePublicPEM([]byte(key)); err != nil {
+				return nil, nil, fmt.Errorf("approver registry %s: entries[%d].public_key is not a valid public key: %w", sourcePath, i, err)
+			}
+			keys[id] = key
+		}
+	}
+	return roles, keys, nil
+}
+
 // checkApproverRegistryPin enforces P1-R11 at the gate: when a runtime
 // registry source is configured, its canonical digest must equal the digest
 // pinned in the signed mandate. With no source the pin still travels in the
 // signed mandate and bundle digest; it is carried but not compared.
 func checkApproverRegistryPin(pinned *RegistryRef, sourcePath string) error {
-	if sourcePath == "" {
-		return nil
-	}
-	doc, err := loadApproverRegistryFile(sourcePath)
-	if err != nil {
-		return err
-	}
-	digest, err := approverRegistryDigest(doc)
-	if err != nil {
-		return err
-	}
-	if pinned == nil {
-		return fmt.Errorf("approver registry %s is configured but the mandate pins no approver_registry (P1-R11)", sourcePath)
-	}
-	if digest != pinned.Digest {
-		return fmt.Errorf("approver registry digest mismatch: %s digests to %s but the mandate pins %s for %s version %d (P1-R11)", sourcePath, digest, pinned.Digest, pinned.ID, pinned.Version)
-	}
-	return nil
-}
-
-// approverRegistryEntries reads the runtime approver registry document
-// ({id, version, entries}) into identity -> role and identity -> public key.
-// Entries without a role still count as a known identity with no role.
-func approverRegistryEntries(path string) (map[string]string, map[string]string, error) {
-	doc, err := loadApproverRegistryFile(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	roles := map[string]string{}
-	keys := map[string]string{}
-	for _, raw := range AsSlice(doc["entries"]) {
-		entry := AsMap(raw)
-		id := stringField(entry, "id")
-		if id == "" {
-			continue
-		}
-		if role := stringField(entry, "role"); role != "" {
-			roles[id] = role
-		}
-		if key := stringField(entry, "public_key"); key != "" {
-			keys[id] = key
-		}
-	}
-	return roles, keys, nil
+	_, _, err := loadVerifiedApproverRegistry(pinned, sourcePath)
+	return err
 }
 
 // loadStringMapFile reads a JSON object of string values (approver key/role maps).

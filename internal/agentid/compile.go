@@ -391,6 +391,9 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 			// fresh valid status token the deployment refreshes via pull/push.
 			StatusIdx: &delegationStatusIdx,
 			StatusURI: DefaultStatusListURI,
+			// P5-R04: pin the agent (receipt signer) public key on the actor so
+			// an approval signed with the agent's own key is rejected.
+			ActorPublicPEM: signerPublicPEM(signer),
 		})
 	if err != nil {
 		return "", nil, err
@@ -875,7 +878,7 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 				value = entry.AmountAbove.Value
 			}
 			if value == "" {
-				continue
+				return nil, nil, nil, nil, fmt.Errorf("mandate: require_approval[%d] has no amount_above; non-amount approval rules are not enforced by this compiler (refusing to drop them)", i)
 			}
 			actions := actionsFor(entry.System)
 			if len(actions) == 0 {

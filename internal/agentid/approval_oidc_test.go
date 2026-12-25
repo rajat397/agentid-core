@@ -145,8 +145,9 @@ func TestOIDCVerifierRejects(t *testing.T) {
 			c["nbf"] = time.Now().Add(time.Hour).Unix()
 			return signRS256JWT(t, rsaKey, "rsa-1", c)
 		}(),
-		"unknown kid": signRS256JWT(t, rsaKey, "rsa-other", valid()),
-		"alg none":    b64urlRaw([]byte(`{"alg":"none","kid":"rsa-1"}`)) + "." + b64urlRaw([]byte(`{"iss":"https://idp.example.com","aud":"agentid-approvals","sub":"x","exp":9999999999}`)) + ".",
+		"unknown kid":         signRS256JWT(t, rsaKey, "rsa-other", valid()),
+		"alg none":            b64urlRaw([]byte(`{"alg":"none","kid":"rsa-1"}`)) + "." + b64urlRaw([]byte(`{"iss":"https://idp.example.com","aud":"agentid-approvals","sub":"x","exp":9999999999}`)) + ".",
+		"alg HS256 confusion": b64urlRaw([]byte(`{"alg":"HS256","kid":"rsa-1"}`)) + "." + b64urlRaw([]byte(`{"iss":"https://idp.example.com","aud":"agentid-approvals","sub":"x","exp":9999999999}`)) + "." + b64urlRaw([]byte("hmac-signature")),
 		"tampered": func() string {
 			token := signRS256JWT(t, rsaKey, "rsa-1", valid())
 			parts := strings.Split(token, ".")

@@ -42,7 +42,39 @@ type ValidationOptions struct {
 }
 
 // Validate is the deterministic validator split from RP policy evaluation.
+// Reserved-key attempts are added to the obligations of EVERY result (valid,
+// invalid or indeterminate), so a denied call still records the attempt.
 func Validate(chain []Delegation, action map[string]any, profile Profile,
+	publicPEM []byte, opts ValidationOptions) ValidationResult {
+	result := validateInner(chain, action, profile, publicPEM, opts)
+	attempts := reservedKeyAttempts(action, opts.ReservedKeyAttempts)
+	if len(attempts) > 0 && !hasReservedKeyObligation(result.Obligations) {
+		result.Obligations = CanonicalObligations(append(append([]any{}, result.Obligations...),
+			reservedKeyObligation(attempts)))
+	}
+	return result
+}
+
+func reservedKeyAttempts(action map[string]any, extra []string) []string {
+	attempts := append([]string{}, extra...)
+	for _, key := range []string{"principal", "approver", "actor", "delegation_id", "caps", "policy_digest", "resource"} {
+		if _, present := action[key]; present {
+			attempts = append(attempts, key)
+		}
+	}
+	return attempts
+}
+
+func hasReservedKeyObligation(obligations []any) bool {
+	for _, raw := range obligations {
+		if stringField(AsMap(raw), "type") == "reserved_key_ignored" {
+			return true
+		}
+	}
+	return false
+}
+
+func validateInner(chain []Delegation, action map[string]any, profile Profile,
 	publicPEM []byte, opts ValidationOptions) ValidationResult {
 	if err := NormalizeSensitivity(action); err != nil {
 		return ValidationResult{Outcome: "invalid", Reason: err.Error()}
@@ -307,20 +339,11 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 	if implied := ImpliedActsForKey(action); implied != "" {
 		return fail(fmt.Sprintf("ID-E006: implied acts-for key %q is not authority; use a signed delegation link", implied))
 	}
-	reservedAttempts := append([]string{}, opts.ReservedKeyAttempts...)
-	for _, key := range []string{"principal", "approver", "actor", "delegation_id", "caps", "policy_digest", "resource"} {
-		if _, present := action[key]; present {
-			reservedAttempts = append(reservedAttempts, key)
-		}
-	}
 	envelope, err := BuildEnvelope(action)
 	if err != nil {
 		return fail(err.Error())
 	}
 	obligations := append([]any{}, statusObligations...)
-	if len(reservedAttempts) > 0 {
-		obligations = append(obligations, reservedKeyObligation(reservedAttempts))
-	}
 	pinnedAudience := stringField(leaf.Constraints, "aud")
 	actionAudience := stringValue(envelope.Attributes["aud"])
 	if pinnedAudience != "" && actionAudience != pinnedAudience {
@@ -560,6 +583,9 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 				profile.RequireSignedApprovals)
 			if ok && atom.ApproverRole != "" {
 				ok, why = checkApproverRole(opts.Approval, atom.ApproverRole, opts.ApproverRoles)
+			}
+			if ok && opts.RequireTrustedApprover {
+				ok, why = checkTrustedApprover(opts.Approval, leaf, opts.TrustedApproverKeys)
 			}
 			approvalID := ""
 			if opts.Approval != nil {
