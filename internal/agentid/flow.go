@@ -20,6 +20,7 @@ type ActOptions struct {
 	RequireTrustedApprover bool
 	TrustedApproverKeys    map[string]string
 	ApproverRoles          map[string]string
+	MandateHead            string
 	ReservedKeyAttempts    []string
 	// P6 attestation gate configuration.
 	TrustDomainAllowlist     []string
@@ -66,7 +67,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		Ledger: ledger, Approval: opts.Approval, At: opts.At,
 		Revoked: opts.Revoked, StatusLookup: opts.StatusLookup, SkipReplayConsume: opts.SkipReplayConsume,
 		RequireTrustedApprover: opts.RequireTrustedApprover, TrustedApproverKeys: opts.TrustedApproverKeys,
-		ApproverRoles: opts.ApproverRoles, ReservedKeyAttempts: opts.ReservedKeyAttempts,
+		ApproverRoles: opts.ApproverRoles, MandateHead: opts.MandateHead, ReservedKeyAttempts: opts.ReservedKeyAttempts,
 		Production:               opts.Fleet == "production",
 		TrustDomainAllowlist:     opts.TrustDomainAllowlist,
 		MaxAttestationAgeSeconds: opts.MaxAttestationAgeSeconds,

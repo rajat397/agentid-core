@@ -18,7 +18,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 | P4 | Authority has a lifecycle | done | P4-A, P4-B, P4-C, P4-D | - ; all P4 MUSTs implemented and tested (P4-D completed the uniform live-status contract, required monotonic version on stateless/archived verification, and HTTP push transport; R11 SHOULD now has a transport) |
 | P5 | Principal, agent and approver are distinct signed roles | done | P5-A | - ; all P5 MUSTs implemented and tested (role-scoped approval checks apply to compiled amount-bearing rules; attestation mechanics remain P6) |
 | P6 | Agent identity is attested, not declared | done | P6-A | - ; all P6 MUSTs implemented and tested (SPIRE optional module is the documented production default; mTLS/cloud adapters are future modules) |
-| P7 | Approval is bound, single-use and contextual | not started | - | - |
+| P7 | Approval is bound, single-use and contextual | done | P7-A | - ; all P7 MUSTs implemented and tested (R10 SHOULD: dedup + paging metrics; alert threshold is operator policy) |
 | P8 | There is exactly one path | not started | - | - |
 | P9 | Credentials are brokered just in time | not started | - | - |
 | P10 | The envelope is canonical and the executed action is the decided action | not started | - | - |
@@ -763,3 +763,19 @@ Rule for these slices: a failing test first, the smallest complete implementatio
 - **Today label:** P6-R01..R05 `shipped`, P6-R06 `shipped` with SPIRE as the documented default; P6 is `done` in the tracker.
 - **Final adversarial confirmation (PASS):** the confirmation round returned PASS with two P3 test-quality residuals (unpinned DevAttestor error path / batch seen-map; misleading legacy-test comment), fixed by direct unit tests `TestP6DevAttestorRejectsNonPEMKey`, `TestP6BindAttestationsRejectsIntraBatchDuplicate` and a comment correction.
 - **Golden note:** the P1-R05 golden bundle digest changed again because canonical JSON now honors `omitempty` tag options (previously literal `"field,omitempty"` keys); the mandate digest is unchanged. This is an intended canonical-form correction, not a policy change.
+
+### P7-A - bound, single-use, contextual approvals with dual control (2026-12-25)
+
+- **Spec:** P7-R01, P7-R02, P7-R03, P7-R04, P7-R05, P7-R06, P7-R07, P7-R08, P7-R09, P7-R10 (SHOULD).
+- **RED:** `p7_approval_test.go` failed to build before implementation (`RequestFromAction`/`ApprovalContext`/`MandateHead` undefined), then behaviorally on dual control, rejection receipts, and dedup.
+- **Implemented:**
+  - **Request context (R01/R07):** `ApprovalWorkflow.RequestFromAction` derives envelope digest, typed amount, resource and effect summary from `BuildEnvelope`; gate creation sites (recertification, unknown-effect, generic obligations) pass mandate head (gate config), chain head (leaf delegation id), approver role, threshold hit and dual flag. Reason text is sanitized (control-stripped, collapsed, 256-rune bound) at every creation entry point.
+  - **Binding (R02):** approvals mint `mandate_head`/`chain_head` from the request; the validator denies `AP-E001` on mandate-head mismatch (and envelope-digest mismatch as before).
+  - **Single-use (R03/R04):** consumption stays atomic under the workflow lock with durable used-markers; parallel-consume test proves exactly one success of 8. Expiry is enforced at mint (`Review`) and at use (validator, incl. `At`-advanced handling).
+  - **Role + dual control (R05/R06):** `cosign_above` now enforces `RequireTrustedApprover` (previously side-effect only) and, when the compiled rule carries `dual: true`, requires two distinct approver subjects with distinct canonical key fingerprints — verified per artifact (signature, not-agent, role, trusted). The workflow collects one signed artifact per approver and completes only on the second distinct approver; `co_approvals` is excluded from the primary signed body so the primary signature still verifies.
+  - **Rejection receipts (R08):** `ApprovalWorkflow.OnReject` hook (wired by `NewMCPWrapper` only when unset) mints a signed denial receipt on both reject paths.
+  - **Dedup + metrics (R10):** one open request per (envelope, obligation, delegation); duplicates return the existing request (expired pendings never collapse a fresh request), gate paging fires only on creation, and `agentid_approval_requests_total{result="created|deduplicated"}` counts both.
+- **Tests:** new `internal/agentid/p7_approval_test.go` (8 tests). One existing test updated with reason: `TestApprovalReviewRejectsExpiredRequest` now expires the stored request (requests are returned as copies under dedup semantics).
+- **Verification:** tier-1/3/4 per RUNBOOK (see commit message). Full suite green.
+- **Not done / limits:** non-amount approval rules remain refused at compile (tracked D-06); downstream exactly-once after consumption is P12; alert thresholds are operator policy (D-13 area); channel display for dual control is product work (P7.11 Q2).
+- **Today label:** P7-R01..R09 `shipped`, R10 `shipped` (dedup + metric); P7 is `done` in the tracker.

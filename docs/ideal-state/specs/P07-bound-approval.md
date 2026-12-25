@@ -2,6 +2,8 @@
 
 # P7. Approval is bound, single-use and contextual
 
+**Rev 2026-12-25 (P7-A):** implemented: envelope-derived request context (mandate/chain head, typed amount, resource, reason code/text sanitization, approver role, threshold, nonce), exact `(envelope_digest, mandate_head)` binding (`AP-E001`), atomic single-use consumption (parallel-tested), expiry at mint and use, role-scoped + trusted approvals on every approval branch (incl. `cosign_above` dual control with two distinct approvers/keys), signed rejection receipts, and duplicate-request collapse with paging metrics.
+
 **Impact:** supporting (load-bearing for I4). **Invariants touched:** I4, I2.
 
 ## P7.1 Scope and conformance target
@@ -92,23 +94,23 @@ Approval context contains action details; the receipt records the approval diges
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P7-R01 | `partial` | Requests carry a subset today; the full field set (envelope digest, chain head, typed amount) is not complete (LIMITATIONS: `approval_request_id` transient + reserved, not retained; generated approval lacks `approval_id` etc.). |
-| P7-R02 | `partial` | Approvals bind delegation/action in the shipped workflow, but `envelope_digest` in the receipt is a known gap (LIMITATIONS: `envelope_digest` recompute is a hard blocker; approval binds delegation id and action, not the canonical envelope digest). |
-| P7-R03 | `partial` | `Ledger.ConsumeApproval` is atomic in-memory; optional durable replay markers exist (SQLite `approvals.db`, `O_EXCL` file marker); **not exactly-once**, not crash-absolute (LIMITATIONS F2). |
-| P7-R04 | `partial` | Approval expiry is checked fail-closed (reviewer fix: allow paths flipped to BLOCKED under fail-closed expiry checks, demo regenerated); the full "expiry crossed during handling" semantics is not evidenced. |
-| P7-R05 | `partial` | `RequireTrustedApprover` + `TrustedApproverKeys` are opt-in, production MCP only (LIMITATIONS S2-06/S2-07). |
-| P7-R06 | `target` | Dual control as an enforced gate is not recorded as shipped (mandate widening dual-sign exists separately). |
-| P7-R07 | `partial` | Approval context is partly envelope-derived; agent text labeling is not recorded as complete. |
-| P7-R08 | `partial` | Reject is supported in the workflow (`Reject` in LIMITATIONS S2-22 partial); a rejection receipt is not recorded. |
-| P7-R09 | `partial` | The review endpoint requires `approval_reviewer_key` signer for approve (LIMITATIONS "Approval channel transport" - 503 without); whether the decision object itself carries the approver signature is partial (approval authenticity separate, F4/F5/F13). |
-| P7-R10 | `target` | One-open-request and paging-rate metric are HLD metrics without numbers (point file §10). |
+| P7-R01 | `shipped` | Gate-created requests (`RequestFromAction`) carry envelope digest, mandate head, chain head, effect summary, typed amount (envelope AttributeValue), resource, reason code + sanitized text, approver role, threshold hit, nonce (request id), created/expires. Legacy `Request`/`RequestWithSchema` remain for direct callers with sanitized reason. |
+| P7-R02 | `shipped` | Approvals bind `(envelope_digest, mandate_head)`: validator recomputes the envelope digest and, when a mandate head is presented by both approval and gate config, requires exact equality (`AP-E001`). |
+| P7-R03 | `shipped` | Consumption is atomic under the workflow lock (parallel N=8 test: exactly one success); durable used-id markers prevent cross-restart replay when the durable store is configured. Downstream exactly-once remains P12 scope. |
+| P7-R04 | `shipped` | Expiry is structural at mint (request expiry enforced in `Review`) and at use (`checkApprovalExpiry`); expiry crossed during handling denies and requires a new request. |
+| P7-R05 | `shipped` | Role checks run on `cosign_above` (compiled `approver_role`), the side-effect gate and `cosign_untrusted`, against the pinned approver registry (single verified read) and configured role files; trusted-key mode is implied by configured approver keys. |
+| P7-R06 | `shipped` | Compiled `dual: true` rules require two distinct approver subjects with distinct key material (workflow collects one artifact per approver; validator verifies each signature, actor/key distinctness, role and trusted status). One approver signing twice (even with two keys) fails. |
+| P7-R07 | `shipped` | Request context (amount/resource/effect) is derived from the envelope at creation; agent-influenced reason text is control-stripped, whitespace-collapsed and length-bounded (256 runes) and is never an authoritative fact. |
+| P7-R08 | `shipped` | Rejection mints a signed denial receipt via the gate's `OnReject` hook (chain-verified in test). |
+| P7-R09 | `shipped` | Decisions are signed by the approver key (`SignApproval` over the approval body) and agent-key signatures are rejected by canonical key material (`checkApprovalNotAgent`), not by kid label. |
+| P7-R10 | `shipped` | One open request per (envelope, obligation, delegation): duplicates return the existing request and are counted (`agentid_approval_requests_total{result="deduplicated"}`); gate paging notifies only on creation. Alert thresholds remain operator policy (no numeric threshold is claimed). |
 
 ## P7.11 Open questions
 
 | # | Question | Owner | Evidence that would settle it |
 |---|---|---|---|
-| 1 | Which channel is the reference transport (Slack shipped, ticket/IdP target)? | Approvals | First non-Slack deployment. |
-| 2 | How is dual control displayed without becoming an approval UI (conflict C3)? | Product/approvals | UX review against the artifact-surface decision (A3). |
+| 1 | Which channel is the reference transport (Slack shipped, ticket/IdP target)? | Approvals | First non-Slack deployment. (Slack interactive + HTTP review shipped.) |
+| 2 | How is dual control displayed without becoming an approval UI (conflict C3)? | Product/approvals | UX review against the artifact-surface decision (A3). Dual enforcement shipped in P7-A; display remains product work. |
 | 3 | Is approval delegation (an approver handing off) in scope, and how is it signed? | Product | Threat-model review. |
 | 4 | What is the paging-rate alert threshold? | Operator | Pilot data. |
 

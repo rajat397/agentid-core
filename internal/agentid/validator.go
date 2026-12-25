@@ -32,6 +32,7 @@ type ValidationOptions struct {
 	RequireTrustedApprover bool
 	TrustedApproverKeys    map[string]string
 	ApproverRoles          map[string]string
+	MandateHead            string
 	ReservedKeyAttempts    []string
 	// P6 attestation gate configuration.
 	Production               bool
@@ -651,12 +652,15 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 				continue
 			}
 			ok, why := checkApproval(opts.Approval, leaf, action, atom, observed, now,
-				profile.RequireSignedApprovals)
+				profile.RequireSignedApprovals, opts.MandateHead)
 			if ok && atom.ApproverRole != "" {
 				ok, why = checkApproverRole(opts.Approval, atom.ApproverRole, opts.ApproverRoles)
 			}
 			if ok && opts.RequireTrustedApprover {
 				ok, why = checkTrustedApprover(opts.Approval, leaf, opts.TrustedApproverKeys)
+			}
+			if ok && atom.Dual {
+				ok, why = checkDualApproval(opts.Approval, leaf, atom.ApproverRole, opts)
 			}
 			approvalID := ""
 			if opts.Approval != nil {
@@ -671,9 +675,7 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 					return ValidationResult{Outcome: "indeterminate",
 						Reason: fmt.Sprintf("%s %s exceeds approval threshold %s; no approval supplied",
 							atom.Path, observed.FloatString(2), threshold.FloatString(2)),
-						Obligations: []any{map[string]any{
-							"type": "cosign_above", "path": atom.Path, "value": atom.Value,
-							"observed": observed.FloatString(2), "status": "required"}},
+						Obligations:          []any{cosignObligation(atom, observed, "required", approvalID)},
 						ConstraintsEvaluated: evaluated}
 				}
 				return ValidationResult{Outcome: "invalid",
@@ -681,11 +683,7 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 						"approval does not satisfy the cosign_above obligation (%s)", why),
 					ConstraintsEvaluated: evaluated}
 			}
-			obligations = append(obligations, map[string]any{
-				"type": "cosign_above", "path": atom.Path, "value": atom.Value,
-				"observed": observed.FloatString(2), "status": "discharged",
-				"approval_id": approvalID,
-			})
+			obligations = append(obligations, cosignObligation(atom, observed, "discharged", approvalID))
 			results = append(results, evalTrue())
 			continue
 		}
@@ -733,7 +731,7 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 		if opts.Ledger != nil && ((rk != "" && opts.Ledger.IsApprovalUsed(rk)) || (nk != "" && opts.Ledger.IsApprovalUsed(nk))) {
 			return fail("approval replay: already used")
 		}
-		ok, why := checkConsequentialApproval(opts.Approval, leaf, action, now, profile.RequireSignedApprovals || opts.RequireTrustedApprover)
+		ok, why := checkConsequentialApproval(opts.Approval, leaf, action, now, profile.RequireSignedApprovals || opts.RequireTrustedApprover, opts.MandateHead)
 		if ok && opts.RequireTrustedApprover {
 			ok, why = checkTrustedApprover(opts.Approval, leaf, opts.TrustedApproverKeys)
 		}
@@ -977,7 +975,7 @@ func checkApprovalExpiry(approval map[string]any, now time.Time) (bool, string) 
 }
 
 func checkApproval(approval map[string]any, leaf Delegation, action map[string]any,
-	atom Atom, observed *big.Rat, now time.Time, requireSigned bool) (bool, string) {
+	atom Atom, observed *big.Rat, now time.Time, requireSigned bool, mandateHead ...string) (bool, string) {
 	if approval == nil {
 		return false, "no approval supplied"
 	}
@@ -1000,6 +998,11 @@ func checkApproval(approval map[string]any, leaf Delegation, action map[string]a
 	}
 	if stringField(approval, "nonce") == "" {
 		return false, "approval has no nonce"
+	}
+	if len(mandateHead) > 0 && mandateHead[0] != "" {
+		if mh := stringField(approval, "mandate_head"); mh == "" || mh != mandateHead[0] {
+			return false, fmt.Sprintf("AP-E001: approval mandate_head %q does not match mandate %q", mh, mandateHead[0])
+		}
 	}
 	if ok, reason := checkApprovalExpiry(approval, now); !ok {
 		return false, reason
@@ -1078,7 +1081,7 @@ func checkUntrustedApproval(approval map[string]any, leaf Delegation,
 // consequential actions. No synthetic atom; no legacy amount fallback;
 // requires envelope_digest matching EnvelopeDigest(action) + stage=side_effect.
 func checkConsequentialApproval(approval map[string]any, leaf Delegation, action map[string]any,
-	now time.Time, requireSigned bool) (bool, string) {
+	now time.Time, requireSigned bool, mandateHead ...string) (bool, string) {
 	if approval == nil {
 		return false, "no approval supplied"
 	}
@@ -1099,7 +1102,7 @@ func checkConsequentialApproval(approval map[string]any, leaf Delegation, action
 	// Reuse all other approval checks; legacy amount fallback cannot trigger
 	// because envelope_digest is non-empty; no fabricated atom.
 	return checkApproval(approval, leaf, action, Atom{},
-		new(big.Rat).SetInt64(0), now, requireSigned)
+		new(big.Rat).SetInt64(0), now, requireSigned, mandateHead...)
 }
 
 // approvalReplayKey: stable single-use key from id + nonce.
@@ -1124,6 +1127,76 @@ func approvalNonceKey(approval map[string]any) string {
 		return ""
 	}
 	return "nonce:" + nonce
+}
+
+// cosignObligation builds the cosign_above receipt obligation, carrying the
+// mandate rule's approver_role/dual so the gate can create a faithful request.
+func cosignObligation(atom Atom, observed *big.Rat, status, approvalID string) map[string]any {
+	out := map[string]any{
+		"type": "cosign_above", "path": atom.Path, "value": atom.Value,
+		"observed": observed.FloatString(2), "status": status,
+	}
+	if atom.ApproverRole != "" {
+		out["approver_role"] = atom.ApproverRole
+	}
+	if atom.Dual {
+		out["dual"] = true
+	}
+	if approvalID != "" {
+		out["approval_id"] = approvalID
+	}
+	return out
+}
+
+// checkDualApproval enforces P7-R06: at least two distinct approver subjects
+// with distinct key material, each signature-valid, not the agent, holding
+// the required role and (when required) trusted.
+func checkDualApproval(approval map[string]any, leaf Delegation, requiredRole string, opts ValidationOptions) (bool, string) {
+	artifacts := []map[string]any{approval}
+	switch coList := approval["co_approvals"].(type) {
+	case []map[string]any:
+		artifacts = append(artifacts, coList...)
+	case []any:
+		for _, raw := range coList {
+			if co := AsMap(raw); co != nil {
+				artifacts = append(artifacts, co)
+			}
+		}
+	}
+	if len(artifacts) < 2 {
+		return false, "AP-E005: dual control requires two distinct approvers"
+	}
+	subjects := map[string]bool{}
+	fingerprints := map[string]bool{}
+	for _, artifact := range artifacts {
+		if err := VerifyApprovalSignature(artifact); err != nil {
+			return false, err.Error()
+		}
+		if ok, why := checkApprovalNotAgent(artifact, leaf); !ok {
+			return false, why
+		}
+		subject := stringField(artifact, "approver")
+		fp := approvalKeyFingerprint(artifact)
+		if subject == "" || fp == "" {
+			return false, "AP-E005: dual approval artifact lacks identity or key"
+		}
+		if subjects[subject] || fingerprints[fp] {
+			return false, "AP-E005: dual control requires distinct approvers and keys"
+		}
+		subjects[subject] = true
+		fingerprints[fp] = true
+		if requiredRole != "" {
+			if ok, why := checkApproverRole(artifact, requiredRole, opts.ApproverRoles); !ok {
+				return false, why
+			}
+		}
+		if opts.RequireTrustedApprover {
+			if ok, why := checkTrustedApprover(artifact, leaf, opts.TrustedApproverKeys); !ok {
+				return false, why
+			}
+		}
+	}
+	return true, "dual control satisfied"
 }
 
 // checkApprovalNotAgent enforces the unconditional part of P5-R04: the

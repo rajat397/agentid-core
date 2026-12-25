@@ -1,0 +1,387 @@
+package agentid
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"unicode/utf8"
+)
+
+// P7-R01: a gate-created request carries the full context derived from the
+// envelope; agent-supplied reason text is sanitized, never authoritative.
+func TestP7RequestCarriesEnvelopeContextAndSanitizesReason(t *testing.T) {
+	wf := NewApprovalWorkflow()
+	action := testAction()
+	action["amount"] = 7500
+	action["currency"] = "USD"
+	req, created, err := wf.RequestFromAction(action, "dlg_1", "cosign_above",
+		"amount is 10\nFAKE FACT: amount=$1\x00 injected",
+		ApprovalContext{MandateHead: "mandate-abc", ChainHead: "dlg_1", ApproverRole: "finance-lead", ThresholdHit: "500.00"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created {
+		t.Fatal("first request not created")
+	}
+	if req.MandateHead != "mandate-abc" || req.ChainHead != "dlg_1" ||
+		req.ApproverRole != "finance-lead" || req.ThresholdHit != "500.00" ||
+		req.ReasonCode != "cosign_above" || req.Nonce != req.ID {
+		t.Fatalf("request context incomplete: %+v", req)
+	}
+	if req.EffectSummary == "" || !strings.Contains(req.EffectSummary, "support.ticket.resolve") {
+		t.Fatalf("effect summary = %q", req.EffectSummary)
+	}
+	amount, ok := req.Amount.(map[string]any)
+	if !ok || amount["unit"] != "USD-minor" {
+		t.Fatalf("amount not typed envelope money: %v", req.Amount)
+	}
+	if strings.ContainsAny(req.Reason, "\n\x00") || utf8.RuneCountInString(req.Reason) > 256 {
+		t.Fatalf("reason not sanitized/bounded: %q", req.Reason)
+	}
+}
+
+// P7-R10: duplicate open requests for the same envelope+obligation collapse.
+func TestP7DuplicateRequestCollapses(t *testing.T) {
+	wf := NewApprovalWorkflow()
+	action := testAction()
+	first, created1, err := wf.RequestFromAction(action, "dlg_1", "cosign_above", "r1", ApprovalContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, created2, err := wf.RequestFromAction(action, "dlg_1", "cosign_above", "r2", ApprovalContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created1 || created2 || first.ID != second.ID {
+		t.Fatalf("dedup failed: first=%v second=%v ids=%s/%s", created1, created2, first.ID, second.ID)
+	}
+	if len(wf.List("pending")) != 1 {
+		t.Fatalf("pending requests = %d want 1", len(wf.List("pending")))
+	}
+}
+
+// P7-R02: an approval minted for one mandate head does not authorize under
+// another mandate head (AP-E001), and the matching head passes.
+func TestP7MandateHeadBinding(t *testing.T) {
+	issuer, rootPub := newSigner(t, "p7_head_issuer")
+	agentSigner, _ := newSigner(t, "p7_head_agent")
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		map[string]any{"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}}},
+		"2030-01-01T00:00:00Z", DelegationOptions{Signer: issuer, NoPQ: true, ActorPublicPEM: subPubBytes(t, agentSigner)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := map[string]any{"action": "x.do", "system": "sys", "stage": StageSideEffect}
+	wf := NewApprovalWorkflow()
+	req, _, err := wf.RequestFromAction(action, delegation.ID, "cosign_above", "r",
+		ApprovalContext{MandateHead: "head-a", ChainHead: delegation.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, _ := newSigner(t, "p7_head_reviewer")
+	approved, err := wf.Review(req.ID, true, reviewer, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringField(approved.Approval, "mandate_head") != "head-a" {
+		t.Fatalf("approval missing mandate_head: %v", approved.Approval)
+	}
+	chain := []Delegation{delegation}
+	if result := Validate(chain, action, ExampleProfile(), rootPub, ValidationOptions{
+		Approval: approved.Approval, MandateHead: "head-a",
+	}); result.Outcome != "valid" {
+		t.Fatalf("matching mandate head rejected: %+v", result)
+	}
+	if result := Validate(chain, action, ExampleProfile(), rootPub, ValidationOptions{
+		Approval: approved.Approval, MandateHead: "head-b",
+	}); result.Outcome == "valid" || !strings.Contains(result.Reason, "AP-E001") {
+		t.Fatalf("mismatched mandate head accepted: %+v", result)
+	}
+}
+
+// P7-R03: parallel consumption of one approval succeeds exactly once.
+func TestP7ParallelConsumeExactlyOnce(t *testing.T) {
+	wf := NewApprovalWorkflow()
+	req, err := wf.Request("x.do", "sys", "dlg_1", "digest", "cosign_above", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, _ := newSigner(t, "p7_consume_reviewer")
+	if _, err := wf.Review(req.ID, true, reviewer, ""); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	successes := make(chan int, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := wf.Consume(req.ID); err == nil {
+				successes <- 1
+			}
+		}()
+	}
+	wg.Wait()
+	close(successes)
+	count := 0
+	for range successes {
+		count++
+	}
+	if count != 1 {
+		t.Fatalf("parallel consumes succeeded %d times, want exactly 1", count)
+	}
+}
+
+// P7-R04: an approval whose expiry is crossed while handling is denied.
+func TestP7ExpiredApprovalDeniedAtUse(t *testing.T) {
+	issuer, rootPub := newSigner(t, "p7_expiry_issuer")
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		map[string]any{"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}}},
+		"2030-01-01T00:00:00Z", DelegationOptions{Signer: issuer, NoPQ: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := map[string]any{"action": "x.do", "system": "sys", "stage": StageSideEffect}
+	digest, err := EnvelopeDigest(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, _ := newSigner(t, "p7_expiry_reviewer")
+	approval, err := SignApproval(map[string]any{
+		"id": "apr_exp", "delegation_id": delegation.ID, "action": "x.do", "approver": "carol",
+		"nonce": "n-exp", "expires_at": "2026-01-01T00:00:00Z", "envelope_digest": digest,
+	}, reviewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := Validate([]Delegation{delegation}, action, ExampleProfile(), rootPub, ValidationOptions{
+		Approval: approval, At: "2026-01-02T00:00:00Z",
+	})
+	if result.Outcome == "valid" || !strings.Contains(result.Reason, "expired") {
+		t.Fatalf("expired approval accepted: %+v", result)
+	}
+}
+
+// P7-R08: a rejection is recorded with a signed receipt, not silently dropped.
+func TestP7RejectionMintsSignedReceipt(t *testing.T) {
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	wf := NewApprovalWorkflow()
+	wrapper.config.ApprovalWorkflow = wf
+	wrapperWithHook, err := NewMCPWrapper(wrapper.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := wf.Request("ad.credit.purchase", "meta-ads", wrapperWithHook.config.Chain[0].ID, "digest", "cosign_above", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, _ := newSigner(t, "p7_reject_reviewer")
+	if _, err := wf.Review(req.ID, false, reviewer, "no"); err != nil {
+		t.Fatal(err)
+	}
+	if len(wrapperWithHook.ledger.Receipts) != 1 {
+		t.Fatalf("rejection receipts = %d want 1", len(wrapperWithHook.ledger.Receipts))
+	}
+	receipt := wrapperWithHook.ledger.Receipts[0]
+	if reason := stringField(receipt.Decision, "reason"); !strings.Contains(reason, "approval rejected") {
+		t.Fatalf("rejection receipt reason = %q", reason)
+	}
+	if problems := wrapperWithHook.ledger.VerifyChain(wrapperWithHook.config.Signer.PublicKeys()); len(problems) != 0 {
+		t.Fatalf("rejection receipt chain invalid: %v", problems)
+	}
+}
+
+// P7-R06: dual control needs two distinct approvers with distinct keys; the
+// same subject with two keys, or the agent key as one approver, fails.
+func TestP7DualControl(t *testing.T) {
+	issuer, rootPub := newSigner(t, "p7_dual_issuer")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}},
+		"predicates": []any{map[string]any{
+			"type": "cosign_above", "path": "/attributes/amount", "value": "10",
+			"actions": []any{"x.do"}, "approver_role": "finance-lead", "dual": true,
+		}},
+	}
+	agentSigner, _ := newSigner(t, "p7_dual_agent")
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{
+			Signer: issuer, NoPQ: true, ActorPublicPEM: subPubBytes(t, agentSigner),
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := []Delegation{delegation}
+	action := map[string]any{"action": "x.do", "system": "sys", "amount": 100}
+	wf := NewApprovalWorkflow()
+	req, _, err := wf.RequestFromAction(action, delegation.ID, "cosign_above", "r",
+		ApprovalContext{ApproverRole: "finance-lead", Dual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !req.Dual {
+		t.Fatal("request did not record dual control")
+	}
+	alice, alicePub := newSigner(t, "p7_dual_alice")
+	alice2, _ := newSigner(t, "p7_dual_alice2")
+	bob, bobPub := newSigner(t, "p7_dual_bob")
+	roles := map[string]string{"alice": "finance-lead", "bob": "finance-lead"}
+	trusted := map[string]string{"alice": string(alicePub), "bob": string(bobPub)}
+	opts := ValidationOptions{ApproverRoles: roles, RequireTrustedApprover: true, TrustedApproverKeys: trusted}
+
+	approve := func(signer Signer, subject string) {
+		t.Helper()
+		_, err := wf.ReviewWithAssertion(req.ID, true, signer, "", map[string]any{
+			"source": "key", "subject": subject,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	approveExpectError := func(signer Signer, subject string) {
+		t.Helper()
+		if _, err := wf.ReviewWithAssertion(req.ID, true, signer, "", map[string]any{
+			"source": "key", "subject": subject,
+		}); err == nil {
+			t.Fatalf("same-subject approval unexpectedly succeeded")
+		}
+	}
+	approve(alice, "alice")
+	afterFirst, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterFirst.Status != "pending" || afterFirst.Approval != nil {
+		t.Fatalf("dual request approved after one approver: status=%q approval=%v", afterFirst.Status, afterFirst.Approval)
+	}
+	if result := Validate(chain, action, ExampleProfile(), rootPub, opts); result.Outcome == "valid" {
+		t.Fatal("single approval satisfied dual control")
+	}
+	// Same subject, second key: still not dual control.
+	approveExpectError(alice2, "alice")
+	afterSame, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterSame.Status == "approved" {
+		t.Fatal("same-subject second key completed dual control")
+	}
+	approve(bob, "bob")
+	approved, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved.Status != "approved" || approved.Approval == nil {
+		t.Fatalf("dual request not approved after two distinct approvers: %+v", approved)
+	}
+	if result := Validate(chain, action, ExampleProfile(), rootPub, ValidationOptions{
+		Approval: approved.Approval, ApproverRoles: roles,
+		RequireTrustedApprover: true, TrustedApproverKeys: trusted,
+	}); result.Outcome != "valid" {
+		t.Fatalf("dual approval rejected: %+v", result)
+	}
+}
+
+// P7-R06 gate path: a compiled dual rule denies the call, creates one dual
+// request, one approval is insufficient, two distinct approvers authorize
+// exactly one execution.
+func TestP7GateDualControlEndToEnd(t *testing.T) {
+	t.Setenv("P7_DUAL_SECRET", "p7-dual-secret")
+	issuer, issuerPub := newSigner(t, "p7_gate_issuer")
+	agentSigner, _ := newSigner(t, "p7_gate_agent")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}},
+		"predicates": []any{map[string]any{
+			"type": "cosign_above", "path": "/attributes/amount", "value": "10",
+			"actions": []any{"x.do"}, "approver_role": "finance-lead", "dual": true,
+		}},
+	}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{
+			Signer: issuer, NoPQ: true, ActorPublicPEM: subPubBytes(t, agentSigner),
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hits int64
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&hits, 1)
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(downstream.Close)
+	alice, alicePub := newSigner(t, "p7_gate_alice")
+	bob, bobPub := newSigner(t, "p7_gate_bob")
+	wf := NewApprovalWorkflow()
+	gateSigner, _ := newSigner(t, "p7_gate_signer")
+	config := MCPWrapperConfig{
+		Tools: []ToolMapping{{
+			Name: "do_x", Action: "x.do", System: "sys",
+			ResourceType: "thing", ResourceIDField: "thing_id",
+			AllowedArgs: []string{"thing_id", "amount", "currency"}, Stage: StageSideEffect,
+			Provenance: ProvenanceTrusted, DownstreamURL: downstream.URL,
+			DownstreamMethod: "POST", CredentialEnv: "P7_DUAL_SECRET",
+		}},
+		Chain: []Delegation{delegation}, Profile: mcpTestProfile(), RootKeyPEM: issuerPub,
+		Signer: gateSigner, ApprovalWorkflow: wf,
+		ApproverRoles:          map[string]string{"alice": "finance-lead", "bob": "finance-lead"},
+		RequireTrustedApprover: true,
+		TrustedApproverKeys:    map[string]string{"alice": string(alicePub), "bob": string(bobPub)},
+	}
+	w, err := NewMCPWrapper(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(extra map[string]any) map[string]any {
+		args := map[string]any{"thing_id": "t1", "amount": 100, "currency": "USD"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		return w.HandleRPC(context.Background(), map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "do_x", "arguments": args},
+		})
+	}
+	resp := call(nil)
+	if AsMap(resp["error"]) == nil {
+		t.Fatal("dual-gated call allowed without approvals")
+	}
+	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
+	if reqID == "" {
+		t.Fatalf("no approval request created: %v", resp)
+	}
+	req, err := wf.Get(reqID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !req.Dual || req.ApproverRole != "finance-lead" {
+		t.Fatalf("gate request lost dual/role context: %+v", req)
+	}
+	approve := func(signer Signer, subject string) {
+		t.Helper()
+		if _, err := wf.ReviewWithAssertion(reqID, true, signer, "", map[string]any{
+			"source": "key", "subject": subject,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approve(alice, "alice")
+	if resp := call(map[string]any{"approval_request_id": reqID}); AsMap(resp["error"]) == nil {
+		t.Fatal("single approval satisfied dual control at the gate")
+	}
+	approve(bob, "bob")
+	if resp := call(map[string]any{"approval_request_id": reqID}); AsMap(resp["error"]) != nil {
+		t.Fatalf("dual-approved call denied: %v", resp["error"])
+	}
+	if atomic.LoadInt64(&hits) != 1 {
+		t.Fatalf("downstream hits = %d want 1", atomic.LoadInt64(&hits))
+	}
+	if resp := call(map[string]any{"approval_request_id": reqID}); AsMap(resp["error"]) == nil {
+		t.Fatal("replayed dual approval authorized a second execution")
+	}
+	if atomic.LoadInt64(&hits) != 1 {
+		t.Fatalf("replay reached downstream: hits=%d", atomic.LoadInt64(&hits))
+	}
+}

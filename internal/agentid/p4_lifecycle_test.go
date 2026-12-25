@@ -123,7 +123,8 @@ func TestApprovalReviewRejectsExpiredRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.ExpiresAt = "2020-01-01T00:00:00Z"
+	// Requests are returned as copies (P7 dedup safety); expire the stored one.
+	wf.requests[req.ID].ExpiresAt = "2020-01-01T00:00:00Z"
 	if _, err := wf.Review(req.ID, true, signer, "late"); err == nil {
 		t.Fatal("expired approval request approved at issue")
 	}

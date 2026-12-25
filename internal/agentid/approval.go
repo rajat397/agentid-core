@@ -9,7 +9,7 @@ import (
 func ApprovalBody(approval map[string]any) map[string]any {
 	body := map[string]any{}
 	for key, value := range approval {
-		if key == "signature" || key == "approver_keys" {
+		if key == "signature" || key == "approver_keys" || key == "co_approvals" {
 			continue
 		}
 		body[key] = value

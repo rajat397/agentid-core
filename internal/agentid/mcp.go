@@ -371,6 +371,16 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	if err := wrapper.loadAttestationBindings(); err != nil {
 		return nil, err
 	}
+	if wf := config.ApprovalWorkflow; wf != nil {
+		if wf.Metrics == nil {
+			wf.Metrics = wrapper.metrics
+		}
+		if wf.OnReject == nil {
+			wf.OnReject = func(req *ApprovalRequest) {
+				_ = wrapper.appendDenialReceipt(req.Action, req.System, "approval rejected: "+req.ID)
+			}
+		}
+	}
 	if config.ApprovalWorkflow != nil && config.ApprovalWorkflow.StatusCheck == nil {
 		// Approval grant is an authority path too: consult the same live-status
 		// contract before approving.
@@ -583,17 +593,14 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			data := AsMap(AsMap(response["error"])["data"])
 			data["obligation"] = "recertification"
 			if w.config.ApprovalWorkflow != nil {
-				if digest, err := EnvelopeDigest(action); err == nil {
-					req, err := w.config.ApprovalWorkflow.RequestWithSchema(
-						stringField(action, "action"), stringField(action, "system"),
-						w.config.Chain[len(w.config.Chain)-1].ID, digest,
-						stringField(action, "tool_schema_digest"), stringField(action, "tool_manifest_digest"),
-						"recertification", reason)
-					if err == nil {
-						data["approval_request_id"] = req.ID
-						if w.config.ApprovalNotifier != nil {
-							_ = w.config.ApprovalNotifier.Notify(req)
-						}
+				req, created, err := w.config.ApprovalWorkflow.RequestFromAction(action,
+					w.config.Chain[len(w.config.Chain)-1].ID, "recertification", reason,
+					ApprovalContext{MandateHead: w.config.MandateDigest,
+						ChainHead: w.config.Chain[len(w.config.Chain)-1].ID, ThresholdHit: "recertification window"})
+				if err == nil {
+					data["approval_request_id"] = req.ID
+					if created && w.config.ApprovalNotifier != nil {
+						_ = w.config.ApprovalNotifier.Notify(req)
 					}
 				}
 			}
@@ -631,6 +638,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				Trace:               w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,
 				RequireTrustedApprover: w.config.RequireTrustedApprover, TrustedApproverKeys: w.config.TrustedApproverKeys,
 				ApproverRoles:            w.config.ApproverRoles,
+				MandateHead:              w.config.MandateDigest,
 				TrustDomainAllowlist:     w.config.TrustDomainAllowlist,
 				MaxAttestationAgeSeconds: w.config.MaxAttestationAgeSeconds,
 				RequireAttestation:       w.config.RequireAttestation,
@@ -697,17 +705,23 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		if w.config.ApprovalWorkflow != nil {
 			obligation := firstObligationType(result.Obligations)
 			if obligation != "" {
-				if digest, err := EnvelopeDigest(action); err == nil {
-					request, err := w.config.ApprovalWorkflow.RequestWithSchema(
-						stringField(action, "action"), stringField(action, "system"),
-						w.config.Chain[len(w.config.Chain)-1].ID, digest,
-						stringField(action, "tool_schema_digest"), stringField(action, "tool_manifest_digest"),
-						obligation, result.Reason)
-					if err == nil {
-						AsMap(AsMap(response["error"])["data"])["approval_request_id"] = request.ID
-						if w.config.ApprovalNotifier != nil {
-							_ = w.config.ApprovalNotifier.Notify(request)
-						}
+				ctx := ApprovalContext{MandateHead: w.config.MandateDigest,
+					ChainHead: w.config.Chain[len(w.config.Chain)-1].ID}
+				for _, raw := range result.Obligations {
+					ob := AsMap(raw)
+					if stringField(ob, "type") == obligation {
+						ctx.ApproverRole = stringField(ob, "approver_role")
+						ctx.Dual = ob["dual"] == true
+						ctx.ThresholdHit = stringField(ob, "value")
+						break
+					}
+				}
+				request, created, err := w.config.ApprovalWorkflow.RequestFromAction(action,
+					w.config.Chain[len(w.config.Chain)-1].ID, obligation, result.Reason, ctx)
+				if err == nil {
+					AsMap(AsMap(response["error"])["data"])["approval_request_id"] = request.ID
+					if created && w.config.ApprovalNotifier != nil {
+						_ = w.config.ApprovalNotifier.Notify(request)
 					}
 				}
 			}
@@ -867,16 +881,18 @@ func (w *MCPWrapper) gateUnknownEffect(id any, mapping ToolMapping, action, argu
 	data := AsMap(AsMap(response["error"])["data"])
 	data["obligation"] = "unknown_effect_class"
 	if w.config.ApprovalWorkflow != nil {
-		if digest, err := EnvelopeDigest(action); err == nil {
-			request, err := w.config.ApprovalWorkflow.RequestWithSchema(
-				mapping.Action, mapping.System, w.config.Chain[len(w.config.Chain)-1].ID, digest,
-				stringField(action, "tool_schema_digest"), stringField(action, "tool_manifest_digest"),
-				"unknown_effect_class", reason)
-			if err == nil {
-				data["approval_request_id"] = request.ID
-				if w.config.ApprovalNotifier != nil {
-					_ = w.config.ApprovalNotifier.Notify(request)
-				}
+		ctx := ApprovalContext{MandateHead: w.config.MandateDigest,
+			ChainHead: w.config.Chain[len(w.config.Chain)-1].ID, ThresholdHit: "unknown_effect_class"}
+		if w.config.UnknownEffectRule != nil {
+			ctx.ApproverRole = w.config.UnknownEffectRule.ApproverRole
+			ctx.Dual = w.config.UnknownEffectRule.Dual
+		}
+		request, created, err := w.config.ApprovalWorkflow.RequestFromAction(action,
+			w.config.Chain[len(w.config.Chain)-1].ID, "unknown_effect_class", reason, ctx)
+		if err == nil {
+			data["approval_request_id"] = request.ID
+			if created && w.config.ApprovalNotifier != nil {
+				_ = w.config.ApprovalNotifier.Notify(request)
 			}
 		}
 	}

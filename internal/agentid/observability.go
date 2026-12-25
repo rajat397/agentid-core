@@ -22,6 +22,8 @@ type Metrics struct {
 	adapterHealth        map[string]bool
 	latencySumSeconds    float64
 	latencyCount         int64
+	approvalCreated      int64
+	approvalDeduplicated int64
 }
 
 func (w *MCPWrapper) recordVerificationFailure() {
@@ -118,6 +120,21 @@ func (m *Metrics) SetAdapterHealth(name string, healthy bool) {
 	m.adapterHealth[name] = healthy
 }
 
+// RecordApprovalRequest accounts one approval request outcome (created vs
+// deduplicated against an existing open request, P7-R10).
+func (m *Metrics) RecordApprovalRequest(created bool) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if created {
+		m.approvalCreated++
+	} else {
+		m.approvalDeduplicated++
+	}
+}
+
 func (m *Metrics) RecordLatency(duration time.Duration) {
 	if m == nil {
 		return
@@ -161,6 +178,8 @@ func (m *Metrics) Render() []byte {
 		}
 		fmt.Fprintf(&out, "agentid_adapter_healthy{adapter=%q} %d\n", adapter, value)
 	}
+	fmt.Fprintf(&out, "agentid_approval_requests_total{result=\"created\"} %d\n", m.approvalCreated)
+	fmt.Fprintf(&out, "agentid_approval_requests_total{result=\"deduplicated\"} %d\n", m.approvalDeduplicated)
 	fmt.Fprintf(&out, "agentid_pep_latency_seconds_sum %g\n", m.latencySumSeconds)
 	fmt.Fprintf(&out, "agentid_pep_latency_seconds_count %d\n", m.latencyCount)
 	return out.Bytes()
