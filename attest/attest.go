@@ -95,10 +95,15 @@ func (d DevAttestor) Attest() (Attestation, error) {
 		validFor = 15 * time.Minute
 	}
 	now := time.Now().UTC()
+	// Canonical digest so equivalent PEM encodings of one key match the gate.
+	digest, err := CanonicalCredentialDigest(d.PublicKey)
+	if err != nil {
+		digest = CredentialDigest(d.PublicKey)
+	}
 	return Attestation{
 		Method:           "dev",
 		SPIFFEID:         d.SPIFFEID,
-		CredentialDigest: CredentialDigest(d.PublicKey),
+		CredentialDigest: digest,
 		TrustDomain:      "example.trust",
 		VerifiedAt:       now.Format(time.RFC3339),
 		Nonce:            d.Nonce,

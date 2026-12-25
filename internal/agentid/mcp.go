@@ -618,7 +618,8 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				TrustDomainAllowlist:     w.config.TrustDomainAllowlist,
 				MaxAttestationAgeSeconds: w.config.MaxAttestationAgeSeconds,
 				RequireAttestation:       w.config.RequireAttestation,
-				AttestationReplay:        w.bindAttestation,
+				AttestationReplay:        w.replayAttestation,
+				AttestationBind:          w.bindAttestation,
 			})
 	}()
 	if err != nil {
@@ -1994,11 +1995,10 @@ type attestationBinding struct {
 	expiresAt    time.Time
 }
 
-// bindAttestation records the first delegation an attestation (digest+nonce)
-// was bound to and rejects replay under a different delegation (P6-R05).
-// Expired bindings are evicted lazily so the registry stays bounded by live
-// attestations.
-func (w *MCPWrapper) bindAttestation(digest, nonce, delegationID string, expiresAt time.Time) error {
+// replayAttestation is the read-only replay check (commit=false, used by
+// validation) plus the recording binding (commit=true, used by Act only
+// after a valid decision). Expired bindings are evicted lazily.
+func (w *MCPWrapper) replayAttestation(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error {
 	key := digest + "\x00" + nonce
 	w.attMu.Lock()
 	defer w.attMu.Unlock()
@@ -2013,8 +2013,14 @@ func (w *MCPWrapper) bindAttestation(digest, nonce, delegationID string, expires
 	if prior, ok := w.attested[key]; ok && prior.delegationID != delegationID {
 		return errAttestationReplay
 	}
-	w.attested[key] = attestationBinding{delegationID: delegationID, expiresAt: expiresAt}
+	if commit {
+		w.attested[key] = attestationBinding{delegationID: delegationID, expiresAt: expiresAt}
+	}
 	return nil
+}
+
+func (w *MCPWrapper) bindAttestation(digest, nonce, delegationID string, expiresAt time.Time) error {
+	return w.replayAttestation(digest, nonce, delegationID, expiresAt, true)
 }
 
 // SetApprovalAuthToken configures the approval-endpoint bearer credential.

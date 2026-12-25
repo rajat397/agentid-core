@@ -38,7 +38,7 @@ type ValidationOptions struct {
 	TrustDomainAllowlist     []string
 	MaxAttestationAgeSeconds int
 	RequireAttestation       bool
-	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time) error
+	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error
 	Ledger                   *Ledger
 	Approval                 map[string]any
 	At                       string
@@ -291,8 +291,11 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 	// 4. Attestation (P6): every attested hop is verified at decision time.
 	// Payload attestation is stripped earlier and never consulted.
 	leaf := chain[len(chain)-1]
-	if opts.RequireAttestation && leaf.Attestation == nil {
+	if (opts.RequireAttestation || opts.Production) && leaf.Attestation == nil {
 		return fail("WA-E001: attestation required but none is bound to the delegation")
+	}
+	if opts.Production && len(opts.TrustDomainAllowlist) == 0 {
+		return fail("WA-E003: production requires a non-empty trust domain allowlist")
 	}
 	for _, hop := range chain {
 		att := hop.Attestation
@@ -754,9 +757,9 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 	// drift already hard-failed above; this append is no-op for drift and
 	// covers residual non-drift obligations only.
 	obligations = append(obligations, versionDrift...)
-	// P6-R05: bind attestations only for an otherwise-valid decision, so a
-	// denied call cannot poison the replay registry. Every attested hop is
-	// checked; a digest+nonce first bound to another delegation is replay.
+	// P6-R05: check every attested hop read-only here; Act binds after the
+	// combined decision is valid, so a denied (or policy-set-denied) call
+	// never binds and multi-hop checks are atomic as a set.
 	if opts.AttestationReplay != nil {
 		for _, hop := range chain {
 			if hop.Attestation == nil {
@@ -770,7 +773,7 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 			if perr != nil {
 				return fail("WA-E002: attestation expired")
 			}
-			if err := opts.AttestationReplay(DigestSHA256(attestationJSON), hop.Attestation.Nonce, hop.ID, validUntil); err != nil {
+			if err := opts.AttestationReplay(DigestSHA256(attestationJSON), hop.Attestation.Nonce, hop.ID, validUntil, false); err != nil {
 				return fail(err.Error())
 			}
 		}

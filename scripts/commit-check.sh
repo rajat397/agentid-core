@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Tier-3 gate (minutes): the exact commit-boundary checks. Always run before declaring a slice done.
 set -euo pipefail
-changed="$(git status --porcelain -- '*.go' | sed 's/^...//' | sort -u)"
-if [ -n "$changed" ]; then
-  unformatted="$(gofmt -l $changed)"
+changed="$( { git diff --name-only HEAD -- '*.go'; git ls-files --others --exclude-standard -- '*.go'; } | sort -u )"
+existing=()
+for f in $changed; do [ -f "$f" ] && existing+=("$f"); done
+if [ "${#existing[@]}" -gt 0 ]; then
+  unformatted="$(gofmt -l "${existing[@]}")"
   if [ -n "$unformatted" ]; then echo "gofmt: unformatted files:"; echo "$unformatted"; exit 1; fi
 fi
 go vet ./...
 go test ./... -count=1 -timeout 300s
-if [ -d optional/spire ]; then (cd optional/spire && go build ./...); fi
+if [ -d optional/spire ]; then (cd optional/spire && go build ./... && go test ./... -count=1 -timeout 120s); fi
 bash scripts/check-limitations.sh

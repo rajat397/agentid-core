@@ -16,7 +16,8 @@ type ActOptions struct {
 	TrustDomainAllowlist     []string
 	MaxAttestationAgeSeconds int
 	RequireAttestation       bool
-	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time) error
+	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error
+	AttestationBind          func(digest, nonce, delegationID string, expiresAt time.Time) error
 	Fleet                    string
 	Approval                 map[string]any
 	At                       string
@@ -77,6 +78,31 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	}
 	if len(opts.ExtraObligations) > 0 {
 		result.Obligations = append(append([]any{}, result.Obligations...), opts.ExtraObligations...)
+	}
+	// P6-R05: bind attestations only after the combined decision is valid.
+	if result.Outcome == "valid" && opts.AttestationBind != nil {
+		for _, hop := range chain {
+			if hop.Attestation == nil {
+				continue
+			}
+			attestationJSON, err := CanonicalJSON(hop.Attestation)
+			if err != nil {
+				result.Outcome = "invalid"
+				result.Reason = "WA-E001: attestation unverifiable"
+				break
+			}
+			validUntil, perr := time.Parse(timeLayout, hop.Attestation.ValidUntil)
+			if perr != nil {
+				result.Outcome = "invalid"
+				result.Reason = "WA-E002: attestation expired"
+				break
+			}
+			if err := opts.AttestationBind(DigestSHA256(attestationJSON), hop.Attestation.Nonce, hop.ID, validUntil); err != nil {
+				result.Outcome = "invalid"
+				result.Reason = err.Error()
+				break
+			}
+		}
 	}
 
 	previous := "0000000000000000000000000000000000000000000000000000000000000000"

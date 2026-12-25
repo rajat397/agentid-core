@@ -193,17 +193,27 @@ func TestP6AttestationReplayAcrossDelegationsDenied(t *testing.T) {
 		t.Fatal("test setup: delegations share an id")
 	}
 	seen := map[string]attestationBinding{}
-	opts := ValidationOptions{AttestationReplay: func(digest, nonce, delegationID string, expiresAt time.Time) error {
+	check := func(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error {
 		key := digest + "\x00" + nonce
 		if prior, ok := seen[key]; ok && prior.delegationID != delegationID {
 			return errAttestationReplay
 		}
-		seen[key] = attestationBinding{delegationID: delegationID, expiresAt: expiresAt}
+		if commit {
+			seen[key] = attestationBinding{delegationID: delegationID, expiresAt: expiresAt}
+		}
 		return nil
-	}}
-	_ = pubA
-	if result := Validate(chainA, testAction(), ExampleProfile(), pubA, opts); result.Outcome != "valid" {
-		t.Fatalf("first attested chain rejected: %+v", result)
+	}
+	bind := func(digest, nonce, delegationID string, expiresAt time.Time) error {
+		return check(digest, nonce, delegationID, expiresAt, true)
+	}
+	opts := ValidationOptions{AttestationReplay: check}
+	// Binding happens in Act after a valid decision; Validate alone is
+	// read-only. First valid Act binds chain A's attestation.
+	receiptSigner, _ := newSigner(t, "p6_receipt_signer")
+	if _, result, err := Act(&Ledger{}, chainA, testAction(), ExampleProfile(), pubA, ActOptions{
+		Signer: receiptSigner, AttestationReplay: check, AttestationBind: bind,
+	}); err != nil || result.Outcome != "valid" {
+		t.Fatalf("first attested Act rejected: result=%+v err=%v", result, err)
 	}
 	if result := Validate(chainA, testAction(), ExampleProfile(), pubA, opts); result.Outcome != "valid" {
 		t.Fatalf("same-session attestation reuse rejected: %+v", result)
@@ -483,5 +493,81 @@ func TestP6LoaderWiresAttestationConfig(t *testing.T) {
 	}
 	if reason := lastReceiptReason(t, w); !strings.Contains(reason, "WA-E003") {
 		t.Fatalf("denial does not name WA-E003: %s", reason)
+	}
+}
+
+// P6-R01/R02 (adversarial confirmation finding 1): production validation
+// fails closed when attestation is omitted entirely.
+func TestP6ProductionRequiresAttestationAndAllowlist(t *testing.T) {
+	chain, pub, _ := buildChain(t, 1, nil)
+	if result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+		Production: true, PublicKeys: chain[0].SignerKeys,
+	}); result.Outcome == "valid" || !strings.Contains(result.Reason, "WA-E001") {
+		t.Fatalf("production accepted an unattested chain: %+v", result)
+	}
+	agentSigner, _ := newSigner(t, "p6_agent_prod")
+	actorKey := subPubBytes(t, agentSigner)
+	att := p6Attestation(t, "spire", "example.trust", actorKey, time.Hour)
+	attested, pub2 := p6Chain(t, att, actorKey)
+	if result := Validate(attested, testAction(), ExampleProfile(), pub2, ValidationOptions{
+		Production: true, PublicKeys: attested[0].SignerKeys,
+	}); result.Outcome == "valid" || !strings.Contains(result.Reason, "WA-E003") {
+		t.Fatalf("production accepted attested chain with no allowlist: %+v", result)
+	}
+	if result := Validate(attested, testAction(), ExampleProfile(), pub2, ValidationOptions{
+		Production: true, PublicKeys: attested[0].SignerKeys,
+		TrustDomainAllowlist: []string{"example.trust"},
+	}); result.Outcome != "valid" {
+		t.Fatalf("allowlisted production attestation rejected: %+v", result)
+	}
+}
+
+// P6-R05 (adversarial confirmation finding 2): a denied call does not bind
+// any attestation; binding happens only on an otherwise-valid decision.
+func TestP6DeniedCallDoesNotBindAttestation(t *testing.T) {
+	agentSigner, _ := newSigner(t, "p6_agent_poison")
+	actorKey := subPubBytes(t, agentSigner)
+	att := p6Attestation(t, "spire", "example.trust", actorKey, time.Hour)
+	issuer, issuerPub := newSigner(t, "p6_poison_issuer")
+	chainA, _ := p6ChainWithIssuer(t, issuer, att, actorKey)
+	chainB, _ := p6ChainWithIssuer(t, issuer, att, actorKey, "u-second")
+
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	opts := ValidationOptions{
+		AttestationReplay: wrapper.replayAttestation,
+		PublicKeys:        chainA[0].SignerKeys,
+	}
+	// Denied call (permission mismatch) must not bind chain A's attestation.
+	deniedAction := testAction()
+	deniedAction["action"] = "no.such.action"
+	deniedAction["system"] = "no-such-system"
+	if result := Validate(chainA, deniedAction, ExampleProfile(), issuerPub, opts); result.Outcome == "valid" {
+		t.Fatal("denied-action call unexpectedly valid")
+	}
+	wrapper.attMu.Lock()
+	bound := len(wrapper.attested)
+	wrapper.attMu.Unlock()
+	if bound != 0 {
+		t.Fatalf("denied call bound %d attestations", bound)
+	}
+	// A valid Act binds chain B's attestation (same digest+nonce as A).
+	ledger := &Ledger{}
+	actOpts := ActOptions{
+		Signer:            wrapper.config.Signer,
+		AttestationReplay: wrapper.replayAttestation, AttestationBind: wrapper.bindAttestation,
+	}
+	if _, result, err := Act(ledger, chainB, testAction(), ExampleProfile(), issuerPub, actOpts); err != nil || result.Outcome != "valid" {
+		t.Fatalf("valid Act rejected: result=%+v err=%v", result, err)
+	}
+	wrapper.attMu.Lock()
+	_, boundB := wrapper.attested[DigestSHA256(mustCanonical(att))+"\x00"+att.Nonce]
+	wrapper.attMu.Unlock()
+	if !boundB {
+		t.Fatal("valid Act did not bind the attestation")
+	}
+	// Now chain A (same attestation, different delegation) is replay-denied.
+	if result := Validate(chainA, testAction(), ExampleProfile(), issuerPub, opts); result.Outcome == "valid" ||
+		!strings.Contains(result.Reason, "WA-E004") {
+		t.Fatalf("replayed attestation accepted after valid bind: %+v", result)
 	}
 }
