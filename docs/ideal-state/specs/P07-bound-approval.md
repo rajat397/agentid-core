@@ -2,7 +2,7 @@
 
 # P7. Approval is bound, single-use and contextual
 
-**Rev 2026-12-25 (P7-A):** implemented: envelope-derived request context (mandate/chain head, typed amount, resource, reason code/text sanitization, approver role, threshold, nonce), exact `(envelope_digest, mandate_head)` binding (`AP-E001`), atomic single-use consumption (parallel-tested), expiry at mint and use, role-scoped + trusted approvals on every approval branch (incl. `cosign_above` dual control with two distinct approvers/keys), signed rejection receipts, and duplicate-request collapse with paging metrics.
+**Rev 2026-12-25 (P7-A):** implemented: envelope-derived request context (mandate/chain head, typed amount, resource, reason code/text sanitization, approver role, threshold, nonce), exact `(envelope_digest, mandate_head)` binding (`AP-E001`), atomic single-use consumption (parallel-tested), expiry at mint and use, role checks where the mandate names a role plus trusted checks on all approval branches; `cosign_above` dual control with two distinct approvers (distinct keys, or distinct authenticated subjects over a shared server key), signed rejection receipts, and duplicate-request collapse with paging metrics.
 
 **Impact:** supporting (load-bearing for I4). **Invariants touched:** I4, I2.
 
@@ -103,7 +103,7 @@ Approval context contains action details; the receipt records the approval diges
 | P7-R07 | `shipped` | Request context (amount/resource/effect) is derived from the envelope at creation; agent-influenced reason text is control-stripped, whitespace-collapsed and length-bounded (256 runes) and is never an authoritative fact. |
 | P7-R08 | `shipped` | Rejection mints a signed denial receipt via the gate's `OnReject` hook (chain-verified in test). |
 | P7-R09 | `shipped` | Decisions are signed by the approver key (`SignApproval` over the approval body) and agent-key signatures are rejected by canonical key material (`checkApprovalNotAgent`), not by kid label. |
-| P7-R10 | `shipped` | One open request per (envelope, obligation, delegation): duplicates return the existing request and are counted (`agentid_approval_requests_total{result="deduplicated"}`); gate paging notifies only on creation. Alert thresholds remain operator policy (no numeric threshold is claimed). |
+| P7-R10 | `shipped` | One open request per (action class, obligation, delegation, role, dual, mandate head, schema/manifest digests): duplicates return the existing request and are counted (`agentid_approval_requests_total{result="deduplicated"}`); gate paging notifies only on creation. Alert thresholds remain operator policy (no numeric threshold is claimed). |
 
 ## P7.11 Open questions
 

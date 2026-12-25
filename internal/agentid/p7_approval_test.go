@@ -658,7 +658,7 @@ func TestP7SlackNotifierLabelsAndEscapesReason(t *testing.T) {
 	notifier := &SlackWebhookNotifier{URL: server.URL, Buttons: true}
 	req := &ApprovalRequest{
 		ID: "apr_req_1", Action: "x.do", System: "sys",
-		Reason: "pay |evil| *now* <script> & `code` \\ path",
+		Reason: "pay |evil| *now* <script> & `code` \\ path _under_ ~tilde~",
 	}
 	if err := notifier.Notify(req); err != nil {
 		t.Fatal(err)
@@ -668,7 +668,7 @@ func TestP7SlackNotifierLabelsAndEscapesReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := stringField(decoded, "text")
-	for _, want := range []string{"[untrusted reason]", `\|evil\|`, `\*now\*`, "&lt;script&gt;", "&amp;", "\\`code\\`"} {
+	for _, want := range []string{"[untrusted reason]", `\|evil\|`, `\*now\*`, "&lt;script&gt;", "&amp;", "\\`code\\`", `\\ path`, `\_`, `\~`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("slack payload missing %q: %s", want, got)
 		}
@@ -762,4 +762,157 @@ func TestP7HTTPOIDCDualControlEndToEnd(t *testing.T) {
 	}); result.Outcome != "valid" {
 		t.Fatalf("HTTP dual approval rejected by validator: %+v", result)
 	}
+}
+
+// P7-R10 (adversarial final finding 4): dedup selection is digest-aware and
+// deterministic; malformed-expiry pendings never collapse a fresh request.
+func TestP7DedupDigestAwareAndMalformedExpiry(t *testing.T) {
+	wf := NewApprovalWorkflow()
+	action := testAction()
+	a1, _, err := wf.RequestFromAction(action, "dlg_1", "cosign_above", "r", ApprovalContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a1schema := a1
+	_ = a1schema
+	// A second request differing only by schema digest must not collapse.
+	other, created, err := wf.createRequestForTest(action, "schema-b", "manifest-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created || other.ID == a1.ID {
+		t.Fatalf("schema-variant collapsed into first request: created=%v", created)
+	}
+	// Repeating the schema-B variant collapses to the schema-B request.
+	again, createdAgain, err := wf.createRequestForTest(action, "schema-b", "manifest-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if createdAgain || again.ID != other.ID {
+		t.Fatalf("schema-B repeat not collapsed: created=%v id=%s want %s", createdAgain, again.ID, other.ID)
+	}
+	// Malformed-expiry pending never collapses a fresh request.
+	wf.requests[a1.ID].ExpiresAt = "not-a-time"
+	fresh, createdFresh, err := wf.RequestFromAction(action, "dlg_1", "cosign_above", "r", ApprovalContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !createdFresh || fresh.ID == a1.ID {
+		t.Fatalf("malformed-expiry pending collapsed fresh request: created=%v", createdFresh)
+	}
+}
+
+// P7 (adversarial final finding 5): mutating nested values in returned
+// approvals/resources cannot alter stored workflow state.
+func TestP7DeepCopyCoversNestedApprovalState(t *testing.T) {
+	wf := NewApprovalWorkflow()
+	action := testAction()
+	action["amount"] = 7500
+	action["currency"] = "USD"
+	req, _, err := wf.RequestFromAction(action, "dlg_1", "cosign_above", "r", ApprovalContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, _ := newSigner(t, "p7_deepcopy_reviewer")
+	approved, err := wf.Review(req.ID, true, reviewer, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved.Approval["approver"] = "mallory"
+	if amt, ok := approved.Amount.(map[string]any); ok {
+		amt["value"] = "1"
+	}
+	approved.Resource["type"] = "tampered"
+	got, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringField(got.Approval, "approver") == "mallory" {
+		t.Fatal("mutating returned Approval altered stored state")
+	}
+	if amt, ok := got.Amount.(map[string]any); ok && amt["value"] == "1" {
+		t.Fatal("mutating returned Amount altered stored state")
+	}
+	if got.Resource["type"] == "tampered" {
+		t.Fatal("mutating returned Resource altered stored state")
+	}
+}
+
+// P7-R06 (adversarial final finding 7): manifest-drift and empty-envelope
+// co-approvals are denied by the dual check itself.
+func TestP7DualManifestAndEmptyEnvelopeDenied(t *testing.T) {
+	chain, rootPub := p7DualChain(t)
+	action := map[string]any{"action": "x.do", "system": "sys", "amount": 100, "tool_manifest_digest": "manifest-a"}
+	digest, err := EnvelopeDigest(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice, alicePub := newSigner(t, "p7_dm_alice")
+	bob, bobPub := newSigner(t, "p7_dm_bob")
+	roles := map[string]string{"alice": "finance-lead", "bob": "finance-lead"}
+	trusted := map[string]string{"alice": string(alicePub), "bob": string(bobPub)}
+	primary, err := SignApproval(map[string]any{
+		"id": "apr_p", "delegation_id": chain[0].ID, "action": "x.do", "approver": "alice",
+		"nonce": "req-1", "approves_request_id": "req-1", "expires_at": "2030-01-01T00:00:00Z",
+		"envelope_digest": digest, "mandate_head": "head-a",
+		"tool_manifest_digest": "manifest-a",
+	}, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coBase := map[string]any{
+		"id": "apr_c", "delegation_id": chain[0].ID, "action": "x.do", "approver": "bob",
+		"nonce": "req-1", "approves_request_id": "req-1", "expires_at": "2030-01-01T00:00:00Z",
+		"envelope_digest": digest, "mandate_head": "head-a",
+		"tool_manifest_digest": "manifest-b",
+	}
+	co, err := SignApproval(coBase, bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := map[string]any{}
+	for k, v := range primary {
+		bundle[k] = v
+	}
+	bundle["co_approvals"] = []map[string]any{co}
+	result := Validate(chain, action, ExampleProfile(), rootPub, ValidationOptions{
+		Approval: bundle, ApproverRoles: roles, RequireTrustedApprover: true,
+		TrustedApproverKeys: trusted, MandateHead: "head-a",
+	})
+	if result.Outcome == "valid" || !strings.Contains(result.Reason, "AP-E005") {
+		t.Fatalf("manifest-drifted co-approval accepted: %+v", result)
+	}
+	// Empty-envelope primary: dual check denies even before envelope binding.
+	emptyPrimary, err := SignApproval(map[string]any{
+		"id": "apr_p2", "delegation_id": chain[0].ID, "action": "x.do", "approver": "alice",
+		"nonce": "req-1", "approves_request_id": "req-1", "expires_at": "2030-01-01T00:00:00Z",
+		"mandate_head": "head-a",
+	}, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyBundle := map[string]any{}
+	for k, v := range emptyPrimary {
+		emptyBundle[k] = v
+	}
+	emptyBundle["co_approvals"] = []map[string]any{co}
+	if ok, why := checkDualApproval(emptyBundle, chain[0], "finance-lead", ValidationOptions{
+		ApproverRoles: roles, RequireTrustedApprover: true, TrustedApproverKeys: trusted,
+	}); ok || !strings.Contains(why, "envelope") {
+		t.Fatalf("empty-envelope dual accepted by checkDualApproval: ok=%v why=%s", ok, why)
+	}
+}
+
+// createRequestForTest drives createRequest with explicit schema digests.
+func (w *ApprovalWorkflow) createRequestForTest(action map[string]any, schemaDigest, manifestDigest string) (*ApprovalRequest, bool, error) {
+	digest, err := EnvelopeDigest(action)
+	if err != nil {
+		return nil, false, err
+	}
+	envelope, err := BuildEnvelope(action)
+	if err != nil {
+		return nil, false, err
+	}
+	return w.createRequest(envelope.Action, envelope.System, "dlg_1", digest, schemaDigest, manifestDigest,
+		"cosign_above", "r", ApprovalContext{}, "", envelope.Attributes["amount"], envelope.Resource)
 }

@@ -158,12 +158,13 @@ type ApprovalContext struct {
 	Dual         bool
 }
 
-func (w *ApprovalWorkflow) findPendingLocked(action, system, obligation, delegationID, approverRole, mandateHead string, dual bool) *ApprovalRequest {
+func (w *ApprovalWorkflow) findPendingLocked(action, system, obligation, delegationID, approverRole, mandateHead string, dual bool, schemaDigest, manifestDigest string) *ApprovalRequest {
 	for _, request := range w.requests {
 		if request.Status != "pending" || request.Action != action || request.System != system ||
 			request.Obligation != obligation || request.DelegationID != delegationID ||
 			request.ApproverRole != approverRole || request.Dual != dual ||
-			request.MandateHead != mandateHead {
+			request.MandateHead != mandateHead ||
+			request.ToolSchemaDigest != schemaDigest || request.ToolManifestDigest != manifestDigest {
 			continue
 		}
 		// An expired (or malformed-expiry) pending request never collapses a
@@ -213,8 +214,7 @@ func (w *ApprovalWorkflow) createRequest(action, system, delegationID, envelopeD
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if existing := w.findPendingLocked(action, system, obligation, delegationID, ctx.ApproverRole, ctx.MandateHead, ctx.Dual); existing != nil &&
-		existing.ToolSchemaDigest == toolSchemaDigest && existing.ToolManifestDigest == toolManifestDigest {
+	if existing := w.findPendingLocked(action, system, obligation, delegationID, ctx.ApproverRole, ctx.MandateHead, ctx.Dual, toolSchemaDigest, toolManifestDigest); existing != nil {
 		if w.Metrics != nil {
 			w.Metrics.RecordApprovalRequest(false)
 		}
@@ -305,6 +305,8 @@ func cloneAnyValue(v any) any {
 			out[i] = cloneAnyMap(item)
 		}
 		return out
+	case []string:
+		return append([]string{}, t...)
 	}
 	return v
 }
@@ -355,7 +357,7 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	request, ok := w.requests[id]
+	request, ok := w.lookupLocked(id)
 	if !ok {
 		return nil, errors.New("unknown approval request: " + id)
 	}
