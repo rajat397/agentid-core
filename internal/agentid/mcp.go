@@ -172,7 +172,11 @@ type MCPWrapper struct {
 	httpClient       *http.Client
 	mu               sync.RWMutex
 	authToken        string
-	pqMu             sync.Mutex
+	// approvalAuthTokenOverride is a process-level approval credential (set
+	// via SetApprovalAuthToken, e.g. mcp-serve --approval-auth-token-env);
+	// applyReload preserves it across configuration reloads.
+	approvalAuthTokenOverride string
+	pqMu                      sync.Mutex
 	// reloadMu guards the reloadable authority state (the config below and
 	// everything derived from it). Calls hold the read side for their whole
 	// decision; a reload swaps under the write side, so no call sees a
@@ -414,15 +418,16 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	}
 	params := AsMap(request["params"])
 	name := stringField(params, "name")
-	mapping, ok := w.tool(name)
-	if !ok {
-		return rpcError(id, -32601, "unknown tool: "+name, w.appendDenialReceipt(name, "", "unknown tool: "+name))
-	}
 	arguments := AsMap(params["arguments"])
 	reservedAttempts := ReservedKeyAttempts(arguments)
 	var denialObligations []any
 	if len(reservedAttempts) > 0 {
 		denialObligations = append(denialObligations, reservedKeyObligation(reservedAttempts))
+	}
+	mapping, ok := w.tool(name)
+	if !ok {
+		return rpcError(id, -32601, "unknown tool: "+name,
+			w.appendDenialReceipt(name, "", "unknown tool: "+name, denialObligations...))
 	}
 	if implied := ImpliedActsForKey(arguments); implied != "" {
 		msg := fmt.Sprintf("ID-E006: implied acts-for key %q is not authority; use a signed delegation link", implied)
@@ -441,7 +446,8 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		if bundleExpired(time.Now(), w.config.BundleIssuedAt, w.config.BundleTTL) {
 			msg := "bundle stale beyond TTL"
-			return rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+			return rpcError(id, -32000, msg,
+				w.appendDenialReceipt(mapping.Action, mapping.System, msg, denialObligations...))
 		}
 	}
 	// P4-R07: a kill switch denies every tools/call beneath its scope at the
@@ -493,7 +499,9 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	if approvalRequestID = stringField(AsMap(params["arguments"]), "approval_request_id"); approvalRequestID != "" && w.config.ApprovalWorkflow != nil {
 		request, err := w.config.ApprovalWorkflow.Get(approvalRequestID)
 		if err != nil || request.Status != "approved" {
-			return rpcError(id, -32000, "approval request is not approved", "")
+			msg := "approval request is not approved"
+			return rpcError(id, -32000, msg,
+				w.appendDenialReceipt(mapping.Action, mapping.System, msg, denialObligations...))
 		}
 		approval = request.Approval
 		schemaDrift = request.ToolSchemaDigest != "" && request.ToolSchemaDigest != stringField(action, "tool_schema_digest")
@@ -1937,6 +1945,15 @@ func (w *MCPWrapper) SetAuthToken(token string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.authToken = token
+}
+
+// SetApprovalAuthToken configures the approval-endpoint bearer credential.
+// It is distinct from the MCP client token and is preserved across reloads.
+func (w *MCPWrapper) SetApprovalAuthToken(token string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.approvalAuthTokenOverride = token
+	w.config.ApprovalAuthToken = token
 }
 
 func (w *MCPWrapper) currentAuthToken() string {

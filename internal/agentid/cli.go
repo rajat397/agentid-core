@@ -2431,7 +2431,7 @@ func cmdMCPServe(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "environment variable %s is not set\n", approvalAuthEnv)
 			return 2
 		}
-		wrapper.config.ApprovalAuthToken = approvalToken
+		wrapper.SetApprovalAuthToken(approvalToken)
 	}
 	installReloadSignal(wrapper, stderr)
 	fmt.Fprintf(stdout, "MCP wrapper mounted on %s (authenticated; credentials held by wrapper; approvals at /v1/approvals; SIGHUP reloads the configuration)\n", addr)

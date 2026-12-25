@@ -20,12 +20,15 @@ import (
 //	GET  /v1/approvals/{id}               one request
 //	POST /v1/approvals/{id}/review        {decision:"approve"|"reject", notes}
 //
-// Authentication reuses the wrapper bearer token: no token configured →
-// 503 (fail closed, never unauthenticated approval); wrong token → 401.
-// Approving additionally requires a configured reviewer signer
-// (config.ApprovalReviewer); without one approve returns 503 while
-// reject still works. This is the generic webhook receiver — channel-
-// native transports (Slack/ticket integrations) call these endpoints.
+// Authentication uses the approval-specific bearer token
+// (config.ApprovalAuthToken, from `approval_auth_token_env` or `mcp-serve
+// --approval-auth-token-env`), verified OIDC, or an HMAC signature. The MCP
+// client bearer token never authorizes an approval (P5-R01). With no approval
+// auth configured the endpoint returns 503 (fail closed); wrong credentials
+// return 401. Approving additionally requires a configured reviewer signer
+// (config.ApprovalReviewer); without one approve returns 503 while reject
+// still works. This is the generic webhook receiver — channel-native
+// transports (Slack/ticket integrations) call these endpoints.
 func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/approvals/slack/interactive", (&approvalSlack{wrapper: wrapper}).handle)
@@ -136,10 +139,11 @@ func ApprovalHandler(wrapper *MCPWrapper) http.Handler {
 	return mux
 }
 
-// approvalAuth accepts the wrapper bearer token, or — when an HMAC
-// secret is configured — an X-Agentid-Timestamp/X-Agentid-Signature
-// pair over ts+"."+body (ticket/IdP webhook callbacks, §4.5). With
-// neither configured it fails closed with 503.
+// approvalAuth accepts the approval-specific bearer token, a verified OIDC
+// bearer JWT, or — when an HMAC secret is configured — an
+// X-Agentid-Timestamp/X-Agentid-Signature pair over ts+"."+body
+// (ticket/IdP webhook callbacks, §4.5). With none configured it fails closed
+// with 503. The MCP client bearer token is deliberately not accepted.
 //
 // It reads the wrapper configuration without locking: callers hold the
 // reload read lock for the whole request.
@@ -264,7 +268,8 @@ func (a *approvalSlack) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notes := "slack:" + payload.User.ID
-	updated, err := wf.Review(reqID, approve, wrapper.config.ApprovalReviewer, notes)
+	assertion := map[string]any{"source": "channel", "channel": "slack", "subject": payload.User.ID}
+	updated, err := wf.ReviewWithAssertion(reqID, approve, wrapper.config.ApprovalReviewer, notes, assertion)
 	if err != nil {
 		writeApprovalError(w, err)
 		return

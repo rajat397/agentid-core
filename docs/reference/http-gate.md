@@ -84,22 +84,32 @@ In shadow mode the response also carries `shadow_verdict`
 ## Approval endpoints (mcp-serve)
 
 When the wrapper runs under `mcp-serve`, approval requests created by
-threshold obligations are reviewable over HTTP (same bearer auth):
+threshold obligations are reviewable over HTTP. Approval authentication is
+separate from the MCP client bearer token (an agent that can call tools
+cannot approve its own requests):
 
 - `GET /v1/approvals?status=pending` — list requests
 - `GET /v1/approvals/{id}` — one request
 - `POST /v1/approvals/{id}/review` — `{"decision":"approve"|"reject","notes":"…"}`
 
+Configure the approval credential with `"approval_auth_token_env"` in
+`mcp.json` (name of an environment variable holding the bearer token) or
+`mcp-serve --approval-auth-token-env <NAME>`. With no approval auth
+configured the endpoints return 503 (fail closed); a wrong/missing credential
+returns 401. The MCP client token (`--auth-token-env`) is never accepted here.
+
 Approving requires a reviewer signer: set `"approval_reviewer_key"` in
 the wrapper config (PEM private key; dev keys only in the shipped
 wiring). Without it, approve returns 503 (reject still works).
 
-Besides the bearer token, ticket/IdP systems can authenticate with an
+Besides the approval bearer token, ticket/IdP systems can authenticate with an
 HMAC signature: set `"approval_hmac_secret_env"` (env var name holding
 the shared secret) and send `X-Agentid-Timestamp` (unix seconds, ±5m)
 plus `X-Agentid-Signature` = hex HMAC-SHA256(secret, ts+"."+body). Approvals
 are recorded by the (optionally durable, `approval_dir`) workflow and
-bind to the envelope digest.
+bind to the envelope digest. Static-token/HMAC reviews are key-identified
+(`approver_assertion {source: key, subject: <reviewer kid>}`); use OIDC or
+Slack interactive review for a human-bound approver identity.
 
 Paging: set `"approval_webhook_url"` to a Slack incoming webhook and
 new requests POST a summary message (request id, action, system,
@@ -113,14 +123,16 @@ Slack user id is recorded in the request notes). Native Slack button flows and
 ticket/IdP transports remain target; reviewers approve through these
 authenticated endpoints.
 
-OIDC operator identity (optional, beside the bearer token): set
+OIDC operator identity (optional, beside the approval bearer token): set
 `"approval_oidc_issuer"`, `"approval_oidc_audience"`, and
 `"approval_oidc_jwks_file"` or `"approval_oidc_jwks_url"` (issuer+audience
 plus exactly one JWKS source). URL mode refetches on an unknown `kid`
 (rate-limited) and keeps the last-good keys if the fetch fails. Reviewers may then send
 `Authorization: Bearer <JWT>` signed by a JWKS key (RS256 or ES256),
 with `iss`/`aud`/`exp`/`nbf` enforced; the verified `sub` is appended to
-the request notes as `[oidc:<sub>]`. The JWKS file is read at startup.
+the request notes as `[oidc:<sub>]`, becomes the signed approval's
+`approver` identity, and is recorded inside the signed approval body as
+`approver_assertion {source: oidc, issuer, subject}`. The JWKS file is read at startup.
 
 Broker secret sources (`broker_secret_source`): `env` (default),
 `file` (`broker_secret_dir`), `command` (`broker_secret_command`),

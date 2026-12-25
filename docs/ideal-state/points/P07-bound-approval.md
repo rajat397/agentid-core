@@ -6,7 +6,7 @@
 
 ### 1. Context and root
 Consent to a description is not consent to an action: a chat message "approved: buy $50k ads" is neither bound nor attributable. Root: the approver must consent to the exact action digest, once, with context derived from the action, through a channel that does not share the agent's trust domain.
-Today [S]/[P]: a durable file-backed workflow (`approval_dir`), authenticated HTTP review endpoints on `mcp-serve`, Slack paging and interactive buttons (signed callbacks), HMAC ticket callbacks, OIDC operator identity; requests are in-memory unless the durable store is configured; trusted-approver checking is opt-in; approver identity inside the signed approval is target.
+Today [S]/[P]: a durable file-backed workflow (`approval_dir`), authenticated HTTP review endpoints on `mcp-serve`, Slack paging and interactive buttons (signed callbacks), HMAC ticket callbacks, OIDC operator identity; requests are in-memory unless the durable store is configured; trusted-approver checking is opt-in; approver identity inside the signed approval is implemented by P5-A (`approver_assertion` and the approver identity from OIDC/Slack/key).
 
 ### 2. Target behavior
 - An ApprovalRequest carries: envelope digest, mandate head, chain head, effect summary, amount, resource, reason, approver role, threshold hit, expiry, nonce.

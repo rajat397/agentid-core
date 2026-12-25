@@ -290,4 +290,14 @@ func TestApprovalHTTPMCPTokenCannotApprove(t *testing.T) {
 	if code := request(http.MethodPost, "approval-token", `{"decision":"approve"}`); code != http.StatusOK {
 		t.Fatalf("approval token review status = %d want 200", code)
 	}
+	got, err := wrapper.config.ApprovalWorkflow.Get(reqID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringField(got.Approval, "approver") != wrapper.config.ApprovalReviewer.Kid() {
+		t.Fatalf("key-only approval identity = %v, want reviewer kid", got.Approval["approver"])
+	}
+	if assertion := AsMap(got.Approval["approver_assertion"]); assertion["source"] != "key" {
+		t.Fatalf("key-only approver assertion = %v", got.Approval["approver_assertion"])
+	}
 }

@@ -206,9 +206,13 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 	if dateTimeNow().After(expiry) {
 		return nil, errors.New("approval request expired")
 	}
-	// P5-R01/R04/R06: when a verified OIDC assertion is present, the human
-	// subject is the approver identity (not the shared server-side reviewer
-	// key id), so approver != actor and role lookup use the verified identity.
+	// P5-R01/R04/R06: when a verified assertion (OIDC or channel) is present,
+	// its subject is the approver identity (not the shared server-side
+	// reviewer key id), so approver != actor and role lookup use the verified
+	// identity. Key-only approval records the reviewer key id as its subject.
+	if len(assertion) == 0 && reviewer != nil {
+		assertion = map[string]any{"source": "key", "subject": reviewer.Kid()}
+	}
 	approverID := reviewer.Kid()
 	if subject := stringField(assertion, "subject"); subject != "" {
 		approverID = subject

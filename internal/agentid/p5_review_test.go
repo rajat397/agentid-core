@@ -1,9 +1,11 @@
 package agentid
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func p5RoleChain(t *testing.T) ([]Delegation, []byte, Signer) {
@@ -292,5 +294,99 @@ func TestP5ApproverRegistryRejectsMalformedEntries(t *testing.T) {
 	roles, keys, err := loadVerifiedApproverRegistry(&RegistryRef{ID: "reg1", Version: 1, Digest: digest}, path)
 	if err != nil || roles["carol"] != "finance" || keys["carol"] != string(pub) {
 		t.Fatalf("valid registry not loaded: roles=%v keys=%v err=%v", roles, keys, err)
+	}
+}
+
+// P5-R04 (adversarial confirmation finding 1): every unprojectable approval
+// rule is refused at compile, even when no allowed tool accepts `amount`.
+func TestP5CompileRefusesApprovalRuleWithoutAmountTool(t *testing.T) {
+	tools := []ToolMapping{{Name: "del", Action: "delete.thing", System: "zendesk",
+		AllowedArgs: []string{"thing_id"}, Stage: StageSideEffect}}
+	for name, rule := range map[string]map[string]any{
+		"no amount_above": {"system": "zendesk", "approver_role": "finance-lead"},
+		"no amount tool":  {"system": "zendesk", "amount_above": map[string]any{"value": "10.00", "currency": "USD"}, "approver_role": "finance-lead"},
+	} {
+		m := v1MandateStruct(t, map[string]any{
+			"agent_id": "a",
+			"allow": map[string]any{"permissions": []any{
+				map[string]any{"effect": "delete", "action": "delete.thing", "system": "zendesk"},
+			}},
+			"require_approval": []any{rule},
+		})
+		if _, _, _, _, err := mandateConstraints(m, tools); err == nil {
+			t.Errorf("%s: unprojectable approval rule accepted", name)
+		}
+	}
+}
+
+// P5-R02 (adversarial confirmation finding 2): reserved-key attempts are
+// flagged on unknown-tool, stale-bundle and pending-approval denials too.
+func TestP5ReservedKeyFlaggedOnEarlyDenials(t *testing.T) {
+	checkLedgerFlag := func(t *testing.T, wrapper *MCPWrapper, label string) {
+		t.Helper()
+		if len(wrapper.ledger.Receipts) == 0 {
+			t.Fatalf("%s: no denial receipt minted", label)
+		}
+		receipt := wrapper.ledger.Receipts[len(wrapper.ledger.Receipts)-1]
+		raw, err := CanonicalJSON(receipt.Decision["obligations"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"type":"reserved_key_ignored"`) ||
+			!strings.Contains(string(raw), `"principal"`) {
+			t.Fatalf("%s: denial receipt does not flag reserved principal: %s", label, raw)
+		}
+	}
+
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	unknown := wrapper.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "no_such_tool",
+			"arguments": map[string]any{"principal": "attacker"}},
+	})
+	if AsMap(unknown["error"]) == nil {
+		t.Fatal("unknown tool allowed")
+	}
+	checkLedgerFlag(t, wrapper, "unknown tool")
+
+	staleWrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	staleWrapper.config.BundleIssuedAt = time.Now().Add(-2 * time.Hour)
+	staleWrapper.config.BundleTTL = time.Hour
+	stale := callRPC(staleWrapper, 1, map[string]any{
+		"amount": 100, "currency": "USD", "account": "acct_1", "principal": "attacker",
+	})
+	if AsMap(stale["error"]) == nil {
+		t.Fatal("stale bundle allowed")
+	}
+	checkLedgerFlag(t, staleWrapper, "stale bundle")
+
+	approvalWrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	approvalWrapper.config.ApprovalWorkflow = NewApprovalWorkflow()
+	pending := callRPC(approvalWrapper, 1, map[string]any{
+		"amount": 100, "currency": "USD", "account": "acct_1",
+		"approval_request_id": "apr_missing", "principal": "attacker",
+	})
+	if AsMap(pending["error"]) == nil {
+		t.Fatal("missing approval request allowed")
+	}
+	checkLedgerFlag(t, approvalWrapper, "pending approval")
+}
+
+// P5-R01 (adversarial confirmation finding 3): a process-level approval token
+// survives a config reload.
+func TestP5ReloadPreservesApprovalAuthTokenOverride(t *testing.T) {
+	t.Setenv("TEST_TOKEN", "test-secret")
+	mandatePath, toolsPath := compileFixtures(t, reloadDownstream(t))
+	dir := t.TempDir()
+	w := compileAndLoad(t, mandatePath, toolsPath, dir)
+	w.SetApprovalAuthToken("cli-approval-token")
+	if err := w.Reload(); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	w.mu.RLock()
+	got := w.config.ApprovalAuthToken
+	w.mu.RUnlock()
+	if got != "cli-approval-token" {
+		t.Fatalf("approval auth token after reload = %q, want cli-approval-token", got)
 	}
 }

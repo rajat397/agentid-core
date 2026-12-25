@@ -831,6 +831,21 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 		}
 	}
 	sort.Strings(spendActions)
+	// P5-R04: an approval rule that this compiler cannot project is refused,
+	// never silently dropped. This check runs whether or not any allowed tool
+	// accepts `amount`.
+	for i, entry := range mandate.RequireApproval {
+		value := entry.AboveUSD
+		if entry.AmountAbove != nil && entry.AmountAbove.Value != "" {
+			value = entry.AmountAbove.Value
+		}
+		if value == "" {
+			return nil, nil, nil, nil, fmt.Errorf("mandate: require_approval[%d] has no amount_above; non-amount approval rules are not enforced by this compiler (refusing to drop them)", i)
+		}
+		if len(actionsFor(entry.System)) == 0 {
+			return nil, nil, nil, nil, fmt.Errorf("mandate: require_approval[%d] matches no amount-bearing allowed tool; refusing to drop it", i)
+		}
+	}
 	if len(spendActions) > 0 {
 		var predicates []any
 		var predicateSources []string
@@ -877,14 +892,7 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 			if entry.AmountAbove != nil && entry.AmountAbove.Value != "" {
 				value = entry.AmountAbove.Value
 			}
-			if value == "" {
-				return nil, nil, nil, nil, fmt.Errorf("mandate: require_approval[%d] has no amount_above; non-amount approval rules are not enforced by this compiler (refusing to drop them)", i)
-			}
 			actions := actionsFor(entry.System)
-			if len(actions) == 0 {
-				warnings = append(warnings, "approval rule matches no amount-bearing allowed tool")
-				continue
-			}
 			predicate := map[string]any{
 				"type": "cosign_above", "path": "/attributes/amount",
 				"value": value, "actions": actions,

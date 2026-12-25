@@ -126,7 +126,8 @@ func generateMandateApprovals(r *rand.Rand) mandateFragment {
 		rule := map[string]any{"approver_role": randomChoice(r, []string{"owner", "security", "finance"})}
 		// v1 require_approval entries are strictly decoded: system, effect,
 		// amount_above, approver_role and dual only (no action).
-		rule["system"] = randomChoice(r, mandateSystemPool)
+		// The guaranteed grants (prod-db, staging) always have tools.
+		rule["system"] = randomChoice(r, []string{"prod-db", "staging"})
 		if r.Intn(2) == 0 {
 			rule["effect"] = randomChoice(r, []string{"read", "write", "spend"})
 		}
@@ -256,10 +257,9 @@ func toolsForGeneratedMandate(r *rand.Rand, m map[string]any) []any {
 	tools := []any{}
 	for i, raw := range grants {
 		grant := AsMap(raw)
-		args := []string{"thing_id"}
-		if i == 0 || r.Intn(2) == 0 {
-			args = append(args, "amount")
-		}
+		// P5-A: approval rules must match an amount-bearing allowed tool, so
+		// every generated tool accepts `amount`.
+		args := []string{"thing_id", "amount"}
 		tool := map[string]any{
 			"name":              fmt.Sprintf("tool_%d", i),
 			"action":            stringField(grant, "action"),

@@ -402,6 +402,9 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 		if provenance != ProvenanceTrusted {
 			ok, why := checkUntrustedApproval(opts.Approval, leaf, action, now,
 				profile.RequireSignedApprovals)
+			if ok && opts.RequireTrustedApprover {
+				ok, why = checkTrustedApprover(opts.Approval, leaf, opts.TrustedApproverKeys)
+			}
 			evaluated = append(evaluated, map[string]any{
 				"constraint": "provenance", "path": "/attributes/provenance",
 				"observed": provenance, "satisfied": ok,

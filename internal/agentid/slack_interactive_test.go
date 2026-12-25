@@ -88,6 +88,13 @@ func TestSlackInteractiveApproveFlow(t *testing.T) {
 	if !strings.Contains(got.Notes, "U12345") {
 		t.Fatalf("slack user not recorded in notes: %q", got.Notes)
 	}
+	if stringField(got.Approval, "approver") != "U12345" {
+		t.Fatalf("slack user is not the signed approver identity: %v", got.Approval["approver"])
+	}
+	if assertion := AsMap(got.Approval["approver_assertion"]); assertion["source"] != "channel" ||
+		assertion["subject"] != "U12345" {
+		t.Fatalf("slack approver assertion = %v", got.Approval["approver_assertion"])
+	}
 }
 
 func TestSlackInteractiveRejectsBadSignatureAndStale(t *testing.T) {

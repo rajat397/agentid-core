@@ -173,6 +173,9 @@ func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
 		return err
 	}
 	w.config = candidate.config
+	if w.approvalAuthTokenOverride != "" {
+		w.config.ApprovalAuthToken = w.approvalAuthTokenOverride
+	}
 	w.setToolSnapshot(candidate.toolSnapshot())
 	w.bundlePolicy = candidate.bundlePolicy
 	w.statusLookup = candidate.statusLookup
