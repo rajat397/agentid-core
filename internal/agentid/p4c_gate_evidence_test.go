@@ -438,22 +438,90 @@ func TestP4CProgrammaticWrapperRejectsEmptyBreakGlassRole(t *testing.T) {
 }
 
 func TestP4CLifecycleTrustedKeysRejectInvalidAndEmptyEntries(t *testing.T) {
+	_, pub := newSigner(t, "p4c_invalid_key")
 	dir := t.TempDir()
-	for name, doc := range map[string]map[string]string{
-		"empty-pem": {"k1": ""},
-		"bad-pem":   {"k1": "not a pem block"},
-		"empty-kid": {"": "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----"},
-	} {
+	cases := map[string]struct {
+		doc  map[string]string
+		want string
+	}{
+		"empty-pem": {map[string]string{"k1": ""}, "non-empty key id and public PEM"},
+		"empty-kid": {map[string]string{"": string(pub)}, "non-empty key id and public PEM"},
+		"bad-pem":   {map[string]string{"k1": "not a pem block"}, "not a valid public key"},
+	}
+	for name, tc := range cases {
 		path := filepath.Join(dir, name+".json")
-		data, err := json.Marshal(doc)
+		data, err := json.Marshal(tc.doc)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadLifecycleTrustedKeys(path); err == nil {
-			t.Errorf("%s: invalid trusted keys accepted", name)
+		if _, err := LoadLifecycleTrustedKeys(path); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err=%v, want containing %q", name, err, tc.want)
 		}
+	}
+}
+
+// P4-C (adversarial confirmation): ActiveForRole skips a role-mismatched active
+// grant in favour of a matching active grant regardless of grant ID order.
+func TestP4CActiveForRoleFallsThroughToMatchingGrant(t *testing.T) {
+	s1, _ := newSigner(t, "p4c_role_ft1")
+	s2, _ := newSigner(t, "p4c_role_ft2")
+	for _, order := range []struct {
+		name, firstID, firstRole, secondID, secondRole, wantID string
+	}{
+		{"mismatch-first", "a-mismatch", "other-role", "z-match", "oncall", "z-match"},
+		{"match-first", "a-match", "oncall", "z-mismatch", "other-role", "a-match"},
+	} {
+		t.Run(order.name, func(t *testing.T) {
+			store := NewBreakGlassStore("", p4cTrustedKeys(s1, s2))
+			future := time.Now().Add(time.Hour)
+			addActive := func(id, role string) {
+				req, err := store.Request(id, "system:meta-ads", role, "incident", p4bPrincipal("req"), future)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sig1, err := BreakGlassSignatureFor(s1, "alice", req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sig2, err := BreakGlassSignatureFor(s2, "bob", req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := store.Grant(id, []BreakGlassSignature{sig1, sig2}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := store.Activate(id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			addActive(order.firstID, order.firstRole)
+			addActive(order.secondID, order.secondRole)
+			now := time.Now().UTC()
+			wrapper, hits := p4bWrapper(t, func(c *MCPWrapperConfig) {
+				c.MandateDigest = "digest-role-ft"
+				c.MandateIssuedAt = now.Add(-48 * time.Hour)
+				c.RecertifyEvery = time.Hour
+				c.Recerts = NewRecertStore("", nil)
+				c.BreakGlass = store
+				c.BreakGlassRule = &BreakGlassRule{Role: "oncall", Dual: true, ReviewRequired: true}
+			})
+			if resp := p4Call(wrapper); AsMap(resp["error"]) != nil {
+				t.Fatalf("matching active grant not used: %v", resp["error"])
+			}
+			if atomic.LoadInt64(hits) != 1 {
+				t.Fatalf("hits=%d want 1", atomic.LoadInt64(hits))
+			}
+			receipt := wrapper.ledger.Receipts[len(wrapper.ledger.Receipts)-1]
+			raw, err := CanonicalJSON(receipt.Decision["obligations"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !containsAll(string(raw), `"type":"break_glass"`, `"grant_id":"`+order.wantID+`"`, `"role":"oncall"`) {
+				t.Fatalf("receipt obligation does not name the matching grant: %s", raw)
+			}
+		})
 	}
 }

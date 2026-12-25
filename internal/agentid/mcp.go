@@ -475,9 +475,11 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	// documented break-glass consumption (P4-R06): under a mandate break-glass
 	// rule (dual + review required), an active scoped grant substitutes for
 	// that re-approval only; it never bypasses permission, status, kill-switch,
-	// budget or ordinary approval checks. An expired/unreviewed covering
-	// grant denies with LC-E005 in the reason. A consumed grant is recorded in
-	// the signed receipt's obligations (P4-C F7: never silent).
+	// budget or ordinary approval checks. An active grant matching the rule's
+	// role is preferred; an expired/unreviewed/role-mismatched covering grant
+	// denies with LC-E005 in the reason only when no active matching grant
+	// exists. A consumed grant is recorded in the signed receipt's obligations
+	// (P4-C F7: never silent).
 	var breakGlassUsed *BreakGlassGrant
 	if isConsequentialMutationStage(action) && w.recertificationDue() &&
 		!w.recertificationSatisfied(action, approvalRequestID) {

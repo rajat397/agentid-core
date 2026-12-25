@@ -1,7 +1,10 @@
 package agentid
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,4 +184,44 @@ func TestP4CReloadAndStatusRefreshConcurrent(t *testing.T) {
 			t.Fatalf("iteration %d: final status pin = %d, want 4 (concurrent reload rolled back refresh)", i, version)
 		}
 	}
+}
+
+// P4-C (adversarial confirmation): HandleRPC (with OTel exporter) and
+// RevocationBound racing with Reload must be race-free.
+func TestP4CReloadConcurrentWithHandleRPCAndRevocationBound(t *testing.T) {
+	t.Setenv("TEST_TOKEN", "test-secret")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	mandatePath, toolsPath := compileFixtures(t, reloadDownstream(t))
+	dir := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath, "--out", dir); code != 0 {
+		t.Fatalf("compile exit %d stderr=%s", code, errOut)
+	}
+	configPath := filepath.Join(dir, "mcp.json")
+	doc := readJSONDoc(t, configPath)
+	doc["otel_endpoint"] = server.URL
+	writeJSONDoc(t, configPath, doc)
+	w, err := LoadMCPWrapper(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 5; i++ {
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			_ = w.Reload()
+		}()
+		go func() {
+			defer wg.Done()
+			_ = w.RevocationBound()
+		}()
+		go func() {
+			defer wg.Done()
+			_ = w.HandleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+		}()
+	}
+	wg.Wait()
 }

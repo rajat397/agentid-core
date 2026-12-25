@@ -121,3 +121,30 @@ func TestP4CEvidenceVerifyRevokedVerdict(t *testing.T) {
 		t.Fatalf("revoked bundle printed VERIFIED: %s", stdout)
 	}
 }
+
+// P4-C (adversarial confirmation): a present-but-unverifiable token whose
+// payload URI matches the delegation reference yields one UNVERIFIABLE entry,
+// not an extra MissingReference entry.
+func TestP4COfflineUnverifiableTokenNotAlsoMissing(t *testing.T) {
+	tokenSigner, _ := newSigner(t, "p4c_offline_tok")
+	bundleSigner, _ := newSigner(t, "p4c_offline_bundle")
+	now := time.Now()
+	token, err := BuildStatusToken("https://example.invalid/status", []int{StatusValid}, tokenSigner,
+		int(now.Unix()), int(now.Unix())+600, 300, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := EvidenceBundle{
+		Profile:      ExampleProfile().Document(),
+		SignerKeys:   bundleSigner.PublicKeys(),
+		Delegations:  []map[string]any{{"status_list": map[string]any{"idx": 0, "uri": "https://example.invalid/status"}}},
+		StatusTokens: []string{token},
+	}
+	entries := OfflineStatusReport(bundle, now)
+	if len(entries) != 1 {
+		t.Fatalf("entries=%+v want exactly 1 (no duplicate missing-reference entry)", entries)
+	}
+	if entries[0].MissingReference || entries[0].Label != OfflineStatusUnverifiable {
+		t.Fatalf("entry=%+v want UNVERIFIABLE without MissingReference", entries[0])
+	}
+}

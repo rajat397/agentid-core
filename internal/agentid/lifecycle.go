@@ -756,7 +756,9 @@ func (s *BreakGlassStore) Close(id, reviewReceiptID string) (BreakGlassGrant, er
 
 // ActiveFor returns the active grant covering the call context, or an
 // LC-E005 error when a covering grant exists but is expired/unreviewed.
-// Nil, nil means no covering grant.
+// Active grants are preferred: a stale or role-mismatched covering grant is
+// reported only when no active matching grant exists. Nil, nil means no
+// covering grant.
 func (s *BreakGlassStore) ActiveFor(action, system string, agentIDs []string, mandateDigest string) (*BreakGlassGrant, error) {
 	return s.ActiveForRole(action, system, "", agentIDs, mandateDigest)
 }
