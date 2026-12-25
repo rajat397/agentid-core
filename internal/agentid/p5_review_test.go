@@ -313,8 +313,13 @@ func TestP5CompileRefusesApprovalRuleWithoutAmountTool(t *testing.T) {
 			}},
 			"require_approval": []any{rule},
 		})
-		if _, _, _, _, err := mandateConstraints(m, tools); err == nil {
-			t.Errorf("%s: unprojectable approval rule accepted", name)
+		_, _, _, _, err := mandateConstraints(m, tools)
+		want := map[string]string{
+			"no amount_above": "no amount_above",
+			"no amount tool":  "matches no amount-bearing allowed tool",
+		}[name]
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err=%v want containing %q", name, err, want)
 		}
 	}
 }
@@ -361,13 +366,18 @@ func TestP5ReservedKeyFlaggedOnEarlyDenials(t *testing.T) {
 	checkLedgerFlag(t, staleWrapper, "stale bundle")
 
 	approvalWrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
-	approvalWrapper.config.ApprovalWorkflow = NewApprovalWorkflow()
+	wf := NewApprovalWorkflow()
+	pendingReq, err := wf.Request("ad.credit.purchase", "meta-ads", "dlg_1", "digest", "recertification", "review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvalWrapper.config.ApprovalWorkflow = wf
 	pending := callRPC(approvalWrapper, 1, map[string]any{
 		"amount": 100, "currency": "USD", "account": "acct_1",
-		"approval_request_id": "apr_missing", "principal": "attacker",
+		"approval_request_id": pendingReq.ID, "principal": "attacker",
 	})
 	if AsMap(pending["error"]) == nil {
-		t.Fatal("missing approval request allowed")
+		t.Fatal("pending approval request allowed")
 	}
 	checkLedgerFlag(t, approvalWrapper, "pending approval")
 }
@@ -388,5 +398,46 @@ func TestP5ReloadPreservesApprovalAuthTokenOverride(t *testing.T) {
 	w.mu.RUnlock()
 	if got != "cli-approval-token" {
 		t.Fatalf("approval auth token after reload = %q, want cli-approval-token", got)
+	}
+}
+
+// P5-R04 (adversarial confirmation finding 1): RequireTrustedApprover also
+// governs the cosign_untrusted provenance-acknowledgement branch.
+func TestP5CosignUntrustedHonorsRequireTrustedApprover(t *testing.T) {
+	chain, rootPub, _ := buildChain(t, 1, nil)
+	action := testAction()
+	action["provenance"] = ProvenanceUntrusted
+	digest, err := EnvelopeDigest(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trustedSigner, trustedPub := newSigner(t, "p5u_trusted")
+	untrustedSigner, _ := newSigner(t, "p5u_untrusted")
+	mkApproval := func(signer Signer) map[string]any {
+		t.Helper()
+		approval, err := SignApproval(map[string]any{
+			"id": "apr_untrusted", "delegation_id": chain[0].ID, "action": "support.ticket.resolve",
+			"approver": "carol", "nonce": "n-untrusted", "expires_at": "2030-01-01T00:00:00Z",
+			"envelope_digest": digest, "acknowledges_untrusted": true,
+		}, signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return approval
+	}
+	profile := ExampleProfile()
+	profile.RequireTrustedProvenance = true
+	trustedKeys := map[string]string{"carol": string(trustedPub)}
+	if result := Validate(chain, action, profile, rootPub, ValidationOptions{
+		Approval: mkApproval(untrustedSigner), RequireTrustedApprover: true,
+		TrustedApproverKeys: trustedKeys,
+	}); result.Outcome == "valid" || !strings.Contains(result.Reason, "trusted key") {
+		t.Fatalf("untrusted signer accepted for cosign_untrusted acknowledgement: %+v", result)
+	}
+	if result := Validate(chain, action, profile, rootPub, ValidationOptions{
+		Approval: mkApproval(trustedSigner), RequireTrustedApprover: true,
+		TrustedApproverKeys: trustedKeys,
+	}); result.Outcome != "valid" {
+		t.Fatalf("trusted signer rejected for cosign_untrusted acknowledgement: %+v", result)
 	}
 }

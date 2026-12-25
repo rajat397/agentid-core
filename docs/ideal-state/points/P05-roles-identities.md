@@ -1,17 +1,19 @@
 <!-- Ideal-state point P5. Index: ../00-INDEX.md. Source: ../DESIGN.md (2026-12-22 snapshot). Canonical for this point going forward. -->
 
+**Implementation status:** the 2026-12-22 "Today"/target notes below are the design snapshot; P5-A implementation (including approver identities inside signed approvals) is recorded in `../specs/P05-roles-identities.md` §P5.10 and `../IMPLEMENTATION.md`.
+
 ## P5. Principal, agent and approver are distinct signed roles
 
 **Impact:** supporting (load-bearing for approval integrity). **Invariants touched:** I3, I4.
 
 ### 1. Context and root
 If the agent can speak as its principal, nothing downstream matters: the gate would be validating the agent's claim about who it acts for. Root: three identities exist with different evidence - the principal (a human or org), the agent (a workload), the approver (a human authorized for a class of action) - and the agent must be structurally unable to assert two of them.
-Today: subject/actor types are carried in delegations and receipts, and OIDC operator identity for approvals shipped; the approver identity inside the signed approval is target (HLD §9).
+Today: subject/actor types are carried in delegations and receipts, OIDC operator identity for approvals shipped, and P5-A now records the approver identity/assertion inside the signed approval (see the implementation status note).
 
 ### 2. Target behavior
 - Principal identity from an OIDC-verified assertion (human or org), referenced in the mandate, never asserted per call by the agent.
 - Agent identity from workload attestation (P6), bound at session creation.
-- Approver identity from a human authorization assertion plus a key signature over the approval, checked against the mandate's approver registry (role-scoped).
+- Approver identity from a human authorization assertion plus a key signature over the approval, checked against the mandate's approver registry (role-scoped). Implemented in P5-A.
 - "Acts for" is an explicit delegation link, never an implied header.
 - *Alternative rejected:* trusting a `principal` header set by the harness - rejected: header injection is the confused-deputy path.
 

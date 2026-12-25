@@ -258,6 +258,10 @@ func (a *approvalSlack) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	approve := parts[0] == "approve"
 	reqID := parts[1]
+	if strings.TrimSpace(payload.User.ID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "slack payload missing user id"})
+		return
+	}
 	wf := wrapper.config.ApprovalWorkflow
 	if wf == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "approval workflow not configured"})

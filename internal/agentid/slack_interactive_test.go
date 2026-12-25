@@ -166,3 +166,15 @@ func TestSlackConfigLoads(t *testing.T) {
 		t.Fatal("slack signing secret not resolved from env at load")
 	}
 }
+
+func TestSlackInteractiveRejectsMissingUserID(t *testing.T) {
+	_, server, reqID := slackSetup(t)
+	payload, _ := json.Marshal(map[string]any{
+		"type":    "block_actions",
+		"user":    map[string]any{"id": ""},
+		"actions": []any{map[string]any{"action_id": "approve:" + reqID, "value": reqID}},
+	})
+	if code := slackInteractivePost(t, server.URL, "slack-signing-secret", string(payload), true); code != http.StatusBadRequest {
+		t.Fatalf("missing slack user id status=%d want 400", code)
+	}
+}
