@@ -773,8 +773,6 @@ func TestP7DedupDigestAwareAndMalformedExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a1schema := a1
-	_ = a1schema
 	// A second request differing only by schema digest must not collapse.
 	other, created, err := wf.createRequestForTest(action, "schema-b", "manifest-a")
 	if err != nil {
@@ -829,6 +827,39 @@ func TestP7DeepCopyCoversNestedApprovalState(t *testing.T) {
 	}
 	if stringField(got.Approval, "approver") == "mallory" {
 		t.Fatal("mutating returned Approval altered stored state")
+	}
+	// Approvals slice + ToMap deep copies (adversarial P3 residual).
+	wf.requests[req.ID].Approvals = []map[string]any{{"approver": "alice", "tags": []string{"x"}}}
+	wf.requests[req.ID].Resource["tags"] = []string{"keep"}
+	view, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view.Approvals[0]["approver"] = "mallory"
+	view.Approvals[0]["tags"].([]string)[0] = "tampered"
+	view.Resource["tags"].([]string)[0] = "tampered"
+	viewMap := view.ToMap()
+	if am, ok := viewMap["approval"].(map[string]any); ok && am != nil {
+		am["approver"] = "mallory"
+	}
+	if list, ok := viewMap["approvals"].([]map[string]any); ok && len(list) > 0 {
+		list[0]["approver"] = "mallory"
+	}
+	stored, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Approvals) == 0 || stringField(stored.Approvals[0], "approver") != "alice" {
+		t.Fatalf("mutating returned Approvals altered stored state: %v", stored.Approvals)
+	}
+	if tags, ok := stored.Approvals[0]["tags"].([]string); !ok || len(tags) == 0 || tags[0] != "x" {
+		t.Fatalf("mutating returned []string altered stored state: %v", stored.Approvals[0]["tags"])
+	}
+	if tags, ok := stored.Resource["tags"].([]string); !ok || len(tags) == 0 || tags[0] != "keep" {
+		t.Fatalf("mutating returned Resource []string altered stored state: %v", stored.Resource["tags"])
+	}
+	if stringField(stored.Approval, "approver") == "mallory" {
+		t.Fatal("mutating ToMap approval altered stored state")
 	}
 	if amt, ok := got.Amount.(map[string]any); ok && amt["value"] == "1" {
 		t.Fatal("mutating returned Amount altered stored state")
