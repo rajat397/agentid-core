@@ -34,8 +34,9 @@ These changes are on `main` after the P4 implementation and are breaking where n
 
 - Attestations carry `method`, `verified_at` and `nonce` (all omitted for legacy attestations). `compile` output now includes them via the dev attestor. Canonical JSON now honors `omitempty`; a legacy attestation whose credential digest was computed over a non-canonical PEM or raw DER encoding will fail the canonical digest check and must be re-issued. Attested hops must carry `actor.verification_key`.
 - Production gates (`fleet: production`) refuse to start when any delegation carries a dev attestation (`WA-E005`). Use the SPIRE adapter (`optional/spire`) or another real attestor in production, and set `trust_domain_allowlist` in `mcp.json` to pin the accepted trust domains.
-- New optional `mcp.json` fields: `trust_domain_allowlist`, `require_attestation`, `max_attestation_age_seconds`.
-- The wrapper binds each attestation digest to the first delegation that presented it; reusing one attestation under a different delegation is denied (`WA-E004`).
+- New optional `mcp.json` fields: `trust_domain_allowlist`, `require_attestation`, `max_attestation_age_seconds`, `attestation_bindings_file` (persists replay bindings across restarts), `attestor_keys` (sw-attest verifier keys).
+- The wrapper binds each attestation (digest+nonce) to the first delegation that presented it; reusing one attestation under a different delegation is denied (`WA-E004`).
+- Production attestation without SPIRE: issue one with `agentid attest issue --key <attestor.pem> ...` and embed it with `compile --attestation-file <attestation.json>`; configure the attestor public key under `attestor_keys` on the gate. Legacy credential digests over the exact stored PEM bytes or raw DER of the same key still verify; digests over other encodings must be re-issued.
 
 ## Upgrade procedure
 

@@ -57,6 +57,9 @@ type CompileOptions struct {
 	BreakGlassDir        string
 	RecertificationDir   string
 	LifecycleTrustedKeys string
+	// AttestationPath optionally names a pre-issued attestation JSON file
+	// (e.g. from `agentid attest issue`) embedded instead of the dev attestor.
+	AttestationPath string
 }
 
 // readMandateFile parses a mandate file (JSON, YAML subset, or signed

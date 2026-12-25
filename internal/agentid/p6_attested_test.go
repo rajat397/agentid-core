@@ -1,7 +1,9 @@
 package agentid
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -561,6 +563,7 @@ func TestP6DeniedCallDoesNotBindAttestation(t *testing.T) {
 	actOpts := ActOptions{
 		Signer:            wrapper.config.Signer,
 		AttestationReplay: wrapper.replayAttestation, AttestationBind: wrapper.bindAttestations,
+		AttestationCommit: wrapper.commitAttestations, AttestationRelease: wrapper.releaseAttestations,
 	}
 	if _, result, err := Act(ledger, chainB, testAction(), ExampleProfile(), issuerPub, actOpts); err != nil || result.Outcome != "valid" {
 		t.Fatalf("valid Act rejected: result=%+v err=%v", result, err)
@@ -773,5 +776,179 @@ func TestP6BindAttestationsRejectsIntraBatchDuplicate(t *testing.T) {
 		{Digest: "digest-b", Nonce: "n2", DelegationID: "dlg_one", ExpiresAt: expires},
 	}); err != nil {
 		t.Fatalf("valid batch refused: %v", err)
+	}
+}
+
+// P6-R06: the binary-reachable software attestor signs evidence the gate
+// verifies against configured attestor keys; tampering or a wrong key denies.
+func TestP6SoftwareAttestationEndToEnd(t *testing.T) {
+	attestorSigner, attestorPub := newSigner(t, "p6_sw_attestor")
+	agentSigner, _ := newSigner(t, "p6_sw_agent")
+	actorKey := subPubBytes(t, agentSigner)
+	attestor := SoftwareAttestor{
+		SPIFFEID: "spiffe://example.trust/agent/sw", TrustDomain: "example.trust",
+		ActorPublicPEM: actorKey, Nonce: "nonce-sw-1", Signer: attestorSigner,
+		ValidFor: time.Hour,
+	}
+	att, err := attestor.Attest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if att.Method != "sw-attest" || att.Nonce != "nonce-sw-1" {
+		t.Fatalf("software attestation = %+v", att)
+	}
+	chain, pub := p6Chain(t, att, actorKey)
+	keys := map[string]string{attestorSigner.Kid(): string(attestorPub)}
+	if result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: chain[0].SignerKeys, AttestorKeys: keys,
+	}); result.Outcome != "valid" {
+		t.Fatalf("software-attested chain rejected: %+v", result)
+	}
+	// Without configured attestor keys the evidence cannot be verified.
+	if result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: chain[0].SignerKeys,
+	}); result.Outcome == "valid" || !strings.Contains(result.Reason, "attestor keys") {
+		t.Fatalf("sw-attest without attestor keys accepted: %+v", result)
+	}
+	// Tampered evidence (different statement) fails signature/field checks.
+	tampered := att
+	tampered.Evidence = strings.Replace(att.Evidence, "example.trust", "evil.trust", 1)
+	chain, pub = p6Chain(t, tampered, actorKey)
+	if result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: chain[0].SignerKeys, AttestorKeys: keys,
+	}); result.Outcome == "valid" {
+		t.Fatalf("tampered sw-attest evidence accepted: %+v", result)
+	}
+}
+
+// P6-R06/R01: `agentid attest issue` + `compile --attestation-file` produce a
+// compiled delegation the loaded gate accepts under attestor_keys.
+func TestP6CLIAttestIssueAndCompileAttestationFile(t *testing.T) {
+	t.Setenv("TEST_TOKEN", "test-secret")
+	dir := t.TempDir()
+	attestorPriv, attestorPub, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	attestorKeyPath := filepath.Join(dir, "attestor.pem")
+	if err := os.WriteFile(attestorKeyPath, attestorPriv, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The compiled delegation actor key is the dev signer key in the out dir;
+	// issue the attestation against signer.pem/root.pem after a first compile.
+	mandatePath, toolsPath := compileFixtures(t, reloadDownstream(t))
+	out := filepath.Join(dir, "out")
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath, "--out", out); code != 0 {
+		t.Fatalf("first compile exit %d stderr=%s", code, errOut)
+	}
+	attestationPath := filepath.Join(dir, "attestation.json")
+	stdout, stderr, code := runCLI(t, "attest", "issue",
+		"--key", attestorKeyPath, "--kid", "sw-attestor",
+		"--spiffe-id", "spiffe://example.trust/agent/support-refund-agent",
+		"--trust-domain", "example.trust",
+		"--actor-key", filepath.Join(out, "root.pem"),
+		"--nonce", "cli-nonce-1", "--out", attestationPath)
+	if code != 0 {
+		t.Fatalf("attest issue exit %d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	// Recompile into the same directory so the dev signer key (root.pem, the
+	// attested actor key) is reused.
+	out2 := out
+	if stdout, stderr, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath,
+		"--out", out2, "--attestation-file", attestationPath); code != 0 {
+		t.Fatalf("compile with attestation exit %d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	// SPIFFE ID in the compiled delegation must equal the attested ID:
+	// compile overrides actor.spiffe_id from the attestation.
+	keysPath := filepath.Join(dir, "attestor-keys.json")
+	keysDoc, _ := json.Marshal(map[string]string{"sw-attestor": string(attestorPub)})
+	if err := os.WriteFile(keysPath, keysDoc, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc := readMCPJSON(t, out2)
+	doc["attestor_keys"] = keysPath
+	doc["trust_domain_allowlist"] = []any{"example.trust"}
+	writeMCPJSON(t, out2, doc)
+	w, err := LoadMCPWrapper(filepath.Join(out2, "mcp.json"))
+	if err != nil {
+		t.Fatalf("load compiled attested config: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out2, "status.token")); err != nil {
+		t.Fatal(err)
+	}
+	if resp := callTool(t, w, "lookup_ticket", map[string]any{"ticket_id": "t1"}); AsMap(resp["error"]) != nil {
+		t.Fatalf("compiled sw-attested call denied: %v", resp["error"])
+	}
+}
+
+// P6-R05: committed bindings persist across wrapper restarts via the
+// bindings file; a signing failure releases the reservation.
+func TestP6BindingsPersistAcrossRestartAndReleaseOnSignFailure(t *testing.T) {
+	dir := t.TempDir()
+	bindingsFile := filepath.Join(dir, "bindings.jsonl")
+	agentSigner, _ := newSigner(t, "p6_agent_persist")
+	actorKey := subPubBytes(t, agentSigner)
+	att := p6Attestation(t, "spire", "example.trust", actorKey, time.Hour)
+	att.Nonce = "persist-nonce"
+	issuer, issuerPub := newSigner(t, "p6_persist_issuer")
+	chainA, _ := p6ChainWithIssuer(t, issuer, att, actorKey)
+	chainB, _ := p6ChainWithIssuer(t, issuer, att, actorKey, "u-second")
+
+	mkWrapper := func() *MCPWrapper {
+		cfg, _ := p4cWriteConfig(t)
+		cfg.Chain = chainA
+		cfg.RootKeyPEM = issuerPub
+		cfg.AttestationBindingsFile = bindingsFile
+		cfg.TrustDomainAllowlist = []string{"example.trust"}
+		w, err := NewMCPWrapper(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	w1 := mkWrapper()
+	ledger := &Ledger{}
+	if _, result, err := Act(ledger, chainA, testAction(), ExampleProfile(), issuerPub, ActOptions{
+		Signer: w1.config.Signer, AttestationReplay: w1.replayAttestation,
+		AttestationBind: w1.bindAttestations, AttestationCommit: w1.commitAttestations,
+		AttestationRelease: w1.releaseAttestations, TrustDomainAllowlist: []string{"example.trust"},
+	}); err != nil || result.Outcome != "valid" {
+		t.Fatalf("first Act rejected: result=%+v err=%v", result, err)
+	}
+	// Restart: a fresh wrapper over the same bindings file rejects chain B.
+	w2 := mkWrapper()
+	if result := Validate(chainB, testAction(), ExampleProfile(), issuerPub, ValidationOptions{
+		PublicKeys: chainB[0].SignerKeys, AttestationReplay: w2.replayAttestation,
+		TrustDomainAllowlist: []string{"example.trust"},
+	}); result.Outcome == "valid" || !strings.Contains(result.Reason, "WA-E004") {
+		t.Fatalf("replay across restart accepted: %+v", result)
+	}
+
+	// Signing failure after reservation releases it: a fresh wrapper over a
+	// clean bindings file, Act with a failing signer, then bind succeeds.
+	bindings2 := filepath.Join(dir, "bindings2.jsonl")
+	cfg, _ := p4cWriteConfig(t)
+	cfg.Chain = chainA
+	cfg.RootKeyPEM = issuerPub
+	cfg.AttestationBindingsFile = bindings2
+	cfg.TrustDomainAllowlist = []string{"example.trust"}
+	w3, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failOpts := ActOptions{
+		Signer:            p4bFailSigner{w3.config.Signer},
+		AttestationReplay: w3.replayAttestation, AttestationBind: w3.bindAttestations,
+		AttestationCommit: w3.commitAttestations, AttestationRelease: w3.releaseAttestations,
+		TrustDomainAllowlist: []string{"example.trust"},
+	}
+	if _, _, err := Act(&Ledger{}, chainA, testAction(), ExampleProfile(), issuerPub, failOpts); err == nil {
+		t.Fatal("Act with failing signer unexpectedly succeeded")
+	}
+	w3.attMu.Lock()
+	pending, committed := len(w3.attPending), len(w3.attested)
+	w3.attMu.Unlock()
+	if pending != 0 || committed != 0 {
+		t.Fatalf("signing failure left bindings behind: pending=%d committed=%d", pending, committed)
 	}
 }

@@ -129,6 +129,11 @@ type MCPWrapperConfig struct {
 	TrustDomainAllowlist     []string
 	RequireAttestation       bool
 	MaxAttestationAgeSeconds int
+	// AttestationBindingsFile, when set, persists committed attestation
+	// bindings (JSONL) so replay protection survives process restarts.
+	AttestationBindingsFile string
+	// AttestorKeys maps sw-attest signer kid -> public PEM (P6-R06).
+	AttestorKeys map[string]string
 	// ApprovalOIDC, when set, also accepts verified OIDC bearer JWTs
 	// on the approval endpoints and records the subject.
 	ApprovalOIDC *OIDCVerifier
@@ -176,6 +181,8 @@ type MCPWrapper struct {
 	// first presented it (P6-R05 replay prevention).
 	attMu        sync.Mutex
 	attested     map[string]attestationBinding
+	attPending   map[string]attestationBinding
+	attFile      string
 	otelExporter *OTLPExporter
 	httpClient   *http.Client
 	mu           sync.RWMutex
@@ -242,8 +249,14 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		}
 		// P6-R01: production refuses dev attestations at startup.
 		for _, hop := range config.Chain {
-			if hop.Attestation != nil && hop.Attestation.IsDev() {
+			if hop.Attestation == nil {
+				continue
+			}
+			if hop.Attestation.IsDev() {
 				return nil, errors.New("WA-E005: production refuses dev attestation")
+			}
+			if !hop.Attestation.ProductionMethod() {
+				return nil, fmt.Errorf("WA-E001: production attestation method %q is not allowlisted", hop.Attestation.Method)
 			}
 		}
 
@@ -309,7 +322,7 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		// staleness must be observable, not inferred.
 		config.Metrics = NewMetrics()
 	}
-	wrapper := &MCPWrapper{config: config, metrics: config.Metrics, ledger: ledger,
+	wrapper := &MCPWrapper{config: config, metrics: config.Metrics, ledger: ledger, attFile: config.AttestationBindingsFile,
 		sessions:   map[string]string{},
 		httpClient: &http.Client{CheckRedirect: SafeRedirect}}
 	if config.BudgetStore != nil {
@@ -354,6 +367,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		// status consultation through the same live-status contract as Act.
 		// A caller-supplied check is preserved, never overwritten.
 		config.Broker.StatusCheck = func() error { return wrapper.checkChainStatus() }
+	}
+	if err := wrapper.loadAttestationBindings(); err != nil {
+		return nil, err
 	}
 	if config.ApprovalWorkflow != nil && config.ApprovalWorkflow.StatusCheck == nil {
 		// Approval grant is an authority path too: consult the same live-status
@@ -620,6 +636,9 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				RequireAttestation:       w.config.RequireAttestation,
 				AttestationReplay:        w.replayAttestation,
 				AttestationBind:          w.bindAttestations,
+				AttestorKeys:             w.config.AttestorKeys,
+				AttestationCommit:        w.commitAttestations,
+				AttestationRelease:       w.releaseAttestations,
 			})
 	}()
 	if err != nil {
@@ -1188,6 +1207,8 @@ type MCPConfigFile struct {
 	TrustDomainAllowlist     []string `json:"trust_domain_allowlist,omitempty"`
 	RequireAttestation       bool     `json:"require_attestation,omitempty"`
 	MaxAttestationAgeSeconds int      `json:"max_attestation_age_seconds,omitempty"`
+	AttestationBindingsFile  string   `json:"attestation_bindings_file,omitempty"`
+	AttestorKeysFile         string   `json:"attestor_keys,omitempty"`
 	// OIDC operator identity for approval endpoints (all three required
 	// together): JWT bearer verified against the pinned issuer, audience,
 	// and JWKS file.
@@ -1362,7 +1383,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds}
+	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile}
 	var lifecycleTrustedKeys map[string]string
 	if file.LifecycleTrustedKeys != "" {
 		lifecycleTrustedKeys, err = LoadLifecycleTrustedKeys(file.LifecycleTrustedKeys)
@@ -1593,6 +1614,13 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	if len(config.TrustedApproverKeys) > 0 {
 		config.RequireTrustedApprover = true
+	}
+	if file.AttestorKeysFile != "" {
+		keys, kerr := loadStringMapFile(file.AttestorKeysFile)
+		if kerr != nil {
+			return nil, kerr
+		}
+		config.AttestorKeys = keys
 	}
 
 	if file.SignerKMSProvider != "" || file.SignerCommand != "" {
@@ -1995,22 +2023,40 @@ type attestationBinding struct {
 	expiresAt    time.Time
 }
 
-// replayAttestation is the read-only replay check (commit=false, used by
-// validation) plus the recording binding (commit=true, used by Act only
-// after a valid decision). Expired bindings are evicted lazily.
-func (w *MCPWrapper) replayAttestation(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error {
-	key := digest + "\x00" + nonce
-	w.attMu.Lock()
-	defer w.attMu.Unlock()
-	if w.attested == nil {
-		w.attested = map[string]attestationBinding{}
-	}
+// attBindingKey is the registry key for one attestation issuance.
+func attBindingKey(digest, nonce string) string { return digest + "\x00" + nonce }
+
+func (w *MCPWrapper) evictExpiredAttestationsLocked() {
 	for k, binding := range w.attested {
 		if !binding.expiresAt.IsZero() && !binding.expiresAt.After(time.Now()) {
 			delete(w.attested, k)
 		}
 	}
+	for k, binding := range w.attPending {
+		if !binding.expiresAt.IsZero() && !binding.expiresAt.After(time.Now()) {
+			delete(w.attPending, k)
+		}
+	}
+}
+
+// replayAttestation is the read-only replay check used by validation
+// (commit=false). The commit=true form is retained for direct callers/tests
+// and records immediately; the gate path uses reserve/commit/release.
+func (w *MCPWrapper) replayAttestation(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error {
+	key := attBindingKey(digest, nonce)
+	w.attMu.Lock()
+	defer w.attMu.Unlock()
+	if w.attested == nil {
+		w.attested = map[string]attestationBinding{}
+	}
+	if w.attPending == nil {
+		w.attPending = map[string]attestationBinding{}
+	}
+	w.evictExpiredAttestationsLocked()
 	if prior, ok := w.attested[key]; ok && prior.delegationID != delegationID {
+		return errAttestationReplay
+	}
+	if prior, ok := w.attPending[key]; ok && prior.delegationID != delegationID {
 		return errAttestationReplay
 	}
 	if commit {
@@ -2020,28 +2066,29 @@ func (w *MCPWrapper) replayAttestation(digest, nonce, delegationID string, expir
 }
 
 func (w *MCPWrapper) bindAttestation(digest, nonce, delegationID string, expiresAt time.Time) error {
-	return w.bindAttestations([]AttestationBinding{
-		{Digest: digest, Nonce: nonce, DelegationID: delegationID, ExpiresAt: expiresAt},
-	})
+	bindings := []AttestationBinding{{Digest: digest, Nonce: nonce, DelegationID: delegationID, ExpiresAt: expiresAt}}
+	if err := w.bindAttestations(bindings); err != nil {
+		return err
+	}
+	return w.commitAttestations(bindings)
 }
 
-// bindAttestations records a whole binding set atomically: every entry is
-// checked against the registry (with expired entries evicted) before any
-// entry is recorded.
+// bindAttestations reserves a whole binding set atomically: every entry is
+// checked against committed and pending bindings plus intra-batch duplicates
+// (with expired entries evicted) before any entry is reserved.
 func (w *MCPWrapper) bindAttestations(bindings []AttestationBinding) error {
 	w.attMu.Lock()
 	defer w.attMu.Unlock()
 	if w.attested == nil {
 		w.attested = map[string]attestationBinding{}
 	}
-	for k, binding := range w.attested {
-		if !binding.expiresAt.IsZero() && !binding.expiresAt.After(time.Now()) {
-			delete(w.attested, k)
-		}
+	if w.attPending == nil {
+		w.attPending = map[string]attestationBinding{}
 	}
+	w.evictExpiredAttestationsLocked()
 	seenInBatch := map[string]string{}
 	for _, b := range bindings {
-		key := b.Digest + "\x00" + b.Nonce
+		key := attBindingKey(b.Digest, b.Nonce)
 		if prior, dup := seenInBatch[key]; dup && prior != b.DelegationID {
 			return errAttestationReplay
 		}
@@ -2049,10 +2096,132 @@ func (w *MCPWrapper) bindAttestations(bindings []AttestationBinding) error {
 		if prior, ok := w.attested[key]; ok && prior.delegationID != b.DelegationID {
 			return errAttestationReplay
 		}
+		if prior, ok := w.attPending[key]; ok && prior.delegationID != b.DelegationID {
+			return errAttestationReplay
+		}
 	}
 	for _, b := range bindings {
-		key := b.Digest + "\x00" + b.Nonce
+		key := attBindingKey(b.Digest, b.Nonce)
+		w.attPending[key] = attestationBinding{delegationID: b.DelegationID, expiresAt: b.ExpiresAt}
+	}
+	return nil
+}
+
+// commitAttestations moves reserved bindings to the committed registry and
+// appends them to the bindings file (fsynced) when one is configured.
+func (w *MCPWrapper) commitAttestations(bindings []AttestationBinding) error {
+	w.attMu.Lock()
+	defer w.attMu.Unlock()
+	if w.attested == nil {
+		w.attested = map[string]attestationBinding{}
+	}
+	if w.attPending == nil {
+		w.attPending = map[string]attestationBinding{}
+	}
+	for _, b := range bindings {
+		key := attBindingKey(b.Digest, b.Nonce)
+		pending, ok := w.attPending[key]
+		if !ok || pending.delegationID != b.DelegationID {
+			return errAttestationReplay
+		}
+	}
+	if w.attFile != "" {
+		if err := w.appendAttestationBindingsLocked(bindings); err != nil {
+			return err
+		}
+	}
+	for _, b := range bindings {
+		key := attBindingKey(b.Digest, b.Nonce)
 		w.attested[key] = attestationBinding{delegationID: b.DelegationID, expiresAt: b.ExpiresAt}
+		delete(w.attPending, key)
+	}
+	return nil
+}
+
+// releaseAttestations drops reservations without recording them.
+func (w *MCPWrapper) releaseAttestations(bindings []AttestationBinding) error {
+	w.attMu.Lock()
+	defer w.attMu.Unlock()
+	for _, b := range bindings {
+		key := attBindingKey(b.Digest, b.Nonce)
+		if pending, ok := w.attPending[key]; ok && pending.delegationID == b.DelegationID {
+			delete(w.attPending, key)
+		}
+	}
+	return nil
+}
+
+type persistedAttestationBinding struct {
+	Digest       string `json:"digest"`
+	Nonce        string `json:"nonce,omitempty"`
+	DelegationID string `json:"delegation_id"`
+	ExpiresAt    string `json:"expires_at"`
+}
+
+func (w *MCPWrapper) appendAttestationBindingsLocked(bindings []AttestationBinding) error {
+	if dir := filepath.Dir(w.attFile); dir != "." && dir != "" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	f, err := os.OpenFile(w.attFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	for _, b := range bindings {
+		line, merr := json.Marshal(persistedAttestationBinding{
+			Digest: b.Digest, Nonce: b.Nonce, DelegationID: b.DelegationID,
+			ExpiresAt: b.ExpiresAt.UTC().Format(time.RFC3339),
+		})
+		if merr != nil {
+			_ = f.Close()
+			return merr
+		}
+		if _, err := f.Write(append(line, '\n')); err != nil {
+			_ = f.Close()
+			return err
+		}
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func (w *MCPWrapper) loadAttestationBindings() error {
+	if w.attFile == "" {
+		return nil
+	}
+	data, err := os.ReadFile(w.attFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	w.attested = map[string]attestationBinding{}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var entry persistedAttestationBinding
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			return fmt.Errorf("attestation bindings file %s: %w", w.attFile, err)
+		}
+		if entry.Digest == "" || entry.DelegationID == "" {
+			return fmt.Errorf("attestation bindings file %s: entry missing digest or delegation_id", w.attFile)
+		}
+		expiresAt, perr := time.Parse(time.RFC3339, entry.ExpiresAt)
+		if perr != nil {
+			return fmt.Errorf("attestation bindings file %s: expires_at: %w", w.attFile, perr)
+		}
+		if !expiresAt.After(time.Now()) {
+			continue
+		}
+		w.attested[attBindingKey(entry.Digest, entry.Nonce)] = attestationBinding{
+			delegationID: entry.DelegationID, expiresAt: expiresAt,
+		}
 	}
 	return nil
 }

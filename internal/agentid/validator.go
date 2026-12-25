@@ -39,6 +39,7 @@ type ValidationOptions struct {
 	MaxAttestationAgeSeconds int
 	RequireAttestation       bool
 	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error
+	AttestorKeys             map[string]string
 	Ledger                   *Ledger
 	Approval                 map[string]any
 	At                       string
@@ -313,6 +314,11 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 		if att.CredentialDigest == "" {
 			return fail("WA-E001: attestation missing credential digest")
 		}
+		if att.Method == "sw-attest" {
+			if err := verifySoftwareAttestation(att, opts.AttestorKeys); err != nil {
+				return fail(err.Error())
+			}
+		}
 		if strings.TrimSpace(att.TrustDomain) == "" {
 			return fail("WA-E003: attestation missing trust domain")
 		}
@@ -359,8 +365,7 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 		if actorKey == "" {
 			return fail("WA-E001: attested hop has no actor verification_key to bind")
 		}
-		canonicalDigest, derr := attest.CanonicalCredentialDigest([]byte(actorKey))
-		if derr != nil || att.CredentialDigest != canonicalDigest {
+		if !attest.CredentialDigestMatches([]byte(actorKey), att.CredentialDigest) {
 			return fail("attestation credential digest mismatch")
 		}
 	}

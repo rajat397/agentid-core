@@ -379,13 +379,25 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		return "", nil, err
 	}
 	delegationStatusIdx := 0
+	attestor := attest.Attestor(attest.DevAttestor{
+		SPIFFEID:  "spiffe://example.trust/agent/" + mandate.AgentID,
+		PublicKey: signerPublicPEM(signer),
+	})
+	if opts.AttestationPath != "" {
+		attData, err := os.ReadFile(opts.AttestationPath)
+		if err != nil {
+			return "", nil, err
+		}
+		var issued attest.Attestation
+		if err := DecodeJSONInto(attData, &issued); err != nil {
+			return "", nil, fmt.Errorf("attestation file: %w", err)
+		}
+		attestor = attest.StaticAttestor{Attestation: issued}
+	}
 	delegation, err := CreateDelegation(nil, mandate.Principal.ToMap(), mandate.AgentID, constraints,
 		mandate.ExpiresAt, DelegationOptions{
-			Signer: signer,
-			Attestor: attest.DevAttestor{
-				SPIFFEID:  "spiffe://example.trust/agent/" + mandate.AgentID,
-				PublicKey: signerPublicPEM(signer),
-			},
+			Signer:   signer,
+			Attestor: attestor,
 			// P4-R02: every compiled hop references a status list so the live
 			// status contract is never silently skipped. The compile writes a
 			// fresh valid status token the deployment refreshes via pull/push.

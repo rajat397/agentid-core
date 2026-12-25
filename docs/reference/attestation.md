@@ -52,8 +52,15 @@ attested agent from a self-labeled one.
   the expected trust domain, and projects the certificate's public key and
   `NotAfter` into an attestation (`method=spire`). The core module stays
   stdlib-only; this adapter is opt-in and requires a running SPIRE agent.
-  **This is the documented production default attestor.** mTLS and cloud
-  workload-identity attestors are future optional modules, not claimed.
+  **This is the documented production default attestor for SPIRE
+  deployments.**
+- Software attestor (`sw-attest`, in-core) — `agentid attest issue`
+  signs a statement (SPIFFE ID, trust domain, credential digest, nonce,
+  verified window) with a configured attestor key; `compile
+  --attestation-file` embeds it, and the gate verifies the signature against
+  `attestor_keys` in `mcp.json`. This is the binary-reachable production
+  attestor when no SPIRE agent is present. mTLS and cloud workload-identity
+  attestors are future optional modules, not claimed.
 
 ## Limits
 
@@ -67,12 +74,13 @@ This does not yet provide continuous re-attestation mid-delegation — the
 attestation is checked at validation time and expires with its declared
 `ValidUntil` (plus the optional `verified_at` max-age). A deployment that
 needs attestation must refresh delegations (re-issue) or push fresh tokens
-before expiry. The replay registry is per-wrapper in-process (a restart
-clears it; the short attestation expiry bounds the window). SPIRE issuance
-is library-only for now: the shipped `compile`/`mcp-serve` binaries issue
-dev attestations, so binary deployments cannot obtain a production
-attestation without custom code linking `optional/spire` — a deployment
-may not claim "attested identity" while running a dev attestor.
+before expiry. The replay registry is per-wrapper in-process unless `attestation_bindings_file`
+is configured, in which case committed bindings persist as fsynced JSONL across
+restarts (a restart still clears uncommitted reservations; the short attestation
+expiry bounds that window). SPIRE issuance remains library-only; for binary-only
+deployments use the software attestor above (`agentid attest issue` +
+`compile --attestation-file` + gate `attestor_keys`). A deployment may not claim
+"attested identity" while running a dev attestor.
 
 ## Falsifier
 

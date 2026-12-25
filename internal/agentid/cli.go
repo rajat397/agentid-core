@@ -29,7 +29,7 @@ var BuildVersion = "dev"
 // Run dispatches the agentid CLI. It returns a process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|mandate|doctor|receipts|budget|anchor|w5-demo|evidence|lifecycle|verify-anchor|verify-signed|verify-tsa|pq|template|pack|classify|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
+		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|mandate|doctor|receipts|budget|anchor|w5-demo|evidence|lifecycle|attest|verify-anchor|verify-signed|verify-tsa|pq|template|pack|classify|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
@@ -69,6 +69,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdEvidence(args[1:], stdout, stderr)
 	case "lifecycle":
 		return cmdLifecycle(args[1:], stdout, stderr)
+	case "attest":
+		return cmdAttest(args[1:], stdout, stderr)
 	case "serve":
 		return cmdServe(args[1:], stdout, stderr)
 	case "mcp-serve":
@@ -1380,6 +1382,7 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 	predecessorPath := ""
 	trustBaselinePath := ""
 	killSwitchDir, breakGlassDir, recertificationDir, lifecycleTrustedKeys := "", "", "", ""
+	attestationPath := ""
 	requireSigned := false
 	draft := false
 	var trustedSignerPaths []string
@@ -1448,6 +1451,13 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			recertificationDir = v
+		case "--attestation-file":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			attestationPath = v
 		case "--lifecycle-trusted-keys":
 			v, ok := next()
 			if !ok {
@@ -1487,7 +1497,7 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 	}
 	opts := CompileOptions{RequireSigned: requireSigned, PredecessorPath: predecessorPath, Draft: draft,
 		KillSwitchDir: killSwitchDir, BreakGlassDir: breakGlassDir,
-		RecertificationDir: recertificationDir, LifecycleTrustedKeys: lifecycleTrustedKeys}
+		RecertificationDir: recertificationDir, LifecycleTrustedKeys: lifecycleTrustedKeys, AttestationPath: attestationPath}
 	if trustBaselinePath != "" {
 		data, err := os.ReadFile(trustBaselinePath)
 		if err != nil {

@@ -26,13 +26,20 @@ type ActOptions struct {
 	MaxAttestationAgeSeconds int
 	RequireAttestation       bool
 	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error
-	AttestationBind          func(bindings []AttestationBinding) error
-	Fleet                    string
-	Approval                 map[string]any
-	At                       string
-	Revoked                  map[string]bool
-	Signer                   Signer
-	PQSigner                 Signer
+	AttestorKeys             map[string]string
+	// AttestationBind reserves bindings before receipt signing;
+	// AttestationCommit makes them durable after a successful append;
+	// AttestationRelease drops reservations on failure. If Commit/Release are
+	// nil, Bind alone is treated as the final recording.
+	AttestationBind    func(bindings []AttestationBinding) error
+	AttestationCommit  func(bindings []AttestationBinding) error
+	AttestationRelease func(bindings []AttestationBinding) error
+	Fleet              string
+	Approval           map[string]any
+	At                 string
+	Revoked            map[string]bool
+	Signer             Signer
+	PQSigner           Signer
 	// PQAsync defers the PQ signature (design §4.1/D3): the primary leg is
 	// signed synchronously, the receipt is marked pending_pq, and it is
 	// durably enqueued to PQQueueDir for a later drain. Applies to allowed
@@ -64,6 +71,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		MaxAttestationAgeSeconds: opts.MaxAttestationAgeSeconds,
 		RequireAttestation:       opts.RequireAttestation,
 		AttestationReplay:        opts.AttestationReplay,
+		AttestorKeys:             opts.AttestorKeys,
 	}
 	if opts.Signer != nil {
 		validationOpts.PublicKeys = opts.Signer.PublicKeys()
@@ -88,12 +96,19 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	if len(opts.ExtraObligations) > 0 {
 		result.Obligations = append(append([]any{}, result.Obligations...), opts.ExtraObligations...)
 	}
-	// P6-R05: bind attestations only after the combined decision is valid.
+	// P6-R05: reserve attestations only after the combined decision is valid.
 	// The whole set is canonicalized first (intra-chain duplicates refused)
 	// and recorded by one batch call, so a bind failure records nothing.
-	// Ordering note: binding precedes receipt signing/append, so a signing
-	// failure after a valid decision burns the binding until expiry
-	// (fail-closed; same-delegation retry is idempotent).
+	// The whole set is canonicalized first (intra-chain duplicates refused)
+	// and reserved by one batch call; the reservation is committed only after
+	// the receipt is signed and appended, and released on any failure in
+	// between, so a signing/append failure burns nothing.
+	var reservedBindings []AttestationBinding
+	releaseReserved := func() {
+		if len(reservedBindings) > 0 && opts.AttestationRelease != nil {
+			_ = opts.AttestationRelease(reservedBindings)
+		}
+	}
 	if result.Outcome == "valid" && opts.AttestationBind != nil {
 		type pendingBinding struct{ binding AttestationBinding }
 		bindings := []AttestationBinding{}
@@ -132,6 +147,8 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 			if err := opts.AttestationBind(bindings); err != nil {
 				result.Outcome = "invalid"
 				result.Reason = err.Error()
+			} else {
+				reservedBindings = bindings
 			}
 		}
 	}
@@ -140,12 +157,14 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	if len(ledger.Receipts) > 0 {
 		hash, err := ledger.Receipts[len(ledger.Receipts)-1].Hash()
 		if err != nil {
+			releaseReserved()
 			return nil, ValidationResult{}, err
 		}
 		previous = hash
 	}
 	envelope, err := BuildEnvelope(action)
 	if err != nil {
+		releaseReserved()
 		return nil, ValidationResult{}, err
 	}
 	attributes := map[string]any{}
@@ -167,6 +186,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	}
 	digest, err := EnvelopeDigest(action)
 	if err != nil {
+		releaseReserved()
 		return nil, ValidationResult{}, err
 	}
 	decision := map[string]any{
@@ -209,6 +229,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	if leaf.Attestation != nil {
 		attestationJSON, err := CanonicalJSON(leaf.Attestation)
 		if err != nil {
+			releaseReserved()
 			return nil, ValidationResult{}, err
 		}
 		actor["attestation_digest"] = DigestSHA256(attestationJSON)
@@ -248,6 +269,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	// final outcome status (signature is over Body, and outcome is in it).
 	if opts.Signer != nil && profile.PQSign && opts.PQAsync && result.Outcome == "valid" {
 		if opts.PQQueueDir == "" {
+			releaseReserved()
 			return nil, ValidationResult{}, fmt.Errorf("PQ async signing requires a PQ queue directory")
 		}
 		receipt.Outcome["status"] = "pending_pq"
@@ -256,6 +278,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	if opts.Signer != nil {
 		signature, err := opts.Signer.Sign(receipt.Body())
 		if err != nil {
+			releaseReserved()
 			return nil, ValidationResult{}, fmt.Errorf("sign receipt: %w", err)
 		}
 		receipt.Signature = &signature
@@ -272,10 +295,12 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 			default:
 				if pq == nil {
 					if opts.Fleet == "production" {
+						releaseReserved()
 						return nil, ValidationResult{}, fmt.Errorf("PQ signer: production forbids DefaultPQSigner; supply PQSigner")
 					}
 					pq, err = DefaultPQSigner()
 					if err != nil {
+						releaseReserved()
 						return nil, ValidationResult{}, fmt.Errorf("PQ signer: %w", err)
 					}
 				}
@@ -290,6 +315,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		if len(extra) > 0 {
 			signatures, err := DualSign(receipt.Body(), extra)
 			if err != nil {
+				releaseReserved()
 				return nil, ValidationResult{}, fmt.Errorf("dual-sign receipt: %w", err)
 			}
 			receipt.Signatures = signatures
@@ -298,10 +324,12 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	if pqDeferred {
 		hash, err := receipt.Hash()
 		if err != nil {
+			releaseReserved()
 			return nil, ValidationResult{}, err
 		}
 		receipt.ID = "rcp_" + hash
 		if err := EnqueuePQLeg(opts.PQQueueDir, *receipt); err != nil {
+			releaseReserved()
 			return nil, ValidationResult{}, fmt.Errorf("enqueue pq leg: %w", err)
 		}
 	}
@@ -309,7 +337,16 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		if pqDeferred {
 			_ = RemovePQLeg(opts.PQQueueDir, receipt.ID)
 		}
+		releaseReserved()
 		return nil, ValidationResult{}, err
+	}
+	// Commit attestation reservations only after the receipt is signed and
+	// appended; a commit failure is reported with the receipt.
+	if len(reservedBindings) > 0 && opts.AttestationCommit != nil {
+		if err := opts.AttestationCommit(reservedBindings); err != nil {
+			releaseReserved()
+			return receipt, result, fmt.Errorf("commit attestation binding: %w", err)
+		}
 	}
 	return receipt, result, nil
 }

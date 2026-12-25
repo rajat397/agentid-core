@@ -49,6 +49,44 @@ func (a Attestation) ProductionMethod() bool {
 	return false
 }
 
+// CredentialDigestMatches reports whether digest is the credential digest of
+// the public key in pemBytes under any recognised encoding: canonical PEM,
+// the exact stored PEM bytes, or raw PKIX DER. All three bind the same key
+// material; legacy attestations issued before canonical digests (raw PEM or
+// raw DER) therefore still verify for the same key.
+func CredentialDigestMatches(pemBytes []byte, digest string) bool {
+	if digest == "" {
+		return false
+	}
+	if CredentialDigest(pemBytes) == digest {
+		return true
+	}
+	canonical, err := CanonicalCredentialDigest(pemBytes)
+	if err == nil && canonical == digest {
+		return true
+	}
+	block, _ := pem.Decode(pemBytes)
+	if block == nil {
+		return false
+	}
+	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return false
+	}
+	der, err := x509.MarshalPKIXPublicKey(parsed)
+	return err == nil && CredentialDigest(der) == digest
+}
+
+// StaticAttestor returns one pre-issued attestation. It lets compile/CLI
+// embed an attestation issued by a real attestor (e.g. `agentid attest issue`)
+// instead of the dev attestor.
+type StaticAttestor struct {
+	Attestation Attestation
+}
+
+// Attest implements Attestor.
+func (s StaticAttestor) Attest() (Attestation, error) { return s.Attestation, nil }
+
 // CanonicalCredentialDigest hashes the canonical PEM encoding of the public
 // key in pemBytes. Equivalent PEM encodings of one key digest identically.
 func CanonicalCredentialDigest(pemBytes []byte) (string, error) {
