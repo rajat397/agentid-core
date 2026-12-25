@@ -74,7 +74,11 @@ func DelegationFromMap(raw map[string]any) (Delegation, error) {
 		}
 	}
 	if rawStatus, present := raw["status_list"]; present && rawStatus != nil {
-		if _, _, err := statusRefFromDelegation(Delegation{StatusList: AsMap(rawStatus)}); err != nil {
+		sl := AsMap(rawStatus)
+		if sl == nil {
+			return Delegation{}, fmt.Errorf("delegation load: status_list must be an object")
+		}
+		if _, _, err := statusRefFromDelegation(Delegation{StatusList: sl}); err != nil {
 			return Delegation{}, fmt.Errorf("delegation load: %w", err)
 		}
 	}
@@ -321,8 +325,8 @@ func statusRefFromDelegation(d Delegation) (string, int, error) {
 	if d.StatusList == nil {
 		return "", 0, nil
 	}
-	uri := stringValue(d.StatusList["uri"])
-	if strings.TrimSpace(uri) == "" {
+	uri, ok := d.StatusList["uri"].(string)
+	if !ok || strings.TrimSpace(uri) == "" {
 		return "", 0, errors.New("status_list.uri is required")
 	}
 	if d.StatusList["idx"] == nil {

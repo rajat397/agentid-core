@@ -275,12 +275,6 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	if config.OTelEndpoint != "" {
 		wrapper.otelExporter = &OTLPExporter{Endpoint: config.OTelEndpoint}
 	}
-	if config.StatusFile != "" {
-		if info, err := os.Stat(config.StatusFile); err == nil {
-			wrapper.statusMod = info.ModTime()
-			wrapper.statusSize = info.Size()
-		}
-	}
 	if config.StatusToken != "" {
 		if len(config.StatusKeys) == 0 {
 			return nil, errors.New("status token supplied without signing keys")
@@ -298,6 +292,15 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		} else {
 			wrapper.statusVersion, wrapper.statusVersionSet, wrapper.statusDigest = version, true, digest
 			wrapper.statusLookup = lookup
+		}
+	}
+	// Only seed the status-file change detector when a live lookup is already
+	// installed. With no/ stale startup token the file must be read on the
+	// first call, so an already-present fresh status_file can recover the gate.
+	if config.StatusFile != "" && wrapper.statusLookup != nil {
+		if info, err := os.Stat(config.StatusFile); err == nil {
+			wrapper.statusMod = info.ModTime()
+			wrapper.statusSize = info.Size()
 		}
 	}
 	if config.Broker != nil && config.Broker.StatusCheck == nil {

@@ -632,8 +632,18 @@ func TestP4DCompiledStaleStatusLoadsAndFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stale compiled status token made config unloadable: %v", err)
 	}
-	// A consequential (side_effect) call is denied because status is stale;
-	// a pure read is still allowed by the explicit read policy.
+	if w.currentStatusLookup() != nil {
+		t.Fatal("stale startup token installed a live lookup")
+	}
+	if rendered := string(w.metrics.Render()); !strings.Contains(rendered, "agentid_verification_failures_total 1") {
+		t.Fatalf("stale startup token did not record a verification failure: %s", rendered)
+	}
+	// A pure read is still allowed by the explicit read policy when the live
+	// lookup is absent.
+	if resp := callTool(t, w, "lookup_ticket", map[string]any{"ticket_id": "t1"}); AsMap(resp["error"]) != nil {
+		t.Fatalf("pure read denied under stale startup token: %v", resp["error"])
+	}
+	// A consequential (side_effect) call is denied because status is stale.
 	resp := callTool(t, w, "purchase_ads", map[string]any{
 		"account": "acme", "amount": 100, "currency": "USD"})
 	if AsMap(resp["error"]) == nil {
@@ -651,8 +661,19 @@ func TestP4DCompiledStaleStatusLoadsAndFailsClosed(t *testing.T) {
 	if err := w.IngestStatusPush(fresh); err != nil {
 		t.Fatalf("fresh push after stale startup refused: %v", err)
 	}
+	if w.currentStatusLookup() == nil || !w.statusVersionSet || w.statusVersion != 2 {
+		t.Fatalf("fresh push did not install the live lookup/version pin (lookup=%v set=%v version=%d)",
+			w.currentStatusLookup() != nil, w.statusVersionSet, w.statusVersion)
+	}
 	if resp := callTool(t, w, "lookup_ticket", map[string]any{"ticket_id": "t1"}); AsMap(resp["error"]) != nil {
 		t.Fatalf("call still denied after fresh status push: %v", resp["error"])
+	}
+	// The side_effect call is no longer denied for status (it now fails on
+	// the profile's approval requirement, if any).
+	resp = callTool(t, w, "purchase_ads", map[string]any{
+		"account": "acme", "amount": 100, "currency": "USD"})
+	if reason := lastReceiptReason(t, w); strings.Contains(reason, ChainErrStatusUnavailable) {
+		t.Fatalf("status still unavailable after fresh push: reason=%s resp=%v", reason, resp)
 	}
 }
 
@@ -698,5 +719,134 @@ func TestP4DStatusPushReadError400(t *testing.T) {
 	})
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "status push body unreadable") {
 		t.Fatalf("read error response = %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// P4-D (adversarial final P3): token without keys is a hard config error;
+// a stale token records a verification failure while still loading.
+func TestP4DStatusTokenWithoutKeysFailsAndStaleTokenRecordsMetric(t *testing.T) {
+	cfg, _ := p4cWriteConfig(t)
+	signer, _ := newSigner(t, "p4d_metric_status")
+	now := int(time.Now().Unix())
+	stale, err := BuildStatusToken(DefaultStatusListURI, []int{StatusValid, StatusValid}, signer, now-1000, now+600, 300, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.StatusToken = stale
+	cfg.StatusKeys = nil
+	if _, err := NewMCPWrapper(cfg); err == nil || !strings.Contains(err.Error(), "without signing keys") {
+		t.Fatalf("status token without keys accepted: %v", err)
+	}
+
+	cfg2, _ := p4cWriteConfig(t)
+	cfg2.StatusToken = stale
+	cfg2.StatusKeys = signer.PublicKeys()
+	cfg2.Profile = mcpTestProfile()
+	w, err := NewMCPWrapper(cfg2)
+	if err != nil {
+		t.Fatalf("stale startup token made NewMCPWrapper fail: %v", err)
+	}
+	if rendered := string(w.metrics.Render()); !strings.Contains(rendered, "agentid_verification_failures_total 1") {
+		t.Fatalf("stale startup did not increment verification failures: %s", rendered)
+	}
+}
+
+// P4-D (adversarial final P3): a non-object status_list is rejected at load,
+// and malformed uri/idx types are rejected by the shared status-ref reader.
+func TestP4DDelegationStatusRefValidation(t *testing.T) {
+	base := func(statusList any) map[string]any {
+		return map[string]any{
+			"id": "dlg_x", "chain_depth": 1, "issued_at": "2030-01-01T00:00:00Z",
+			"expires_at": "2031-01-01T00:00:00Z", "status_list": statusList,
+		}
+	}
+	if _, err := DelegationFromMap(base("not-an-object")); err == nil ||
+		!strings.Contains(err.Error(), "status_list must be an object") {
+		t.Fatalf("non-object status_list accepted: %v", err)
+	}
+	for _, bad := range []map[string]any{
+		{"uri": DefaultStatusListURI, "idx": -1},
+		{"uri": DefaultStatusListURI, "idx": "zero"},
+		{"uri": DefaultStatusListURI, "idx": 1.5},
+		{"uri": 42, "idx": 0},
+	} {
+		if _, _, err := statusRefFromDelegation(Delegation{StatusList: bad}); err == nil {
+			t.Errorf("bad status_list %v accepted", bad)
+		}
+	}
+
+	// Directly constructed delegation with a malformed status_list fails the
+	// chain status check used by broker/approval authority paths.
+	cfg, _ := p4cWriteConfig(t)
+	cfg.Chain[0].StatusList = map[string]any{"uri": DefaultStatusListURI}
+	w, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.checkChainStatus(); err == nil || !strings.Contains(err.Error(), "status_list.idx") {
+		t.Fatalf("checkChainStatus accepted a delegation without status_list.idx: %v", err)
+	}
+}
+
+// P4-D (adversarial final P3): a stale startup status token still recovers from
+// an already-present fresh status_file on the first call.
+func TestP4DStaleStartupRecoversFromExistingStatusFile(t *testing.T) {
+	t.Setenv("TEST_TOKEN", "test-secret")
+	mandatePath, toolsPath := compileFixtures(t, reloadDownstream(t))
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath, "--out", out); code != 0 {
+		t.Fatalf("compile exit %d stderr=%s", code, errOut)
+	}
+	priv, err := os.ReadFile(filepath.Join(out, "signer.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	privKey, err := ParsePrivatePEM(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubPEM, err := PublicPEMFromPrivate(privKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compileSigner, err := NewDevSigner(priv, pubPEM, "dev_signer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := int(time.Now().Unix())
+	stale, err := BuildStatusToken(DefaultStatusListURI, []int{StatusValid, StatusValid},
+		compileSigner, now-1000, now+600, 300, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "status.token"), []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := BuildStatusToken(DefaultStatusListURI, []int{StatusValid, StatusValid},
+		compileSigner, now, now+600, 300, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusFilePath := filepath.Join(out, "status-file.jwt")
+	if err := os.WriteFile(statusFilePath, []byte(fresh), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc := readMCPJSON(t, out)
+	doc["status_file"] = statusFilePath
+	writeMCPJSON(t, out, doc)
+
+	w, err := LoadMCPWrapper(filepath.Join(out, "mcp.json"))
+	if err != nil {
+		t.Fatalf("load with stale token + fresh status_file failed: %v", err)
+	}
+	if w.currentStatusLookup() != nil {
+		t.Fatal("stale startup token installed a lookup before the first call")
+	}
+	if resp := callTool(t, w, "lookup_ticket", map[string]any{"ticket_id": "t1"}); AsMap(resp["error"]) != nil {
+		t.Fatalf("first call did not recover from existing status_file: %v", resp["error"])
+	}
+	if w.currentStatusLookup() == nil || w.statusVersion != 2 {
+		t.Fatalf("status_file recovery failed: lookup=%v version=%d",
+			w.currentStatusLookup() != nil, w.statusVersion)
 	}
 }
