@@ -3,6 +3,7 @@ package agentid
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +41,7 @@ type ExcludedPath struct {
 
 type CoverageReport struct {
 	Grade          string          `json:"grade"`
+	GradeBasis     string          `json:"grade_basis,omitempty"`
 	Paths          []PathCoverage  `json:"paths"`
 	Uncovered      []UncoveredPath `json:"uncovered"`
 	Excluded       []ExcludedPath  `json:"excluded"`
@@ -49,6 +51,7 @@ type CoverageReport struct {
 
 type CoverageEvidence struct {
 	Owner                    string
+	ResolvedCredentialNames  []string
 	AlternateCredentialNames []string
 	EgressDigest             string
 	OSConfDigest             string
@@ -56,25 +59,36 @@ type CoverageEvidence struct {
 }
 
 type configDigestTool struct {
-	Name          string   `json:"name"`
-	Action        string   `json:"action"`
-	System        string   `json:"system"`
-	Stage         string   `json:"stage"`
-	Effect        string   `json:"effect,omitempty"`
-	DownstreamURL string   `json:"downstream_url,omitempty"`
-	CredentialEnv string   `json:"credential_env,omitempty"`
-	AllowedArgs   []string `json:"allowed_args,omitempty"`
+	Name            string   `json:"name"`
+	Action          string   `json:"action"`
+	System          string   `json:"system"`
+	Stage           string   `json:"stage"`
+	Effect          string   `json:"effect,omitempty"`
+	Provenance      string   `json:"provenance,omitempty"`
+	SensitivityTier string   `json:"sensitivity_tier,omitempty"`
+	BudgetKey       string   `json:"budget_key,omitempty"`
+	ResourceType    string   `json:"resource_type,omitempty"`
+	ResourceIDField string   `json:"resource_id_field,omitempty"`
+	DownstreamURL   string   `json:"downstream_url,omitempty"`
+	DownstreamMeth  string   `json:"downstream_method,omitempty"`
+	CredentialEnv   string   `json:"credential_env,omitempty"`
+	SessionScoped   bool     `json:"session_scoped,omitempty"`
+	AllowedArgs     []string `json:"allowed_args,omitempty"`
 }
 
 type configDigestInput struct {
-	Tools           []configDigestTool `json:"tools"`
-	Mode            string             `json:"mode,omitempty"`
-	AllowUnmapped   bool               `json:"allow_unmapped,omitempty"`
-	StrictUnmapped  bool               `json:"strict_unmapped,omitempty"`
-	ChainIDs        []string           `json:"chain_ids,omitempty"`
-	RequireTrusted  bool               `json:"require_trusted_approver,omitempty"`
-	ShadowExpiresAt string             `json:"shadow_expires_at,omitempty"`
-	HookBinary      string             `json:"hook_binary,omitempty"`
+	Tools               []configDigestTool `json:"tools"`
+	Mode                string             `json:"mode,omitempty"`
+	Fleet               string             `json:"fleet,omitempty"`
+	AllowUnmapped       bool               `json:"allow_unmapped,omitempty"`
+	StrictUnmapped      bool               `json:"strict_unmapped,omitempty"`
+	ChainIDs            []string           `json:"chain_ids,omitempty"`
+	ShadowExpiresAt     string             `json:"shadow_expires_at,omitempty"`
+	HookBinary          string             `json:"hook_binary,omitempty"`
+	AutoRegisterTools   bool               `json:"auto_register_tools,omitempty"`
+	AutoRegisterSystem  string             `json:"auto_register_system,omitempty"`
+	AttestationBindings string             `json:"attestation_bindings_file,omitempty"`
+	LifecycleDirs       []string           `json:"lifecycle_dirs,omitempty"`
 }
 
 // EffectiveConfigDigest is the gate's effective config digest (P8-R07): a
@@ -98,8 +112,10 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 		sort.Strings(args)
 		tools = append(tools, configDigestTool{
 			Name: tool.Name, Action: tool.Action, System: tool.System, Stage: tool.Stage,
-			Effect: tool.Effect, DownstreamURL: tool.DownstreamURL,
-			CredentialEnv: tool.CredentialEnv, AllowedArgs: args,
+			Effect: tool.Effect, Provenance: tool.Provenance, SensitivityTier: tool.SensitivityTier,
+			BudgetKey: tool.BudgetKey, ResourceType: tool.ResourceType, ResourceIDField: tool.ResourceIDField,
+			DownstreamURL: tool.DownstreamURL, DownstreamMeth: tool.DownstreamMethod,
+			CredentialEnv: tool.CredentialEnv, SessionScoped: tool.SessionScoped, AllowedArgs: args,
 		})
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
@@ -108,10 +124,12 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 		chainIDs = append(chainIDs, delegation.ID)
 	}
 	return configDigestInput{
-		Tools: tools, Mode: cfg.Mode, AllowUnmapped: cfg.AllowUnmapped,
+		Tools: tools, Mode: cfg.Mode, Fleet: cfg.Fleet, AllowUnmapped: cfg.AllowUnmapped,
 		StrictUnmapped: cfg.StrictUnmapped, ChainIDs: chainIDs,
-		ShadowExpiresAt: cfg.ShadowExpiresAt,
-		HookBinary:      cfg.HookBinary,
+		ShadowExpiresAt:   cfg.ShadowExpiresAt,
+		HookBinary:        cfg.HookBinary,
+		AutoRegisterTools: cfg.AutoRegisterTools, AutoRegisterSystem: cfg.AutoRegisterSystem,
+		AttestationBindings: cfg.AttestationBindingsFile, LifecycleDirs: cfg.LifecycleDirs,
 	}
 }
 
@@ -119,8 +137,15 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 // group/world-writable (NB-E003/NB-E004 predicate for coverage).
 func checkConfigIntegrity(cfg MCPWrapperConfig) (bool, string) {
 	if cfg.ConfigPath != "" {
-		if writable, err := fileGroupOrWorldWritable(cfg.ConfigPath); err == nil && writable {
+		writable, err := fileGroupOrWorldWritable(cfg.ConfigPath)
+		if err != nil {
+			return false, "gate config is unreadable (NB-E003): " + err.Error()
+		}
+		if writable {
 			return false, "config file is group/world-writable (NB-E003)"
+		}
+		if cfg.ConfigDigestPin == "" {
+			return false, "file-deployed gate config has no digest pin (NB-E004)"
 		}
 	}
 	if cfg.ConfigDigestPin != "" && cfg.ConfigDigestPin != EffectiveConfigDigest(cfg) {
@@ -156,15 +181,18 @@ func GenerateCoverageReport(cfg MCPWrapperConfig, evidence CoverageEvidence) Cov
 	}
 	worst := "G4"
 	for _, tool := range cfg.Tools {
-		if tool.Stage == StageRead {
+		if tool.Stage == StageRead && (tool.Effect == "" || tool.Effect == "read") {
 			report.Excluded = append(report.Excluded, ExcludedPath{
 				Harness: "mcp", Tool: tool.Name, System: tool.System, Reason: "non-consequential",
 			})
 			continue
 		}
-		custody := tool.DownstreamURL != "" && tool.CredentialEnv != ""
+		custody := (tool.DownstreamURL != "" && tool.CredentialEnv != "") || tool.Connector != nil
+		if tool.CredentialEnv != "" && !evidence.credentialResolved(tool.CredentialEnv) {
+			custody = false
+		}
 		noAlternate := tool.CredentialEnv == "" || !alternate[tool.CredentialEnv]
-		gateOnPath := tool.DownstreamURL != ""
+		gateOnPath := tool.DownstreamURL != "" || tool.Connector != nil
 		var missing []string
 		if !custody {
 			missing = append(missing, "custody")
@@ -190,9 +218,9 @@ func GenerateCoverageReport(cfg MCPWrapperConfig, evidence CoverageEvidence) Cov
 			continue
 		}
 		grade := "G2"
-		if evidence.EgressDigest != "" {
+		if validEvidenceDigest(evidence.EgressDigest) {
 			grade = "G3"
-			if evidence.OSConfDigest != "" {
+			if validEvidenceDigest(evidence.OSConfDigest) {
 				grade = "G4"
 			}
 		}
@@ -210,8 +238,42 @@ func GenerateCoverageReport(cfg MCPWrapperConfig, evidence CoverageEvidence) Cov
 	} else if len(report.Paths) > 0 {
 		report.Grade = worst
 	}
+	switch report.Grade {
+	case "G2":
+		report.GradeBasis = "code-verified predicates (custody, no-alternate inspection input, gate-on-path, config integrity)"
+	case "G3", "G4":
+		report.GradeBasis = "code-verified predicates plus operator-supplied deployment evidence digests (format-verified and bound into evidence_digest; artifact content verification is deployment evidence, D-15)"
+	case "UNCOVERED":
+		report.GradeBasis = "one or more consequential paths failed the coverage predicate"
+	default:
+		report.GradeBasis = "no consequential covered paths"
+	}
 	report.EvidenceDigest = coverageEvidenceDigest(report)
 	return report
+}
+
+var evidenceDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// validEvidenceDigest reports whether a G3/G4 evidence artifact digest is
+// well-formed. Artifact content verification is deployment evidence
+// (DEFERRED D-15); code verifies format and binds digests into the report
+// evidence digest, never merely the operator's assertion of grade.
+func validEvidenceDigest(digest string) bool {
+	return evidenceDigestPattern.MatchString(digest)
+}
+
+// credentialResolved reports whether the evidence says this credential name
+// resolves gate-side (doctor passes names present in the gate environment).
+func (e CoverageEvidence) credentialResolved(name string) bool {
+	if len(e.ResolvedCredentialNames) == 0 {
+		return true
+	}
+	for _, candidate := range e.ResolvedCredentialNames {
+		if candidate == name {
+			return true
+		}
+	}
+	return false
 }
 
 func gradeRank(grade string) int {
@@ -260,12 +322,16 @@ func ScrubChildEnv(env []string, secretNames []string) []string {
 
 func credentialShapedName(name string) bool {
 	upper := strings.ToUpper(name)
-	for _, suffix := range []string{"_SECRET", "_TOKEN", "_API_KEY", "_PRIVATE_KEY", "_PASSWORD", "_PASSWD"} {
+	for _, suffix := range []string{"_SECRET", "_TOKEN", "_API_KEY", "_PRIVATE_KEY", "_PASSWORD", "_PASSWD", "_SECRET_KEY", "_CREDENTIAL", "_CREDENTIALS", "_CONNECTION_STRING"} {
 		if strings.HasSuffix(upper, suffix) {
 			return true
 		}
 	}
-	return upper == "AWS_SECRET_ACCESS_KEY"
+	switch upper {
+	case "SECRET", "TOKEN", "PASSWORD", "AWS_SECRET_ACCESS_KEY", "DATABASE_URL":
+		return true
+	}
+	return strings.Contains(upper, "CREDENTIAL") || strings.HasSuffix(upper, "_DATABASE_URL")
 }
 
 // InspectEnvironmentForSecrets returns which of the named credential
@@ -322,4 +388,21 @@ func irreversibleEffectClass(effect, stage string) bool {
 		return true
 	}
 	return false
+}
+
+// CoverageReportForWrapper generates the report over static config tools
+// plus auto-registered snapshot tools (P8-R05: every configured tool).
+func (w *MCPWrapper) CoverageReportForWrapper(evidence CoverageEvidence) CoverageReport {
+	cfg := w.config
+	seen := map[string]bool{}
+	for _, tool := range cfg.Tools {
+		seen[tool.Name] = true
+	}
+	for _, tool := range w.toolSnapshot() {
+		if !seen[tool.Name] {
+			cfg.Tools = append(cfg.Tools, tool)
+			seen[tool.Name] = true
+		}
+	}
+	return GenerateCoverageReport(cfg, evidence)
 }

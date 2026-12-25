@@ -3882,25 +3882,42 @@ func cmdDoctorCoverage(path, owner, egressDigest, osDigest string, stdout, stder
 	}
 	wrapper, err := LoadMCPWrapper(path)
 	if err != nil {
+		// P8-R05: a refused config still yields a generated UNCOVERED record.
+		report := CoverageReport{
+			Grade: "UNCOVERED", GradeBasis: "gate config refused to load",
+			Paths: []PathCoverage{}, Uncovered: []UncoveredPath{{
+				Harness: "mcp", Tool: "(config)", Owner: owner,
+				Reason: sanitizeApprovalReason(err.Error()), Missing: []string{"config_integrity"},
+			}}, Excluded: []ExcludedPath{}, GeneratedAt: time.Now().UTC().Format(timeLayout),
+		}
+		if report.Uncovered[0].Owner == "" {
+			report.Uncovered[0].Owner = "operator"
+		}
+		report.EvidenceDigest = coverageEvidenceDigest(report)
+		data, merr := json.MarshalIndent(report, "", "  ")
+		if merr == nil {
+			fmt.Fprintln(stdout, string(data))
+		}
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
-	cfg := wrapper.config
+	_ = wrapper.config
 	evidence := CoverageEvidence{
 		Owner:                    owner,
 		AlternateCredentialNames: InspectEnvironmentForSecrets(os.Environ(), wrapper.credentialEnvNames()),
+		ResolvedCredentialNames:  InspectEnvironmentForSecrets(os.Environ(), wrapper.credentialEnvNames()),
 		EgressDigest:             egressDigest,
 		OSConfDigest:             osDigest,
 	}
-	report := GenerateCoverageReport(cfg, evidence)
+	// P8-R05: auto-registered tools appear in the report too.
+	report := wrapper.CoverageReportForWrapper(evidence)
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
 	fmt.Fprintln(stdout, string(data))
-	fmt.Fprintf(stdout, "grade: %s (evidence %s)\n", report.Grade, report.EvidenceDigest)
-	if len(report.Uncovered) > 0 {
+	if len(report.Uncovered) > 0 || len(report.Paths) == 0 {
 		return 1
 	}
 	return 0

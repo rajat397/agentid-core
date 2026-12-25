@@ -203,7 +203,7 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 		// second time, so the gate response goes back to the client directly.
 		return false, mustJSON(response)
 	}
-	if p.wrapper.config.Mode == OperatorModeShadow {
+	if p.wrapper.shadowActive() {
 		verdict, ok := shadowVerdictOf(response)
 		if !ok {
 			// Fail closed: drift, credential, downstream-fail and other

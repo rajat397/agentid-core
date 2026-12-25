@@ -540,6 +540,11 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		Mode: config.Mode, Tools: config.Tools, AllowUnmapped: config.AllowUnmapped,
 		StrictUnmapped: config.StrictUnmapped, Chain: []Delegation{delegation},
 		RequireTrustedApprover: config.RequireTrustedApprover,
+		Fleet:                  config.Fleet, ApproverRegistrySource: config.ApproverRegistrySource,
+		LifecycleDirs:   []string{config.KillSwitchDir, config.BreakGlassDir, config.RecertificationDir},
+		ShadowExpiresAt: config.ShadowExpiresAt, HookBinary: config.HookBinary,
+		AutoRegisterTools: config.AutoRegisterTools, AutoRegisterSystem: config.AutoRegisterSystem,
+		AttestationBindingsFile: config.AttestationBindingsFile,
 	})
 	configData, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {

@@ -176,6 +176,11 @@ func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
 	if w.approvalAuthTokenOverride != "" {
 		w.config.ApprovalAuthToken = w.approvalAuthTokenOverride
 	}
+	// P8-R07: receipts and shadow guard must run on the candidate's effective
+	// config identity, recomputed after preserved-component mutations.
+	w.configDigest = EffectiveConfigDigest(w.config)
+	integrityOK, _ := checkConfigIntegrity(w.config)
+	w.configIntegrity = integrityOK
 	w.setToolSnapshot(candidate.toolSnapshot())
 	w.bundlePolicy = candidate.bundlePolicy
 	w.statusLookup = candidate.statusLookup

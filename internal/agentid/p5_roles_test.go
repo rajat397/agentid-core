@@ -85,12 +85,17 @@ func TestP5ActionFromStripsReservedAllowedArgs(t *testing.T) {
 	}
 	for _, key := range []string{
 		"principal", "actor", "approver", "caps", "delegation_id", "policy_digest",
-		"resource", "external_ref", "approval_request_id", "effect", "budget_key",
+		"resource", "external_ref", "approval_request_id", "budget_key",
 		"sensitivity_tier",
 	} {
 		if _, present := action[key]; present {
 			t.Fatalf("reserved allowed arg %q leaked into action: %v", key, action[key])
 		}
+	}
+	// effect is gate-derived from the mapping (P4-C), never agent-supplied:
+	// the attacker value ("attacker-value") must not survive.
+	if action["effect"] != mapping.Effect {
+		t.Fatalf("agent-supplied effect leaked or mapping effect lost: action=%v mapping=%v", action["effect"], mapping.Effect)
 	}
 }
 

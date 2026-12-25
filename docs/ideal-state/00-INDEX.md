@@ -85,7 +85,7 @@ The spec is ready to implement against. All pass-3 residuals are closed; disposi
 | P5 | Principal, agent and approver are distinct signed roles | `points/P05-roles-identities.md` | designed | 2026-12-22 |
 | P6 | Agent identity is attested, not declared | `points/P06-attested-identity.md` | designed | 2026-12-22 |
 | P7 | Approval is bound, single-use and contextual | `points/P07-bound-approval.md` | implemented | 2026-12-25 |
-| P8 | There is exactly one path | `points/P08-one-path.md` | implemented | 2026-12-25 |
+| P8 | There is exactly one path | `points/P08-one-path.md` | partial | 2026-12-25 |
 | P9 | Credentials are brokered just in time | `points/P09-credential-brokering.md` | designed | 2026-12-22 |
 | P10 | The envelope is canonical and the executed action is the decided action | `points/P10-canonical-envelope.md` | designed | 2026-12-22 |
 | P11 | Decision semantics are explicit and explainable | `points/P11-decision-semantics.md` | designed | 2026-12-22 |

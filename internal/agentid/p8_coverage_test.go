@@ -22,16 +22,21 @@ func TestP8CoverageGradesNeverInferredUpward(t *testing.T) {
 	if report.EvidenceDigest == "" {
 		t.Fatal("report missing evidence digest")
 	}
-	egress := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "sha256:egress-artifact"})
+	egress := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "sha256:" + strings.Repeat("a", 64)})
 	if egress.Paths[0].Grade != "G3" || egress.Grade != "G3" {
 		t.Fatalf("egress evidence did not yield G3: %+v", egress)
 	}
-	confined := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "sha256:e", OSConfDigest: "sha256:o"})
+	confined := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "sha256:" + strings.Repeat("a", 64), OSConfDigest: "sha256:" + strings.Repeat("b", 64)})
 	if confined.Paths[0].Grade != "G4" {
 		t.Fatalf("os evidence did not yield G4: %+v", confined.Paths[0])
 	}
+	// Arbitrary operator strings are not evidence (format-verified).
+	bogus := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "trust-me", OSConfDigest: "also-fake"})
+	if bogus.Paths[0].Grade != "G2" {
+		t.Fatalf("arbitrary evidence strings inferred above G2: %+v", bogus.Paths[0])
+	}
 	// OS evidence without egress stays G2 (ladder is strict).
-	onlyOS := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", OSConfDigest: "sha256:o"})
+	onlyOS := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", OSConfDigest: "sha256:" + strings.Repeat("b", 64)})
 	if onlyOS.Paths[0].Grade != "G2" {
 		t.Fatalf("OS-only evidence inferred above G2: %+v", onlyOS.Paths[0])
 	}
@@ -214,7 +219,7 @@ func TestP8ExpiredShadowDoesNotForward(t *testing.T) {
 		cfg := MCPWrapperConfig{
 			Mode: OperatorModeShadow, ShadowExpiresAt: expires,
 			Tools: []ToolMapping{{
-				Name: "do_x", Action: "x.do", System: "sys", Stage: StageSideEffect,
+				Name: "do_x", Action: "x.do", System: "sys", Stage: StageSideEffect, Effect: "write",
 				Provenance: ProvenanceTrusted, DownstreamURL: downstream.URL,
 				DownstreamMethod: "POST", CredentialEnv: "P8_SHADOW_SECRET",
 				AllowedArgs:  []string{"thing_id", "amount", "currency"},
@@ -244,5 +249,86 @@ func TestP8ExpiredShadowDoesNotForward(t *testing.T) {
 	call(build("2020-01-01T00:00:00Z"))
 	if atomic.LoadInt64(&hits) != 1 {
 		t.Fatalf("expired shadow forwarded downstream: hits=%d", atomic.LoadInt64(&hits))
+	}
+}
+
+// P8-R07 (adversarial finding 3): security-relevant config fields are inside
+// the effective digest (fleet downgrade and budget-key tamper are visible).
+func TestP8DigestCoversFleetAndBudgetKey(t *testing.T) {
+	base := p8TestConfig()
+	base.Tools[0].BudgetKey = "ads"
+	digest := EffectiveConfigDigest(base)
+	flipped := base
+	flipped.Fleet = "production"
+	if EffectiveConfigDigest(flipped) == digest {
+		t.Fatal("fleet flip did not change effective config digest")
+	}
+	flipped.Fleet = base.Fleet
+	flipped.Tools = append([]ToolMapping{}, base.Tools...)
+	flipped.Tools[0].BudgetKey = "other"
+	if EffectiveConfigDigest(flipped) == digest {
+		t.Fatal("budget-key tamper did not change effective config digest")
+	}
+}
+
+// P8-R07 (adversarial finding 4): reload propagates the candidate digest and
+// integrity state; receipts then carry the new policy digest.
+func TestP8ReloadPropagatesConfigDigest(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	oldDigest := w.configDigest
+	cfg := w.config
+	cfg.Tools = append(append([]ToolMapping{}, cfg.Tools...), ToolMapping{
+		Name: "extra", Action: "extra.do", System: "sys", Stage: StageRead,
+	})
+	candidate, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.applyReload(candidate); err != nil {
+		t.Fatal(err)
+	}
+	if w.configDigest == oldDigest || w.configDigest != EffectiveConfigDigest(w.config) {
+		t.Fatalf("reload digest stale: wrapper=%s effective=%s old=%s",
+			w.configDigest, EffectiveConfigDigest(w.config), oldDigest)
+	}
+}
+
+// P8-R06 (adversarial finding 5): shadow never executes a child-forward
+// (uncovered) tool, even when the action is otherwise valid.
+func TestP8ShadowBlocksChildForwardTool(t *testing.T) {
+	w, calls, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Mode = OperatorModeShadow
+	cfg.Tools[0].DownstreamURL = ""
+	cfg.Tools[0].CredentialEnv = ""
+	cfg.Tools[0].Effect = "spend"
+	shadow, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := shadow.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{"account": "a1", "amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) == nil {
+		t.Fatal("shadow executed a child-forward irreversible tool")
+	}
+	if atomic.LoadInt64(calls) != 0 {
+		t.Fatalf("downstream hits = %d, want 0", atomic.LoadInt64(calls))
+	}
+}
+
+// P8-R01 (adversarial finding 2): a read-stage tool with a spend effect is
+// consequential, never excluded.
+func TestP8ReadStageSpendEffectIsConsequential(t *testing.T) {
+	cfg := p8TestConfig()
+	cfg.Tools[0].Stage = StageRead
+	cfg.Tools[0].Effect = "spend"
+	report := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops"})
+	if len(report.Excluded) != 0 {
+		t.Fatalf("read+spend tool excluded as non-consequential: %+v", report.Excluded)
+	}
+	if len(report.Paths) != 1 {
+		t.Fatalf("read+spend tool not classified as a covered path: %+v", report)
 	}
 }

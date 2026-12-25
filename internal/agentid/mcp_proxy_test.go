@@ -39,7 +39,7 @@ func proxyTestWrapper(t *testing.T, withWorkflow bool) *MCPWrapper {
 			Name: "purchase", Action: "ad.credit.purchase", System: "meta-ads",
 			ResourceType: "ad_credit_account",
 			AllowedArgs:  []string{"amount", "currency", "stage", "system", "provenance"},
-			Stage:        StageSideEffect, Provenance: ProvenanceTrusted,
+			Stage:        StageSideEffect, Provenance: ProvenanceTrusted, Effect: "write",
 		}},
 		Chain: []Delegation{delegation}, Profile: proxyProfile(),
 		RootKeyPEM: publicPEM, Signer: signer,

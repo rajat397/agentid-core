@@ -51,7 +51,7 @@ func mcpTestWrapper(t *testing.T, statusToken string, statusKeys map[string]stri
 		Name: "purchase_ad_credit", Action: "ad.credit.purchase", System: "meta-ads",
 		ResourceType: "ad_credit_account", ResourceIDField: "account",
 		AllowedArgs: []string{"amount", "currency"},
-		Stage:       StageSideEffect, Provenance: ProvenanceTrusted,
+		Stage:       StageSideEffect, Provenance: ProvenanceTrusted, Effect: "write",
 		DownstreamURL: ads.URL, CredentialEnv: "MOCK_ADS_CREDENTIAL",
 	}
 	config := MCPWrapperConfig{
