@@ -537,6 +537,8 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	// P8-R07: stamp the effective-config digest pin (NB-E004). The loader
 	// recomputes it from the loaded wrapper config and refuses a mismatch.
 	stampProfile, _ := ProfileFromMap(profileDoc)
+	stampRecertify, _ := time.ParseDuration(config.RecertifyEvery)
+	stampTTL, _ := time.ParseDuration(config.BundleTTL)
 	config.ConfigDigestPin = EffectiveConfigDigest(MCPWrapperConfig{Profile: stampProfile,
 		Mode: config.Mode, Tools: config.Tools, AllowUnmapped: config.AllowUnmapped,
 		StrictUnmapped: config.StrictUnmapped, Chain: []Delegation{delegation},
@@ -548,7 +550,10 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		UnknownEffectRule:            config.UnknownEffectRule,
 		AutoRegisterTrustAnnotations: config.AutoRegisterTrustAnnotations,
 		RequireAttestation:           config.RequireAttestation, TrustDomainAllowlist: config.TrustDomainAllowlist,
-		AttestationBindingsFile: config.AttestationBindingsFile,
+		AttestationBindingsFile:  config.AttestationBindingsFile,
+		MaxAttestationAgeSeconds: config.MaxAttestationAgeSeconds,
+		RecertifyEvery:           stampRecertify, BreakGlassRule: config.BreakGlass,
+		BundleTTL: stampTTL,
 	})
 	configData, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {

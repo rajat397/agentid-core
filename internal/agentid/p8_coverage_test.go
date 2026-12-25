@@ -451,3 +451,21 @@ func TestP8DigestCoversProfile(t *testing.T) {
 		t.Fatal("profile weakening did not change effective config digest")
 	}
 }
+
+// P8-R07 (adversarial round-3 finding 1): attestation freshness and
+// unknown-effect rule content are inside the effective digest.
+func TestP8DigestCoversAttestationAgeAndUnknownRule(t *testing.T) {
+	base := p8TestConfig()
+	base.Profile = mcpTestProfile()
+	digest := EffectiveConfigDigest(base)
+	flipped := base
+	flipped.MaxAttestationAgeSeconds = 300
+	if EffectiveConfigDigest(flipped) == digest {
+		t.Fatal("max_attestation_age_seconds flip did not change digest")
+	}
+	flipped.MaxAttestationAgeSeconds = base.MaxAttestationAgeSeconds
+	flipped.UnknownEffectRule = &UnknownEffectRule{ApproverRole: "finance-lead", Dual: true}
+	if EffectiveConfigDigest(flipped) == digest {
+		t.Fatal("unknown-effect rule content did not change digest")
+	}
+}

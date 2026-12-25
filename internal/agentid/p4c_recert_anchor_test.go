@@ -74,6 +74,7 @@ func TestP4CRecertAnchorsOnMandateIssuedAtNotBundleIssuedAt(t *testing.T) {
 	doc["mandate_issued_at"] = now.Add(-48 * time.Hour).Format(time.RFC3339)
 	doc["bundle_issued_at"] = now.Format(time.RFC3339)
 	doc["recertify_every"] = "24h"
+	delete(doc, "config_digest_pin") // P8: post-compile edits invalidate the stamp
 	writeMCPJSON(t, out, doc)
 
 	w, err := LoadMCPWrapper(filepath.Join(out, "mcp.json"))

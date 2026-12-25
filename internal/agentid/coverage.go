@@ -95,6 +95,13 @@ type configDigestInput struct {
 	AutoRegisterTrustAnn bool               `json:"auto_register_trust_annotations,omitempty"`
 	RequireAttestation   bool               `json:"require_attestation,omitempty"`
 	TrustDomainAllowlist []string           `json:"trust_domain_allowlist,omitempty"`
+	MaxAttestationAge    int                `json:"max_attestation_age_seconds,omitempty"`
+	UnknownEffectRole    string             `json:"unknown_effect_role,omitempty"`
+	UnknownEffectDual    bool               `json:"unknown_effect_dual,omitempty"`
+	RecertifyEvery       string             `json:"recertify_every,omitempty"`
+	BreakGlassRole       string             `json:"break_glass_role,omitempty"`
+	BundleTTL            string             `json:"bundle_ttl,omitempty"`
+	ProfileURI           string             `json:"profile_uri,omitempty"`
 }
 
 // EffectiveConfigDigest is the gate's effective config digest (P8-R07): a
@@ -132,8 +139,31 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 	profileDigest := ""
 	if digest, err := cfg.Profile.Digest(); err == nil {
 		profileDigest = digest
+	} else {
+		// Fail visible: an undigestible profile must not digest as empty.
+		profileDigest = "sha256:profile-undigestible"
+	}
+	recertify := ""
+	if cfg.RecertifyEvery != 0 {
+		recertify = cfg.RecertifyEvery.String()
+	}
+	breakGlassRole := ""
+	if cfg.BreakGlassRule != nil {
+		breakGlassRole = cfg.BreakGlassRule.Role
+	}
+	unknownRole, unknownDual := "", false
+	if cfg.UnknownEffectRule != nil {
+		unknownRole, unknownDual = cfg.UnknownEffectRule.ApproverRole, cfg.UnknownEffectRule.Dual
+	}
+	bundleTTL := ""
+	if cfg.BundleTTL != 0 {
+		bundleTTL = cfg.BundleTTL.String()
 	}
 	return configDigestInput{
+		MaxAttestationAge: cfg.MaxAttestationAgeSeconds,
+		UnknownEffectRole: unknownRole, UnknownEffectDual: unknownDual,
+		RecertifyEvery: recertify, BreakGlassRole: breakGlassRole,
+		BundleTTL: bundleTTL, ProfileURI: cfg.Profile.URI,
 		ProfileDigest: profileDigest, UnknownEffectRule: cfg.UnknownEffectRule != nil,
 		AllowLegacyAmount:    cfg.AllowLegacyAmountApproval,
 		AutoRegisterTrustAnn: cfg.AutoRegisterTrustAnnotations,
