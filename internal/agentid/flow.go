@@ -5,6 +5,15 @@ import (
 	"time"
 )
 
+// AttestationBinding is one (digest, nonce) -> delegation binding recorded
+// by Act only after an otherwise-valid decision (P6-R05).
+type AttestationBinding struct {
+	Digest       string
+	Nonce        string
+	DelegationID string
+	ExpiresAt    time.Time
+}
+
 // ActOptions carries optional evidence into the action path.
 type ActOptions struct {
 	SkipReplayConsume      bool
@@ -17,7 +26,7 @@ type ActOptions struct {
 	MaxAttestationAgeSeconds int
 	RequireAttestation       bool
 	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error
-	AttestationBind          func(digest, nonce, delegationID string, expiresAt time.Time) error
+	AttestationBind          func(bindings []AttestationBinding) error
 	Fleet                    string
 	Approval                 map[string]any
 	At                       string
@@ -80,27 +89,38 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		result.Obligations = append(append([]any{}, result.Obligations...), opts.ExtraObligations...)
 	}
 	// P6-R05: bind attestations only after the combined decision is valid.
+	// The whole set is canonicalized first and recorded by one batch call, so
+	// a bind failure records nothing.
 	if result.Outcome == "valid" && opts.AttestationBind != nil {
+		type pendingBinding struct{ binding AttestationBinding }
+		bindings := []AttestationBinding{}
+		bindErr := ""
 		for _, hop := range chain {
 			if hop.Attestation == nil {
 				continue
 			}
 			attestationJSON, err := CanonicalJSON(hop.Attestation)
 			if err != nil {
-				result.Outcome = "invalid"
-				result.Reason = "WA-E001: attestation unverifiable"
+				bindErr = "WA-E001: attestation unverifiable"
 				break
 			}
 			validUntil, perr := time.Parse(timeLayout, hop.Attestation.ValidUntil)
 			if perr != nil {
-				result.Outcome = "invalid"
-				result.Reason = "WA-E002: attestation expired"
+				bindErr = "WA-E002: attestation expired"
 				break
 			}
-			if err := opts.AttestationBind(DigestSHA256(attestationJSON), hop.Attestation.Nonce, hop.ID, validUntil); err != nil {
+			bindings = append(bindings, AttestationBinding{
+				Digest: DigestSHA256(attestationJSON), Nonce: hop.Attestation.Nonce,
+				DelegationID: hop.ID, ExpiresAt: validUntil,
+			})
+		}
+		if bindErr != "" {
+			result.Outcome = "invalid"
+			result.Reason = bindErr
+		} else if len(bindings) > 0 {
+			if err := opts.AttestationBind(bindings); err != nil {
 				result.Outcome = "invalid"
 				result.Reason = err.Error()
-				break
 			}
 		}
 	}

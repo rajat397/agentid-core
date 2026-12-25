@@ -96,9 +96,10 @@ func (d DevAttestor) Attest() (Attestation, error) {
 	}
 	now := time.Now().UTC()
 	// Canonical digest so equivalent PEM encodings of one key match the gate.
+	// A non-PEM key cannot form a verifiable attestation: fail closed.
 	digest, err := CanonicalCredentialDigest(d.PublicKey)
 	if err != nil {
-		digest = CredentialDigest(d.PublicKey)
+		return Attestation{}, err
 	}
 	return Attestation{
 		Method:           "dev",

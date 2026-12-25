@@ -761,6 +761,7 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 	// combined decision is valid, so a denied (or policy-set-denied) call
 	// never binds and multi-hop checks are atomic as a set.
 	if opts.AttestationReplay != nil {
+		seenInChain := map[string]string{}
 		for _, hop := range chain {
 			if hop.Attestation == nil {
 				continue
@@ -773,7 +774,13 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 			if perr != nil {
 				return fail("WA-E002: attestation expired")
 			}
-			if err := opts.AttestationReplay(DigestSHA256(attestationJSON), hop.Attestation.Nonce, hop.ID, validUntil, false); err != nil {
+			digest := DigestSHA256(attestationJSON)
+			key := digest + "\x00" + hop.Attestation.Nonce
+			if prior, dup := seenInChain[key]; dup && prior != hop.ID {
+				return fail(errAttestationReplay.Error())
+			}
+			seenInChain[key] = hop.ID
+			if err := opts.AttestationReplay(digest, hop.Attestation.Nonce, hop.ID, validUntil, false); err != nil {
 				return fail(err.Error())
 			}
 		}

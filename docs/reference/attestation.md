@@ -23,9 +23,12 @@ The validator checks, before any action, every attested hop:
 3. credential digest equals the canonical SHA-256 of the hop actor's
    `verification_key` (required when an attestation is present; compile pins
    the agent key); equivalent PEM encodings of one key digest identically;
-4. its trust domain is in the gate's `trust_domain_allowlist` (when set);
-5. in production, the attestation method is not `dev` (startup refuses dev
-   attestations with `WA-E005`).
+4. its trust domain is in the gate's `trust_domain_allowlist` (production
+   also requires a non-empty allowlist whenever an attestation is bound);
+5. in production, the attestation method is a production method
+   (`spire`/`mtls`/`sw-attest`): dev attestations are refused at startup
+   (`WA-E005`), and an unattested or unknown-method production chain still
+   starts but is denied at decision time (`WA-E001`/`WA-E003`).
 
 The wrapper additionally binds each attestation digest to the first
 delegation that presented it; presenting the same attestation under a
@@ -56,7 +59,12 @@ This does not yet provide continuous re-attestation mid-delegation — the
 attestation is checked at validation time and expires with its declared
 `ValidUntil` (plus the optional `verified_at` max-age). A deployment that
 needs attestation must refresh delegations (re-issue) or push fresh tokens
-before expiry.
+before expiry. The replay registry is per-wrapper in-process (a restart
+clears it; the short attestation expiry bounds the window). SPIRE issuance
+is library-only for now: the shipped `compile`/`mcp-serve` binaries issue
+dev attestations, so binary deployments cannot obtain a production
+attestation without custom code linking `optional/spire` — a deployment
+may not claim "attested identity" while running a dev attestor.
 
 ## Falsifier
 

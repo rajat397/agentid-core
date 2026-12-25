@@ -619,7 +619,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				MaxAttestationAgeSeconds: w.config.MaxAttestationAgeSeconds,
 				RequireAttestation:       w.config.RequireAttestation,
 				AttestationReplay:        w.replayAttestation,
-				AttestationBind:          w.bindAttestation,
+				AttestationBind:          w.bindAttestations,
 			})
 	}()
 	if err != nil {
@@ -2020,7 +2020,36 @@ func (w *MCPWrapper) replayAttestation(digest, nonce, delegationID string, expir
 }
 
 func (w *MCPWrapper) bindAttestation(digest, nonce, delegationID string, expiresAt time.Time) error {
-	return w.replayAttestation(digest, nonce, delegationID, expiresAt, true)
+	return w.bindAttestations([]AttestationBinding{
+		{Digest: digest, Nonce: nonce, DelegationID: delegationID, ExpiresAt: expiresAt},
+	})
+}
+
+// bindAttestations records a whole binding set atomically: every entry is
+// checked against the registry (with expired entries evicted) before any
+// entry is recorded.
+func (w *MCPWrapper) bindAttestations(bindings []AttestationBinding) error {
+	w.attMu.Lock()
+	defer w.attMu.Unlock()
+	if w.attested == nil {
+		w.attested = map[string]attestationBinding{}
+	}
+	for k, binding := range w.attested {
+		if !binding.expiresAt.IsZero() && !binding.expiresAt.After(time.Now()) {
+			delete(w.attested, k)
+		}
+	}
+	for _, b := range bindings {
+		key := b.Digest + "\x00" + b.Nonce
+		if prior, ok := w.attested[key]; ok && prior.delegationID != b.DelegationID {
+			return errAttestationReplay
+		}
+	}
+	for _, b := range bindings {
+		key := b.Digest + "\x00" + b.Nonce
+		w.attested[key] = attestationBinding{delegationID: b.DelegationID, expiresAt: b.ExpiresAt}
+	}
+	return nil
 }
 
 // SetApprovalAuthToken configures the approval-endpoint bearer credential.

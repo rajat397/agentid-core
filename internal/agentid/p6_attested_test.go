@@ -203,8 +203,13 @@ func TestP6AttestationReplayAcrossDelegationsDenied(t *testing.T) {
 		}
 		return nil
 	}
-	bind := func(digest, nonce, delegationID string, expiresAt time.Time) error {
-		return check(digest, nonce, delegationID, expiresAt, true)
+	bind := func(bindings []AttestationBinding) error {
+		for _, b := range bindings {
+			if err := check(b.Digest, b.Nonce, b.DelegationID, b.ExpiresAt, true); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	opts := ValidationOptions{AttestationReplay: check}
 	// Binding happens in Act after a valid decision; Validate alone is
@@ -554,7 +559,7 @@ func TestP6DeniedCallDoesNotBindAttestation(t *testing.T) {
 	ledger := &Ledger{}
 	actOpts := ActOptions{
 		Signer:            wrapper.config.Signer,
-		AttestationReplay: wrapper.replayAttestation, AttestationBind: wrapper.bindAttestation,
+		AttestationReplay: wrapper.replayAttestation, AttestationBind: wrapper.bindAttestations,
 	}
 	if _, result, err := Act(ledger, chainB, testAction(), ExampleProfile(), issuerPub, actOpts); err != nil || result.Outcome != "valid" {
 		t.Fatalf("valid Act rejected: result=%+v err=%v", result, err)
@@ -569,5 +574,88 @@ func TestP6DeniedCallDoesNotBindAttestation(t *testing.T) {
 	if result := Validate(chainA, testAction(), ExampleProfile(), issuerPub, opts); result.Outcome == "valid" ||
 		!strings.Contains(result.Reason, "WA-E004") {
 		t.Fatalf("replayed attestation accepted after valid bind: %+v", result)
+	}
+}
+
+// P6-R05 (adversarial round-4 finding 1): duplicate attestations inside one
+// presented chain are replay-denied during validation, before any binding.
+func TestP6IntraChainDuplicateAttestationDenied(t *testing.T) {
+	issuer, issuerPub := newSigner(t, "p6_dup_issuer")
+	agent1Signer, _ := newSigner(t, "p6_dup_agent1")
+	agent2Signer, _ := newSigner(t, "p6_dup_agent2")
+	shared := p6Attestation(t, "spire", "example.trust", subPubBytes(t, agent1Signer), time.Hour)
+	shared.Nonce = "shared-nonce"
+
+	hop1, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent1",
+		testConstraints(), "2030-01-01T00:00:00Z", DelegationOptions{
+			Signer: issuer, NoPQ: true, ActorPublicPEM: subPubBytes(t, agent1Signer),
+			Attestor: staticAttestor{attestation: shared},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hop 2 reuses the identical attestation (same digest+nonce) under a
+	// different delegation id. Its credential digest still matches hop 1's
+	// actor key only if hop 2 also pins agent1's key; pin agent1's key so
+	// the binding checks pass and only replay can deny.
+	hop2, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent2",
+		testConstraints(), "2030-01-01T00:00:00Z", DelegationOptions{
+			Signer: agent1Signer, NoPQ: true, Parent: &hop1,
+			ActorPublicPEM: subPubBytes(t, agent1Signer),
+			Attestor:       staticAttestor{attestation: shared},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	opts := ValidationOptions{AttestationReplay: func(digest, nonce, delegationID string, _ time.Time, commit bool) error {
+		key := digest + "\x00" + nonce
+		if prior, ok := seen[key]; ok && prior != delegationID {
+			return errAttestationReplay
+		}
+		if commit {
+			seen[key] = delegationID
+		}
+		return nil
+	}}
+	_ = agent2Signer
+	result := Validate([]Delegation{hop1, hop2}, testAction(), ExampleProfile(), issuerPub, opts)
+	if result.Outcome == "valid" || !strings.Contains(result.Reason, "WA-E004") {
+		t.Fatalf("intra-chain duplicate attestation accepted: %+v", result)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("denied intra-chain duplicate bound %d attestations", len(seen))
+	}
+}
+
+// P6-R02 (adversarial round-4 finding 4): a legacy attestation whose digest
+// was computed over a non-canonical PEM encoding is denied (must re-issue).
+func TestP6NonCanonicalLegacyDigestDenied(t *testing.T) {
+	agentSigner, _ := newSigner(t, "p6_agent_noncanon")
+	actorKey := subPubBytes(t, agentSigner)
+	att := p6Attestation(t, "spire", "example.trust", actorKey, time.Hour)
+	// Legacy raw digest over a whitespace-variant PEM of the same key.
+	variant := "leading comment\n" + string(actorKey)
+	att.CredentialDigest = attest.CredentialDigest([]byte(variant))
+	chain, pub := p6Chain(t, att, actorKey)
+	result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: chain[0].SignerKeys,
+	})
+	if result.Outcome == "valid" || !strings.Contains(result.Reason, "credential digest") {
+		t.Fatalf("non-canonical legacy digest accepted: %+v", result)
+	}
+	// The canonical digest over the same variant passes (canonicalization).
+	att.CredentialDigest = func() string {
+		d, err := attest.CanonicalCredentialDigest([]byte(variant))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}()
+	chain, pub = p6Chain(t, att, actorKey)
+	if result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: chain[0].SignerKeys,
+	}); result.Outcome != "valid" {
+		t.Fatalf("canonical digest over variant PEM rejected: %+v", result)
 	}
 }
