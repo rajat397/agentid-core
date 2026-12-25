@@ -20,9 +20,11 @@ The validator checks, before any action, every attested hop:
 1. attested SPIFFE ID equals the actor's SPIFFE ID;
 2. attestation has not expired, and (when `max_attestation_age_seconds` is
    configured) its `verified_at` age is within bounds;
-3. credential digest equals the canonical SHA-256 of the hop actor's
-   `verification_key` (required when an attestation is present; compile pins
-   the agent key); equivalent PEM encodings of one key digest identically;
+3. credential digest matches the hop actor's `verification_key` under its
+   canonical PEM encoding, the exact stored PEM bytes, or raw PKIX DER
+   (required when an attestation is present; compile pins the agent key);
+   equivalent encodings of one key verify, digests over other encodings of
+   that key are denied;
 4. its trust domain is in the gate's `trust_domain_allowlist` (production
    also requires a non-empty allowlist whenever an attestation is bound);
 5. in production, the attestation method is a production method
@@ -32,12 +34,17 @@ The validator checks, before any action, every attested hop:
 
 The wrapper additionally binds each attestation (digest + nonce) to the
 first delegation that presented it. Validation checks replay read-only for
-every attested hop (including intra-chain duplicates); `Act` records the
-binding only after an otherwise-valid decision, in one batch, so denied
-calls bind nothing. Presenting the same attestation under a different
-delegation is denied (`WA-E004`), while reuse under the same delegation is
-idempotent. Binding precedes receipt signing, so a signing failure after a
-valid decision burns the binding until expiry (fail-closed).
+every attested hop (including intra-chain duplicates); `Act` reserves the
+binding set, commits only after the receipt is signed and appended, and
+releases the reservation on any failure in between — so denied calls and
+signing failures bind nothing. Presenting the same attestation under a
+different delegation is denied (`WA-E004`), while reuse under the same
+delegation is idempotent. With `attestation_bindings_file` configured,
+committed bindings persist as fsynced JSONL across restarts (expired and
+duplicate lines are compacted away at startup); a corrupt bindings file
+fails startup — inspect it, truncate a torn final line or remove expired
+entries, then restart (deleting the file reopens the replay window until
+attestations expire).
 
 Receipts record `actor.attestation_digest`, so audits can distinguish an
 attested agent from a self-labeled one.

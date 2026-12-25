@@ -28,9 +28,10 @@ type ActOptions struct {
 	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error
 	AttestorKeys             map[string]string
 	// AttestationBind reserves bindings before receipt signing;
-	// AttestationCommit makes them durable after a successful append;
-	// AttestationRelease drops reservations on failure. If Commit/Release are
-	// nil, Bind alone is treated as the final recording.
+	// AttestationCommit makes them durable after the receipt is signed;
+	// AttestationRelease drops reservations on failure. Callers wiring only
+	// Bind get exactly that hook's semantics (the wrapper's Bind is
+	// reserve-only, so a Bind-only wiring never commits).
 	AttestationBind    func(bindings []AttestationBinding) error
 	AttestationCommit  func(bindings []AttestationBinding) error
 	AttestationRelease func(bindings []AttestationBinding) error
@@ -333,20 +334,20 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 			return nil, ValidationResult{}, fmt.Errorf("enqueue pq leg: %w", err)
 		}
 	}
+	// Commit attestation reservations after signing but before append, so a
+	// commit failure mints no orphan receipt. (A subsequent append failure
+	// burns the committed binding until expiry — fail-closed, documented.)
+	if len(reservedBindings) > 0 && opts.AttestationCommit != nil {
+		if err := opts.AttestationCommit(reservedBindings); err != nil {
+			releaseReserved()
+			return nil, ValidationResult{}, fmt.Errorf("commit attestation binding: %w", err)
+		}
+	}
 	if err := ledger.Append(receipt); err != nil {
 		if pqDeferred {
 			_ = RemovePQLeg(opts.PQQueueDir, receipt.ID)
 		}
-		releaseReserved()
 		return nil, ValidationResult{}, err
-	}
-	// Commit attestation reservations only after the receipt is signed and
-	// appended; a commit failure is reported with the receipt.
-	if len(reservedBindings) > 0 && opts.AttestationCommit != nil {
-		if err := opts.AttestationCommit(reservedBindings); err != nil {
-			releaseReserved()
-			return receipt, result, fmt.Errorf("commit attestation binding: %w", err)
-		}
 	}
 	return receipt, result, nil
 }

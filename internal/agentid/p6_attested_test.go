@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"os"
@@ -950,5 +951,108 @@ func TestP6BindingsPersistAcrossRestartAndReleaseOnSignFailure(t *testing.T) {
 	w3.attMu.Unlock()
 	if pending != 0 || committed != 0 {
 		t.Fatalf("signing failure left bindings behind: pending=%d committed=%d", pending, committed)
+	}
+}
+
+// P6-R02 (adversarial round-4 finding 2): a legacy digest over the raw DER
+// encoding of the pinned key is accepted; a different key's DER is denied.
+func TestP6RawDERLegacyDigestAccepted(t *testing.T) {
+	agentSigner, _ := newSigner(t, "p6_agent_der")
+	actorKey := subPubBytes(t, agentSigner)
+	att := p6Attestation(t, "spire", "example.trust", actorKey, time.Hour)
+	parsed, err := ParsePublicPEM(actorKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509MarshalPKIXForTest(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	att.CredentialDigest = attest.CredentialDigest(der)
+	chain, pub := p6Chain(t, att, actorKey)
+	if result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: chain[0].SignerKeys,
+	}); result.Outcome != "valid" {
+		t.Fatalf("raw-DER legacy digest for the pinned key rejected: %+v", result)
+	}
+	otherSigner, _ := newSigner(t, "p6_agent_der_other")
+	otherDER, err := x509MarshalPKIXForTest(p6MustPubKey(t, otherSigner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	att.CredentialDigest = attest.CredentialDigest(otherDER)
+	chain, pub = p6Chain(t, att, actorKey)
+	if result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: chain[0].SignerKeys,
+	}); result.Outcome == "valid" {
+		t.Fatalf("raw-DER digest for a different key accepted: %+v", result)
+	}
+}
+
+func x509MarshalPKIXForTest(key any) ([]byte, error) {
+	return x509.MarshalPKIXPublicKey(key)
+}
+
+func p6MustPubKey(t *testing.T, signer Signer) any {
+	t.Helper()
+	pemStr, err := signer.PublicKey(signer.Kid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ParsePublicPEM([]byte(pemStr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+// P6-R05 (adversarial round-4 findings 3+5): a corrupt bindings file fails
+// startup; repeated same-delegation commits do not grow the file.
+func TestP6CorruptBindingsFileFailsStartupAndDedup(t *testing.T) {
+	dir := t.TempDir()
+	mkCfg := func(path string) MCPWrapperConfig {
+		cfg, _ := p4cWriteConfig(t)
+		cfg.AttestationBindingsFile = path
+		return cfg
+	}
+	for name, content := range map[string]string{
+		"bad json":       "{broken\n",
+		"missing fields": "{}\n",
+		"bad expiry":     "{\"digest\":\"d\",\"delegation_id\":\"x\",\"expires_at\":\"soon\"}\n",
+		"torn last line": "{\"digest\":\"d\",\"delegation_id\":\"x\",\"expires_at\":\"2999-01-01T00:00:00Z\"}\n{\"digest\":\"d2\"",
+	} {
+		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "_")+".jsonl")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewMCPWrapper(mkCfg(path)); err == nil {
+			t.Errorf("%s: corrupt bindings file accepted at startup", name)
+		}
+	}
+
+	// Dedup: committing the same binding twice appends one line.
+	path := filepath.Join(dir, "bindings.jsonl")
+	w, err := NewMCPWrapper(mkCfg(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := AttestationBinding{
+		Digest: "digest-dedup", Nonce: "n-dedup", DelegationID: "dlg_1",
+		ExpiresAt: time.Now().Add(time.Hour),
+	}
+	for i := 0; i < 2; i++ {
+		if err := w.bindAttestations([]AttestationBinding{binding}); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.commitAttestations([]AttestationBinding{binding}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Count(strings.TrimSpace(string(data)), "\n") + 1; lines != 1 {
+		t.Fatalf("bindings file lines = %d want 1: %s", lines, data)
 	}
 }

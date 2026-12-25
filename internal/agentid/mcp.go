@@ -2125,8 +2125,18 @@ func (w *MCPWrapper) commitAttestations(bindings []AttestationBinding) error {
 			return errAttestationReplay
 		}
 	}
-	if w.attFile != "" {
-		if err := w.appendAttestationBindingsLocked(bindings); err != nil {
+	// Skip entries already committed identically (same-delegation retries):
+	// they are neither re-appended nor re-recorded.
+	fresh := []AttestationBinding{}
+	for _, b := range bindings {
+		key := attBindingKey(b.Digest, b.Nonce)
+		if prior, ok := w.attested[key]; ok && prior.delegationID == b.DelegationID {
+			continue
+		}
+		fresh = append(fresh, b)
+	}
+	if w.attFile != "" && len(fresh) > 0 {
+		if err := w.appendAttestationBindingsLocked(fresh); err != nil {
 			return err
 		}
 	}
@@ -2164,25 +2174,37 @@ func (w *MCPWrapper) appendAttestationBindingsLocked(bindings []AttestationBindi
 			return err
 		}
 	}
-	f, err := os.OpenFile(w.attFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
+	info, statErr := os.Stat(w.attFile)
+	var origSize int64
+	if statErr == nil {
+		origSize = info.Size()
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return statErr
 	}
+	var buf bytes.Buffer
 	for _, b := range bindings {
 		line, merr := json.Marshal(persistedAttestationBinding{
 			Digest: b.Digest, Nonce: b.Nonce, DelegationID: b.DelegationID,
 			ExpiresAt: b.ExpiresAt.UTC().Format(time.RFC3339),
 		})
 		if merr != nil {
-			_ = f.Close()
 			return merr
 		}
-		if _, err := f.Write(append(line, '\n')); err != nil {
-			_ = f.Close()
-			return err
-		}
+		buf.Write(append(line, '\n'))
+	}
+	f, err := os.OpenFile(w.attFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	// One write for the whole batch; on any failure truncate back to the
+	// pre-append size so a partial batch never persists.
+	if _, err := f.Write(buf.Bytes()); err != nil {
+		_ = f.Truncate(origSize)
+		_ = f.Close()
+		return err
 	}
 	if err := f.Sync(); err != nil {
+		_ = f.Truncate(origSize)
 		_ = f.Close()
 		return err
 	}
@@ -2201,7 +2223,9 @@ func (w *MCPWrapper) loadAttestationBindings() error {
 		return err
 	}
 	w.attested = map[string]attestationBinding{}
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	stale := false
+	for _, line := range lines {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -2217,10 +2241,63 @@ func (w *MCPWrapper) loadAttestationBindings() error {
 			return fmt.Errorf("attestation bindings file %s: expires_at: %w", w.attFile, perr)
 		}
 		if !expiresAt.After(time.Now()) {
+			stale = true
 			continue
 		}
-		w.attested[attBindingKey(entry.Digest, entry.Nonce)] = attestationBinding{
+		key := attBindingKey(entry.Digest, entry.Nonce)
+		if prior, dup := w.attested[key]; dup {
+			if prior.delegationID != entry.DelegationID {
+				return fmt.Errorf("attestation bindings file %s: conflicting bindings for one attestation", w.attFile)
+			}
+			stale = true
+			continue
+		}
+		w.attested[key] = attestationBinding{
 			delegationID: entry.DelegationID, expiresAt: expiresAt,
+		}
+	}
+	if stale {
+		// Compact: rewrite only live bindings so repeated same-delegation
+		// commits and expired entries do not grow the file without bound.
+		now := time.Now()
+		live := make([]AttestationBinding, 0, len(w.attested))
+		for key, binding := range w.attested {
+			parts := strings.SplitN(key, "\x00", 2)
+			nonce := ""
+			if len(parts) == 2 {
+				nonce = parts[1]
+			}
+			_ = now
+			live = append(live, AttestationBinding{Digest: parts[0], Nonce: nonce, DelegationID: binding.delegationID, ExpiresAt: binding.expiresAt})
+		}
+		tmp := w.attFile + ".tmp"
+		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		for _, b := range live {
+			line, merr := json.Marshal(persistedAttestationBinding{
+				Digest: b.Digest, Nonce: b.Nonce, DelegationID: b.DelegationID,
+				ExpiresAt: b.ExpiresAt.UTC().Format(time.RFC3339),
+			})
+			if merr != nil {
+				_ = f.Close()
+				return merr
+			}
+			if _, err := f.Write(append(line, '\n')); err != nil {
+				_ = f.Close()
+				return err
+			}
+		}
+		if err := f.Sync(); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, w.attFile); err != nil {
+			return err
 		}
 	}
 	return nil
