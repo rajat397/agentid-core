@@ -1226,8 +1226,7 @@ func TestP6PQCommitFailureRemovesQueuedLeg(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		data, rerr := os.ReadFile(filepath.Join(queueDir, entry.Name()))
-		if rerr == nil && strings.Contains(string(data), `"receipt_id"`) {
+		if strings.HasSuffix(entry.Name(), ".json") {
 			t.Fatalf("queued PQ leg for missing receipt remains: %s", entry.Name())
 		}
 	}

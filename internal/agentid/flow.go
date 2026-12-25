@@ -329,6 +329,9 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		}
 		receipt.ID = "rcp_" + hash
 		if err := EnqueuePQLeg(opts.PQQueueDir, *receipt); err != nil {
+			// The leg file may have landed before the failure (rename-then-sync);
+			// remove it best-effort so a later drain cannot attest a missing receipt.
+			_ = RemovePQLeg(opts.PQQueueDir, receipt.ID)
 			releaseReserved()
 			return nil, ValidationResult{}, fmt.Errorf("enqueue pq leg: %w", err)
 		}
@@ -339,6 +342,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	if len(reservedBindings) > 0 && opts.AttestationCommit != nil {
 		if err := opts.AttestationCommit(reservedBindings); err != nil {
 			if pqDeferred {
+				// Best-effort removal; failure leaves a drain-visible orphan (documented residual).
 				_ = RemovePQLeg(opts.PQQueueDir, receipt.ID)
 			}
 			releaseReserved()
