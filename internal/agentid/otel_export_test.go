@@ -9,13 +9,21 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 type otlpCapture struct {
+	mu   sync.Mutex
 	ch   chan map[string]any
 	body []byte
+}
+
+func (c *otlpCapture) Body() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte{}, c.body...)
 }
 
 func newOTLPCapture(t *testing.T) (*OTLPExporter, *otlpCapture, *httptest.Server) {
@@ -23,7 +31,9 @@ func newOTLPCapture(t *testing.T) (*OTLPExporter, *otlpCapture, *httptest.Server
 	cap := &otlpCapture{ch: make(chan map[string]any, 4)}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		cap.mu.Lock()
 		cap.body = body
+		cap.mu.Unlock()
 		var doc map[string]any
 		_ = json.Unmarshal(body, &doc)
 		select {
@@ -65,8 +75,8 @@ func TestOTLPExporterPostsSpan(t *testing.T) {
 		if span["name"] != "purchase_ad_credit" {
 			t.Fatalf("span name=%v", span["name"])
 		}
-		if !strings.Contains(string(cap.body), "rcp_abc") {
-			t.Fatalf("receipt id missing from payload: %s", cap.body)
+		if body := cap.Body(); !strings.Contains(string(body), "rcp_abc") {
+			t.Fatalf("receipt id missing from payload: %s", body)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("exporter did not POST")

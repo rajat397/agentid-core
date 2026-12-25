@@ -3,6 +3,7 @@ package agentid
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -208,20 +209,32 @@ func TestP4CReloadConcurrentWithHandleRPCAndRevocationBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
+	errCh := make(chan error, 32)
 	for i := 0; i < 5; i++ {
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
-			_ = w.Reload()
+			if err := w.Reload(); err != nil {
+				errCh <- err
+			}
 		}()
 		go func() {
 			defer wg.Done()
-			_ = w.RevocationBound()
+			if bound := w.RevocationBound(); bound <= 0 {
+				errCh <- fmt.Errorf("RevocationBound() = %v, want > 0", bound)
+			}
 		}()
 		go func() {
 			defer wg.Done()
-			_ = w.HandleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+			resp := w.HandleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+			if AsMap(resp["error"]) != nil {
+				errCh <- fmt.Errorf("tools/list failed: %v", resp["error"])
+			}
 		}()
 	}
 	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
 }
