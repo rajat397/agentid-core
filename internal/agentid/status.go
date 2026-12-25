@@ -162,6 +162,12 @@ func verifyStatusToken(token string, publicKeys map[string]string,
 	if err != nil || !VerifyRaw(key, []byte(parts[0]+"."+parts[1]), parts[2]) {
 		return nil, errors.New("invalid statuslist+jwt signature")
 	}
+	// P4-R04: the monotonic version is required on every verification path,
+	// including stateless/archived ones. An older version is rejected by the
+	// live consumer's pin; a missing version can never be pinned.
+	if _, ok := statusVersionOf(payload); !ok {
+		return nil, errors.New("LC-E003: statuslist+jwt missing monotonic version (>= 1)")
+	}
 	issued := intValue(payload["iat"])
 	ttl := intValue(payload["ttl"])
 	if ttl == 0 {
@@ -295,9 +301,37 @@ func verifyStatusTokenLiveSkew(token string, publicKeys map[string]string,
 	return verifyStatusToken(token, publicKeys, int(time.Now().Unix()), maxStatusAge, skew)
 }
 
-// statusVersionOf reads the monotonic version claim. Stateless verification
-// tolerates its absence (archived tokens predate it); the stateful live
-// consumer (MCPWrapper) requires it before accepting a list (P4-R04).
+// statusLookupFromToken is the one live-status contract used by every live
+// authority consumer (the MCP gate and the lease broker): it verifies the
+// signed token at startup/refresh (signature, structural expiry, freshness,
+// monotonic version) and returns the accepted version, content digest and a
+// per-index lookup bound to the token's subject URI.
+func statusLookupFromToken(token string, keys map[string]string,
+	maxAge, skew int) (uint64, string, func(uri string, idx int) (int, error), error) {
+	if len(keys) == 0 {
+		return 0, "", nil, errors.New("status token supplied without signing keys")
+	}
+	payload, err := verifyStatusTokenLiveSkew(token, keys, maxAge, skew)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	version, digest, err := statusAcceptance(payload)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	tokenURI := stringField(payload, "sub")
+	lookup := func(uri string, idx int) (int, error) {
+		if uri != "" && tokenURI != "" && uri != tokenURI {
+			return 0, fmt.Errorf("status list URI %q does not match configured status token %q", uri, tokenURI)
+		}
+		return checkStatusLiveSkew(token, idx, keys, maxAge, skew)
+	}
+	return version, digest, lookup, nil
+}
+
+// statusVersionOf reads the monotonic version claim. Every verification path
+// requires it (P4-R04); the stateful live consumer additionally pins the
+// accepted version + content digest across refreshes.
 func statusVersionOf(payload map[string]any) (uint64, bool) {
 	raw, ok := payload["version"]
 	if !ok || raw == nil {

@@ -44,6 +44,9 @@ type ApprovalWorkflow struct {
 	requests map[string]*ApprovalRequest
 	durable  *DurableApprovalStore
 	counter  int
+	// StatusCheck, when set, is the uniform live-status contract consulted
+	// before an approval is granted. An error fails closed.
+	StatusCheck func() error
 }
 
 func NewDurableApprovalWorkflow(dir string) *ApprovalWorkflow {
@@ -165,6 +168,11 @@ func (w *ApprovalWorkflow) Review(id string, approve bool,
 	reviewer Signer, notes string) (*ApprovalRequest, error) {
 	if approve && reviewer == nil {
 		return nil, errors.New("approval requires a reviewer signer")
+	}
+	if approve && w.StatusCheck != nil {
+		if err := w.StatusCheck(); err != nil {
+			return nil, fmt.Errorf("approval refused: %w", err)
+		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()

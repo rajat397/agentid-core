@@ -282,27 +282,25 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		}
 	}
 	if config.StatusToken != "" {
-		if len(config.StatusKeys) == 0 {
-			return nil, errors.New("status token supplied without signing keys")
-		}
-		token := config.StatusToken
-		keys := config.StatusKeys
 		// Validate the token once at startup; stale tokens fail closed here.
 		// The accepted version+content digest seeds the monotonic check.
-		payload, err := verifyStatusTokenLiveSkew(token, keys,
+		version, digest, lookup, err := statusLookupFromToken(config.StatusToken, config.StatusKeys,
 			config.Profile.MaxStatusAge, config.Profile.MaxClockSkew)
 		if err != nil {
 			return nil, fmt.Errorf("status token unusable: %w", err)
 		}
-		version, digest, err := statusAcceptance(payload)
-		if err != nil {
-			return nil, fmt.Errorf("status token unusable: %w", err)
-		}
 		wrapper.statusVersion, wrapper.statusVersionSet, wrapper.statusDigest = version, true, digest
-		wrapper.statusLookup = func(uri string, idx int) (int, error) {
-			return checkStatusLiveSkew(token, idx, keys, config.Profile.MaxStatusAge,
-				config.Profile.MaxClockSkew)
-		}
+		wrapper.statusLookup = lookup
+	}
+	if config.Broker != nil {
+		// The broker is an authority path too (lease issue/resolve): route its
+		// status consultation through the same live-status contract as Act.
+		config.Broker.StatusCheck = func() error { return wrapper.checkChainStatus() }
+	}
+	if config.ApprovalWorkflow != nil {
+		// Approval grant is an authority path too: consult the same live-status
+		// contract before approving.
+		config.ApprovalWorkflow.StatusCheck = func() error { return wrapper.checkChainStatus() }
 	}
 	return wrapper, nil
 }
@@ -694,13 +692,17 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		return success
 	}
-	credential := w.resolveCredential(mapping)
-	if credential == "" {
+	credential, credErr := w.resolveCredential(mapping)
+	if credErr != nil || credential == "" {
 		_ = settleBudget(false)
 		if aerr := w.appendDownstreamResult(receipt, "failed", "missing_credential", false, false); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 		}
-		return rpcError(id, -32000, "downstream credential is not configured", receipt.ID)
+		msg := "downstream credential is not configured"
+		if credErr != nil {
+			msg = "downstream credential unavailable: " + credErr.Error()
+		}
+		return rpcError(id, -32000, msg, receipt.ID)
 	}
 	responseBody, err := w.callDownstream(ctx, mapping, action, credential)
 	if err != nil {
@@ -925,6 +927,10 @@ func NewMCPHandler(wrapper *MCPWrapper) http.Handler {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")),
 			[]byte("Bearer "+token)) != 1 {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/status/push" {
+			handleStatusPush(w, r, wrapper)
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -1570,6 +1576,32 @@ func (w *MCPWrapper) currentStatusLookup() func(string, int) (int, error) {
 	return w.statusLookup
 }
 
+// checkChainStatus applies the uniform live-status contract to every hop of
+// the current chain. It is the backstop for authority paths that run outside
+// Act (the broker's lease issue/resolve).
+func (w *MCPWrapper) checkChainStatus() error {
+	w.mu.RLock()
+	chain := append([]Delegation(nil), w.config.Chain...)
+	lookup := w.statusLookup
+	w.mu.RUnlock()
+	for i, hop := range chain {
+		if hop.StatusList == nil {
+			continue
+		}
+		if lookup == nil {
+			return fmt.Errorf("%s: no status lookup configured for chain hop %d (fail closed)", ChainErrStatusUnavailable, i+1)
+		}
+		status, err := lookup(stringField(hop.StatusList, "uri"), intValue(hop.StatusList["idx"]))
+		if err != nil {
+			return fmt.Errorf("%s: status unavailable for chain hop %d: %v", ChainErrStatusUnavailable, i+1, err)
+		}
+		if status != StatusValid {
+			return fmt.Errorf("%s: delegation revoked at chain hop %d (status 0x%02x)", ChainErrRevoked, i+1, status)
+		}
+	}
+	return nil
+}
+
 // refreshStatusFileIfChanged re-reads the configured status file when
 // its mtime/size changed and swaps the lookup via RefreshStatus (which
 // rejects malformed/stale tokens without disturbing the running lookup).
@@ -1678,16 +1710,9 @@ func (w *MCPWrapper) refreshStatusLocked(token string, keys map[string]string, m
 	w.mu.RLock()
 	skew := w.config.Profile.MaxClockSkew
 	w.mu.RUnlock()
-	payload, err := verifyStatusTokenLiveSkew(token, keys, maxAge, skew)
+	version, digest, lookup, err := statusLookupFromToken(token, keys, maxAge, skew)
 	if err != nil {
 		return err
-	}
-	version, digest, err := statusAcceptance(payload)
-	if err != nil {
-		return err
-	}
-	lookup := func(uri string, idx int) (int, error) {
-		return checkStatusLiveSkew(token, idx, keys, maxAge, skew)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -1866,11 +1891,11 @@ const sessionLeaseTTL = 5 * time.Minute
 
 // resolveCredential returns the downstream credential for a call: via a
 // per-call broker lease, a reused session lease (session-scoped tools),
-// or the legacy env lookup when no broker is configured. Empty string
-// means resolution failed (caller fails closed as missing_credential).
-func (w *MCPWrapper) resolveCredential(mapping ToolMapping) string {
+// or the legacy env lookup when no broker is configured. A non-nil error or
+// an empty string means resolution failed (caller fails closed).
+func (w *MCPWrapper) resolveCredential(mapping ToolMapping) (string, error) {
 	if w.config.Broker == nil {
-		return os.Getenv(mapping.CredentialEnv)
+		return os.Getenv(mapping.CredentialEnv), nil
 	}
 	if mapping.SessionScoped {
 		w.sessionsMu.Lock()
@@ -1878,7 +1903,7 @@ func (w *MCPWrapper) resolveCredential(mapping ToolMapping) string {
 		w.sessionsMu.Unlock()
 		if leaseID != "" {
 			if secret, err := w.config.Broker.SecretFor(leaseID, mapping.Action); err == nil {
-				return secret
+				return secret, nil
 			}
 		}
 		actions := []string{}
@@ -1891,7 +1916,7 @@ func (w *MCPWrapper) resolveCredential(mapping ToolMapping) string {
 		}
 		lease, err := w.config.Broker.IssueSession(mapping.System, actions, mapping.CredentialEnv, sessionLeaseTTL)
 		if err != nil {
-			return ""
+			return "", err
 		}
 		w.sessionsMu.Lock()
 		if w.sessions == nil {
@@ -1901,19 +1926,19 @@ func (w *MCPWrapper) resolveCredential(mapping ToolMapping) string {
 		w.sessionsMu.Unlock()
 		secret, err := w.config.Broker.SecretFor(lease.ID, mapping.Action)
 		if err != nil {
-			return ""
+			return "", err
 		}
-		return secret
+		return secret, nil
 	}
 	lease, err := w.config.Broker.Issue(mapping.System, mapping.Action, mapping.CredentialEnv, time.Minute)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	secret, err := w.config.Broker.Secret(lease.ID)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return secret
+	return secret, nil
 }
 
 func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downstreamStatus string, executed bool, mismatch bool, downstreamRefs ...string) error {

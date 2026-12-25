@@ -26,6 +26,9 @@ type LeaseBroker struct {
 	// Dir, when set, persists lease *metadata* (never secrets) to
 	// <Dir>/leases.json so leases survive restart (§4.4 session leases).
 	Dir string
+	// StatusCheck, when set, is the uniform live-status contract consulted
+	// before every lease issue/resolve. An error fails closed.
+	StatusCheck func() error
 }
 
 type leaseRecord struct {
@@ -167,6 +170,13 @@ func (b *LeaseBroker) resolveLocked(rec *leaseRecord) (string, error) {
 	return rec.secret, nil
 }
 
+func (b *LeaseBroker) checkStatus() error {
+	if b.StatusCheck != nil {
+		return b.StatusCheck()
+	}
+	return nil
+}
+
 // issueLocked resolves the secret and records a lease. Caller holds mu
 // via the public wrappers below (Issue/IssueSession lock separately).
 func (b *LeaseBroker) issueLocked(system, action string, actions []string, credentialEnv string, ttl time.Duration) (Lease, error) {
@@ -175,6 +185,9 @@ func (b *LeaseBroker) issueLocked(system, action string, actions []string, crede
 	}
 	if ttl <= 0 {
 		return Lease{}, errors.New("lease TTL must be positive")
+	}
+	if err := b.checkStatus(); err != nil {
+		return Lease{}, err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -231,6 +244,9 @@ func (b *LeaseBroker) IssueSession(system string, actions []string, credentialEn
 // SecretFor returns the credential only when the lease's scope covers
 // action (session Actions list, or the single legacy Action).
 func (b *LeaseBroker) SecretFor(leaseID, action string) (string, error) {
+	if err := b.checkStatus(); err != nil {
+		return "", err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	rec, ok := b.leases[leaseID]
@@ -262,6 +278,9 @@ func (b *LeaseBroker) SecretFor(leaseID, action string) (string, error) {
 // Secret returns the credential bound to a live lease. Expired, revoked,
 // system-revoked, or unknown leases fail closed.
 func (b *LeaseBroker) Secret(leaseID string) (string, error) {
+	if err := b.checkStatus(); err != nil {
+		return "", err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	rec, ok := b.leases[leaseID]

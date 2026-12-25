@@ -46,6 +46,8 @@ func (g *MCPStreamableHTTPGateway) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	switch r.URL.Path {
 	case "/mcp", "/mcp/", "/":
 		g.handleMCP(w, r)
+	case "/status/push":
+		handleStatusPush(w, r, g.wrapper)
 	case "/metrics":
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		if g.wrapper.metrics != nil {

@@ -3534,13 +3534,13 @@
     }
   ],
   "status_tokens": {
-    "fresh": "eyJhbGciOiJFUzI1NiIsImtpZCI6InZlY3Rvcl9zdGF0dXNfa2V5IiwidHlwIjoic3RhdHVzbGlzdCtqd3QifQ.eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwic3RhdHVzX2NvdW50IjozLCJzdGF0dXNfbGlzdCI6eyJiaXRzIjoyLCJsc3QiOiJlTnBUQVFBQUpRQWwifSwic3ViIjoiaHR0cHM6Ly9leGFtcGxlLmludmFsaWQvc3RhdHVzIiwidHRsIjozMDB9.MEYCIQCK5-Xal24fl63eYlL0FER824mofHku66wZ8IJV-AOqCgIhAJ0gXafkE0nlCEx91nu_r9Jx0qXiPyGEsggmNjUTWHkM",
+    "fresh": "eyJhbGciOiJFUzI1NiIsImtpZCI6InZlY3Rvcl9zdGF0dXNfa2V5IiwidHlwIjoic3RhdHVzbGlzdCtqd3QifQ.eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwic3RhdHVzX2NvdW50IjozLCJzdGF0dXNfbGlzdCI6eyJiaXRzIjoyLCJsc3QiOiJlTnBTQVF3QUFDVUFKUSJ9LCJzdWIiOiJodHRwczovL2V4YW1wbGUuaW52YWxpZC9zdGF0dXMiLCJ0dGwiOjMwMCwidmVyc2lvbiI6MX0.MEYCIQC1LyrfmgzWlc_ekidIcIagQJt1CVS6Rr8dE-7kYT12TwIhANuH7ZlMNK4ZlvEGDdaMJDqlEVClSjZmb0BUKHXyNkOv",
     "max_status_age": 300,
     "now": 1800000000,
     "public_keys": {
-      "vector_status_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWtxLp5BpAd1QI2qvG2UXfcDx0EcQ\nh8zQxOeYHEyhXOc7HB9i9qe1jgv6PqED4kOScXakwkaNBf7GWzvdISq2iw==\n-----END PUBLIC KEY-----\n"
+      "vector_status_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEy9NXa6VnSZpXu87cQ/10t7azWZuQ\ndC+Gv5aqArn8ef/P+3uBo+39l7Ztilt0h9LcsYvqnizHPDdzaK6bINqSJA==\n-----END PUBLIC KEY-----\n"
     },
-    "stale": "eyJhbGciOiJFUzI1NiIsImtpZCI6InZlY3Rvcl9zdGF0dXNfa2V5IiwidHlwIjoic3RhdHVzbGlzdCtqd3QifQ.eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTc5OTk5OTAwMCwic3RhdHVzX2NvdW50IjozLCJzdGF0dXNfbGlzdCI6eyJiaXRzIjoyLCJsc3QiOiJlTnBUQVFBQUpRQWwifSwic3ViIjoiaHR0cHM6Ly9leGFtcGxlLmludmFsaWQvc3RhdHVzIiwidHRsIjozMDB9.MEYCIQDkZAOXakc_0Wz6gRDh2647KJiWDmLzLkknmC-kVFNgSQIhAKCnna6ZvAKu3fQ32UCRvjMXcBkSYwj-VQPogA4cwIET",
+    "stale": "eyJhbGciOiJFUzI1NiIsImtpZCI6InZlY3Rvcl9zdGF0dXNfa2V5IiwidHlwIjoic3RhdHVzbGlzdCtqd3QifQ.eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTc5OTk5OTAwMCwic3RhdHVzX2NvdW50IjozLCJzdGF0dXNfbGlzdCI6eyJiaXRzIjoyLCJsc3QiOiJlTnBTQVF3QUFDVUFKUSJ9LCJzdWIiOiJodHRwczovL2V4YW1wbGUuaW52YWxpZC9zdGF0dXMiLCJ0dGwiOjMwMCwidmVyc2lvbiI6MX0.MEYCIQDjUnctArkwemwsxBxqI0CZ17aQ82u4yodrN5KKb_5yZQIhAJB8wX82UrUBYcnM15snfTCAa0DaJdRkzZm4fNLXEBXX",
     "status_at_1": 1
   }
 }
