@@ -3876,10 +3876,8 @@ func cmdDoctorCoverageArgs(args []string, stdout, stderr io.Writer) int {
 // cmdDoctorCoverage generates the P8 coverage report from the gate config.
 // Exit 1 when any consequential path is UNCOVERED (a defect, not a caveat).
 func cmdDoctorCoverage(path, owner, egressDigest, osDigest string, stdout, stderr io.Writer) int {
-	if _, err := CheckMCPConfigFile(path); err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
-		return 1
-	}
+	// Load first (no separate check pass): a refused config must still yield
+	// a generated UNCOVERED record, not a bare stderr exit (P8-R05).
 	wrapper, err := LoadMCPWrapper(path)
 	if err != nil {
 		// P8-R05: a refused config still yields a generated UNCOVERED record.
@@ -3903,11 +3901,14 @@ func cmdDoctorCoverage(path, owner, egressDigest, osDigest string, stdout, stder
 	}
 	_ = wrapper.config
 	evidence := CoverageEvidence{
-		Owner:                    owner,
-		AlternateCredentialNames: InspectEnvironmentForSecrets(os.Environ(), wrapper.credentialEnvNames()),
-		ResolvedCredentialNames:  InspectEnvironmentForSecrets(os.Environ(), wrapper.credentialEnvNames()),
-		EgressDigest:             egressDigest,
-		OSConfDigest:             osDigest,
+		Owner: owner,
+		// Resolved = credentials present in the gate (doctor) environment.
+		// Alternate-credential inspection targets the AGENT process env,
+		// which a single-process doctor run cannot observe; callers with
+		// agent-env access pass it via the library API (P8-R10 partial).
+		ResolvedCredentialNames: InspectEnvironmentForSecrets(os.Environ(), wrapper.credentialEnvNames()),
+		EgressDigest:            egressDigest,
+		OSConfDigest:            osDigest,
 	}
 	// P8-R05: auto-registered tools appear in the report too.
 	report := wrapper.CoverageReportForWrapper(evidence)

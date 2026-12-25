@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,28 +16,31 @@ import (
 // for G3 and is never inferred upward.
 func TestP8CoverageGradesNeverInferredUpward(t *testing.T) {
 	cfg := p8TestConfig()
-	report := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops"})
+	report := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", ResolvedCredentialNames: []string{"META_ADS_SECRET"}})
 	if len(report.Paths) != 1 || report.Paths[0].Grade != "G2" || report.Grade != "G2" {
 		t.Fatalf("expected G2 report, got %+v", report)
 	}
 	if report.EvidenceDigest == "" {
 		t.Fatal("report missing evidence digest")
 	}
-	egress := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "sha256:" + strings.Repeat("a", 64)})
+	if !strings.Contains(report.GradeBasis, "code-verified") {
+		t.Fatalf("G2 grade basis not labelled: %q", report.GradeBasis)
+	}
+	egress := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "sha256:" + strings.Repeat("a", 64), ResolvedCredentialNames: []string{"META_ADS_SECRET"}})
 	if egress.Paths[0].Grade != "G3" || egress.Grade != "G3" {
 		t.Fatalf("egress evidence did not yield G3: %+v", egress)
 	}
-	confined := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "sha256:" + strings.Repeat("a", 64), OSConfDigest: "sha256:" + strings.Repeat("b", 64)})
+	confined := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "sha256:" + strings.Repeat("a", 64), OSConfDigest: "sha256:" + strings.Repeat("b", 64), ResolvedCredentialNames: []string{"META_ADS_SECRET"}})
 	if confined.Paths[0].Grade != "G4" {
 		t.Fatalf("os evidence did not yield G4: %+v", confined.Paths[0])
 	}
 	// Arbitrary operator strings are not evidence (format-verified).
-	bogus := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "trust-me", OSConfDigest: "also-fake"})
+	bogus := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "trust-me", OSConfDigest: "also-fake", ResolvedCredentialNames: []string{"META_ADS_SECRET"}})
 	if bogus.Paths[0].Grade != "G2" {
 		t.Fatalf("arbitrary evidence strings inferred above G2: %+v", bogus.Paths[0])
 	}
 	// OS evidence without egress stays G2 (ladder is strict).
-	onlyOS := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", OSConfDigest: "sha256:" + strings.Repeat("b", 64)})
+	onlyOS := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", OSConfDigest: "sha256:" + strings.Repeat("b", 64), ResolvedCredentialNames: []string{"META_ADS_SECRET"}})
 	if onlyOS.Paths[0].Grade != "G2" {
 		t.Fatalf("OS-only evidence inferred above G2: %+v", onlyOS.Paths[0])
 	}
@@ -70,7 +74,7 @@ func TestP8UncoveredAndExcludedPathsListed(t *testing.T) {
 		ToolMapping{Name: "lookup", Action: "doc.read", System: "local", Stage: StageRead,
 			DownstreamURL: "http://127.0.0.1:9/read", CredentialEnv: "READ_SECRET"},
 	)
-	report := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops"})
+	report := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", ResolvedCredentialNames: []string{"META_ADS_SECRET"}})
 	foundUncovered := false
 	for _, u := range report.Uncovered {
 		if u.Harness == "mcp" && u.Tool == "local_write" && u.Owner == "ops" {
@@ -324,11 +328,126 @@ func TestP8ReadStageSpendEffectIsConsequential(t *testing.T) {
 	cfg := p8TestConfig()
 	cfg.Tools[0].Stage = StageRead
 	cfg.Tools[0].Effect = "spend"
-	report := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops"})
+	report := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", ResolvedCredentialNames: []string{"META_ADS_SECRET"}})
 	if len(report.Excluded) != 0 {
 		t.Fatalf("read+spend tool excluded as non-consequential: %+v", report.Excluded)
 	}
 	if len(report.Paths) != 1 {
 		t.Fatalf("read+spend tool not classified as a covered path: %+v", report)
+	}
+}
+
+// P8-R05 (adversarial round-2 finding 1/4): doctor coverage emits a generated
+// UNCOVERED record when the config refuses to load, and pure JSON on stdout
+// when the deployment is clean.
+func TestP8DoctorCoverageLoadRefusalAndCleanRun(t *testing.T) {
+	t.Setenv("TEST_TOKEN", "doctor-fixture-token")
+	dir := compileBundleDir(t)
+	cleanPath := filepath.Join(dir, "mcp.json")
+	var stdout, stderr strings.Builder
+	code := cmdDoctorCoverage(cleanPath, "ops", "", "", &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("clean doctor coverage exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+	}
+	var report CoverageReport
+	if err := json.Unmarshal([]byte(stdout.String()), &report); err != nil {
+		t.Fatalf("doctor coverage stdout is not pure JSON: %v", err)
+	}
+	if report.Grade == "" || report.EvidenceDigest == "" {
+		t.Fatalf("clean report incomplete: %+v", report)
+	}
+	// Pin mismatch: tamper a tool name in the file -> digest mismatch on load.
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		tools := cfg["tools"].([]any)
+		tools[0].(map[string]any)["name"] = "tampered_tool"
+	})
+	stdout.Reset()
+	stderr.Reset()
+	code = cmdDoctorCoverage(cleanPath, "ops", "", "", &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("pin-mismatch doctor coverage exit=%d, want 1", code)
+	}
+	report = CoverageReport{}
+	if err := json.Unmarshal([]byte(stdout.String()), &report); err != nil {
+		t.Fatalf("load-refusal stdout is not a JSON report: %v (%s)", err, stdout.String())
+	}
+	if report.Grade != "UNCOVERED" || len(report.Uncovered) == 0 {
+		t.Fatalf("load-refusal report not UNCOVERED: %+v", report)
+	}
+}
+
+// P8-R05/NB-E005 (adversarial finding 4): a hook binary removed mid-run makes
+// the wrapper deny at call time.
+func TestP8HookBinaryRemovedMidRunDenies(t *testing.T) {
+	dir := t.TempDir()
+	hookPath := filepath.Join(dir, "agentid-hook")
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	w, calls, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.HookBinary = hookPath
+	gate, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(hookPath); err != nil {
+		t.Fatal(err)
+	}
+	resp := gate.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{"account": "a1", "amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) == nil || !strings.Contains(stringField(AsMap(resp["error"]), "message"), "NB-E005") {
+		t.Fatalf("missing hook binary not denied at call time: %v", resp)
+	}
+	if atomic.LoadInt64(calls) != 0 {
+		t.Fatalf("downstream executed without hook binary: hits=%d", atomic.LoadInt64(calls))
+	}
+}
+
+// P8-R06 (adversarial finding 4): an unclassified-effect tool is blocked in
+// shadow (fail closed), never forwarded as reversible.
+func TestP8ShadowBlocksUnclassifiedEffect(t *testing.T) {
+	w, calls, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Mode = OperatorModeShadow
+	cfg.Tools[0].Effect = ""
+	shadow, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := shadow.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{"account": "a1", "amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) == nil || !strings.Contains(stringField(AsMap(resp["error"]), "message"), "unclassified") {
+		t.Fatalf("unclassified shadow tool not blocked: %v", resp)
+	}
+	if atomic.LoadInt64(calls) != 0 {
+		t.Fatalf("unclassified shadow tool executed: hits=%d", atomic.LoadInt64(calls))
+	}
+}
+
+// P8-R04 (adversarial finding 4): a missing gate config file fails closed at
+// startup (stat error is a refusal, not a pass).
+func TestP8StartupRefusesMissingConfigFile(t *testing.T) {
+	cfg := p8TestConfig()
+	cfg.ConfigPath = filepath.Join(t.TempDir(), "does-not-exist.json")
+	if _, err := NewMCPWrapper(cfg); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("missing config file not refused fail-closed: %v", err)
+	}
+}
+
+// P8-R07 (adversarial finding 2): a profile weakening changes the digest.
+func TestP8DigestCoversProfile(t *testing.T) {
+	base := p8TestConfig()
+	base.Profile = mcpTestProfile()
+	digest := EffectiveConfigDigest(base)
+	weakened := base
+	weakened.Profile = mcpTestProfile()
+	weakened.Profile.AllowUnapprovedSideEffect = true
+	if EffectiveConfigDigest(weakened) == digest {
+		t.Fatal("profile weakening did not change effective config digest")
 	}
 }

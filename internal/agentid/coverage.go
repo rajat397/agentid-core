@@ -77,18 +77,24 @@ type configDigestTool struct {
 }
 
 type configDigestInput struct {
-	Tools               []configDigestTool `json:"tools"`
-	Mode                string             `json:"mode,omitempty"`
-	Fleet               string             `json:"fleet,omitempty"`
-	AllowUnmapped       bool               `json:"allow_unmapped,omitempty"`
-	StrictUnmapped      bool               `json:"strict_unmapped,omitempty"`
-	ChainIDs            []string           `json:"chain_ids,omitempty"`
-	ShadowExpiresAt     string             `json:"shadow_expires_at,omitempty"`
-	HookBinary          string             `json:"hook_binary,omitempty"`
-	AutoRegisterTools   bool               `json:"auto_register_tools,omitempty"`
-	AutoRegisterSystem  string             `json:"auto_register_system,omitempty"`
-	AttestationBindings string             `json:"attestation_bindings_file,omitempty"`
-	LifecycleDirs       []string           `json:"lifecycle_dirs,omitempty"`
+	Tools                []configDigestTool `json:"tools"`
+	Mode                 string             `json:"mode,omitempty"`
+	Fleet                string             `json:"fleet,omitempty"`
+	AllowUnmapped        bool               `json:"allow_unmapped,omitempty"`
+	StrictUnmapped       bool               `json:"strict_unmapped,omitempty"`
+	ChainIDs             []string           `json:"chain_ids,omitempty"`
+	ShadowExpiresAt      string             `json:"shadow_expires_at,omitempty"`
+	HookBinary           string             `json:"hook_binary,omitempty"`
+	AutoRegisterTools    bool               `json:"auto_register_tools,omitempty"`
+	AutoRegisterSystem   string             `json:"auto_register_system,omitempty"`
+	AttestationBindings  string             `json:"attestation_bindings_file,omitempty"`
+	LifecycleDirs        []string           `json:"lifecycle_dirs,omitempty"`
+	ProfileDigest        string             `json:"profile_digest,omitempty"`
+	UnknownEffectRule    bool               `json:"unknown_effect_rule,omitempty"`
+	AllowLegacyAmount    bool               `json:"allow_legacy_amount_approval,omitempty"`
+	AutoRegisterTrustAnn bool               `json:"auto_register_trust_annotations,omitempty"`
+	RequireAttestation   bool               `json:"require_attestation,omitempty"`
+	TrustDomainAllowlist []string           `json:"trust_domain_allowlist,omitempty"`
 }
 
 // EffectiveConfigDigest is the gate's effective config digest (P8-R07): a
@@ -123,8 +129,17 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 	for _, delegation := range cfg.Chain {
 		chainIDs = append(chainIDs, delegation.ID)
 	}
+	profileDigest := ""
+	if digest, err := cfg.Profile.Digest(); err == nil {
+		profileDigest = digest
+	}
 	return configDigestInput{
-		Tools: tools, Mode: cfg.Mode, Fleet: cfg.Fleet, AllowUnmapped: cfg.AllowUnmapped,
+		ProfileDigest: profileDigest, UnknownEffectRule: cfg.UnknownEffectRule != nil,
+		AllowLegacyAmount:    cfg.AllowLegacyAmountApproval,
+		AutoRegisterTrustAnn: cfg.AutoRegisterTrustAnnotations,
+		RequireAttestation:   cfg.RequireAttestation,
+		TrustDomainAllowlist: cfg.TrustDomainAllowlist,
+		Tools:                tools, Mode: cfg.Mode, Fleet: cfg.Fleet, AllowUnmapped: cfg.AllowUnmapped,
 		StrictUnmapped: cfg.StrictUnmapped, ChainIDs: chainIDs,
 		ShadowExpiresAt:   cfg.ShadowExpiresAt,
 		HookBinary:        cfg.HookBinary,
@@ -265,9 +280,8 @@ func validEvidenceDigest(digest string) bool {
 // credentialResolved reports whether the evidence says this credential name
 // resolves gate-side (doctor passes names present in the gate environment).
 func (e CoverageEvidence) credentialResolved(name string) bool {
-	if len(e.ResolvedCredentialNames) == 0 {
-		return true
-	}
+	// Strict: custody requires positive evidence the credential resolves
+	// gate-side; an empty evidence list resolves nothing.
 	for _, candidate := range e.ResolvedCredentialNames {
 		if candidate == name {
 			return true

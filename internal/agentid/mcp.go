@@ -466,11 +466,6 @@ func (w *MCPWrapper) credentialEnvNames() []string {
 			names = append(names, tool.CredentialEnv)
 		}
 	}
-	for _, tool := range w.config.Tools {
-		if tool.CredentialEnv != "" {
-			names = append(names, tool.CredentialEnv)
-		}
-	}
 	return names
 }
 

@@ -487,6 +487,10 @@ func TestP6LoaderWiresAttestationConfig(t *testing.T) {
 	doc["trust_domain_allowlist"] = []any{"other.trust"}
 	doc["max_attestation_age_seconds"] = 300
 	doc["require_attestation"] = true
+	// P8: post-compile edits invalidate the stamped digest pin; an operator
+	// re-pins by removing it (integrity predicate then fails closed) or by
+	// recompiling. This fixture wires attestation config by hand.
+	delete(doc, "config_digest_pin")
 	writeMCPJSON(t, out, doc)
 	w, err := LoadMCPWrapper(filepath.Join(out, "mcp.json"))
 	if err != nil {
@@ -870,6 +874,7 @@ func TestP6CLIAttestIssueAndCompileAttestationFile(t *testing.T) {
 	doc := readMCPJSON(t, out2)
 	doc["attestor_keys"] = keysPath
 	doc["trust_domain_allowlist"] = []any{"example.trust"}
+	delete(doc, "config_digest_pin") // P8: post-compile wiring invalidates the stamp (see above)
 	writeMCPJSON(t, out2, doc)
 	w, err := LoadMCPWrapper(filepath.Join(out2, "mcp.json"))
 	if err != nil {
