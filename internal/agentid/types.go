@@ -284,6 +284,9 @@ func (d Delegation) ToMap() map[string]any {
 		if d.Attestation.VerifiedAt != "" {
 			attestation["verified_at"] = d.Attestation.VerifiedAt
 		}
+		if d.Attestation.Nonce != "" {
+			attestation["nonce"] = d.Attestation.Nonce
+		}
 		out["attestation"] = attestation
 	}
 	if d.Signatures != nil {
@@ -306,6 +309,7 @@ func attestationFromMap(value any) *attest.Attestation {
 		CredentialDigest: stringField(raw, "credential_digest"),
 		TrustDomain:      stringField(raw, "trust_domain"),
 		VerifiedAt:       stringField(raw, "verified_at"),
+		Nonce:            stringField(raw, "nonce"),
 		ValidUntil:       stringField(raw, "valid_until"),
 		Evidence:         stringField(raw, "evidence"),
 	}

@@ -79,6 +79,7 @@ func newAdapterScenario(config adapterScenarioConfig) (*adapterScenario, error) 
 			SPIFFEID:  "spiffe://adapter-contract/agent",
 			PublicKey: rootPublic,
 		},
+		ActorPublicPEM: rootPublic,
 	}
 	if config.revoked {
 		options.StatusIdx = &statusIndex

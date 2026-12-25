@@ -68,6 +68,7 @@ func NewWorld(t *testing.T) *World {
 			SPIFFEID:  "spiffe://example.trust/agent/marketing-agent",
 			PublicKey: publicPEM,
 		},
+		ActorPublicPEM: publicPEM,
 	})
 	if err != nil {
 		t.Fatal(err)

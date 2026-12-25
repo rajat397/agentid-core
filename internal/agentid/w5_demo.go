@@ -70,6 +70,7 @@ func RunW5Demo(outDir string) (*W5DemoResult, error) {
 				SPIFFEID:  "spiffe://w5-demo/agent",
 				PublicKey: rootPub,
 			},
+			ActorPublicPEM: rootPub,
 		})
 	if err != nil {
 		return nil, err

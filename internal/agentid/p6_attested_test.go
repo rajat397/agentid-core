@@ -1,7 +1,9 @@
 package agentid
 
 import (
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -190,20 +192,13 @@ func TestP6AttestationReplayAcrossDelegationsDenied(t *testing.T) {
 	if chainA[0].ID == chainB[0].ID {
 		t.Fatal("test setup: delegations share an id")
 	}
-	seen := map[string]string{}
-	bind := func(digestKey, delegationID string) error {
-		if prior, ok := seen[digestKey]; ok && prior != delegationID {
+	seen := map[string]attestationBinding{}
+	opts := ValidationOptions{AttestationReplay: func(digest, nonce, delegationID string, expiresAt time.Time) error {
+		key := digest + "\x00" + nonce
+		if prior, ok := seen[key]; ok && prior.delegationID != delegationID {
 			return errAttestationReplay
 		}
-		seen[digestKey] = delegationID
-		return nil
-	}
-	_ = bind
-	opts := ValidationOptions{AttestationReplay: func(digest, delegationID string) error {
-		if prior, ok := seen[digest]; ok && prior != delegationID {
-			return errAttestationReplay
-		}
-		seen[digest] = delegationID
+		seen[key] = attestationBinding{delegationID: delegationID, expiresAt: expiresAt}
 		return nil
 	}}
 	_ = pubA
@@ -240,5 +235,253 @@ func TestP6PayloadAttestationIgnoredAndFlagged(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"attestation"`) {
 		t.Fatalf("payload attestation not flagged: %s", raw)
+	}
+}
+
+// P6-R01/R02 (adversarial findings 2+3): renamed dev evidence and unknown
+// methods are rejected in production; empty digest/verified_at fail closed.
+func TestP6ProductionRejectsRenamedAndUnknownMethods(t *testing.T) {
+	agentSigner, _ := newSigner(t, "p6_agent_rename")
+	actorKey := subPubBytes(t, agentSigner)
+	cases := map[string]attest.Attestation{
+		"dev evidence with spire method": {
+			Method: "spire", SPIFFEID: "spiffe://example.trust/agent/x",
+			CredentialDigest: attest.CredentialDigest(actorKey), TrustDomain: "example.trust",
+			VerifiedAt: time.Now().UTC().Format(timeLayout),
+			ValidUntil: time.Now().Add(time.Hour).Format(timeLayout),
+			Evidence:   "dev-attestor (NOT FOR PRODUCTION)",
+		},
+		"unknown method": {
+			Method: "evil", SPIFFEID: "spiffe://example.trust/agent/x",
+			CredentialDigest: attest.CredentialDigest(actorKey), TrustDomain: "example.trust",
+			VerifiedAt: time.Now().UTC().Format(timeLayout),
+			ValidUntil: time.Now().Add(time.Hour).Format(timeLayout),
+			Evidence:   "custom",
+		},
+		"empty method": {
+			SPIFFEID:         "spiffe://example.trust/agent/x",
+			CredentialDigest: attest.CredentialDigest(actorKey), TrustDomain: "example.trust",
+			VerifiedAt: time.Now().UTC().Format(timeLayout),
+			ValidUntil: time.Now().Add(time.Hour).Format(timeLayout),
+			Evidence:   "custom",
+		},
+	}
+	for name, att := range cases {
+		chain, pub := p6Chain(t, att, actorKey)
+		result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+			Production: true, PublicKeys: chain[0].SignerKeys,
+		})
+		if result.Outcome == "valid" {
+			t.Errorf("%s: production accepted attestation %+v", name, att)
+		}
+	}
+}
+
+func TestP6EmptyAttestationFieldsFailClosed(t *testing.T) {
+	agentSigner, _ := newSigner(t, "p6_agent_empty")
+	actorKey := subPubBytes(t, agentSigner)
+
+	noDigest := p6Attestation(t, "spire", "example.trust", actorKey, time.Hour)
+	noDigest.CredentialDigest = ""
+	chain, pub := p6Chain(t, noDigest, actorKey)
+	if result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: chain[0].SignerKeys,
+	}); result.Outcome == "valid" || !strings.Contains(result.Reason, "credential digest") {
+		t.Fatalf("empty credential digest accepted: %+v", result)
+	}
+
+	noVerifiedAt := p6Attestation(t, "spire", "example.trust", actorKey, time.Hour)
+	noVerifiedAt.VerifiedAt = ""
+	chain, pub = p6Chain(t, noVerifiedAt, actorKey)
+	if result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: chain[0].SignerKeys, MaxAttestationAgeSeconds: 300,
+	}); result.Outcome == "valid" || !strings.Contains(result.Reason, "WA-E002") {
+		t.Fatalf("missing verified_at with max-age accepted: %+v", result)
+	}
+	if result := Validate(chain, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: chain[0].SignerKeys, MaxAttestationAgeSeconds: -1,
+	}); result.Outcome == "valid" || !strings.Contains(result.Reason, "WA-E002") {
+		t.Fatalf("negative max-age accepted: %+v", result)
+	}
+}
+
+// P6-R01 finding 3: production requires a non-empty trust-domain allowlist
+// whenever an attestation is bound.
+func TestP6ProductionRequiresTrustAllowlistAtStartup(t *testing.T) {
+	agentSigner, _ := newSigner(t, "p6_agent_allow")
+	actorKey := subPubBytes(t, agentSigner)
+	att := p6Attestation(t, "spire", "example.trust", actorKey, time.Hour)
+	chain, pub := p6Chain(t, att, actorKey)
+	outsideSigner, _ := newSigner(t, "p6_outside")
+	external := NewExternalSigner("p6_ext_allow", string(outsideSigner.PublicKeys()[outsideSigner.Kid()]),
+		func(b []byte) ([]byte, error) { v, err := outsideSigner.SignRaw(b); return []byte(v), err })
+
+	config := MCPWrapperConfig{
+		Chain: chain, Profile: mcpTestProfile(), RootKeyPEM: pub, Signer: external,
+		Fleet: "production",
+		Tools: []ToolMapping{{Name: "x", Action: "support.ticket.resolve", System: "zendesk",
+			ResourceType: "ticket", Stage: StageSideEffect}},
+	}
+	if _, err := NewMCPWrapper(config); err == nil || !strings.Contains(err.Error(), "WA-E003") {
+		t.Fatalf("production without trust-domain allowlist accepted attestation: %v", err)
+	}
+	config.TrustDomainAllowlist = []string{"example.trust"}
+	if _, err := NewMCPWrapper(config); err != nil {
+		t.Fatalf("production with allowlist refused: %v", err)
+	}
+	config.MaxAttestationAgeSeconds = -5
+	if _, err := NewMCPWrapper(config); err == nil || !strings.Contains(err.Error(), "negative") {
+		t.Fatalf("negative max_attestation_age_seconds accepted: %v", err)
+	}
+}
+
+// P6 finding 1 (canon): a pre-P6 attested delegation (no method/verified_at)
+// still verifies after a map round trip.
+func TestP6LegacyAttestationSignatureStillVerifies(t *testing.T) {
+	agentSigner, _ := newSigner(t, "p6_agent_legacy")
+	actorKey := subPubBytes(t, agentSigner)
+	legacy := attest.Attestation{ //nolint:staticcheck // intentionally pre-P6 shape
+		SPIFFEID:         "spiffe://example.trust/agent/legacy",
+		CredentialDigest: attest.CredentialDigest(actorKey),
+		TrustDomain:      "example.trust",
+		ValidUntil:       time.Now().Add(time.Hour).UTC().Format(timeLayout),
+		Evidence:         "static test attestor",
+	}
+	chain, pub := p6Chain(t, legacy, actorKey)
+	data, err := CanonicalJSON(chain[0].ToMap())
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebuilt, err := DelegationFromMap(AsMap(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rebuilt.Attestation == nil || rebuilt.Attestation.Method != "" || rebuilt.Attestation.VerifiedAt != "" {
+		t.Fatalf("legacy attestation round-trip changed shape: %+v", rebuilt.Attestation)
+	}
+	if result := Validate([]Delegation{rebuilt}, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: rebuilt.SignerKeys,
+	}); result.Outcome != "valid" {
+		t.Fatalf("legacy attested delegation no longer verifies: %+v", result)
+	}
+	if _, fields := rebuilt.ToMap()["attestation"].(map[string]any)["method"]; fields {
+		t.Fatal("legacy attestation gained a method key on the wire")
+	}
+}
+
+// P6-R02 (adversarial finding 5): an attested intermediate hop binds its own
+// actor key; a wrong credential on the intermediate is denied even if the
+// leaf is attested correctly.
+func TestP6IntermediateHopAttestationBindsActorKey(t *testing.T) {
+	issuer, issuerPub := newSigner(t, "p6_multi_issuer")
+	agent1Signer, _ := newSigner(t, "p6_multi_agent1")
+	agent2Signer, _ := newSigner(t, "p6_multi_agent2")
+	agent1Key := subPubBytes(t, agent1Signer)
+	agent2Key := subPubBytes(t, agent2Signer)
+
+	badAtt := p6Attestation(t, "spire", "example.trust", subPubBytes(t, agent2Signer), time.Hour)
+	badAtt.SPIFFEID = "spiffe://example.trust/agent/p6"
+	defer func() { _ = badAtt }()
+	hop1, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent1",
+		testConstraints(), "2030-01-01T00:00:00Z", DelegationOptions{
+			Signer: issuer, NoPQ: true, ActorPublicPEM: agent1Key,
+			Attestor: staticAttestor{attestation: badAtt},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hop2, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent2",
+		testConstraints(), "2030-01-01T00:00:00Z", DelegationOptions{
+			Signer: agent1Signer, NoPQ: true, Parent: &hop1, ActorPublicPEM: agent2Key,
+			Attestor: staticAttestor{attestation: p6AttestationFor(t, "spire", agent2Key)},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := Validate([]Delegation{hop1, hop2}, testAction(), ExampleProfile(), issuerPub, ValidationOptions{
+		PublicKeys: hop2.SignerKeys,
+	})
+	if result.Outcome == "valid" || !strings.Contains(result.Reason, "credential digest") {
+		t.Fatalf("intermediate hop with wrong attestation credential accepted: %+v", result)
+	}
+}
+
+func p6AttestationFor(t *testing.T, method string, actorKey []byte) attest.Attestation {
+	t.Helper()
+	return p6Attestation(t, method, "example.trust", actorKey, time.Hour)
+}
+
+// P6-R05 (adversarial findings 6+7): the wrapper registry is the shipped
+// binding path, evicts expired entries, and is safe under concurrency.
+func TestP6BindAttestationConcurrentAndEviction(t *testing.T) {
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	now := time.Now()
+	var wg sync.WaitGroup
+	errs := make(chan error, 32)
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			id := "dlg_a"
+			if n%2 == 1 {
+				id = "dlg_b"
+			}
+			errs <- wrapper.bindAttestation("digest-x", "nonce-1", id, now.Add(time.Hour))
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	replays := 0
+	for err := range errs {
+		if err != nil {
+			replays++
+		}
+	}
+	if replays == 0 {
+		t.Fatal("concurrent cross-delegation attestation binding never replay-denied")
+	}
+	// Expired bindings are evicted: after expiry the same digest+nonce may
+	// bind to a new delegation.
+	if err := wrapper.bindAttestation("digest-old", "nonce-2", "dlg_old", now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := wrapper.bindAttestation("digest-old", "nonce-2", "dlg_new", now.Add(time.Hour)); err != nil {
+		t.Fatalf("expired attestation binding was not evicted: %v", err)
+	}
+}
+
+// P6-R04 loader wiring: trust_domain_allowlist / require_attestation /
+// max_attestation_age_seconds round-trip mcp.json -> wrapper -> HandleRPC.
+func TestP6LoaderWiresAttestationConfig(t *testing.T) {
+	t.Setenv("TEST_TOKEN", "test-secret")
+	mandatePath, toolsPath := compileFixtures(t, reloadDownstream(t))
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath, "--out", out); code != 0 {
+		t.Fatalf("compile exit %d stderr=%s", code, errOut)
+	}
+	doc := readMCPJSON(t, out)
+	doc["trust_domain_allowlist"] = []any{"other.trust"}
+	doc["max_attestation_age_seconds"] = 300
+	doc["require_attestation"] = true
+	writeMCPJSON(t, out, doc)
+	w, err := LoadMCPWrapper(filepath.Join(out, "mcp.json"))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(w.config.TrustDomainAllowlist) != 1 || w.config.TrustDomainAllowlist[0] != "other.trust" ||
+		!w.config.RequireAttestation || w.config.MaxAttestationAgeSeconds != 300 {
+		t.Fatalf("attestation config not wired: %+v", w.config)
+	}
+	// The compiled dev attestation (example.trust) is outside the allowlist.
+	resp := callTool(t, w, "lookup_ticket", map[string]any{"ticket_id": "t1"})
+	if AsMap(resp["error"]) == nil {
+		t.Fatal("unlisted trust domain allowed via loaded gate")
+	}
+	if reason := lastReceiptReason(t, w); !strings.Contains(reason, "WA-E003") {
+		t.Fatalf("denial does not name WA-E003: %s", reason)
 	}
 }

@@ -84,6 +84,7 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 				SPIFFEID:  "spiffe://quickstart/agent",
 				PublicKey: publicPEM,
 			},
+			ActorPublicPEM: publicPEM,
 		})
 	if err != nil {
 		return nil, err

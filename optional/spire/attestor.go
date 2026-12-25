@@ -4,6 +4,8 @@ package spireadapter
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"strings"
 	"time"
@@ -40,18 +42,28 @@ func (a Attestor) Attest() (attest.Attestation, error) {
 		return attest.Attestation{}, fmt.Errorf("X509-SVID has no certificate")
 	}
 	cert := svid.Certificates[0]
+	validUntil := cert.NotAfter.UTC().Format(time.RFC3339)
+	if a.ValidFor > 0 {
+		validUntil = time.Now().UTC().Add(a.ValidFor).Format(time.RFC3339)
+	}
+	return attestationForCert(cert, spiffeID, domain, validUntil)
+}
+
+// attestationForCert projects one X509-SVID leaf certificate into an
+// agentid attestation. The credential digest is over the canonical PEM
+// encoding of the certificate public key, matching the gate's canonical
+// actor-key digest.
+func attestationForCert(cert *x509.Certificate, spiffeID, domain, validUntil string) (attest.Attestation, error) {
 	credentialDER, err := x509MarshalPKIX(cert)
 	if err != nil {
 		return attest.Attestation{}, err
 	}
-	validUntil := cert.NotAfter.UTC().Format("2006-01-02T15:04:05Z")
-	if a.ValidFor > 0 {
-		validUntil = time.Now().UTC().Add(a.ValidFor).Format("2006-01-02T15:04:05Z")
-	}
+	credentialPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: credentialDER})
 	return attest.Attestation{
 		Method:           "spire",
 		SPIFFEID:         spiffeID,
-		CredentialDigest: attest.CredentialDigest(credentialDER),
+		CredentialDigest: attest.CredentialDigest(credentialPEM),
+		Nonce:            cert.SerialNumber.Text(16),
 		TrustDomain:      strings.TrimSuffix(domain, "/"),
 		VerifiedAt:       time.Now().UTC().Format(time.RFC3339),
 		ValidUntil:       validUntil,

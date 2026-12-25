@@ -57,7 +57,8 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 		"aud":                           "rp_acme",
 	}, "2030-01-01T00:00:00Z", DelegationOptions{
 		Signer: signer, StatusIdx: &idx,
-		Attestor: attestDev("spiffe://example.trust/agent/marketing-agent", publicPEM),
+		Attestor:       attestDev("spiffe://example.trust/agent/marketing-agent", publicPEM),
+		ActorPublicPEM: publicPEM,
 	})
 	if err != nil {
 		return flowTrace{}, err

@@ -38,7 +38,7 @@ type ValidationOptions struct {
 	TrustDomainAllowlist     []string
 	MaxAttestationAgeSeconds int
 	RequireAttestation       bool
-	AttestationReplay        func(digest, delegationID string) error
+	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time) error
 	Ledger                   *Ledger
 	Approval                 map[string]any
 	At                       string
@@ -132,7 +132,6 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 	// 1. Signatures — hop 1 uses the caller's root key, later hops the key
 	// pinned in their parent's signed body (offline chain of custody).
 	versionDrift := []any{}
-	verifiedKeyPEMs := make([]string, len(chain))
 	for i, delegation := range chain {
 		alg := delegation.Signature.Alg
 		if !profile.AllowsAlgorithm(alg) {
@@ -165,7 +164,6 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 				keyPEM = []byte(pinned)
 			}
 		}
-		verifiedKeyPEMs[i] = string(keyPEM)
 		key, err := ParsePublicPEM(keyPEM)
 		if err != nil || !Verify(key, delegation.UnsignedBody(), delegation.Signature.Value) {
 			return fail(fmt.Sprintf("invalid signature at chain hop %d", i+1))
@@ -296,13 +294,24 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 	if opts.RequireAttestation && leaf.Attestation == nil {
 		return fail("WA-E001: attestation required but none is bound to the delegation")
 	}
-	for i, hop := range chain {
+	for _, hop := range chain {
 		att := hop.Attestation
 		if att == nil {
 			continue
 		}
-		if opts.Production && att.IsDev() {
-			return fail("WA-E005: production refuses dev attestation")
+		if opts.Production {
+			if att.IsDev() {
+				return fail("WA-E005: production refuses dev attestation")
+			}
+			if !att.ProductionMethod() {
+				return fail(fmt.Sprintf("WA-E001: production attestation method %q is not an allowlisted production attestor", att.Method))
+			}
+		}
+		if att.CredentialDigest == "" {
+			return fail("WA-E001: attestation missing credential digest")
+		}
+		if strings.TrimSpace(att.TrustDomain) == "" {
+			return fail("WA-E003: attestation missing trust domain")
 		}
 		if stringField(hop.Actor, "spiffe_id") != att.SPIFFEID {
 			return fail("attestation does not bind the actor identity")
@@ -310,6 +319,12 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 		validUntil, err := time.Parse(timeLayout, att.ValidUntil)
 		if err != nil || validUntil.Before(now) {
 			return fail("WA-E002: attestation expired")
+		}
+		if opts.MaxAttestationAgeSeconds < 0 {
+			return fail("WA-E002: max attestation age is misconfigured (negative)")
+		}
+		if att.VerifiedAt == "" && opts.MaxAttestationAgeSeconds > 0 {
+			return fail("WA-E002: attestation missing verified_at for max-age enforcement")
 		}
 		if att.VerifiedAt != "" {
 			verifiedAt, verr := time.Parse(timeLayout, att.VerifiedAt)
@@ -339,20 +354,11 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 		}
 		actorKey := stringField(hop.Actor, "verification_key")
 		if actorKey == "" {
-			actorKey = verifiedKeyPEMs[i]
+			return fail("WA-E001: attested hop has no actor verification_key to bind")
 		}
-		if att.CredentialDigest != "" &&
-			att.CredentialDigest != attest.CredentialDigest([]byte(actorKey)) {
+		canonicalDigest, derr := attest.CanonicalCredentialDigest([]byte(actorKey))
+		if derr != nil || att.CredentialDigest != canonicalDigest {
 			return fail("attestation credential digest mismatch")
-		}
-	}
-	if opts.AttestationReplay != nil && leaf.Attestation != nil {
-		attestationJSON, err := CanonicalJSON(leaf.Attestation)
-		if err != nil {
-			return fail("WA-E001: attestation unverifiable")
-		}
-		if err := opts.AttestationReplay(DigestSHA256(attestationJSON), leaf.ID); err != nil {
-			return fail(err.Error())
 		}
 	}
 	permissions, atoms, err := Normalize(leaf.Constraints)
@@ -748,6 +754,27 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 	// drift already hard-failed above; this append is no-op for drift and
 	// covers residual non-drift obligations only.
 	obligations = append(obligations, versionDrift...)
+	// P6-R05: bind attestations only for an otherwise-valid decision, so a
+	// denied call cannot poison the replay registry. Every attested hop is
+	// checked; a digest+nonce first bound to another delegation is replay.
+	if opts.AttestationReplay != nil {
+		for _, hop := range chain {
+			if hop.Attestation == nil {
+				continue
+			}
+			attestationJSON, err := CanonicalJSON(hop.Attestation)
+			if err != nil {
+				return fail("WA-E001: attestation unverifiable")
+			}
+			validUntil, perr := time.Parse(timeLayout, hop.Attestation.ValidUntil)
+			if perr != nil {
+				return fail("WA-E002: attestation expired")
+			}
+			if err := opts.AttestationReplay(DigestSHA256(attestationJSON), hop.Attestation.Nonce, hop.ID, validUntil); err != nil {
+				return fail(err.Error())
+			}
+		}
+	}
 	return ValidationResult{Outcome: "valid", Reason: "within constraints",
 		Obligations: CanonicalObligations(obligations), ConstraintsEvaluated: evaluated}
 }

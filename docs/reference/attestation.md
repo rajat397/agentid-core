@@ -20,8 +20,9 @@ The validator checks, before any action, every attested hop:
 1. attested SPIFFE ID equals the actor's SPIFFE ID;
 2. attestation has not expired, and (when `max_attestation_age_seconds` is
    configured) its `verified_at` age is within bounds;
-3. credential digest equals the actor key's SHA-256 (the key pinned by the
-   parent, or the caller's root key for hop 1);
+3. credential digest equals the canonical SHA-256 of the hop actor's
+   `verification_key` (required when an attestation is present; compile pins
+   the agent key); equivalent PEM encodings of one key digest identically;
 4. its trust domain is in the gate's `trust_domain_allowlist` (when set);
 5. in production, the attestation method is not `dev` (startup refuses dev
    attestations with `WA-E005`).

@@ -16,7 +16,7 @@ type ActOptions struct {
 	TrustDomainAllowlist     []string
 	MaxAttestationAgeSeconds int
 	RequireAttestation       bool
-	AttestationReplay        func(digest, delegationID string) error
+	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time) error
 	Fleet                    string
 	Approval                 map[string]any
 	At                       string

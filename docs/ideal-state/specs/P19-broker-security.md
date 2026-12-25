@@ -83,7 +83,7 @@ Broker logs redact secrets; evidence holds references. Mutant M3 (right to be fo
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P19-R01 | `partial` | Production rejects `*DevSigner` (LIMITATIONS F1); dev attestor rejection is target (P6-R01). |
+| P19-R01 | `shipped` | Production rejects `*DevSigner` (LIMITATIONS F1) and dev attestors at startup (`WA-E005`, P6-R01 implemented in P6-A). |
 | P19-R02 | `partial` | KMS custody ships (AWS/GCP KMS, PKCS#11 helper via `signer_command`) (LIMITATIONS 2026-12-13 bullets); `ExternalSigner` is not proven KMS/HSM, and no full key-custody proof is recorded. |
 | P19-R03 | `partial` | Lease TTL bounds blast radius (1m/5m leases); offline evidence verification ships; a full compromise-containment exercise is not recorded. |
 | P19-R04 | `shipped` | v0.4.0 release SHA256SUMS cosign Verified OK; the workflow emits SBOM/provenance (LIMITATIONS v0.4.0 release). |

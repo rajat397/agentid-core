@@ -175,7 +175,7 @@ type MCPWrapper struct {
 	// attested binds an attestation digest to the delegation/session that
 	// first presented it (P6-R05 replay prevention).
 	attMu        sync.Mutex
-	attested     map[string]string
+	attested     map[string]attestationBinding
 	otelExporter *OTLPExporter
 	httpClient   *http.Client
 	mu           sync.RWMutex
@@ -273,6 +273,16 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	for _, domain := range config.TrustDomainAllowlist {
 		if strings.TrimSpace(domain) == "" {
 			return nil, errors.New("trust_domain_allowlist entries must be non-empty")
+		}
+	}
+	if config.MaxAttestationAgeSeconds < 0 {
+		return nil, errors.New("max_attestation_age_seconds must not be negative")
+	}
+	if config.Fleet == "production" && len(config.TrustDomainAllowlist) == 0 {
+		for _, hop := range config.Chain {
+			if hop.Attestation != nil {
+				return nil, errors.New("WA-E003: production attestation requires a non-empty trust_domain_allowlist")
+			}
 		}
 	}
 	if config.RequireAttestation {
@@ -1979,18 +1989,31 @@ func (w *MCPWrapper) SetAuthToken(token string) {
 	w.authToken = token
 }
 
-// bindAttestation records the first delegation/session an attestation digest
+type attestationBinding struct {
+	delegationID string
+	expiresAt    time.Time
+}
+
+// bindAttestation records the first delegation an attestation (digest+nonce)
 // was bound to and rejects replay under a different delegation (P6-R05).
-func (w *MCPWrapper) bindAttestation(digest, delegationID string) error {
+// Expired bindings are evicted lazily so the registry stays bounded by live
+// attestations.
+func (w *MCPWrapper) bindAttestation(digest, nonce, delegationID string, expiresAt time.Time) error {
+	key := digest + "\x00" + nonce
 	w.attMu.Lock()
 	defer w.attMu.Unlock()
 	if w.attested == nil {
-		w.attested = map[string]string{}
+		w.attested = map[string]attestationBinding{}
 	}
-	if prior, ok := w.attested[digest]; ok && prior != delegationID {
+	for k, binding := range w.attested {
+		if !binding.expiresAt.IsZero() && !binding.expiresAt.After(time.Now()) {
+			delete(w.attested, k)
+		}
+	}
+	if prior, ok := w.attested[key]; ok && prior.delegationID != delegationID {
 		return errAttestationReplay
 	}
-	w.attested[digest] = delegationID
+	w.attested[key] = attestationBinding{delegationID: delegationID, expiresAt: expiresAt}
 	return nil
 }
 

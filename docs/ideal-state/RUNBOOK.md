@@ -10,9 +10,9 @@ Root cause: every iteration paid the full matrix. Fix: tiered verification.
 
 | Tier | When | Command |
 |---|---|---|
-| 1 targeted | every edit | `scripts/fast-check.sh 'TestP6'` (gofmt + vet + `-run` tests) |
+| 1 targeted | every edit | `scripts/fast-check.sh 'TestP6'` (gofmt gate on changed files incl. staged/untracked, vet of changed packages, `-run` tests; fails if zero tests match) |
 | 2 package | before review packet | `go test ./internal/agentid -count=1` |
-| 3 full | commit boundary | `scripts/commit-check.sh` (vet + `go test ./... -count=1` + limitations) |
+| 3 full | commit boundary | `scripts/commit-check.sh` (gofmt gate on changed files + `go vet ./...` + `go test ./... -count=1` + optional/spire build + limitations) |
 | 4 race | concurrency/lifecycle/status/reload changes | `go test -race ./internal/agentid -run 'TestP4|TestP5|TestP6' -count=1` |
 
 Never claim tier-1 evidence as tier-3 proof; never skip tier 3 at a commit.

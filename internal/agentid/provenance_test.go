@@ -29,6 +29,7 @@ func provenanceDelegation(t *testing.T) (Delegation, []byte) {
 				SPIFFEID:  "spiffe://example.trust/agent/provenance",
 				PublicKey: subPubBytes(t, signer),
 			},
+			ActorPublicPEM: subPubBytes(t, signer),
 		})
 	if err != nil {
 		t.Fatal(err)

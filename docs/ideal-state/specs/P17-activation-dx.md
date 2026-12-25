@@ -82,7 +82,7 @@ Mitigated: insecure defaults (dev keys labeled and rejected in production), copi
 | P17-R03 | `partial` | Import matrix writes dry-run drafts and keeps them on conflict (LIMITATIONS "Harness import matrix"); full diff-and-confirm apply for every descriptor is target. |
 | P17-R04 | `partial` | Shadow exists (LIMITATIONS F3); the bounded-shadow rule is design (C1). |
 | P17-R05 | `target` | The metric is not published (point file §9). |
-| P17-R06 | `partial` | Production rejects `*DevSigner` (LIMITATIONS F1); dev attestor rejection is target (canonical P6-R01). |
+| P17-R06 | `shipped` | Production rejects `*DevSigner` (LIMITATIONS F1) and dev attestors at startup (`WA-E005`, canonical P6-R01 implemented in P6-A); production also requires an allowlisted production attestation method. |
 | P17-R07 | `partial` | `doctor` validates config and reports credential-env presence by name only, with warnings (LIMITATIONS "Doctor MVP"); a recorded non-zero exit on each of the three failures is target. |
 | P17-R08 | `partial` | Per-harness setup is process-local (roadmap C6/C8) (point file §9). |
 

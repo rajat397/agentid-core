@@ -1734,6 +1734,7 @@ func cmdMintDev(args []string, stdout, stderr io.Writer) int {
 				SPIFFEID:  "spiffe://example.trust/agent/try-it-agent",
 				PublicKey: pub,
 			},
+			ActorPublicPEM: pub,
 		})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -1851,6 +1852,7 @@ func buildDemoLedger() (*demoBundle, error) {
 				SPIFFEID:  "spiffe://example.trust/agent/marketing-agent",
 				PublicKey: publicPEM,
 			},
+			ActorPublicPEM: publicPEM,
 		})
 	if err != nil {
 		return nil, err

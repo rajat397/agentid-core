@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf16"
 )
@@ -109,14 +110,30 @@ func writeCanonical(buf *bytes.Buffer, value any) error {
 				if field.PkgPath != "" {
 					continue
 				}
-				name := field.Tag.Get("json")
-				if name == "" {
-					name = field.Name
+				// encoding/json tag semantics: the name is everything before
+				// the first comma; ",omitempty" drops zero values instead of
+				// becoming part of a literal key.
+				name, opts := field.Tag.Get("json"), ""
+				if idx := strings.Index(name, ","); idx >= 0 {
+					name, opts = name[:idx], name[idx+1:]
 				}
 				if name == "-" {
 					continue
 				}
-				fields[name] = rv.Field(i).Interface()
+				if name == "" {
+					name = field.Name
+				}
+				fv := rv.Field(i)
+				omitEmpty := false
+				for _, opt := range strings.Split(opts, ",") {
+					if opt == "omitempty" {
+						omitEmpty = true
+					}
+				}
+				if omitEmpty && fv.IsZero() {
+					continue
+				}
+				fields[name] = fv.Interface()
 			}
 			return writeCanonical(buf, fields)
 		case reflect.Pointer, reflect.Interface:
