@@ -351,6 +351,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	}
 	if err := ledger.Append(receipt); err != nil {
 		if pqDeferred {
+			// Best-effort removal (see commit path); failure leaves a drain-visible orphan.
 			_ = RemovePQLeg(opts.PQQueueDir, receipt.ID)
 		}
 		return nil, ValidationResult{}, err
