@@ -37,11 +37,13 @@ func (g *MCPStreamableHTTPGateway) ServeHTTP(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	token := g.wrapper.currentAuthToken()
-	if token != "" {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
+	if token == "" {
+		http.Error(w, "gateway auth token not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
 	}
 	switch r.URL.Path {
 	case "/mcp", "/mcp/", "/":

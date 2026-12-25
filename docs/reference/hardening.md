@@ -7,8 +7,11 @@ gaps and measured the rest.
 ## Fixed (each with a test)
 
 - **Live status freshness** — PEP now checks wall-clock `iat`/`ttl`/`exp`
-  (`VerifyStatusTokenLive`); archived bundles still verify at issued time.
-  Replaying an old signed token into a running PEP is denied.
+  (`VerifyStatusTokenLive`); archived bundles verify at issued time.
+  Replaying an old signed token into a running PEP is denied. Since P4-D every
+  verification path also requires a monotonic `version >= 1`, so pre-version
+  status tokens are rejected everywhere, and the live lookup is bound to the
+  token's `sub` URI.
 - **Signed approvals** — `SignApproval` binds the approval body under the
   approver's key; `require_signed_approvals` defaults to true in the real fleet
   profile (legacy profiles stay compatible for frozen-vector parity). Tampered

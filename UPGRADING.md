@@ -12,6 +12,17 @@
 | v1.x | v1 | v1.x | Stable operator config and signed release artifacts. |
 | future minor | v1 | compatible | Config migrations must be added here before release. |
 
+## Unreleased: P4 authority-lifecycle status contract
+
+These changes are on `main` after the P4 implementation and are breaking where noted:
+
+- `BuildStatusToken` takes a monotonic `version uint64` (`>= 1`). Every status-token verification path now rejects a token without a `version` claim, including stateless and archived/offline verification; pre-version archived bundles will report `LC-E003` until their status tokens are re-issued with a version.
+- A delegation `status_list` must carry both `uri` and `idx`; the live lookup binds the status token `sub` to the hop's `status_list.uri` and fails closed on mismatch or an empty URI.
+- `compile` attaches a `status_list` reference to the compiled delegation and writes `status.token` and `status-keys.json`. The generated token inherits the profile `max_status_age` (default 60s): refresh it by pull or by pushing a signed token to the authenticated `POST /status/push` endpoint, or consequential calls deny once it is stale.
+- `mcp.json` (or the matching `compile` flags) must provide `lifecycle_trusted_keys` (path to a JSON file mapping kid -> public PEM) whenever `kill_switch_dir`, `break_glass_dir` or `recertification_dir` is configured. Lifecycle operations are available under `agentid lifecycle ...`.
+- `MCPWrapper.RevocationBound()` returns 0 (unbounded sentinel) when no bundle TTL is declared.
+- `NewMCPHandler` and `MCPStreamableHTTPGateway` fail closed (HTTP 503) for non-`/healthz` routes when no bearer auth token is configured.
+
 ## Upgrade procedure
 
 1. Verify the target release by signature and SHA-256 before deploying.

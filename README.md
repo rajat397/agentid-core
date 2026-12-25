@@ -31,9 +31,9 @@ evidence_retention: 7 years
 | Mandate | `agentid compile` (mandate + tools registry → bundle), signed versions via `agentid sign`; `agentid pack build` produces one signed pack with attenuation-checked per-harness projections | One pack enforced across every harness |
 | Credentials | Wrapper-held on routed paths; opt-in lease broker (env/file/command/chain/Vault/AWS Secrets Manager/GCP Secret Manager); gate keys via file, AWS/GCP KMS, or an external signing command | JIT scoped virtual credentials |
 | Approvals | Durable workflow, authenticated HTTP review, Slack paging + interactive buttons, HMAC-signed callbacks, OIDC operator identity (JWKS file or URL) | Channel-native ticket/IdP transports, envelope-bound |
-| Revocation | Expiry structural; status-list partial; `status_file` live refresh | Instant revoke + recertification on schedule (periodic mandate review; not certification of the product) |
+| Revocation | Expiry structural; signed status lists with live freshness, monotonic versions, pull + authenticated HTTP push; recertification, kill switches, break-glass | Instant revoke bounded by the declared max-age (bundle TTL + status max-age + clock skew); recertification on schedule (periodic mandate review; not certification of the product) |
 
-*Expiry is structural today; binding and revocation remain partial, and anchoring is operator-scheduled. The pilot proves what is real; `docs/architecture/ideal-state-design.md` §9 is the per-component today/target ledger.*
+*Expiry is structural and revocation is bounded by the declared status max-age (pull or authenticated push); anchoring is operator-scheduled. The pilot proves what is real; `docs/ideal-state/IMPLEMENTATION.md` is the point-by-point implementation ledger.*
 
 ## See it
 

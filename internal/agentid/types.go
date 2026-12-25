@@ -71,6 +71,19 @@ func DelegationFromMap(raw map[string]any) (Delegation, error) {
 			return Delegation{}, fmt.Errorf("delegation load: attestation valid_until: %w", err)
 		}
 	}
+	if rawStatus, present := raw["status_list"]; present && rawStatus != nil {
+		sl := AsMap(rawStatus)
+		if sl == nil || stringValue(sl["uri"]) == "" {
+			return Delegation{}, fmt.Errorf("delegation load: status_list.uri is required")
+		}
+		if sl["idx"] == nil {
+			return Delegation{}, fmt.Errorf("delegation load: status_list.idx is required")
+		}
+		idx, err := intField(sl, "idx")
+		if err != nil || idx < 0 {
+			return Delegation{}, fmt.Errorf("delegation load: status_list.idx must be a non-negative integer")
+		}
+	}
 	return Delegation{
 		ID:                 stringField(raw, "id"),
 		Subject:            AsMap(raw["subject"]),

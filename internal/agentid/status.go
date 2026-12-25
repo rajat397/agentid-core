@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -16,6 +17,10 @@ const (
 	StatusRevoked   = 0x01
 	StatusSuspended = 0x02
 )
+
+// DefaultStatusListURI is the status-list subject URI used when a caller or
+// the compiler does not name one.
+const DefaultStatusListURI = "https://example.invalid/status"
 
 // EncodeStatusList packs statuses LSB-first into a ZLIB compressed byte array.
 func EncodeStatusList(statuses []int, bits int) (map[string]any, error) {
@@ -84,6 +89,9 @@ func DecodeStatusList(statusList map[string]any, count int) ([]int, error) {
 // version sequence is not built.
 func BuildStatusToken(uri string, statuses []int, signer Signer,
 	iat, exp, ttl int, version uint64) (string, error) {
+	if strings.TrimSpace(uri) == "" {
+		return "", errors.New("status token needs a subject URI (sub)")
+	}
 	if exp <= 0 || exp <= iat {
 		return "", fmt.Errorf("LC-E002: status token needs a structural expiry after issue (iat %d, exp %d)", iat, exp)
 	}
@@ -320,8 +328,14 @@ func statusLookupFromToken(token string, keys map[string]string,
 		return 0, "", nil, err
 	}
 	tokenURI := stringField(payload, "sub")
+	if strings.TrimSpace(tokenURI) == "" {
+		return 0, "", nil, errors.New("statuslist+jwt missing subject URI (sub)")
+	}
 	lookup := func(uri string, idx int) (int, error) {
-		if uri != "" && tokenURI != "" && uri != tokenURI {
+		if strings.TrimSpace(uri) == "" {
+			return 0, errors.New("delegation status_list missing uri (fail closed)")
+		}
+		if uri != tokenURI {
 			return 0, fmt.Errorf("status list URI %q does not match configured status token %q", uri, tokenURI)
 		}
 		return checkStatusLiveSkew(token, idx, keys, maxAge, skew)

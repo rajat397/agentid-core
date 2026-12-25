@@ -292,12 +292,13 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		wrapper.statusVersion, wrapper.statusVersionSet, wrapper.statusDigest = version, true, digest
 		wrapper.statusLookup = lookup
 	}
-	if config.Broker != nil {
+	if config.Broker != nil && config.Broker.StatusCheck == nil {
 		// The broker is an authority path too (lease issue/resolve): route its
 		// status consultation through the same live-status contract as Act.
+		// A caller-supplied check is preserved, never overwritten.
 		config.Broker.StatusCheck = func() error { return wrapper.checkChainStatus() }
 	}
-	if config.ApprovalWorkflow != nil {
+	if config.ApprovalWorkflow != nil && config.ApprovalWorkflow.StatusCheck == nil {
 		// Approval grant is an authority path too: consult the same live-status
 		// contract before approving.
 		config.ApprovalWorkflow.StatusCheck = func() error { return wrapper.checkChainStatus() }
@@ -1625,7 +1626,7 @@ func (w *MCPWrapper) refreshStatusFileIfChanged() {
 		return
 	}
 	// Called from handleRPC while reloadMu.RLock is held.
-	if err := w.refreshStatusLocked(strings.TrimSpace(string(data)), w.config.StatusKeys, w.config.Profile.MaxStatusAge); err != nil {
+	if _, _, err := w.refreshStatusLocked(strings.TrimSpace(string(data)), w.config.StatusKeys, w.config.Profile.MaxStatusAge); err != nil {
 		return
 	}
 	w.mu.Lock()
@@ -1703,32 +1704,33 @@ func (w *MCPWrapper) RefreshStatus(token string, keys map[string]string, maxAge 
 	// directly to avoid a recursive RLock.
 	w.reloadMu.RLock()
 	defer w.reloadMu.RUnlock()
-	return w.refreshStatusLocked(token, keys, maxAge)
+	_, _, err := w.refreshStatusLocked(token, keys, maxAge)
+	return err
 }
 
-func (w *MCPWrapper) refreshStatusLocked(token string, keys map[string]string, maxAge int) error {
+func (w *MCPWrapper) refreshStatusLocked(token string, keys map[string]string, maxAge int) (uint64, string, error) {
 	w.mu.RLock()
 	skew := w.config.Profile.MaxClockSkew
 	w.mu.RUnlock()
 	version, digest, lookup, err := statusLookupFromToken(token, keys, maxAge, skew)
 	if err != nil {
-		return err
+		return 0, "", err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.statusVersionSet {
 		if version < w.statusVersion {
-			return fmt.Errorf("LC-E003: status version rollback: version %d older than last accepted %d",
+			return 0, "", fmt.Errorf("LC-E003: status version rollback: version %d older than last accepted %d",
 				version, w.statusVersion)
 		}
 		if version == w.statusVersion && digest != w.statusDigest {
-			return fmt.Errorf("LC-E003: status version %d with different content than the accepted list",
+			return 0, "", fmt.Errorf("LC-E003: status version %d with different content than the accepted list",
 				version)
 		}
 	}
 	w.statusVersion, w.statusVersionSet, w.statusDigest = version, true, digest
 	w.statusLookup = lookup
-	return nil
+	return version, digest, nil
 }
 
 // IngestStatusPush is the deployment-provided push seam for status updates
@@ -1739,6 +1741,11 @@ func (w *MCPWrapper) refreshStatusLocked(token string, keys map[string]string, m
 // cannot resurrect it. Core provides no network push listener or transport;
 // deployments that add one must feed this seam and no other path.
 func (w *MCPWrapper) IngestStatusPush(token string) error {
+	_, _, err := w.ingestStatusPush(token)
+	return err
+}
+
+func (w *MCPWrapper) ingestStatusPush(token string) (uint64, string, error) {
 	w.reloadMu.RLock()
 	defer w.reloadMu.RUnlock()
 	w.mu.RLock()

@@ -378,6 +378,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	if err != nil {
 		return "", nil, err
 	}
+	delegationStatusIdx := 0
 	delegation, err := CreateDelegation(nil, mandate.Principal.ToMap(), mandate.AgentID, constraints,
 		mandate.ExpiresAt, DelegationOptions{
 			Signer: signer,
@@ -385,6 +386,11 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 				SPIFFEID:  "spiffe://example.trust/agent/" + mandate.AgentID,
 				PublicKey: signerPublicPEM(signer),
 			},
+			// P4-R02: every compiled hop references a status list so the live
+			// status contract is never silently skipped. The compile writes a
+			// fresh valid status token the deployment refreshes via pull/push.
+			StatusIdx: &delegationStatusIdx,
+			StatusURI: DefaultStatusListURI,
 		})
 	if err != nil {
 		return "", nil, err
@@ -422,6 +428,16 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 			}
 		}
 	}
+	statusNow := int(time.Now().Unix())
+	statusToken, err := BuildStatusToken(DefaultStatusListURI,
+		[]int{StatusValid, StatusValid}, signer, statusNow, statusNow+600, 300, 1)
+	if err != nil {
+		return "", nil, err
+	}
+	statusKeysData, err := json.Marshal(signer.PublicKeys())
+	if err != nil {
+		return "", nil, err
+	}
 	config := MCPConfigFile{
 		Mode:        OperatorModeEnforce,
 		Tools:       tools,
@@ -430,6 +446,8 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		RootKey:     filepath.Join(absOut, "root.pem"),
 		SignerKey:   filepath.Join(absOut, "signer.pem"),
 		Bundle:      filepath.Join(absOut, "bundle.json"),
+		StatusToken: filepath.Join(absOut, "status.token"),
+		StatusKeys:  filepath.Join(absOut, "status-keys.json"),
 		// The dev flow trusts the dev signer's public key; a production
 		// deployment points this at the key it actually trusts. A widening
 		// compile trusts every distinct bundle signer instead.
@@ -600,6 +618,8 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		{"profile.json", append(profileData, '\n')},
 		{"mcp.json", append(configData, '\n')},
 		{"bundle.json", append(bundleData, '\n')},
+		{"status.token", append([]byte(statusToken), '\n')},
+		{"status-keys.json", append(statusKeysData, '\n')},
 	}
 	for _, w := range writes {
 		if err := os.WriteFile(filepath.Join(absOut, w.name), w.data, 0o644); err != nil {

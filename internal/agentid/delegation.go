@@ -170,7 +170,7 @@ func CreateDelegation(privatePEM []byte, subject map[string]any, actorID string,
 	if opts.StatusIdx != nil {
 		uri := opts.StatusURI
 		if uri == "" {
-			uri = "https://example.invalid/status"
+			uri = DefaultStatusListURI
 		}
 		statusList = map[string]any{"idx": *opts.StatusIdx, "uri": uri}
 		body["status_list"] = statusList

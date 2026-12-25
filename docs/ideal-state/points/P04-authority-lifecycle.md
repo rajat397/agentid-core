@@ -1,5 +1,7 @@
 <!-- Ideal-state point P4. Index: ../00-INDEX.md. Source: ../DESIGN.md (2026-12-22 snapshot). Canonical for this point going forward. -->
 
+**Implementation status:** the 2026-12-22 "Today" notes below are the design snapshot; current implementation status is in `../specs/P04-authority-lifecycle.md` §P4.10 and `../IMPLEMENTATION.md` (P4-A through P4-D).
+
 ## P4. Authority has a lifecycle
 
 **Impact:** supporting (load-bearing for P8's "why bother"). **Invariants touched:** I1, I6.
