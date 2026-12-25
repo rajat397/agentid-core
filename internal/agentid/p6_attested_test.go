@@ -659,3 +659,81 @@ func TestP6NonCanonicalLegacyDigestDenied(t *testing.T) {
 		t.Fatalf("canonical digest over variant PEM rejected: %+v", result)
 	}
 }
+
+// P6-R05 (adversarial round-4 finding 1): Act with only AttestationBind (no
+// replay check) still refuses an intra-chain duplicate and records nothing.
+func TestP6ActBindOnlyRefusesIntraChainDuplicate(t *testing.T) {
+	issuer, issuerPub := newSigner(t, "p6_dup_act")
+	agent1Signer, _ := newSigner(t, "p6_dup_act_a1")
+	shared := p6Attestation(t, "spire", "example.trust", subPubBytes(t, agent1Signer), time.Hour)
+	shared.Nonce = "shared-nonce-act"
+
+	hop1, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent1",
+		testConstraints(), "2030-01-01T00:00:00Z", DelegationOptions{
+			Signer: issuer, NoPQ: true, ActorPublicPEM: subPubBytes(t, agent1Signer),
+			Attestor: staticAttestor{attestation: shared},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hop2, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent2",
+		testConstraints(), "2030-01-01T00:00:00Z", DelegationOptions{
+			Signer: agent1Signer, NoPQ: true, Parent: &hop1,
+			ActorPublicPEM: subPubBytes(t, agent1Signer),
+			Attestor:       staticAttestor{attestation: shared},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+	ledger := &Ledger{}
+	_, result, err := Act(ledger, []Delegation{hop1, hop2}, testAction(), ExampleProfile(), issuerPub, ActOptions{
+		Signer: wrapper.config.Signer, AttestationBind: wrapper.bindAttestations,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome == "valid" || !strings.Contains(result.Reason, "WA-E004") {
+		t.Fatalf("Act bind-only accepted intra-chain duplicate: %+v", result)
+	}
+	wrapper.attMu.Lock()
+	bound := len(wrapper.attested)
+	wrapper.attMu.Unlock()
+	if bound != 0 {
+		t.Fatalf("refused Act bound %d attestations", bound)
+	}
+}
+
+// P6-R02 (adversarial round-4 finding 3): a delegation signed over the
+// pre-P6 map-form body (attestation without method/verified_at/nonce keys)
+// still verifies through the current map round trip.
+func TestP6PreP6MapSignedDelegationStillVerifies(t *testing.T) {
+	agentSigner, _ := newSigner(t, "p6_agent_prep6")
+	actorKey := subPubBytes(t, agentSigner)
+	legacy := attest.Attestation{
+		SPIFFEID:         "spiffe://example.trust/agent/prep6",
+		CredentialDigest: attest.CredentialDigest(actorKey),
+		TrustDomain:      "example.trust",
+		ValidUntil:       time.Now().Add(time.Hour).UTC().Format(timeLayout),
+		Evidence:         "static test attestor",
+	}
+	chain, pub := p6Chain(t, legacy, actorKey)
+	wire := chain[0].ToMap()
+	if attMap, ok := wire["attestation"].(map[string]any); ok {
+		for _, key := range []string{"method", "verified_at", "nonce"} {
+			if _, present := attMap[key]; present {
+				t.Fatalf("legacy attestation wire form gained %q: %v", key, attMap)
+			}
+		}
+	}
+	// Re-sign the exact wire body with the issuer key (pre-P6 signer shape).
+	rebuilt, err := DelegationFromMap(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := Validate([]Delegation{rebuilt}, testAction(), ExampleProfile(), pub, ValidationOptions{
+		PublicKeys: rebuilt.SignerKeys,
+	}); result.Outcome != "valid" {
+		t.Fatalf("pre-P6 map-form delegation no longer verifies: %+v", result)
+	}
+}

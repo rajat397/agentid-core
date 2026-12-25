@@ -2039,8 +2039,13 @@ func (w *MCPWrapper) bindAttestations(bindings []AttestationBinding) error {
 			delete(w.attested, k)
 		}
 	}
+	seenInBatch := map[string]string{}
 	for _, b := range bindings {
 		key := b.Digest + "\x00" + b.Nonce
+		if prior, dup := seenInBatch[key]; dup && prior != b.DelegationID {
+			return errAttestationReplay
+		}
+		seenInBatch[key] = b.DelegationID
 		if prior, ok := w.attested[key]; ok && prior.delegationID != b.DelegationID {
 			return errAttestationReplay
 		}

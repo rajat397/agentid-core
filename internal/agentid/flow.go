@@ -89,11 +89,15 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		result.Obligations = append(append([]any{}, result.Obligations...), opts.ExtraObligations...)
 	}
 	// P6-R05: bind attestations only after the combined decision is valid.
-	// The whole set is canonicalized first and recorded by one batch call, so
-	// a bind failure records nothing.
+	// The whole set is canonicalized first (intra-chain duplicates refused)
+	// and recorded by one batch call, so a bind failure records nothing.
+	// Ordering note: binding precedes receipt signing/append, so a signing
+	// failure after a valid decision burns the binding until expiry
+	// (fail-closed; same-delegation retry is idempotent).
 	if result.Outcome == "valid" && opts.AttestationBind != nil {
 		type pendingBinding struct{ binding AttestationBinding }
 		bindings := []AttestationBinding{}
+		seenInChain := map[string]string{}
 		bindErr := ""
 		for _, hop := range chain {
 			if hop.Attestation == nil {
@@ -109,8 +113,15 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 				bindErr = "WA-E002: attestation expired"
 				break
 			}
+			digest := DigestSHA256(attestationJSON)
+			key := digest + "\x00" + hop.Attestation.Nonce
+			if prior, dup := seenInChain[key]; dup && prior != hop.ID {
+				bindErr = errAttestationReplay.Error()
+				break
+			}
+			seenInChain[key] = hop.ID
 			bindings = append(bindings, AttestationBinding{
-				Digest: DigestSHA256(attestationJSON), Nonce: hop.Attestation.Nonce,
+				Digest: digest, Nonce: hop.Attestation.Nonce,
 				DelegationID: hop.ID, ExpiresAt: validUntil,
 			})
 		}

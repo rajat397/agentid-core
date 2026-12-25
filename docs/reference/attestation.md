@@ -30,10 +30,14 @@ The validator checks, before any action, every attested hop:
    (`WA-E005`), and an unattested or unknown-method production chain still
    starts but is denied at decision time (`WA-E001`/`WA-E003`).
 
-The wrapper additionally binds each attestation digest to the first
-delegation that presented it; presenting the same attestation under a
-different delegation is denied (`WA-E004`), while reuse under the same
-delegation is idempotent.
+The wrapper additionally binds each attestation (digest + nonce) to the
+first delegation that presented it. Validation checks replay read-only for
+every attested hop (including intra-chain duplicates); `Act` records the
+binding only after an otherwise-valid decision, in one batch, so denied
+calls bind nothing. Presenting the same attestation under a different
+delegation is denied (`WA-E004`), while reuse under the same delegation is
+idempotent. Binding precedes receipt signing, so a signing failure after a
+valid decision burns the binding until expiry (fail-closed).
 
 Receipts record `actor.attestation_digest`, so audits can distinguish an
 attested agent from a self-labeled one.
@@ -53,8 +57,12 @@ attested agent from a self-labeled one.
 
 ## Limits
 
-Dev attestations assert, they do not verify. SPIRE adapter builds are not part
-of the core CI target; they live in `optional/spire` with their own `go.mod`.
+Dev attestations assert, they do not verify. SPIRE adapter builds and tests
+run in the local tier-3 gate (`scripts/commit-check.sh`); no GitHub Actions
+workflow currently exercises `optional/spire`. Legacy pre-P6 attestation
+wire form (no `method`/`verified_at`/`nonce` keys) still verifies through
+the map round trip, but a legacy digest computed over a non-canonical PEM
+or raw DER encoding is denied and must be re-issued.
 This does not yet provide continuous re-attestation mid-delegation — the
 attestation is checked at validation time and expires with its declared
 `ValidUntil` (plus the optional `verified_at` max-age). A deployment that
