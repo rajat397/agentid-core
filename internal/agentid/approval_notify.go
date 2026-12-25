@@ -73,6 +73,7 @@ func (n *SlackWebhookNotifier) Notify(req *ApprovalRequest) error {
 // emphasis/link characters) so untrusted text renders literally.
 func escapeSlackMrkdwn(s string) string {
 	r := strings.NewReplacer(
+		"\\", "\\\\",
 		"&", "&amp;",
 		"<", "&lt;",
 		">", "&gt;",

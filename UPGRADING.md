@@ -30,6 +30,11 @@ These changes are on `main` after the P4 implementation and are breaking where n
 - `compile` refuses `require_approval` rules without an `amount_above` threshold (it previously dropped them silently), and compiled delegations now carry `actor.verification_key` (the agent's public key) so approvals signed with the agent key are rejected.
 - `require_approval` rules with `amount_above` now sign `approver_role` (and `dual` when set) into the `cosign_above` predicate; configure approver roles through the pinned `approver_registry_source` or `trusted_approver_roles`, and keys through `trusted_approver_keys` or `public_key` registry entries.
 
+## Unreleased: P7 approval binding changes
+
+- Legacy amount-only approvals (no `envelope_digest`) no longer satisfy `cosign_above` by default. Library/direct callers that still mint amount-only approvals must either bind `envelope_digest` (recommended) or explicitly set `AllowLegacyAmountApproval` (the shipped quickstart demo and frozen legacy vectors do). Approvals carrying a `mandate_head` are also enforced on the `cosign_untrusted` branch.
+- Compiled `dual: true` approval rules now require two distinct approvers at use time; a single approval is held pending (HTTP/OIDC/Slack reviews complete it with a second distinct subject).
+
 ## Unreleased: P6 attested identity changes
 
 - Attestations carry `method`, `verified_at` and `nonce` (all omitted for legacy attestations). `compile` output now includes them via the dev attestor. Canonical JSON now honors `omitempty`. Credential digests are accepted in canonical-PEM, exact-stored-PEM and raw-DER encodings of the pinned key; a digest over any other encoding of that key is denied and must be re-issued. Attested hops must carry `actor.verification_key`.

@@ -2,6 +2,11 @@ package agentid
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -531,5 +536,230 @@ func TestP7DedupByActionClassNotEnvelope(t *testing.T) {
 	}
 	if !created3 || third.ID == first.ID {
 		t.Fatalf("dual-context request collapsed into non-dual request: created=%v", created3)
+	}
+}
+
+// P7-R06 (adversarial round-2 finding 3): a co-approval drifting on tool
+// schema/manifest digests does not satisfy dual control.
+func TestP7DualCoApprovalSchemaDigestMustMatch(t *testing.T) {
+	chain, rootPub := p7DualChain(t)
+	action := map[string]any{"action": "x.do", "system": "sys", "amount": 100}
+	digest, err := EnvelopeDigest(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice, alicePub := newSigner(t, "p7_schema_alice")
+	bob, bobPub := newSigner(t, "p7_schema_bob")
+	roles := map[string]string{"alice": "finance-lead", "bob": "finance-lead"}
+	trusted := map[string]string{"alice": string(alicePub), "bob": string(bobPub)}
+	primary, err := SignApproval(map[string]any{
+		"id": "apr_p", "delegation_id": chain[0].ID, "action": "x.do", "approver": "alice",
+		"nonce": "req-1", "approves_request_id": "req-1", "expires_at": "2030-01-01T00:00:00Z",
+		"envelope_digest": digest, "mandate_head": "head-a",
+	}, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	co, err := SignApproval(map[string]any{
+		"id": "apr_c", "delegation_id": chain[0].ID, "action": "x.do", "approver": "bob",
+		"nonce": "req-1", "approves_request_id": "req-1", "expires_at": "2030-01-01T00:00:00Z",
+		"envelope_digest": digest, "mandate_head": "head-a",
+		"tool_schema_digest": "schema-b",
+	}, bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := map[string]any{}
+	for k, v := range primary {
+		bundle[k] = v
+	}
+	bundle["co_approvals"] = []map[string]any{co}
+	result := Validate(chain, action, ExampleProfile(), rootPub, ValidationOptions{
+		Approval: bundle, ApproverRoles: roles, RequireTrustedApprover: true,
+		TrustedApproverKeys: trusted, MandateHead: "head-a",
+	})
+	if result.Outcome == "valid" || !strings.Contains(result.Reason, "AP-E005") {
+		t.Fatalf("schema-drifted co-approval accepted: %+v", result)
+	}
+}
+
+// P7-R08 (adversarial round-2 finding 4): a rejection-receipt mint failure is
+// surfaced by Review, not silently dropped (request stays rejected).
+func TestP7RejectionReceiptFailureSurfaces(t *testing.T) {
+	wf := NewApprovalWorkflow()
+	wf.OnReject = func(*ApprovalRequest) error { return errors.New("ledger down") }
+	req, err := wf.Request("x.do", "sys", "dlg_1", "digest", "cosign_above", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, _ := newSigner(t, "p7_reject_err_reviewer")
+	if _, err := wf.Review(req.ID, false, reviewer, "no"); err == nil ||
+		!strings.Contains(err.Error(), "record rejection receipt") {
+		t.Fatalf("rejection receipt failure not surfaced: %v", err)
+	}
+	got, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "rejected" {
+		t.Fatalf("request status after hook error = %q, want rejected", got.Status)
+	}
+}
+
+// P7 (adversarial round-2 finding 6): returned requests are deep copies;
+// mutating them cannot alter stored state.
+func TestP7ReturnedRequestIsDeepCopy(t *testing.T) {
+	wf := NewApprovalWorkflow()
+	action := testAction()
+	action["amount"] = 7500
+	action["currency"] = "USD"
+	action["amount"] = 7500
+	action["currency"] = "USD"
+	req, _, err := wf.RequestFromAction(action, "dlg_1", "cosign_above", "r", ApprovalContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Approval = map[string]any{"approver": "mallory"}
+	if amt, ok := req.Amount.(map[string]any); ok {
+		amt["value"] = "1"
+	}
+	got, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Approval != nil {
+		t.Fatalf("mutating returned Approval altered stored state: %v", got.Approval)
+	}
+	if amt, ok := got.Amount.(map[string]any); ok && amt["value"] == "1" {
+		t.Fatal("mutating returned Amount altered stored state")
+	}
+	tomap := got.ToMap()
+	if approval, ok := tomap["approval"].(map[string]any); ok && approval != nil {
+		approval["approver"] = "mallory"
+	}
+	again, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Approval != nil {
+		t.Fatalf("mutating ToMap approval altered stored state: %v", again.Approval)
+	}
+}
+
+// P7-R07 (adversarial round-2 finding 7): Slack notification labels reason
+// text untrusted and escapes mrkdwn metacharacters.
+func TestP7SlackNotifierLabelsAndEscapesReason(t *testing.T) {
+	var body []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	notifier := &SlackWebhookNotifier{URL: server.URL, Buttons: true}
+	req := &ApprovalRequest{
+		ID: "apr_req_1", Action: "x.do", System: "sys",
+		Reason: "pay |evil| *now* <script> & `code` \\ path",
+	}
+	if err := notifier.Notify(req); err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	got := stringField(decoded, "text")
+	for _, want := range []string{"[untrusted reason]", `\|evil\|`, `\*now\*`, "&lt;script&gt;", "&amp;", "\\`code\\`"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("slack payload missing %q: %s", want, got)
+		}
+	}
+}
+
+// P7-R06 (adversarial round-2 finding 2): dual control completes over the
+// shipped HTTP transport with two distinct OIDC subjects sharing the server
+// reviewer key.
+func TestP7HTTPOIDCDualControlEndToEnd(t *testing.T) {
+	chain, rootPub := p7DualChain(t)
+	action := map[string]any{"action": "x.do", "system": "sys", "amount": 100}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := NewOIDCVerifier("https://idp.example.com", "agentid-approvals", rsaJWKS(t, &rsaKey.PublicKey, "rsa-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverSigner, serverPub := newSigner(t, "p7_http_server")
+	wf := NewApprovalWorkflow()
+	cfg, _ := p4cWriteConfig(t)
+	cfg.Chain = chain
+	cfg.RootKeyPEM = rootPub
+	cfg.ApprovalWorkflow = wf
+	cfg.ApprovalReviewer = serverSigner
+	cfg.ApproverRoles = map[string]string{"alice@example.com": "finance-lead", "bob@example.com": "finance-lead"}
+	cfg.RequireTrustedApprover = true
+	cfg.TrustedApproverKeys = map[string]string{
+		"alice@example.com": string(serverPub), "bob@example.com": string(serverPub),
+	}
+	w, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.config.ApprovalOIDC = verifier
+	server := httptest.NewServer(ApprovalHandler(w))
+	defer server.Close()
+
+	req, _, err := wf.RequestFromAction(action, chain[0].ID, "cosign_above", "r",
+		ApprovalContext{ApproverRole: "finance-lead", Dual: true, MandateHead: "head-a", ChainHead: chain[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := func(subject string) int {
+		t.Helper()
+		claims := baseClaims("https://idp.example.com", "agentid-approvals")
+		claims["sub"] = subject
+		token := signRS256JWT(t, rsaKey, "rsa-1", claims)
+		httpReq, err := http.NewRequest(http.MethodPost, server.URL+"/v1/approvals/"+req.ID+"/review", strings.NewReader(`{"decision":"approve"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(httpReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := review("alice@example.com"); code != http.StatusOK {
+		t.Fatalf("first OIDC review status = %d", code)
+	}
+	mid, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mid.Status != "pending" {
+		t.Fatalf("dual request approved after one HTTP review: %q", mid.Status)
+	}
+	if code := review("bob@example.com"); code != http.StatusOK {
+		t.Fatalf("second OIDC review status = %d", code)
+	}
+	approved, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved.Status != "approved" || approved.Approval == nil {
+		t.Fatalf("HTTP dual not completed: %+v", approved)
+	}
+	if stringField(approved.Approval, "approver") != "alice@example.com" {
+		t.Fatalf("primary approver = %v, want alice subject", approved.Approval["approver"])
+	}
+	if result := Validate(chain, action, ExampleProfile(), rootPub, ValidationOptions{
+		Approval: approved.Approval, ApproverRoles: w.config.ApproverRoles,
+		RequireTrustedApprover: true, TrustedApproverKeys: w.config.TrustedApproverKeys,
+		MandateHead: "head-a",
+	}); result.Outcome != "valid" {
+		t.Fatalf("HTTP dual approval rejected by validator: %+v", result)
 	}
 }

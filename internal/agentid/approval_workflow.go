@@ -48,11 +48,20 @@ func (r ApprovalRequest) ToMap() map[string]any {
 		"id": r.ID, "action": r.Action, "system": r.System,
 		"delegation_id": r.DelegationID, "envelope_digest": r.EnvelopeDigest,
 		"tool_schema_digest": r.ToolSchemaDigest, "tool_manifest_digest": r.ToolManifestDigest,
-		"obligation": r.Obligation, "reason": r.Reason, "reason_label": "untrusted", "notes": r.Notes, "approval": r.Approval, "status": r.Status,
+		"obligation": r.Obligation, "reason": r.Reason, "reason_label": "untrusted", "notes": r.Notes, "approval": cloneAnyMap(r.Approval), "status": r.Status,
 		"mandate_head": r.MandateHead, "chain_head": r.ChainHead, "effect_summary": r.EffectSummary,
-		"amount": r.Amount, "resource": r.Resource, "reason_code": r.ReasonCode,
+		"amount": cloneAnyValue(r.Amount), "resource": cloneAnyMap(r.Resource), "reason_code": r.ReasonCode,
 		"approver_role": r.ApproverRole, "threshold_hit": r.ThresholdHit, "nonce": r.Nonce,
-		"dual": r.Dual, "approvals": r.Approvals,
+		"dual": r.Dual, "approvals": func() []map[string]any {
+			if r.Approvals == nil {
+				return nil
+			}
+			out := make([]map[string]any, len(r.Approvals))
+			for i, a := range r.Approvals {
+				out[i] = cloneAnyMap(a)
+			}
+			return out
+		}(),
 		"created_at": r.CreatedAt, "expires_at": r.ExpiresAt,
 	}
 }
@@ -157,8 +166,10 @@ func (w *ApprovalWorkflow) findPendingLocked(action, system, obligation, delegat
 			request.MandateHead != mandateHead {
 			continue
 		}
-		// An expired pending request never collapses a fresh one back to it.
-		if expiry, err := structuralExpiry(request.ExpiresAt); err == nil && dateTimeNow().After(expiry) {
+		// An expired (or malformed-expiry) pending request never collapses a
+		// fresh one back to it.
+		expiry, err := structuralExpiry(request.ExpiresAt)
+		if err != nil || dateTimeNow().After(expiry) {
 			continue
 		}
 		return request
@@ -202,7 +213,8 @@ func (w *ApprovalWorkflow) createRequest(action, system, delegationID, envelopeD
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if existing := w.findPendingLocked(action, system, obligation, delegationID, ctx.ApproverRole, ctx.MandateHead, ctx.Dual); existing != nil {
+	if existing := w.findPendingLocked(action, system, obligation, delegationID, ctx.ApproverRole, ctx.MandateHead, ctx.Dual); existing != nil &&
+		existing.ToolSchemaDigest == toolSchemaDigest && existing.ToolManifestDigest == toolManifestDigest {
 		if w.Metrics != nil {
 			w.Metrics.RecordApprovalRequest(false)
 		}
@@ -256,6 +268,7 @@ func cloneApprovalRequest(r *ApprovalRequest) *ApprovalRequest {
 	cpy := *r
 	cpy.Approval = cloneAnyMap(r.Approval)
 	cpy.Resource = cloneAnyMap(r.Resource)
+	cpy.Amount = cloneAnyValue(r.Amount)
 	if r.Approvals != nil {
 		cpy.Approvals = make([]map[string]any, len(r.Approvals))
 		for i, a := range r.Approvals {

@@ -1185,6 +1185,9 @@ func checkDualApproval(approval map[string]any, leaf Delegation, requiredRole st
 	if len(artifacts) < 2 {
 		return false, "AP-E005: dual control requires two distinct approvers"
 	}
+	if stringField(approval, "envelope_digest") == "" {
+		return false, "AP-E005: dual control requires an envelope-bound approval"
+	}
 	subjects := map[string]bool{}
 	fingerprints := map[string]bool{}
 	assertionSources := map[string]bool{}
@@ -1193,7 +1196,7 @@ func checkDualApproval(approval map[string]any, leaf Delegation, requiredRole st
 			return false, err.Error()
 		}
 		// Binding: every artifact must authorize the same request/envelope.
-		for _, field := range []string{"envelope_digest", "mandate_head", "delegation_id", "action", "approves_request_id", "nonce", "expires_at"} {
+		for _, field := range []string{"envelope_digest", "mandate_head", "delegation_id", "action", "approves_request_id", "nonce", "expires_at", "tool_schema_digest", "tool_manifest_digest"} {
 			if stringField(artifact, field) != stringField(approval, field) {
 				return false, fmt.Sprintf("AP-E005: co-approval %s does not match the primary approval", field)
 			}
