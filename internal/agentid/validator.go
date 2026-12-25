@@ -33,7 +33,10 @@ type ValidationOptions struct {
 	TrustedApproverKeys    map[string]string
 	ApproverRoles          map[string]string
 	MandateHead            string
-	ReservedKeyAttempts    []string
+	// AllowLegacyAmountApproval permits the pre-envelope amount-only approval
+	// fallback (frozen legacy vectors/demo only; off by default, P7-R02).
+	AllowLegacyAmountApproval bool
+	ReservedKeyAttempts       []string
 	// P6 attestation gate configuration.
 	Production               bool
 	TrustDomainAllowlist     []string
@@ -470,7 +473,7 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 		provenance := stringValue(envelope.Attributes["provenance"])
 		if provenance != ProvenanceTrusted {
 			ok, why := checkUntrustedApproval(opts.Approval, leaf, action, now,
-				profile.RequireSignedApprovals)
+				profile.RequireSignedApprovals, opts.MandateHead)
 			if ok && opts.RequireTrustedApprover {
 				ok, why = checkTrustedApprover(opts.Approval, leaf, opts.TrustedApproverKeys)
 			}
@@ -651,8 +654,12 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 				results = append(results, evalTrue())
 				continue
 			}
+			legacyArg := ""
+			if opts.AllowLegacyAmountApproval {
+				legacyArg = "allow-legacy-amount"
+			}
 			ok, why := checkApproval(opts.Approval, leaf, action, atom, observed, now,
-				profile.RequireSignedApprovals, opts.MandateHead)
+				profile.RequireSignedApprovals, opts.MandateHead, legacyArg)
 			if ok && atom.ApproverRole != "" {
 				ok, why = checkApproverRole(opts.Approval, atom.ApproverRole, opts.ApproverRoles)
 			}
@@ -976,6 +983,7 @@ func checkApprovalExpiry(approval map[string]any, now time.Time) (bool, string) 
 
 func checkApproval(approval map[string]any, leaf Delegation, action map[string]any,
 	atom Atom, observed *big.Rat, now time.Time, requireSigned bool, mandateHead ...string) (bool, string) {
+	allowLegacy := len(mandateHead) > 1 && mandateHead[1] == "allow-legacy-amount"
 	if approval == nil {
 		return false, "no approval supplied"
 	}
@@ -1022,7 +1030,9 @@ func checkApproval(approval map[string]any, leaf Delegation, action map[string]a
 		}
 		return true, "envelope-bound approval"
 	}
-	if atom.Path == "/attributes/amount" {
+	// Legacy amount fallback is off unless explicitly allowed (P7-R02): an
+	// approval without the exact envelope_digest binds nothing.
+	if allowLegacy && atom.Path == "/attributes/amount" {
 		value, err := toDecimal(approval["amount"])
 		if err == nil && value.Cmp(observed) >= 0 {
 			return true, "legacy amount approval"
@@ -1033,7 +1043,7 @@ func checkApproval(approval map[string]any, leaf Delegation, action map[string]a
 }
 
 func checkUntrustedApproval(approval map[string]any, leaf Delegation,
-	action map[string]any, now time.Time, requireSigned bool) (bool, string) {
+	action map[string]any, now time.Time, requireSigned bool, mandateHead ...string) (bool, string) {
 	if approval == nil {
 		return false, "no approval supplied"
 	}
@@ -1051,6 +1061,11 @@ func checkUntrustedApproval(approval map[string]any, leaf Delegation,
 	}
 	if ok, why := checkApprovalNotAgent(approval, leaf); !ok {
 		return false, why
+	}
+	if len(mandateHead) > 0 && mandateHead[0] != "" {
+		if mh := stringField(approval, "mandate_head"); mh == "" || mh != mandateHead[0] {
+			return false, fmt.Sprintf("AP-E001: approval mandate_head %q does not match mandate %q", mh, mandateHead[0])
+		}
 	}
 	if approval["acknowledges_untrusted"] != true {
 		return false, "approval does not acknowledge untrusted provenance"
@@ -1149,8 +1164,12 @@ func cosignObligation(atom Atom, observed *big.Rat, status, approvalID string) m
 }
 
 // checkDualApproval enforces P7-R06: at least two distinct approver subjects
-// with distinct key material, each signature-valid, not the agent, holding
-// the required role and (when required) trusted.
+// approve the SAME (envelope_digest, mandate_head, delegation, action,
+// request) — every artifact is binding-checked against the primary, not
+// merely signature-checked. Distinctness is by subject; distinct key
+// material is also required unless both artifacts are server-transport
+// assertions (OIDC/channel sources) with distinct authenticated subjects
+// sharing the server reviewer key.
 func checkDualApproval(approval map[string]any, leaf Delegation, requiredRole string, opts ValidationOptions) (bool, string) {
 	artifacts := []map[string]any{approval}
 	switch coList := approval["co_approvals"].(type) {
@@ -1168,9 +1187,16 @@ func checkDualApproval(approval map[string]any, leaf Delegation, requiredRole st
 	}
 	subjects := map[string]bool{}
 	fingerprints := map[string]bool{}
-	for _, artifact := range artifacts {
+	assertionSources := map[string]bool{}
+	for i, artifact := range artifacts {
 		if err := VerifyApprovalSignature(artifact); err != nil {
 			return false, err.Error()
+		}
+		// Binding: every artifact must authorize the same request/envelope.
+		for _, field := range []string{"envelope_digest", "mandate_head", "delegation_id", "action", "approves_request_id", "nonce", "expires_at"} {
+			if stringField(artifact, field) != stringField(approval, field) {
+				return false, fmt.Sprintf("AP-E005: co-approval %s does not match the primary approval", field)
+			}
 		}
 		if ok, why := checkApprovalNotAgent(artifact, leaf); !ok {
 			return false, why
@@ -1180,11 +1206,27 @@ func checkDualApproval(approval map[string]any, leaf Delegation, requiredRole st
 		if subject == "" || fp == "" {
 			return false, "AP-E005: dual approval artifact lacks identity or key"
 		}
-		if subjects[subject] || fingerprints[fp] {
-			return false, "AP-E005: dual control requires distinct approvers and keys"
+		if subjects[subject] {
+			return false, "AP-E005: dual control requires distinct approvers"
+		}
+		if fingerprints[fp] {
+			// Shared server key is acceptable only when both artifacts carry
+			// distinct authenticated assertion subjects (OIDC/channel).
+			if i == 0 || !assertionSources["oidc"] && !assertionSources["channel"] {
+				return false, "AP-E005: dual control requires distinct approver keys"
+			}
+			assertion := AsMap(artifact["approver_assertion"])
+			source := stringField(assertion, "source")
+			if source != "oidc" && source != "channel" {
+				return false, "AP-E005: dual control requires distinct approver keys"
+			}
 		}
 		subjects[subject] = true
 		fingerprints[fp] = true
+		if assertion := AsMap(artifact["approver_assertion"]); len(assertion) > 0 {
+			assertionSources[stringField(assertion, "source")] = true
+		}
+		_ = i
 		if requiredRole != "" {
 			if ok, why := checkApproverRole(artifact, requiredRole, opts.ApproverRoles); !ok {
 				return false, why

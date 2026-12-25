@@ -74,8 +74,8 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 		return flowTrace{}, err
 	}
 	// Signed artifacts carry integer JSON numbers only: the action amount is
-	// exact minor-free integer money; the signed approval keeps its decimal
-	// text (the legacy approval path compares it exactly).
+	// exact minor-free integer money; the signed approval binds the envelope
+	// digest (P7-R02) and keeps its decimal amount as evidence.
 	amount := 1000
 	amountText := "1000.00"
 	if mode == "deny" {
@@ -88,6 +88,11 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 		"resource_type": "ad_credit_account", "resource_id": "acme_retail_meta",
 		"region": "eu", "stage": StageSideEffect, "provenance": ProvenanceTrusted,
 		"sensitivity_tier": TierConfidential, "aud": "rp_acme",
+	}
+	// NormalizeSensitivity mutates the action (adds sensitivity_rank); the
+	// approval digest must be computed over the same mutated map Act sees.
+	if err := NormalizeSensitivity(action); err != nil {
+		return flowTrace{}, err
 	}
 	envelope, err := BuildEnvelope(action)
 	if err != nil {
@@ -118,6 +123,7 @@ func FlowDemoTrace(mode string) (flowTrace, error) {
 			"id": "apr_flow", "delegation_id": delegation.ID,
 			"action": "ad.credit.purchase", "amount": amountText,
 			"approver": "human@rp", "nonce": "flow-nonce", "expires_at": "2030-01-01T00:00:00Z",
+			"envelope_digest": envelopeDigest,
 		}, reviewer)
 		if err != nil {
 			return flowTrace{}, err

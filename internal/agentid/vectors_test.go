@@ -132,6 +132,8 @@ func TestDecisionVectors(t *testing.T) {
 			}
 			opts := ValidationOptions{
 				Ledger: ledger, Approval: AsMap(entry["approval"]), At: validationAt,
+				// Frozen legacy vectors predate envelope-bound approvals (P7-R02).
+				AllowLegacyAmountApproval: strings.HasPrefix(stringValue(entry["name"]), "legacy_"),
 			}
 			if entry["status_lookup"] != nil {
 				status := intValue(entry["status_lookup"])

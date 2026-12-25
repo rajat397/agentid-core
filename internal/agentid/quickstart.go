@@ -131,6 +131,8 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 		RootKeyPEM: publicPEM,
 		Signer:     signer,
 		Approval:   approval,
+		// The quickstart demo mints a legacy amount-only approval (P7-R02 gate).
+		AllowLegacyAmountApproval: true,
 	})
 	if err != nil {
 		return nil, err

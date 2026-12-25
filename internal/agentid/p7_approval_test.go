@@ -385,3 +385,151 @@ func TestP7GateDualControlEndToEnd(t *testing.T) {
 		t.Fatalf("replay reached downstream: hits=%d", atomic.LoadInt64(&hits))
 	}
 }
+
+// P7-R06 (adversarial round-2 finding 1): a co-approval signed for a
+// different envelope/mandate/expiry does not satisfy dual control.
+func TestP7DualCoApprovalMustBindSameEnvelope(t *testing.T) {
+	chain, rootPub := p7DualChain(t)
+	action := map[string]any{"action": "x.do", "system": "sys", "amount": 100}
+	digest, err := EnvelopeDigest(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice, alicePub := newSigner(t, "p7_co_alice")
+	bob, bobPub := newSigner(t, "p7_co_bob")
+	roles := map[string]string{"alice": "finance-lead", "bob": "finance-lead"}
+	trusted := map[string]string{"alice": string(alicePub), "bob": string(bobPub)}
+	primary, err := SignApproval(map[string]any{
+		"id": "apr_primary", "delegation_id": chain[0].ID, "action": "x.do", "approver": "alice",
+		"nonce": "req-1", "approves_request_id": "req-1", "expires_at": "2030-01-01T00:00:00Z",
+		"envelope_digest": digest, "mandate_head": "head-a",
+	}, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkCo := func(overrides map[string]any) map[string]any {
+		base := map[string]any{
+			"id": "apr_co", "delegation_id": chain[0].ID, "action": "x.do", "approver": "bob",
+			"nonce": "req-1", "approves_request_id": "req-1", "expires_at": "2030-01-01T00:00:00Z",
+			"envelope_digest": digest, "mandate_head": "head-a",
+		}
+		for k, v := range overrides {
+			base[k] = v
+		}
+		co, err := SignApproval(base, bob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return co
+	}
+	validateWith := func(co map[string]any) (bool, string) {
+		bundle := map[string]any{}
+		for k, v := range primary {
+			bundle[k] = v
+		}
+		bundle["co_approvals"] = []map[string]any{co}
+		result := Validate(chain, action, ExampleProfile(), rootPub, ValidationOptions{
+			Approval: bundle, ApproverRoles: roles, RequireTrustedApprover: true,
+			TrustedApproverKeys: trusted, MandateHead: "head-a",
+		})
+		return result.Outcome == "valid", result.Reason
+	}
+	if ok, reason := validateWith(mkCo(nil)); !ok {
+		t.Fatalf("matching co-approval rejected: %s", reason)
+	}
+	otherAction := map[string]any{"action": "x.do", "system": "sys", "amount": 999}
+	otherDigest, _ := EnvelopeDigest(otherAction)
+	if ok, reason := validateWith(mkCo(map[string]any{"envelope_digest": otherDigest})); ok {
+		t.Fatalf("cross-envelope co-approval accepted (%s)", reason)
+	}
+	if ok, _ := validateWith(mkCo(map[string]any{"mandate_head": "head-b"})); ok {
+		t.Fatal("wrong-mandate co-approval accepted")
+	}
+	if ok, _ := validateWith(mkCo(map[string]any{"expires_at": "2020-01-01T00:00:00Z"})); ok {
+		t.Fatal("expired co-approval accepted")
+	}
+}
+
+func p7DualChain(t *testing.T) ([]Delegation, []byte) {
+	t.Helper()
+	issuer, rootPub := newSigner(t, "p7_dual_helper_issuer")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}},
+		"predicates": []any{map[string]any{
+			"type": "cosign_above", "path": "/attributes/amount", "value": "10",
+			"actions": []any{"x.do"}, "approver_role": "finance-lead", "dual": true,
+		}},
+	}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{Signer: issuer, NoPQ: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []Delegation{delegation}, rootPub
+}
+
+// P7-R06 (adversarial round-2 finding 2): two distinct authenticated subjects
+// sharing the server reviewer key complete dual control over a transport.
+func TestP7DualControlViaSharedServerKeySubjects(t *testing.T) {
+	chain, rootPub := p7DualChain(t)
+	action := map[string]any{"action": "x.do", "system": "sys", "amount": 100}
+	serverSigner, serverPub := newSigner(t, "p7_server_key")
+	roles := map[string]string{"alice@example.com": "finance-lead", "bob@example.com": "finance-lead"}
+	trusted := map[string]string{"alice@example.com": string(serverPub), "bob@example.com": string(serverPub)}
+	wf := NewApprovalWorkflow()
+	req, _, err := wf.RequestFromAction(action, chain[0].ID, "cosign_above", "r",
+		ApprovalContext{ApproverRole: "finance-lead", Dual: true, MandateHead: "head-a", ChainHead: chain[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, subject := range []string{"alice@example.com", "bob@example.com"} {
+		if _, err := wf.ReviewWithAssertion(req.ID, true, serverSigner, "", map[string]any{
+			"source": "oidc", "issuer": "https://idp.example", "subject": subject,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approved, err := wf.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved.Status != "approved" {
+		t.Fatalf("shared-key OIDC dual not completed: %+v", approved)
+	}
+	if result := Validate(chain, action, ExampleProfile(), rootPub, ValidationOptions{
+		Approval: approved.Approval, ApproverRoles: roles, RequireTrustedApprover: true,
+		TrustedApproverKeys: trusted, MandateHead: "head-a",
+	}); result.Outcome != "valid" {
+		t.Fatalf("shared-key OIDC dual rejected: %+v", result)
+	}
+}
+
+// P7-R10 (adversarial round-2 finding 5): varying amount collapses to the
+// same open request; different dual context does not.
+func TestP7DedupByActionClassNotEnvelope(t *testing.T) {
+	wf := NewApprovalWorkflow()
+	a1 := testAction()
+	a1["amount"] = 100
+	a1["currency"] = "USD"
+	a2 := testAction()
+	a2["amount"] = 999999
+	a2["currency"] = "USD"
+	first, created1, err := wf.RequestFromAction(a1, "dlg_1", "cosign_above", "r", ApprovalContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, created2, err := wf.RequestFromAction(a2, "dlg_1", "cosign_above", "r2", ApprovalContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created1 || created2 || first.ID != second.ID {
+		t.Fatalf("amount-variant dedup failed: %v/%v", created1, created2)
+	}
+	third, created3, err := wf.RequestFromAction(a1, "dlg_1", "cosign_above", "r3", ApprovalContext{Dual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created3 || third.ID == first.ID {
+		t.Fatalf("dual-context request collapsed into non-dual request: created=%v", created3)
+	}
+}

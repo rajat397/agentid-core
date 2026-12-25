@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -32,8 +33,11 @@ func (n *SlackWebhookNotifier) Notify(req *ApprovalRequest) error {
 	if n == nil || n.URL == "" || req == nil {
 		return fmt.Errorf("slack notifier not configured")
 	}
-	text := fmt.Sprintf("Approval needed: %s on %s — %s (request %s). Review via your authenticated agentid approvals endpoint.",
-		req.Action, req.System, req.Reason, req.ID)
+	// P7-R07: reason text is agent-influenced; label it untrusted and escape
+	// Slack mrkdwn metacharacters so it renders literally, never as markup.
+	reason := escapeSlackMrkdwn(req.Reason)
+	text := fmt.Sprintf("Approval needed: %s on %s — [untrusted reason] %s (request %s). Review via your authenticated agentid approvals endpoint.",
+		req.Action, req.System, reason, req.ID)
 	message := map[string]any{"text": text}
 	if n.Buttons {
 		message["blocks"] = []any{
@@ -63,4 +67,20 @@ func (n *SlackWebhookNotifier) Notify(req *ApprovalRequest) error {
 		return fmt.Errorf("approval webhook HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// escapeSlackMrkdwn escapes Slack mrkdwn metacharacters (& < > and the
+// emphasis/link characters) so untrusted text renders literally.
+func escapeSlackMrkdwn(s string) string {
+	r := strings.NewReplacer(
+		"&", "&amp;",
+		"<", "&lt;",
+		">", "&gt;",
+		"*", "\\*",
+		"_", "\\_",
+		"~", "\\~",
+		"`", "\\`",
+		"|", "\\|",
+	)
+	return r.Replace(s)
 }

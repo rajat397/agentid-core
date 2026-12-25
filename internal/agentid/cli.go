@@ -1885,10 +1885,20 @@ func buildDemoLedger() (*demoBundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	demoDigest, err := EnvelopeDigest(map[string]any{
+		"action": "ad.credit.purchase", "system": "meta-ads", "amount": 2000,
+		"currency": "USD", "resource_type": "ad_credit_account",
+		"resource_id": "acme_retail_meta", "external_ref": "meta_ad_order_993813",
+		"personal_data_refs": []any{"cust_4471"},
+	})
+	if err != nil {
+		return nil, err
+	}
 	approval, err := SignApproval(map[string]any{
 		"id": "apr_01DEMO", "delegation_id": delegation.ID,
 		"action": "ad.credit.purchase", "amount": "2000.00",
 		"approver": "oidc|acme-retail|usr_8842", "nonce": "nonce-demo", "expires_at": "2030-01-01T00:00:00Z",
+		"envelope_digest": demoDigest,
 	}, reviewer)
 	if err != nil {
 		return nil, err

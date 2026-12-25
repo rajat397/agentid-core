@@ -48,7 +48,7 @@ func (r ApprovalRequest) ToMap() map[string]any {
 		"id": r.ID, "action": r.Action, "system": r.System,
 		"delegation_id": r.DelegationID, "envelope_digest": r.EnvelopeDigest,
 		"tool_schema_digest": r.ToolSchemaDigest, "tool_manifest_digest": r.ToolManifestDigest,
-		"obligation": r.Obligation, "reason": r.Reason, "notes": r.Notes, "approval": r.Approval, "status": r.Status,
+		"obligation": r.Obligation, "reason": r.Reason, "reason_label": "untrusted", "notes": r.Notes, "approval": r.Approval, "status": r.Status,
 		"mandate_head": r.MandateHead, "chain_head": r.ChainHead, "effect_summary": r.EffectSummary,
 		"amount": r.Amount, "resource": r.Resource, "reason_code": r.ReasonCode,
 		"approver_role": r.ApproverRole, "threshold_hit": r.ThresholdHit, "nonce": r.Nonce,
@@ -67,7 +67,7 @@ type ApprovalWorkflow struct {
 	// Metrics, when set, counts created vs deduplicated requests (P7-R10).
 	Metrics *Metrics
 	// OnReject, when set, is called after a request is rejected (P7-R08).
-	OnReject func(*ApprovalRequest)
+	OnReject func(*ApprovalRequest) error
 	// StatusCheck, when set, is the uniform live-status contract consulted
 	// before an approval is granted. An error fails closed.
 	StatusCheck func() error
@@ -149,10 +149,12 @@ type ApprovalContext struct {
 	Dual         bool
 }
 
-func (w *ApprovalWorkflow) findPendingLocked(envelopeDigest, obligation, delegationID string) *ApprovalRequest {
+func (w *ApprovalWorkflow) findPendingLocked(action, system, obligation, delegationID, approverRole, mandateHead string, dual bool) *ApprovalRequest {
 	for _, request := range w.requests {
-		if request.Status != "pending" || request.EnvelopeDigest != envelopeDigest ||
-			request.Obligation != obligation || request.DelegationID != delegationID {
+		if request.Status != "pending" || request.Action != action || request.System != system ||
+			request.Obligation != obligation || request.DelegationID != delegationID ||
+			request.ApproverRole != approverRole || request.Dual != dual ||
+			request.MandateHead != mandateHead {
 			continue
 		}
 		// An expired pending request never collapses a fresh one back to it.
@@ -200,12 +202,11 @@ func (w *ApprovalWorkflow) createRequest(action, system, delegationID, envelopeD
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if existing := w.findPendingLocked(envelopeDigest, obligation, delegationID); existing != nil {
+	if existing := w.findPendingLocked(action, system, obligation, delegationID, ctx.ApproverRole, ctx.MandateHead, ctx.Dual); existing != nil {
 		if w.Metrics != nil {
 			w.Metrics.RecordApprovalRequest(false)
 		}
-		copy := *existing
-		return &copy, false, nil
+		return cloneApprovalRequest(existing), false, nil
 	}
 	w.counter++
 	now := dateTimeNow()
@@ -228,8 +229,7 @@ func (w *ApprovalWorkflow) createRequest(action, system, delegationID, envelopeD
 	if w.Metrics != nil {
 		w.Metrics.RecordApprovalRequest(true)
 	}
-	copy := *request
-	return &copy, true, nil
+	return cloneApprovalRequest(request), true, nil
 }
 
 // lookupLocked returns the in-memory request, falling back to the
@@ -247,6 +247,55 @@ func (w *ApprovalWorkflow) lookupLocked(id string) (*ApprovalRequest, bool) {
 	return nil, false
 }
 
+// cloneApprovalRequest deep-copies nested maps/slices so callers cannot
+// mutate stored workflow state through a returned request.
+func cloneApprovalRequest(r *ApprovalRequest) *ApprovalRequest {
+	if r == nil {
+		return nil
+	}
+	cpy := *r
+	cpy.Approval = cloneAnyMap(r.Approval)
+	cpy.Resource = cloneAnyMap(r.Resource)
+	if r.Approvals != nil {
+		cpy.Approvals = make([]map[string]any, len(r.Approvals))
+		for i, a := range r.Approvals {
+			cpy.Approvals[i] = cloneAnyMap(a)
+		}
+	}
+	return &cpy
+}
+
+func cloneAnyMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = cloneAnyValue(v)
+	}
+	return out
+}
+
+func cloneAnyValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		return cloneAnyMap(t)
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = cloneAnyValue(item)
+		}
+		return out
+	case []map[string]any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = cloneAnyMap(item)
+		}
+		return out
+	}
+	return v
+}
+
 // Get returns one request by id.
 func (w *ApprovalWorkflow) Get(id string) (*ApprovalRequest, error) {
 	w.mu.Lock()
@@ -255,8 +304,7 @@ func (w *ApprovalWorkflow) Get(id string) (*ApprovalRequest, error) {
 	if !ok {
 		return nil, errors.New("unknown approval request: " + id)
 	}
-	copy := *request
-	return &copy, nil
+	return cloneApprovalRequest(request), nil
 }
 
 // List returns requests with a given status (or all when empty).
@@ -266,7 +314,7 @@ func (w *ApprovalWorkflow) List(status string) []ApprovalRequest {
 	out := []ApprovalRequest{}
 	for _, request := range w.requests {
 		if status == "" || request.Status == status {
-			out = append(out, *request)
+			out = append(out, *cloneApprovalRequest(request))
 		}
 	}
 	return out
@@ -303,12 +351,14 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 	}
 	if !approve {
 		request.Status = "rejected"
+		request.Notes = notes
 		w.persistLocked(request)
 		if w.OnReject != nil {
-			copy := *request
-			w.OnReject(&copy)
+			if err := w.OnReject(cloneApprovalRequest(request)); err != nil {
+				return cloneApprovalRequest(request), fmt.Errorf("record rejection receipt: %w", err)
+			}
 		}
-		return request, nil
+		return cloneApprovalRequest(request), nil
 	}
 	// Structural expiry at issue (P4-R01): never mint an approval over an
 	// expired or expiry-less request; approval expiry is enforced again at
@@ -362,12 +412,21 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 			request.Approvals = []map[string]any{signed}
 			request.Notes = notes
 			w.persistLocked(request)
-			return request, nil
+			return cloneApprovalRequest(request), nil
 		}
 		first := request.Approvals[0]
-		if stringField(first, "approver") == approverID ||
-			approvalKeyFingerprint(first) == approvalKeyFingerprint(signed) {
+		if stringField(first, "approver") == approverID {
 			return nil, errors.New("dual control requires a distinct approver")
+		}
+		if approvalKeyFingerprint(first) == approvalKeyFingerprint(signed) {
+			// Same server key is acceptable only for distinct authenticated
+			// assertion subjects (OIDC/channel transports sign server-side).
+			firstSource := stringField(AsMap(first["approver_assertion"]), "source")
+			secondSource := stringField(assertion, "source")
+			transport := func(src string) bool { return src == "oidc" || src == "channel" }
+			if !(transport(firstSource) && transport(secondSource)) {
+				return nil, errors.New("dual control requires a distinct approver key")
+			}
 		}
 		request.Approvals = append(request.Approvals, signed)
 		primary := map[string]any{}
@@ -382,7 +441,7 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 	request.Status = "approved"
 	request.Notes = notes
 	w.persistLocked(request)
-	return request, nil
+	return cloneApprovalRequest(request), nil
 }
 
 // approvalKeyFingerprint returns the canonical fingerprint of an approval's
@@ -417,16 +476,7 @@ func (w *ApprovalWorkflow) Consume(id string) (*ApprovalRequest, error) {
 	}
 	request.Status = "used"
 	w.persistLocked(request)
-	// S2-22 immutable return.
-	copy := *request
-	if request.Approval != nil {
-		approvalCopy := map[string]any{}
-		for k, v := range request.Approval {
-			approvalCopy[k] = v
-		}
-		copy.Approval = approvalCopy
-	}
-	return &copy, nil
+	return cloneApprovalRequest(request), nil
 }
 
 // Reject marks a pending request rejected; `notes` recorded, not authority.
@@ -441,11 +491,12 @@ func (w *ApprovalWorkflow) Reject(id string, notes string) (*ApprovalRequest, er
 		return nil, errors.New("approval request is not pending")
 	}
 	request.Status = "rejected"
-	w.persistLocked(request)
 	request.Notes = notes
+	w.persistLocked(request)
 	if w.OnReject != nil {
-		copy := *request
-		w.OnReject(&copy)
+		if err := w.OnReject(cloneApprovalRequest(request)); err != nil {
+			return cloneApprovalRequest(request), fmt.Errorf("record rejection receipt: %w", err)
+		}
 	}
-	return request, nil
+	return cloneApprovalRequest(request), nil
 }

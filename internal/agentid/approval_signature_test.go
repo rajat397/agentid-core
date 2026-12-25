@@ -17,11 +17,17 @@ func approvalTestSetup(t *testing.T) (Delegation, []byte, map[string]any) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	digest, err := EnvelopeDigest(map[string]any{
+		"action": "ad.credit.purchase", "system": "meta-ads", "amount": 1500, "currency": "USD",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	approval := map[string]any{
 		"id": "apr_1", "delegation_id": delegation.ID,
 		"action": "ad.credit.purchase", "amount": 1500,
 		"approver": "human@rp", "nonce": "n1",
-		"expires_at": "2030-01-01T00:00:00Z",
+		"expires_at": "2030-01-01T00:00:00Z", "envelope_digest": digest,
 	}
 	return delegation, pub, approval
 }

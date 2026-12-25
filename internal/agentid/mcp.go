@@ -159,6 +159,8 @@ type MCPWrapperConfig struct {
 	// pinned approver registry or a configured roles file); cosign_above rules
 	// carrying approver_role require an exact match (P5-R04).
 	ApproverRoles map[string]string
+	// AllowLegacyAmountApproval permits amount-only legacy approvals (demo/frozen vectors).
+	AllowLegacyAmountApproval bool
 }
 
 // MCPWrapper is the policy enforcement point for an MCP tool surface.
@@ -376,8 +378,18 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			wf.Metrics = wrapper.metrics
 		}
 		if wf.OnReject == nil {
-			wf.OnReject = func(req *ApprovalRequest) {
-				_ = wrapper.appendDenialReceipt(req.Action, req.System, "approval rejected: "+req.ID)
+			wf.OnReject = func(req *ApprovalRequest) error {
+				reason := "approval rejected: " + req.ID
+				if req.EnvelopeDigest != "" {
+					reason += " envelope=" + req.EnvelopeDigest
+				}
+				if req.DelegationID != "" {
+					reason += " delegation=" + req.DelegationID
+				}
+				if id := wrapper.appendDenialReceipt(req.Action, req.System, reason); id == "" {
+					return errors.New("rejection receipt mint failed")
+				}
+				return nil
 			}
 		}
 	}
@@ -637,16 +649,17 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				ReservedKeyAttempts: reservedAttempts,
 				Trace:               w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,
 				RequireTrustedApprover: w.config.RequireTrustedApprover, TrustedApproverKeys: w.config.TrustedApproverKeys,
-				ApproverRoles:            w.config.ApproverRoles,
-				MandateHead:              w.config.MandateDigest,
-				TrustDomainAllowlist:     w.config.TrustDomainAllowlist,
-				MaxAttestationAgeSeconds: w.config.MaxAttestationAgeSeconds,
-				RequireAttestation:       w.config.RequireAttestation,
-				AttestationReplay:        w.replayAttestation,
-				AttestationBind:          w.bindAttestations,
-				AttestorKeys:             w.config.AttestorKeys,
-				AttestationCommit:        w.commitAttestations,
-				AttestationRelease:       w.releaseAttestations,
+				ApproverRoles:             w.config.ApproverRoles,
+				MandateHead:               w.config.MandateDigest,
+				AllowLegacyAmountApproval: w.config.AllowLegacyAmountApproval,
+				TrustDomainAllowlist:      w.config.TrustDomainAllowlist,
+				MaxAttestationAgeSeconds:  w.config.MaxAttestationAgeSeconds,
+				RequireAttestation:        w.config.RequireAttestation,
+				AttestationReplay:         w.replayAttestation,
+				AttestationBind:           w.bindAttestations,
+				AttestorKeys:              w.config.AttestorKeys,
+				AttestationCommit:         w.commitAttestations,
+				AttestationRelease:        w.releaseAttestations,
 			})
 	}()
 	if err != nil {
