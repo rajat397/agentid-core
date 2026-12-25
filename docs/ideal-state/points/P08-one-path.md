@@ -2,7 +2,7 @@
 
 ## P8. There is exactly one path
 
-**Rev 2026-12-25 (P8-A):** mechanical G1/G2 core implemented (coverage predicate + generated grades, doctor coverage, startup integrity refusals, env scrub, shadow bounds); R01/R02/R03/R04/R06/R10/R11 remain `partial` — see `../specs/P08-one-path.md` §P8.10 for the honest per-requirement labels. §9 below is the pre-implementation snapshot.
+**Rev 2026-12-25 (P8-A):** mechanical G1/G2 core implemented (coverage predicate + generated grades, doctor coverage, startup integrity refusals, env scrub, shadow bounds); R01/R02/R03/R04/R06/R07/R10/R11 remain `partial` — see `../specs/P08-one-path.md` §P8.10 for the honest per-requirement labels. §9 below is the pre-implementation snapshot.
 
 **Impact:** core. **Invariants touched:** I1, I3.
 

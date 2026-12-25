@@ -113,7 +113,8 @@ func EffectiveConfigDigest(cfg MCPWrapperConfig) string {
 func effectiveConfigDigestInput(input configDigestInput) string {
 	data, err := CanonicalJSON(input)
 	if err != nil {
-		return ""
+		// Fail visible: an undigestible config must not digest as empty.
+		return "sha256:config-undigestible"
 	}
 	return DigestSHA256(data)
 }

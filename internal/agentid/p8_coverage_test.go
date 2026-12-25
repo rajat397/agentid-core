@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // P8-R01/R02: a fully predicated path grades G2; egress evidence is required
@@ -467,5 +468,40 @@ func TestP8DigestCoversAttestationAgeAndUnknownRule(t *testing.T) {
 	flipped.UnknownEffectRule = &UnknownEffectRule{ApproverRole: "finance-lead", Dual: true}
 	if EffectiveConfigDigest(flipped) == digest {
 		t.Fatal("unknown-effect rule content did not change digest")
+	}
+}
+
+// P8-R07 (adversarial round-4 findings 3/5): recertify window, break-glass
+// role, bundle TTL and profile URI flips are all digest-visible; an
+// undigestible profile digests as an explicit marker, never empty.
+func TestP8DigestCoversRecertifyBreakGlassTTLAndURI(t *testing.T) {
+	base := p8TestConfig()
+	base.Profile = mcpTestProfile()
+	digest := EffectiveConfigDigest(base)
+	flips := []struct {
+		name   string
+		mutate func(cfg *MCPWrapperConfig)
+	}{
+		{"recertify", func(c *MCPWrapperConfig) { c.RecertifyEvery = 24 * time.Hour }},
+		{"breakglass", func(c *MCPWrapperConfig) {
+			c.BreakGlassRule = &BreakGlassRule{Role: "oncall", Dual: true, ReviewRequired: true}
+		}},
+		{"bundlettl", func(c *MCPWrapperConfig) { c.BundleTTL = 720 * time.Hour }},
+		{"profileuri", func(c *MCPWrapperConfig) { c.Profile.URI = "vio:profile:v2" }},
+	}
+	for _, flip := range flips {
+		mutated := base
+		flip.mutate(&mutated)
+		if EffectiveConfigDigest(mutated) == digest {
+			t.Fatalf("%s flip did not change digest", flip.name)
+		}
+	}
+	broken := base
+	broken.Profile.TypeProfile = map[string]any{"bad": make(chan int)}
+	if EffectiveConfigDigest(broken) == digest {
+		t.Fatal("undigestible profile did not change digest (silent empty marker)")
+	}
+	if EffectiveConfigDigest(broken) == EffectiveConfigDigest(p8TestConfig()) {
+		t.Fatal("undigestible profile collides with valid-profile digest path")
 	}
 }
