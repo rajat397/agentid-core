@@ -21,6 +21,7 @@ type ActOptions struct {
 	TrustedApproverKeys       map[string]string
 	ApproverRoles             map[string]string
 	MandateHead               string
+	ConfigDigest              string
 	AllowLegacyAmountApproval bool
 	ReservedKeyAttempts       []string
 	// P6 attestation gate configuration.
@@ -68,7 +69,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		Ledger: ledger, Approval: opts.Approval, At: opts.At,
 		Revoked: opts.Revoked, StatusLookup: opts.StatusLookup, SkipReplayConsume: opts.SkipReplayConsume,
 		RequireTrustedApprover: opts.RequireTrustedApprover, TrustedApproverKeys: opts.TrustedApproverKeys,
-		ApproverRoles: opts.ApproverRoles, MandateHead: opts.MandateHead, AllowLegacyAmountApproval: opts.AllowLegacyAmountApproval, ReservedKeyAttempts: opts.ReservedKeyAttempts,
+		ApproverRoles: opts.ApproverRoles, MandateHead: opts.MandateHead, ConfigDigest: opts.ConfigDigest, AllowLegacyAmountApproval: opts.AllowLegacyAmountApproval, ReservedKeyAttempts: opts.ReservedKeyAttempts,
 		Production:               opts.Fleet == "production",
 		TrustDomainAllowlist:     opts.TrustDomainAllowlist,
 		MaxAttestationAgeSeconds: opts.MaxAttestationAgeSeconds,
@@ -202,6 +203,9 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		// S2-01 finding: explicit recorded approval mode in signed receipt.
 		"require_approval_for_side_effect": profile.RequireApprovalForSideEffect,
 		"allow_unapproved_side_effect":     profile.AllowUnapprovedSideEffect,
+	}
+	if opts.ConfigDigest != "" {
+		decision["policy_digest"] = opts.ConfigDigest
 	}
 	if result.Outcome == "valid" {
 		decision["result"] = "allowed"

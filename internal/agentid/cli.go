@@ -1101,6 +1101,9 @@ func findAgentidHookConfig(settings map[string]any) string {
 }
 
 func cmdDoctor(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "coverage" {
+		return cmdDoctorCoverageArgs(args[1:], stdout, stderr)
+	}
 	path := ""
 	importPath := ""
 	importMCPPath := ""
@@ -1113,8 +1116,35 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	commandPath := ""
 	var commandArgs []string
 	importOut := ""
+	coverageMode := false
+	coverageOwner := ""
+	coverageEgress := ""
+	coverageOS := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--coverage":
+			coverageMode = true
+		case "--owner":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+				return 2
+			}
+			coverageOwner = args[i+1]
+			i++
+		case "--egress-evidence":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+				return 2
+			}
+			coverageEgress = args[i+1]
+			i++
+		case "--os-evidence":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+				return 2
+			}
+			coverageOS = args[i+1]
+			i++
 		case "--import":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "usage: agentid doctor [--config <mcp.json> | --import <settings.json> --out DIR]")
@@ -1231,6 +1261,13 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return cmdDoctorImport(importPath, importOut, stdout, stderr)
+	}
+	if coverageMode {
+		if path == "" || importPath != "" || importMCPPath != "" || discoverPath != "" || importMatrix || discoverLive {
+			fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+			return 2
+		}
+		return cmdDoctorCoverage(path, coverageOwner, coverageEgress, coverageOS, stdout, stderr)
 	}
 	if path == "" {
 		fmt.Fprintln(stderr, "usage: agentid doctor [--config] <mcp.json>")
@@ -3379,6 +3416,8 @@ func cmdWrap(args []string, stdout, stderr io.Writer) int {
 	}
 	proxy := NewMCPProxy(wrapper)
 	command := exec.Command(args[separator+1], args[separator+2:]...)
+	// P8-R08: the wrapped child never inherits downstream credential material.
+	command.Env = ScrubChildEnv(os.Environ(), wrapper.credentialEnvNames())
 	command.Stderr = stderr
 	childIn, err := command.StdinPipe()
 	if err != nil {
@@ -3788,5 +3827,81 @@ func cmdBudgetReconcile(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "reservation %s resolved %s (evidence %s)\n",
 		values["--token"], values["--outcome"], values["--evidence"])
+	return 0
+}
+
+// cmdDoctorCoverageArgs parses: doctor coverage --config <mcp.json>
+// [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST].
+func cmdDoctorCoverageArgs(args []string, stdout, stderr io.Writer) int {
+	path, owner, egress, osConf := "", "", "", ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--config", "--file":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+				return 2
+			}
+			path = args[i+1]
+			i++
+		case "--owner":
+			if i+1 >= len(args) {
+				return 2
+			}
+			owner = args[i+1]
+			i++
+		case "--egress-evidence":
+			if i+1 >= len(args) {
+				return 2
+			}
+			egress = args[i+1]
+			i++
+		case "--os-evidence":
+			if i+1 >= len(args) {
+				return 2
+			}
+			osConf = args[i+1]
+			i++
+		default:
+			fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+			return 2
+		}
+	}
+	if path == "" {
+		fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+		return 2
+	}
+	return cmdDoctorCoverage(path, owner, egress, osConf, stdout, stderr)
+}
+
+// cmdDoctorCoverage generates the P8 coverage report from the gate config.
+// Exit 1 when any consequential path is UNCOVERED (a defect, not a caveat).
+func cmdDoctorCoverage(path, owner, egressDigest, osDigest string, stdout, stderr io.Writer) int {
+	if _, err := CheckMCPConfigFile(path); err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	wrapper, err := LoadMCPWrapper(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	cfg := wrapper.config
+	evidence := CoverageEvidence{
+		Owner:                    owner,
+		AlternateCredentialNames: InspectEnvironmentForSecrets(os.Environ(), wrapper.credentialEnvNames()),
+		EgressDigest:             egressDigest,
+		OSConfDigest:             osDigest,
+	}
+	report := GenerateCoverageReport(cfg, evidence)
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, string(data))
+	fmt.Fprintf(stdout, "grade: %s (evidence %s)\n", report.Grade, report.EvidenceDigest)
+	if len(report.Uncovered) > 0 {
+		return 1
+	}
 	return 0
 }

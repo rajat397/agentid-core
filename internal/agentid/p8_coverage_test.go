@@ -1,0 +1,248 @@
+package agentid
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// P8-R01/R02: a fully predicated path grades G2; egress evidence is required
+// for G3 and is never inferred upward.
+func TestP8CoverageGradesNeverInferredUpward(t *testing.T) {
+	cfg := p8TestConfig()
+	report := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops"})
+	if len(report.Paths) != 1 || report.Paths[0].Grade != "G2" || report.Grade != "G2" {
+		t.Fatalf("expected G2 report, got %+v", report)
+	}
+	if report.EvidenceDigest == "" {
+		t.Fatal("report missing evidence digest")
+	}
+	egress := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "sha256:egress-artifact"})
+	if egress.Paths[0].Grade != "G3" || egress.Grade != "G3" {
+		t.Fatalf("egress evidence did not yield G3: %+v", egress)
+	}
+	confined := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", EgressDigest: "sha256:e", OSConfDigest: "sha256:o"})
+	if confined.Paths[0].Grade != "G4" {
+		t.Fatalf("os evidence did not yield G4: %+v", confined.Paths[0])
+	}
+	// OS evidence without egress stays G2 (ladder is strict).
+	onlyOS := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", OSConfDigest: "sha256:o"})
+	if onlyOS.Paths[0].Grade != "G2" {
+		t.Fatalf("OS-only evidence inferred above G2: %+v", onlyOS.Paths[0])
+	}
+}
+
+// P8-R10/NC1: an alternate credential in the agent environment grade-fails
+// the path; it is never passed.
+func TestP8AlternateCredentialGradeFailsPath(t *testing.T) {
+	cfg := p8TestConfig()
+	report := GenerateCoverageReport(cfg, CoverageEvidence{
+		Owner:                    "ops",
+		AlternateCredentialNames: []string{"META_ADS_SECRET"},
+	})
+	if len(report.Paths) != 0 || len(report.Uncovered) != 1 {
+		t.Fatalf("expected one uncovered path, got paths=%v uncovered=%v", report.Paths, report.Uncovered)
+	}
+	if !strings.Contains(strings.Join(report.Uncovered[0].Missing, ","), "no_alternate_credential") {
+		t.Fatalf("uncovered missing predicate not named: %+v", report.Uncovered[0])
+	}
+	if report.Uncovered[0].Owner != "ops" {
+		t.Fatalf("uncovered owner = %q", report.Uncovered[0].Owner)
+	}
+}
+
+// P8-R05/NC4: a child-forward consequential tool appears UNCOVERED (never
+// silently absent); read-only tools are excluded with a reason.
+func TestP8UncoveredAndExcludedPathsListed(t *testing.T) {
+	cfg := p8TestConfig()
+	cfg.Tools = append(cfg.Tools,
+		ToolMapping{Name: "local_write", Action: "doc.write", System: "local", Stage: StageSideEffect},
+		ToolMapping{Name: "lookup", Action: "doc.read", System: "local", Stage: StageRead,
+			DownstreamURL: "http://127.0.0.1:9/read", CredentialEnv: "READ_SECRET"},
+	)
+	report := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops"})
+	foundUncovered := false
+	for _, u := range report.Uncovered {
+		if u.Harness == "mcp" && u.Tool == "local_write" && u.Owner == "ops" {
+			foundUncovered = true
+		}
+	}
+	if !foundUncovered {
+		t.Fatalf("child-forward consequential tool not UNCOVERED: %+v", report)
+	}
+	foundExcluded := false
+	for _, e := range report.Excluded {
+		if e.Tool == "lookup" {
+			foundExcluded = true
+		}
+	}
+	if !foundExcluded {
+		t.Fatalf("read-only tool not in excluded list: %+v", report.Excluded)
+	}
+}
+
+// P8-R04/NC2 + NB-E004: group/world-writable gate config and config-digest
+// pin mismatch both refuse startup.
+func TestP8StartupRefusals(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "mcp.json")
+	if err := os.WriteFile(cfgPath, []byte("{}"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	cfg := p8TestConfig()
+	cfg.ConfigPath = cfgPath
+	if _, err := NewMCPWrapper(cfg); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("world-writable config not refused (NB-E003): %v", err)
+	}
+	if err := os.Chmod(cfgPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConfigDigestPin = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	if _, err := NewMCPWrapper(cfg); err == nil || !strings.Contains(err.Error(), "NB-E004") {
+		t.Fatalf("digest pin mismatch not refused (NB-E004): %v", err)
+	}
+	cfg.ConfigDigestPin = EffectiveConfigDigest(cfg)
+	if _, err := NewMCPWrapper(cfg); err != nil && strings.Contains(err.Error(), "NB-E004") {
+		t.Fatalf("matching pin refused by integrity check: %v", err)
+	}
+}
+
+// P8-R07: receipts carry the effective config digest as policy_digest.
+func TestP8ReceiptCarriesPolicyDigest(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	configDigest := EffectiveConfigDigest(w.config)
+	resp := w.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{"account": "a1", "amount": 2000, "currency": "USD"}},
+	})
+	_ = resp
+	found := false
+	for _, receipt := range w.ledger.Receipts {
+		if stringField(receipt.Decision, "policy_digest") == configDigest && configDigest != "" {
+			found = true
+		}
+	}
+	if !found {
+		for _, receipt := range w.ledger.Receipts {
+			t.Logf("receipt decision: %+v wrapperDigest=%s testDigest=%s", receipt.Decision, w.configDigest, configDigest)
+		}
+		t.Fatalf("no receipt carried policy_digest=%s", configDigest)
+	}
+}
+
+// P8-R08/R03: child env scrub removes configured credential names (and
+// credential-shaped names); inspection reports names only, never values.
+func TestP8EnvScrubAndInspect(t *testing.T) {
+	env := []string{"PATH=/bin", "META_ADS_SECRET=hunter2", "HOME=/home/x", "AWS_TOKEN=tok", "GENERIC_SECRET=s"}
+	scrubbed := ScrubChildEnv(env, []string{"META_ADS_SECRET"})
+	joined := strings.Join(scrubbed, "\n")
+	if strings.Contains(joined, "META_ADS_SECRET") || strings.Contains(joined, "AWS_TOKEN") || strings.Contains(joined, "GENERIC_SECRET") {
+		t.Fatalf("credential material survived scrub: %s", joined)
+	}
+	if !strings.Contains(joined, "PATH=/bin") || !strings.Contains(joined, "HOME=/home/x") {
+		t.Fatalf("non-secret env lost in scrub: %s", joined)
+	}
+	found := InspectEnvironmentForSecrets(env, []string{"META_ADS_SECRET", "ABSENT_NAME"})
+	if len(found) != 1 || found[0] != "META_ADS_SECRET" {
+		t.Fatalf("inspection found %v", found)
+	}
+	if strings.Contains(strings.Join(found, ","), "hunter2") {
+		t.Fatal("inspection leaked a secret value")
+	}
+}
+
+func p8TestConfig() MCPWrapperConfig {
+	return MCPWrapperConfig{
+		Tools: []ToolMapping{{
+			Name: "purchase", Action: "ad.credit.purchase", System: "meta-ads",
+			Stage: StageSideEffect, DownstreamURL: "http://127.0.0.1:9/post",
+			CredentialEnv: "META_ADS_SECRET",
+		}},
+	}
+}
+
+// P8-R06: shadow never executes an irreversible effect class, even when the
+// action is otherwise valid.
+func TestP8ShadowRefusesIrreversibleClass(t *testing.T) {
+	w, calls, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Mode = OperatorModeShadow
+	cfg.Tools[0].Effect = "spend"
+	shadow, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := shadow.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{"account": "a1", "amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) == nil {
+		t.Fatal("shadow executed a spend-class action")
+	}
+	if atomic.LoadInt64(calls) != 0 {
+		t.Fatalf("downstream hits = %d, want 0", atomic.LoadInt64(calls))
+	}
+}
+
+// P8-R06: an expired shadow trial behaves as enforce for denied results
+// (no forwarding), while a live shadow trial still forwards once.
+func TestP8ExpiredShadowDoesNotForward(t *testing.T) {
+	var hits int64
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&hits, 1)
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	t.Setenv("P8_SHADOW_SECRET", "s")
+	issuer, issuerPub := newSigner(t, "p8_shadow_issuer")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}},
+		"max_amount":  map[string]any{"value": "50.00", "currency": "USD"},
+	}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{Signer: issuer, NoPQ: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateSigner, _ := newSigner(t, "p8_shadow_gate")
+	build := func(expires string) *MCPWrapper {
+		cfg := MCPWrapperConfig{
+			Mode: OperatorModeShadow, ShadowExpiresAt: expires,
+			Tools: []ToolMapping{{
+				Name: "do_x", Action: "x.do", System: "sys", Stage: StageSideEffect,
+				Provenance: ProvenanceTrusted, DownstreamURL: downstream.URL,
+				DownstreamMethod: "POST", CredentialEnv: "P8_SHADOW_SECRET",
+				AllowedArgs:  []string{"thing_id", "amount", "currency"},
+				ResourceType: "thing", ResourceIDField: "thing_id",
+			}},
+			Chain: []Delegation{delegation}, Profile: mcpTestProfile(), RootKeyPEM: issuerPub,
+			Signer: gateSigner,
+		}
+		w, err := NewMCPWrapper(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	call := func(w *MCPWrapper) {
+		w.HandleRPC(context.Background(), map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "do_x", "arguments": map[string]any{"thing_id": "t1", "amount": 100, "currency": "USD"}},
+		})
+	}
+	// Live shadow forwards the denied (over-max) result once.
+	call(build(""))
+	if atomic.LoadInt64(&hits) != 1 {
+		t.Fatalf("live shadow did not forward once: hits=%d", atomic.LoadInt64(&hits))
+	}
+	// Expired shadow behaves as enforce: denied results never forward.
+	call(build("2020-01-01T00:00:00Z"))
+	if atomic.LoadInt64(&hits) != 1 {
+		t.Fatalf("expired shadow forwarded downstream: hits=%d", atomic.LoadInt64(&hits))
+	}
+}

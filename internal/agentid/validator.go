@@ -33,6 +33,7 @@ type ValidationOptions struct {
 	TrustedApproverKeys    map[string]string
 	ApproverRoles          map[string]string
 	MandateHead            string
+	ConfigDigest           string
 	// AllowLegacyAmountApproval permits the pre-envelope amount-only approval
 	// fallback (frozen legacy vectors/demo only; off by default, P7-R02).
 	AllowLegacyAmountApproval bool

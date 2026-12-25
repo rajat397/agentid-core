@@ -55,14 +55,20 @@ type ToolMapping struct {
 
 // MCPWrapperConfig supplies the evidence and policy inputs to the wrapper.
 type MCPWrapperConfig struct {
-	Mode       string
-	Metrics    *Metrics
-	Tools      []ToolMapping
-	Chain      []Delegation
-	Profile    Profile
-	RootKeyPEM []byte
-	Signer     Signer
-	PQSigner   Signer
+	Mode    string
+	Metrics *Metrics
+	Tools   []ToolMapping
+	// P8 config integrity: loader path, digest pin (NB-E004), shadow expiry
+	// (P8-R06) and the configured hook binary (NB-E005).
+	ConfigPath      string
+	ConfigDigestPin string
+	ShadowExpiresAt string
+	HookBinary      string
+	Chain           []Delegation
+	Profile         Profile
+	RootKeyPEM      []byte
+	Signer          Signer
+	PQSigner        Signer
 	// PQAsync defers the PQ leg to a durable queue (D3); PQQueueDir is
 	// required when enabled.
 	PQAsync    bool
@@ -165,10 +171,12 @@ type MCPWrapperConfig struct {
 
 // MCPWrapper is the policy enforcement point for an MCP tool surface.
 type MCPWrapper struct {
-	config       MCPWrapperConfig
-	metrics      *Metrics
-	ledger       *Ledger
-	statusLookup func(uri string, idx int) (int, error)
+	config          MCPWrapperConfig
+	configDigest    string
+	configIntegrity bool
+	metrics         *Metrics
+	ledger          *Ledger
+	statusLookup    func(uri string, idx int) (int, error)
 	// statusVersion/statusDigest pin the last accepted status list
 	// (P4-R04): an older version, or the same version with different
 	// content, is rejected and the last-good list keeps serving.
@@ -231,6 +239,21 @@ func (w *MCPWrapper) setToolSnapshot(tools []ToolMapping) {
 // NewMCPWrapper validates configuration and installs fail-closed revocation
 // lookup when the leaf delegation carries a status list.
 func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
+	// P8-R04/NB-E003/NB-E004/NB-E005: startup integrity refusals.
+	if config.ConfigPath != "" {
+		if writable, err := fileGroupOrWorldWritable(config.ConfigPath); err == nil && writable {
+			return nil, errors.New("NB-E003: gate config is group/world-writable; refusing to start")
+		}
+	}
+	effectiveDigest := EffectiveConfigDigest(config)
+	if config.ConfigDigestPin != "" && config.ConfigDigestPin != effectiveDigest {
+		return nil, fmt.Errorf("NB-E004: config digest pin mismatch (want %s, effective %s); refusing to start", config.ConfigDigestPin, effectiveDigest)
+	}
+	if config.HookBinary != "" {
+		if err := checkHookBinaryPresent(config.HookBinary); err != nil {
+			return nil, err
+		}
+	}
 	if len(config.Chain) == 0 || len(config.RootKeyPEM) == 0 {
 		return nil, errors.New("MCP wrapper needs a delegation chain and root key")
 	}
@@ -324,7 +347,8 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		// staleness must be observable, not inferred.
 		config.Metrics = NewMetrics()
 	}
-	wrapper := &MCPWrapper{config: config, metrics: config.Metrics, ledger: ledger, attFile: config.AttestationBindingsFile,
+	_, integrityReason := checkConfigIntegrity(config)
+	wrapper := &MCPWrapper{config: config, configDigest: effectiveDigest, configIntegrity: integrityReason == "", metrics: config.Metrics, ledger: ledger, attFile: config.AttestationBindingsFile,
 		sessions:   map[string]string{},
 		httpClient: &http.Client{CheckRedirect: SafeRedirect}}
 	if config.BudgetStore != nil {
@@ -422,6 +446,46 @@ func checkStatusAtIssuedTime(token string, idx int, keys map[string]string, maxA
 //
 // The call holds the reload read lock for its whole decision: a concurrent
 // reload waits for it, so every field it reads comes from one configuration.
+// credentialEnvNames lists every configured downstream credential variable.
+func (w *MCPWrapper) credentialEnvNames() []string {
+	var names []string
+	for _, tool := range w.config.Tools {
+		if tool.CredentialEnv != "" {
+			names = append(names, tool.CredentialEnv)
+		}
+	}
+	return names
+}
+
+// shadowActive reports whether a shadow trial is currently running
+// (mode shadow and not expired, P8-R06).
+func (w *MCPWrapper) shadowActive() bool {
+	if w.config.Mode != OperatorModeShadow {
+		return false
+	}
+	if w.config.ShadowExpiresAt == "" {
+		return true
+	}
+	expiry, err := time.Parse(time.RFC3339, w.config.ShadowExpiresAt)
+	if err != nil {
+		return false
+	}
+	return !time.Now().UTC().After(expiry)
+}
+
+// shadowGuardBlocks reports whether shadow must not execute this tool:
+// irreversible effect class or an uncovered path (P8-R06/NB-E006).
+func (w *MCPWrapper) shadowGuardBlocks(mapping ToolMapping, action map[string]any) (bool, string) {
+	if irreversibleEffectClass(mapping.Effect, mapping.Stage) ||
+		irreversibleEffectClass(stringField(action, "effect"), "") {
+		return true, "shadow trial must not apply to an irreversible effect class (NB-E006)"
+	}
+	if mapping.DownstreamURL == "" || mapping.CredentialEnv == "" || !w.configIntegrity {
+		return true, "shadow trial must not apply to an uncovered path (NB-E006)"
+	}
+	return false, ""
+}
+
 func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) map[string]any {
 	w.reloadMu.RLock()
 	defer w.reloadMu.RUnlock()
@@ -651,6 +715,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				RequireTrustedApprover: w.config.RequireTrustedApprover, TrustedApproverKeys: w.config.TrustedApproverKeys,
 				ApproverRoles:             w.config.ApproverRoles,
 				MandateHead:               w.config.MandateDigest,
+				ConfigDigest:              w.configDigest,
 				AllowLegacyAmountApproval: w.config.AllowLegacyAmountApproval,
 				TrustDomainAllowlist:      w.config.TrustDomainAllowlist,
 				MaxAttestationAgeSeconds:  w.config.MaxAttestationAgeSeconds,
@@ -713,7 +778,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		stringField(action, "stage") == StageSideEffect {
 		s2_01Denied = true
 	}
-	if (result.Outcome != "valid" && w.config.Mode != OperatorModeShadow) || s2_01Denied {
+	if (result.Outcome != "valid" && !w.shadowActive()) || s2_01Denied {
 		response := rpcError(id, -32000, "blocked: "+result.Reason, receipt.ID)
 		if w.config.ApprovalWorkflow != nil {
 			obligation := firstObligationType(result.Obligations)
@@ -755,6 +820,13 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			return withShadowVerdict(success, verdict, receipt.ID)
 		}
 		return success
+	}
+	if w.shadowActive() {
+		if blocks, why := w.shadowGuardBlocks(mapping, action); blocks {
+			msg := "blocked: " + why
+			response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+			return response
+		}
 	}
 	// P2-R05: a spending call reserves on every ancestor budget key before
 	// the downstream effect and settles after it - commit on success, release
@@ -1183,6 +1255,10 @@ type MCPConfigFile struct {
 	// StrictUnmapped: force unmapped-tool denial (default deny applies
 	// unless allow_unmapped is set).
 	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
+	// ConfigDigestPin is the P8 effective-config digest pin stamped by compile.
+	ConfigDigestPin string `json:"config_digest_pin,omitempty"`
+	HookBinary      string `json:"hook_binary,omitempty"`
+	ShadowExpiresAt string `json:"shadow_expires_at,omitempty"`
 	// AllowUnmapped: legacy opt-out — unmapped hook tools allow through.
 	AllowUnmapped bool `json:"allow_unmapped,omitempty"`
 	// Broker installs the lease broker (env-resolved secrets).
@@ -1412,7 +1488,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile}
+	config := MCPWrapperConfig{Mode: mode, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, Tools: file.Tools, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile}
 	var lifecycleTrustedKeys map[string]string
 	if file.LifecycleTrustedKeys != "" {
 		lifecycleTrustedKeys, err = LoadLifecycleTrustedKeys(file.LifecycleTrustedKeys)

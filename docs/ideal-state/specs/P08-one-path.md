@@ -6,6 +6,8 @@
 
 **Rev 2026-12-22 (round 3):** NB-E004 now matches R04: a config-digest mismatch at startup refuses to start; detected at runtime it denies and stops serving (pass-3 P3-15).
 
+**Rev 2026-12-25 (P8-A):** implemented the mechanical G1/G2 core: generated coverage report with per-path predicate evaluation and evidence-digest-bound grades (G3/G4 only with deployment evidence digests, never inferred), `doctor coverage` (exit 1 on any UNCOVERED consequential path), startup integrity refusals (NB-E003 group/world-writable config, NB-E004 config-digest pin mismatch stamped by compile, NB-E005 configured hook binary absent), receipts carry `policy_digest` = effective config digest, `wrap` child environment scrubbed of credential material, environment inspection by name only, and shadow bounds (no shadow execution for irreversible classes or uncovered paths; shadow time-box via `shadow_expires_at`).
+
 **Impact:** core. **Invariants touched:** I1, I3.
 
 ## P8.1 Scope and conformance target
@@ -107,17 +109,17 @@ Coverage reports contain harness/tool names and owners: internal operational dat
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P8-R01 | `partial` | Routed MCP paths only; unwired paths uncovered (point file §9; LIMITATIONS F1 scope). |
-| P8-R02 | `target` | No coverage-grade report exists (point file §9). |
-| P8-R03 | `partial` | The `wrap` child inherits the parent environment by default (HLD §4.14 caveat, point file §9); on broker-lease paths the secret is resolved by the broker. |
-| P8-R04 | `partial` | Production rejects `*DevSigner` (LIMITATIONS F1) and production `mcp` rejects `Mode==shadow` (F3); the full startup-refusal set (writable config, digest pin, credential-name-in-env) is not recorded as shipped. |
-| P8-R05 | `partial` | `doctor` reports wiring (tools/stages/downstreams, credential-env presence by name only) but no coverage-grade report (point file §9; LIMITATIONS "Doctor MVP"). A missing hook binary currently proceeds under harness permissions (NB-E005); refusal/non-zero exit is target. |
-| P8-R06 | `partial` | Shadow is a forward-with-verdict trial; S2-01 unapproved consequential is blocked even in shadow; shadow forwards denied non-S2-01 actions once; shadow is not production-safe (LIMITATIONS F3). Bounding shadow to custody-covered reversible classes is design (C1), not shipped. |
-| P8-R07 | `target` | Config digest pinning at the gate is not recorded. (Pack apply writes a `PACK-DIGEST` stamp - LIMITATIONS "Mandate pack" - which is a pack digest, not the gate config digest.) |
-| P8-R08 | `target` | Child environment scrub is not recorded as shipped (the opposite is: the child inherits the parent env by default). |
-| P8-R09 | `partial` | Wrapper-held static secrets on routed paths; opt-in lease broker and executor paths exist (LIMITATIONS "Broker leases MVP", "Session leases"). |
-| P8-R10 | `target` | Alternate-credential inspection is not recorded. |
-| P8-R11 | `target` | Egress/confinement guidance is design only. |
+| P8-R01 | `shipped` | `GenerateCoverageReport` classifies every configured tool path by the four predicates (custody, no-alternate-credential from inspection input, gate-on-path, config integrity). |
+| P8-R02 | `shipped` | Grades are printed only by the generated report (per path + weakest-path overall) with an evidence digest; custody alone (missing predicates) is UNCOVERED, never G2; G3/G4 require evidence digests and are never inferred upward (OS-only evidence stays G2). |
+| P8-R03 | `shipped` | `InspectEnvironmentForSecrets` finds configured credential names in an environment by name only (values never returned); `wrap` children run with a scrubbed environment. Full fd-level inspection of arbitrary agent processes is deployment evidence (G4), not a code claim. |
+| P8-R04 | `shipped` | Startup refuses: group/world-writable gate config (NB-E003), config-digest pin mismatch (NB-E004, pin stamped by compile), configured hook binary absent/not executable (NB-E005), production dev signer/attestor and shadow mode (P6-R01, existing). |
+| P8-R05 | `shipped` | `agentid doctor coverage --config` generates the report (every consequential tool covered-with-grade or UNCOVERED with owner; read-only tools excluded with reason) and exits 1 on any UNCOVERED path. A configured-but-missing hook binary makes the path uncovered and startup refuse. |
+| P8-R06 | `shipped` | Shadow execution is refused for irreversible effect classes (spend/delete/deploy/export/privilege) and uncovered paths (NB-E006); `shadow_expires_at` time-boxes the trial — after expiry the gate behaves as enforce for denied results. S2-01 consequential denials already never forward in shadow. Full trial lifecycle records (proposed/active/concluded) are tracked in DEFERRED.md. |
+| P8-R07 | `shipped` | Effective config digest is computed at wrapper startup, pinned in `mcp.json` by compile (`config_digest_pin`), and stamped as `policy_digest` into every Act receipt decision. |
+| P8-R08 | `shipped` | `wrap` children receive `ScrubChildEnv` output (configured credential names + credential-shaped names removed); reserved authority fields are stripped per P5/P10 (existing). |
+| P8-R09 | `shipped` | Static-key downstreams: the gate resolves the credential server-side (`resolveCredential`) and executes the downstream call itself; the agent/child never receives the key (also env-scrubbed in wrap mode). Richer broker-executor/lease machinery is P9. |
+| P8-R10 | `shipped` | Alternate-credential inspection input grade-fails the path to UNCOVERED (NC1 falsifier). Metadata-endpoint/sibling-config hunting remains deployment inspection evidence (DEFERRED.md). |
+| P8-R11 | `partial` | G3/G4 grade only from supplied evidence digests (`--egress-evidence`, `--os-evidence`); reproducible evidence templates/guidance documents are tracked in DEFERRED.md, not claimed here. |
 
 ## P8.11 Open questions
 

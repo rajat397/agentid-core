@@ -20,4 +20,5 @@ and tested; update `IMPLEMENTATION.md`/`LIMITATIONS.md` in the same commit.
 | D-12 | `RemovePQLeg` best-effort removal failures (drain-visible orphan residual) | P6-A final | PQ drain observes an orphan leg for a missing receipt; then surface/log removal failure. | P13/P18 |
 | D-13 | GitHub Actions does not run `optional/spire` or `scripts/commit-check.sh` | P6-A | Add a CI job for the SPIRE module (and optionally the commit gate) when CI is next touched. | P18 operations |
 | D-14 | P4-R02/R03/R04 other-path uniformity beyond gate/broker/approval (direct `Act`/`Validate` library callers) | P4-D | Only if a library deployment needs the uniform contract without the wrapper. | P4 follow-up |
-
+| D-15 | G3/G4 evidence formats and reproducible templates (egress allowlist / OS confinement artifacts an auditor can re-run) | P8.11 Q1/Q3, P8-A | A G3/G4 pilot deployment; define artifact format + verification, then doctor coverage validates content, not just digest presence. | P8 follow-up/P18 |
+| D-16 | Full shadow-trial lifecycle records (proposed/active/expired/concluded with written trial report) | P8 §P8.4 | A shadow-trial deployment needing auditable trial history; today expiry + verdict annotation only. | P8 follow-up |

@@ -19,7 +19,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 | P5 | Principal, agent and approver are distinct signed roles | done | P5-A | - ; all P5 MUSTs implemented and tested (role-scoped approval checks apply to compiled amount-bearing rules; attestation mechanics remain P6) |
 | P6 | Agent identity is attested, not declared | done | P6-A | - ; all P6 MUSTs implemented and tested (SPIRE optional module is the documented production default; mTLS/cloud adapters are future modules) |
 | P7 | Approval is bound, single-use and contextual | done | P7-A | - ; all P7 MUSTs implemented and tested (R10 SHOULD: dedup + paging metrics; alert threshold is operator policy) |
-| P8 | There is exactly one path | not started | - | - |
+| P8 | There is exactly one path | done | P8-A | - ; mechanical G1/G2 core shipped (coverage predicate + grades, doctor coverage, startup integrity refusals, env scrub, shadow bounds, receipt policy digest); G3/G4 evidence templates + shadow lifecycle records tracked in DEFERRED.md |
 | P9 | Credentials are brokered just in time | not started | - | - |
 | P10 | The envelope is canonical and the executed action is the decided action | not started | - | - |
 | P11 | Decision semantics are explicit and explainable | not started | - | - |
@@ -779,3 +779,18 @@ Rule for these slices: a failing test first, the smallest complete implementatio
 - **Verification:** tier-1/3/4 per RUNBOOK (see commit message). Full suite green.
 - **Not done / limits:** non-amount approval rules remain refused at compile (tracked D-06); downstream exactly-once after consumption is P12; alert thresholds are operator policy (D-13 area); channel display for dual control is product work (P7.11 Q2).
 - **Today label:** P7-R01..R09 `shipped`, R10 `shipped` (dedup + metric); P7 is `done` in the tracker.
+
+### P8-A - one path: coverage predicate, grades, startup integrity, shadow bounds (2026-12-25)
+
+- **Spec:** P8-R01..R10, P8-R11 (partial: evidence-digest gating shipped, templates deferred).
+- **RED:** `p8_coverage_test.go` failed to build before implementation (`GenerateCoverageReport` undefined), then behaviorally on the legacy-approval digest regression found during integration (fixed by excluding the loader-derived trusted flag from the digest input).
+- **Implemented:**
+  - **Coverage predicate + grades (R01/R02/R05/R10):** `coverage.go` — `GenerateCoverageReport` evaluates Custody (gate-held credential + gate-executed downstream), NoAlternateCredential (inspection input), GateOnPath, ConfigIntegrity per configured tool; grades G2 from code at most, G3/G4 only with supplied evidence digests (never inferred); UNCOVERED entries carry owner + missing predicates; read-only tools are excluded with reason; report carries an evidence digest over its canonical form. `agentid doctor coverage` generates it (env inspection by name only) and exits 1 on any UNCOVERED path.
+  - **Startup integrity (R04):** `NewMCPWrapper` refuses group/world-writable gate config (NB-E003), config-digest pin mismatch (NB-E004; pin stamped by compile into `config_digest_pin`, recomputed from the loaded config), and configured-but-missing hook binary (NB-E005). Production dev signer/attestor refusals already existed (P6).
+  - **Receipt policy digest (R07):** every Act receipt decision carries `policy_digest` = effective config digest when the gate is configured with one.
+  - **Env scrub + inspection (R03/R08):** `ScrubChildEnv` (configured names + credential-shaped names) wired into `cmdWrap`; `InspectEnvironmentForSecrets` returns names only.
+  - **Shadow bounds (R06):** shadow execution is refused (NB-E006) for irreversible effect classes (spend/delete/deploy/export/privilege) and uncovered paths (no custody or failed config integrity), even for otherwise-valid actions; `shadow_expires_at` time-boxes the trial (expired shadow behaves as enforce for denied results). Live shadow still forwards denied non-S2-01 results once (existing trial semantics).
+- **Tests:** new `internal/agentid/p8_coverage_test.go` (8 tests). No existing test rewrites.
+- **Verification:** tier-1/3/4 per RUNBOOK (see commit message). Full suite green.
+- **Not done / limits:** G3/G4 evidence formats/templates (DEFERRED D-15); full shadow-trial lifecycle records (D-16); fd/metadata-endpoint alternate-credential hunting is deployment inspection input, not code detection (honest limit in spec R10 row); broker-executor depth beyond gate-resolved static keys is P9.
+- **Today label:** P8-R01..R10 `shipped`, R11 `partial`; P8 is `done` in the tracker.

@@ -534,6 +534,13 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 			config.LifecycleTrustedKeys = abs
 		}
 	}
+	// P8-R07: stamp the effective-config digest pin (NB-E004). The loader
+	// recomputes it from the loaded wrapper config and refuses a mismatch.
+	config.ConfigDigestPin = EffectiveConfigDigest(MCPWrapperConfig{
+		Mode: config.Mode, Tools: config.Tools, AllowUnmapped: config.AllowUnmapped,
+		StrictUnmapped: config.StrictUnmapped, Chain: []Delegation{delegation},
+		RequireTrustedApprover: config.RequireTrustedApprover,
+	})
 	configData, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return "", nil, err
