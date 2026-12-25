@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -1054,5 +1055,146 @@ func TestP6CorruptBindingsFileFailsStartupAndDedup(t *testing.T) {
 	}
 	if lines := strings.Count(strings.TrimSpace(string(data)), "\n") + 1; lines != 1 {
 		t.Fatalf("bindings file lines = %d want 1: %s", lines, data)
+	}
+}
+
+type p6FailWriter struct {
+	buf        []byte
+	writeErr   error
+	syncErr    error
+	closeErr   error
+	truncated  bool
+	syncsAfter int
+}
+
+func (f *p6FailWriter) Write(p []byte) (int, error) {
+	if f.writeErr != nil {
+		return 0, f.writeErr
+	}
+	f.buf = append(f.buf, p...)
+	return len(p), nil
+}
+func (f *p6FailWriter) Sync() error {
+	if f.syncErr != nil {
+		return f.syncErr
+	}
+	f.syncsAfter++
+	return nil
+}
+func (f *p6FailWriter) Truncate(size int64) error {
+	f.truncated = true
+	if int(size) < len(f.buf) {
+		f.buf = f.buf[:size]
+	}
+	return nil
+}
+func (f *p6FailWriter) Close() error { return f.closeErr }
+
+// P6-R05 (adversarial round-6 finding 2): a failed batch append truncates
+// back to the pre-append size; a Close error after a successful Sync is
+// ignored (the batch is durable).
+func TestP6WriteAttestationBatchFailureTruncates(t *testing.T) {
+	orig := []byte("existing\n")
+	writeFail := &p6FailWriter{buf: append([]byte{}, orig...), writeErr: errors.New("write failed")}
+	if err := writeAttestationBatch(writeFail, []byte("new-line\n"), int64(len(orig))); err == nil {
+		t.Fatal("write failure unexpectedly succeeded")
+	}
+	if !writeFail.truncated || string(writeFail.buf) != string(orig) {
+		t.Fatalf("write failure did not restore original content: %q truncated=%v", writeFail.buf, writeFail.truncated)
+	}
+	syncFail := &p6FailWriter{buf: append([]byte{}, orig...), syncErr: errors.New("sync failed")}
+	if err := writeAttestationBatch(syncFail, []byte("new-line\n"), int64(len(orig))); err == nil {
+		t.Fatal("sync failure unexpectedly succeeded")
+	}
+	if !syncFail.truncated || string(syncFail.buf) != string(orig) {
+		t.Fatalf("sync failure did not restore original content: %q truncated=%v", syncFail.buf, syncFail.truncated)
+	}
+	closeFail := &p6FailWriter{buf: append([]byte{}, orig...), closeErr: errors.New("close failed")}
+	if err := writeAttestationBatch(closeFail, []byte("new-line\n"), int64(len(orig))); err != nil {
+		t.Fatalf("close error after successful sync returned: %v", err)
+	}
+	if string(closeFail.buf) != "existing\nnew-line\n" {
+		t.Fatalf("close-error batch not durable: %q", closeFail.buf)
+	}
+	if closeFail.truncated {
+		t.Fatal("successful batch was truncated on close error")
+	}
+}
+
+// P6-R05 (adversarial round-6 finding 3): startup compaction rewrites the
+// bindings file with live entries only and preserves replay denial.
+func TestP6BindingsCompactionOnStartup(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bindings.jsonl")
+	now := time.Now().UTC()
+	live := map[string]any{
+		"digest": "digest-live", "nonce": "n1", "delegation_id": "dlg_live",
+		"expires_at": now.Add(time.Hour).Format(time.RFC3339),
+	}
+	expired := map[string]any{
+		"digest": "digest-old", "nonce": "n2", "delegation_id": "dlg_old",
+		"expires_at": now.Add(-time.Hour).Format(time.RFC3339),
+	}
+	var content bytes.Buffer
+	for _, entry := range []map[string]any{live, expired, live} {
+		line, _ := json.Marshal(entry)
+		content.Write(append(line, '\n'))
+	}
+	if err := os.WriteFile(path, content.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := p4cWriteConfig(t)
+	cfg.AttestationBindingsFile = path
+	w, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Count(strings.TrimSpace(string(data)), "\n") + 1
+	if lines != 1 || !strings.Contains(string(data), "digest-live") {
+		t.Fatalf("compacted bindings file = %q, want single live entry", data)
+	}
+	if err := w.replayAttestation("digest-live", "n1", "dlg_other", now.Add(time.Hour), false); !errors.Is(err, errAttestationReplay) {
+		t.Fatalf("live binding lost in compaction: %v", err)
+	}
+}
+
+// P6-R05 (adversarial round-6 finding 2, append leg): a ledger append failure
+// after commit burns the binding fail-closed and mints no receipt.
+func TestP6AppendFailureAfterCommitBurnsBinding(t *testing.T) {
+	agentSigner, _ := newSigner(t, "p6_agent_burn")
+	actorKey := subPubBytes(t, agentSigner)
+	att := p6Attestation(t, "spire", "example.trust", actorKey, time.Hour)
+	chain, pub := p6Chain(t, att, actorKey)
+	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
+
+	ledger := &Ledger{SinkDir: filepath.Join(t.TempDir(), "sink-as-file")}
+	if err := os.WriteFile(ledger.SinkDir, []byte("not a dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := Act(ledger, chain, testAction(), ExampleProfile(), pub, ActOptions{
+		Signer:            wrapper.config.Signer,
+		AttestationReplay: wrapper.replayAttestation, AttestationBind: wrapper.bindAttestations,
+		AttestationCommit: wrapper.commitAttestations, AttestationRelease: wrapper.releaseAttestations,
+	})
+	if err == nil {
+		t.Fatal("Act with failing ledger sink unexpectedly succeeded")
+	}
+	if len(ledger.Receipts) != 0 {
+		t.Fatalf("append failure left %d receipts", len(ledger.Receipts))
+	}
+	digest := DigestSHA256(mustCanonical(att))
+	wrapper.attMu.Lock()
+	_, committed := wrapper.attested[attBindingKey(digest, att.Nonce)]
+	pending := len(wrapper.attPending)
+	wrapper.attMu.Unlock()
+	if !committed {
+		t.Fatal("append failure did not leave the committed (burned) binding")
+	}
+	if pending != 0 {
+		t.Fatalf("append failure left %d pending bindings", pending)
 	}
 }

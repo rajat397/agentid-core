@@ -2168,6 +2168,36 @@ type persistedAttestationBinding struct {
 	ExpiresAt    string `json:"expires_at"`
 }
 
+// attestationBatchWriter is the write/sync/truncate/close surface the
+// bindings append uses, so failure injection can pin atomicity in tests.
+type attestationBatchWriter interface {
+	Write([]byte) (int, error)
+	Sync() error
+	Truncate(int64) error
+	Close() error
+}
+
+// writeAttestationBatch writes one whole batch, then syncs. On any
+// write/sync failure it truncates back to the pre-append size (and syncs the
+// truncation) before reporting the error, so no partial batch persists. A
+// Close error after a successful Sync is ignored: the batch is durable.
+func writeAttestationBatch(f attestationBatchWriter, buf []byte, origSize int64) error {
+	if _, err := f.Write(buf); err != nil {
+		_ = f.Truncate(origSize)
+		_ = f.Sync()
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Truncate(origSize)
+		_ = f.Sync()
+		_ = f.Close()
+		return err
+	}
+	_ = f.Close()
+	return nil
+}
+
 func (w *MCPWrapper) appendAttestationBindingsLocked(bindings []AttestationBinding) error {
 	if dir := filepath.Dir(w.attFile); dir != "." && dir != "" {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -2196,19 +2226,7 @@ func (w *MCPWrapper) appendAttestationBindingsLocked(bindings []AttestationBindi
 	if err != nil {
 		return err
 	}
-	// One write for the whole batch; on any failure truncate back to the
-	// pre-append size so a partial batch never persists.
-	if _, err := f.Write(buf.Bytes()); err != nil {
-		_ = f.Truncate(origSize)
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Truncate(origSize)
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return writeAttestationBatch(f, buf.Bytes(), origSize)
 }
 
 func (w *MCPWrapper) loadAttestationBindings() error {
@@ -2259,7 +2277,6 @@ func (w *MCPWrapper) loadAttestationBindings() error {
 	if stale {
 		// Compact: rewrite only live bindings so repeated same-delegation
 		// commits and expired entries do not grow the file without bound.
-		now := time.Now()
 		live := make([]AttestationBinding, 0, len(w.attested))
 		for key, binding := range w.attested {
 			parts := strings.SplitN(key, "\x00", 2)
@@ -2267,7 +2284,6 @@ func (w *MCPWrapper) loadAttestationBindings() error {
 			if len(parts) == 2 {
 				nonce = parts[1]
 			}
-			_ = now
 			live = append(live, AttestationBinding{Digest: parts[0], Nonce: nonce, DelegationID: binding.delegationID, ExpiresAt: binding.expiresAt})
 		}
 		tmp := w.attFile + ".tmp"

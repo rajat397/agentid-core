@@ -35,9 +35,10 @@ The validator checks, before any action, every attested hop:
 The wrapper additionally binds each attestation (digest + nonce) to the
 first delegation that presented it. Validation checks replay read-only for
 every attested hop (including intra-chain duplicates); `Act` reserves the
-binding set, commits only after the receipt is signed and appended, and
-releases the reservation on any failure in between — so denied calls and
-signing failures bind nothing. Presenting the same attestation under a
+binding set, commits after the receipt is signed but before it is
+appended, and releases the reservation on any failure before commit — so
+denied calls and signing failures bind nothing; an append failure after
+commit burns the binding fail-closed until expiry (no orphan receipt). Presenting the same attestation under a
 different delegation is denied (`WA-E004`), while reuse under the same
 delegation is idempotent. With `attestation_bindings_file` configured,
 committed bindings persist as fsynced JSONL across restarts (expired and
@@ -76,7 +77,8 @@ run in the local tier-3 gate (`scripts/commit-check.sh`); no GitHub Actions
 workflow currently exercises `optional/spire`. Legacy pre-P6 attestation
 wire form (no `method`/`verified_at`/`nonce` keys) still verifies through
 the map round trip, but a legacy digest computed over a non-canonical PEM
-or raw DER encoding is denied and must be re-issued.
+or raw DER encoding of the same key still verifies (`CredentialDigestMatches`);
+a digest over any other encoding of that key is denied and must be re-issued.
 This does not yet provide continuous re-attestation mid-delegation — the
 attestation is checked at validation time and expires with its declared
 `ValidUntil` (plus the optional `verified_at` max-age). A deployment that

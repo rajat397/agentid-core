@@ -99,11 +99,10 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	}
 	// P6-R05: reserve attestations only after the combined decision is valid.
 	// The whole set is canonicalized first (intra-chain duplicates refused)
-	// and recorded by one batch call, so a bind failure records nothing.
-	// The whole set is canonicalized first (intra-chain duplicates refused)
-	// and reserved by one batch call; the reservation is committed only after
-	// the receipt is signed and appended, and released on any failure in
-	// between, so a signing/append failure burns nothing.
+	// and reserved by one batch call; the reservation is committed after the
+	// receipt is signed but before it is appended, and released on any
+	// failure before commit — so a signing failure burns nothing, while an
+	// append failure after commit burns the binding fail-closed until expiry.
 	var reservedBindings []AttestationBinding
 	releaseReserved := func() {
 		if len(reservedBindings) > 0 && opts.AttestationRelease != nil {
