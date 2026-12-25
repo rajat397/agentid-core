@@ -14,8 +14,9 @@ shadow mode policy-denied calls still execute once with `agentid_shadow`
   `account`). Any attempt to pass `stage`, `provenance`, `authority` or other
   authority fields is discarded — the mapping overwrites them.
 - Validation uses the signed delegation chain, profile, signer key registry and
-  (when present) a status token. A stale or unusable status token prevents
-  wrapper startup (fail closed).
+  (when present) a status token. A stale or unusable status token does not
+  prevent startup: status-dependent consequential calls fail closed (AT-E009)
+  until a fresh token is delivered by pull or `/status/push`.
 - On allow: downstream HTTP call with `Authorization: Bearer <credential>` from
   an environment variable named in config; no credential in config/log/receipt.
 - On deny: JSON-RPC `-32000` with `error.data.receipt_id` and no downstream call.

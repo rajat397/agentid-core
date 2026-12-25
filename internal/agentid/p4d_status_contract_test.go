@@ -70,6 +70,18 @@ func TestP4DStatelessVerificationRequiresVersion(t *testing.T) {
 	if _, err := VerifyStatusToken(good, signer.PublicKeys(), now, 300); err != nil {
 		t.Fatalf("valid versioned token refused: %v", err)
 	}
+	emptySubPayload := map[string]any{
+		"sub": "", "iat": now, "exp": now + 600, "ttl": 300,
+		"status_list": encoded, "status_count": 1, "version": 1,
+	}
+	emptySub := handBuiltStatusToken(t, signer, emptySubPayload)
+	if _, err := VerifyStatusToken(emptySub, signer.PublicKeys(), now, 300); err == nil ||
+		!strings.Contains(err.Error(), "subject URI") {
+		t.Fatalf("VerifyStatusToken accepted empty sub: %v", err)
+	}
+	if _, err := VerifyStatusTokenAtIssuedTime(emptySub, signer.PublicKeys(), 300); err == nil {
+		t.Fatal("VerifyStatusTokenAtIssuedTime accepted empty sub")
+	}
 }
 
 func p4dStatusWrapper(t *testing.T, token string, statusSigner Signer, statusURI string, mutate ...func(*MCPWrapperConfig)) (*MCPWrapper, *int64) {
@@ -395,6 +407,18 @@ func TestP4DLiveStatusRequiresURI(t *testing.T) {
 		!strings.Contains(err.Error(), "status_list.uri") {
 		t.Fatalf("DelegationFromMap accepted status_list without uri: %v", err)
 	}
+	delegation["status_list"] = map[string]any{"idx": 0, "uri": "   "}
+	if _, err := DelegationFromMap(delegation); err == nil {
+		t.Fatal("DelegationFromMap accepted whitespace-only status_list.uri")
+	}
+	// A directly constructed delegation whose status_list has no idx is
+	// rejected by the shared status-reference reader used by the gate and
+	// validator.
+	if _, _, err := statusRefFromDelegation(Delegation{
+		StatusList: map[string]any{"uri": DefaultStatusListURI},
+	}); err == nil || !strings.Contains(err.Error(), "status_list.idx") {
+		t.Fatalf("statusRefFromDelegation accepted missing idx: %v", err)
+	}
 }
 
 func TestP4DStatusPushRejectsDuplicateJSONAndOversizeAndMethod(t *testing.T) {
@@ -548,11 +572,131 @@ func TestP4DNewMCPWrapperPreservesCallerStatusCheck(t *testing.T) {
 	now := int(time.Now().Unix())
 	v1 := mustStatusToken(t, statusSigner, []int{StatusValid, StatusValid}, now, 1)
 	wantErr := errors.New("caller-supplied status check")
+	wantApprovalErr := errors.New("caller-supplied approval status check")
+	wf := NewApprovalWorkflow()
 	wrapper, _ := p4dStatusWrapper(t, v1, statusSigner, "https://example.invalid/status",
 		func(c *MCPWrapperConfig) {
 			c.Broker.StatusCheck = func() error { return wantErr }
+			c.ApprovalWorkflow = wf
+			c.ApprovalWorkflow.StatusCheck = func() error { return wantApprovalErr }
 		})
 	if err := wrapper.config.Broker.StatusCheck(); !errors.Is(err, wantErr) {
-		t.Fatalf("caller-supplied StatusCheck overwritten: %v", err)
+		t.Fatalf("caller-supplied broker StatusCheck overwritten: %v", err)
+	}
+	if err := wrapper.config.ApprovalWorkflow.StatusCheck(); !errors.Is(err, wantApprovalErr) {
+		t.Fatalf("caller-supplied approval StatusCheck overwritten: %v", err)
+	}
+}
+
+type p4dErrReader struct{}
+
+func (p4dErrReader) Read([]byte) (int, error) { return 0, errors.New("read failure") }
+
+// P4-D (adversarial final P1): a stale generated status token must not make
+// the compiled config unloadable; the gate starts, denies consequential calls
+// (AT-E009), and recovers when a fresh token is pushed.
+func TestP4DCompiledStaleStatusLoadsAndFailsClosed(t *testing.T) {
+	t.Setenv("TEST_TOKEN", "test-secret")
+	mandatePath, toolsPath := compileFixtures(t, reloadDownstream(t))
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath, "--out", out); code != 0 {
+		t.Fatalf("compile exit %d stderr=%s", code, errOut)
+	}
+	priv, err := os.ReadFile(filepath.Join(out, "signer.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	privKey, err := ParsePrivatePEM(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubPEM, err := PublicPEMFromPrivate(privKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compileSigner, err := NewDevSigner(priv, pubPEM, "dev_signer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := int(time.Now().Unix())
+	stale, err := BuildStatusToken(DefaultStatusListURI, []int{StatusValid, StatusValid},
+		compileSigner, now-1000, now+600, 300, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "status.token"), []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	w, err := LoadMCPWrapper(filepath.Join(out, "mcp.json"))
+	if err != nil {
+		t.Fatalf("stale compiled status token made config unloadable: %v", err)
+	}
+	// A consequential (side_effect) call is denied because status is stale;
+	// a pure read is still allowed by the explicit read policy.
+	resp := callTool(t, w, "purchase_ads", map[string]any{
+		"account": "acme", "amount": 100, "currency": "USD"})
+	if AsMap(resp["error"]) == nil {
+		t.Fatal("consequential call allowed with a stale startup status token")
+	}
+	if reason := lastReceiptReason(t, w); !strings.Contains(reason, ChainErrStatusUnavailable) {
+		t.Fatalf("stale-status denial does not name %s: %s", ChainErrStatusUnavailable, reason)
+	}
+
+	fresh, err := BuildStatusToken(DefaultStatusListURI, []int{StatusValid, StatusValid},
+		compileSigner, now, now+600, 300, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.IngestStatusPush(fresh); err != nil {
+		t.Fatalf("fresh push after stale startup refused: %v", err)
+	}
+	if resp := callTool(t, w, "lookup_ticket", map[string]any{"ticket_id": "t1"}); AsMap(resp["error"]) != nil {
+		t.Fatalf("call still denied after fresh status push: %v", resp["error"])
+	}
+}
+
+// P4-D (adversarial final P3): the push response reports the accepted
+// request's version/digest, even if the wrapper's serving pin changes later.
+func TestP4DStatusPushResponseUsesAcceptedVersion(t *testing.T) {
+	statusSigner, _ := newSigner(t, "p4d_resp_status")
+	now := int(time.Now().Unix())
+	v1 := mustStatusToken(t, statusSigner, []int{StatusValid, StatusValid}, now, 1)
+	wrapper, _ := p4dStatusWrapper(t, v1, statusSigner, "https://example.invalid/status")
+	wrapper.SetAuthToken("push-token")
+	v2 := mustStatusToken(t, statusSigner, []int{StatusValid, StatusRevoked}, now, 2)
+	if err := wrapper.RefreshStatus(v2, statusSigner.PublicKeys(), 300); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/status/push", strings.NewReader("accepted-token"))
+	handleStatusPushWith(rec, req, func(token string) (uint64, string, error) {
+		return 7, "accepted-digest", nil
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["version"] != float64(7) || doc["digest"] != "accepted-digest" {
+		t.Fatalf("response did not report accepted request version/digest: %v", doc)
+	}
+	if wrapper.statusVersion != 2 {
+		t.Fatalf("test setup: serving pin changed unexpectedly: %d", wrapper.statusVersion)
+	}
+}
+
+// P4-D (adversarial final P3): a body read error maps to 400, not 413.
+func TestP4DStatusPushReadError400(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/status/push", p4dErrReader{})
+	rec := httptest.NewRecorder()
+	handleStatusPushWith(rec, req, func(string) (uint64, string, error) {
+		t.Fatal("accept called on unreadable body")
+		return 0, "", nil
+	})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "status push body unreadable") {
+		t.Fatalf("read error response = %d body=%s", rec.Code, rec.Body.String())
 	}
 }

@@ -282,15 +282,23 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		}
 	}
 	if config.StatusToken != "" {
-		// Validate the token once at startup; stale tokens fail closed here.
-		// The accepted version+content digest seeds the monotonic check.
+		if len(config.StatusKeys) == 0 {
+			return nil, errors.New("status token supplied without signing keys")
+		}
+		// Validate the token once at startup; the accepted version+content
+		// digest seeds the monotonic check. A stale/unusable startup token
+		// does NOT prevent the gate from starting: status-dependent
+		// consequential calls fail closed (AT-E009) until a fresh token is
+		// delivered by pull or /status/push, which keeps restart/push
+		// recovery possible.
 		version, digest, lookup, err := statusLookupFromToken(config.StatusToken, config.StatusKeys,
 			config.Profile.MaxStatusAge, config.Profile.MaxClockSkew)
 		if err != nil {
-			return nil, fmt.Errorf("status token unusable: %w", err)
+			wrapper.metrics.RecordVerificationFailure()
+		} else {
+			wrapper.statusVersion, wrapper.statusVersionSet, wrapper.statusDigest = version, true, digest
+			wrapper.statusLookup = lookup
 		}
-		wrapper.statusVersion, wrapper.statusVersionSet, wrapper.statusDigest = version, true, digest
-		wrapper.statusLookup = lookup
 	}
 	if config.Broker != nil && config.Broker.StatusCheck == nil {
 		// The broker is an authority path too (lease issue/resolve): route its
@@ -1589,10 +1597,14 @@ func (w *MCPWrapper) checkChainStatus() error {
 		if hop.StatusList == nil {
 			continue
 		}
+		uri, idx, err := statusRefFromDelegation(hop)
+		if err != nil {
+			return fmt.Errorf("%s: chain hop %d status reference invalid: %v", ChainErrStatusUnavailable, i+1, err)
+		}
 		if lookup == nil {
 			return fmt.Errorf("%s: no status lookup configured for chain hop %d (fail closed)", ChainErrStatusUnavailable, i+1)
 		}
-		status, err := lookup(stringField(hop.StatusList, "uri"), intValue(hop.StatusList["idx"]))
+		status, err := lookup(uri, idx)
 		if err != nil {
 			return fmt.Errorf("%s: status unavailable for chain hop %d: %v", ChainErrStatusUnavailable, i+1, err)
 		}

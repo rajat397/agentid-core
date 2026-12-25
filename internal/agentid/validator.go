@@ -172,6 +172,11 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 		if hop.StatusList == nil {
 			continue
 		}
+		uri, idx, refErr := statusRefFromDelegation(hop)
+		if refErr != nil {
+			return fail(fmt.Sprintf("%s: chain hop %d status reference invalid: %v",
+				ChainErrStatusUnavailable, i+1, refErr))
+		}
 		if opts.StatusLookup == nil {
 			if isStatusExemptRead(action) {
 				statusUnavailableRead(i+1, "no status lookup configured")
@@ -180,8 +185,7 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 			return fail(fmt.Sprintf("%s: no status lookup configured for chain hop %d (fail closed)",
 				ChainErrStatusUnavailable, i+1))
 		}
-		idx := intValue(hop.StatusList["idx"])
-		status, err := opts.StatusLookup(stringField(hop.StatusList, "uri"), idx)
+		status, err := opts.StatusLookup(uri, idx)
 		if err != nil {
 			if isStatusExemptRead(action) {
 				statusUnavailableRead(i+1, err.Error())
@@ -199,7 +203,7 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 				ChainErrRevoked, name, i+1, status))
 		}
 		evaluated = append(evaluated, map[string]any{
-			"constraint": "status", "hop": i + 1, "uri": stringField(hop.StatusList, "uri"),
+			"constraint": "status", "hop": i + 1, "uri": uri,
 			"idx": idx, "value": status, "satisfied": true,
 		})
 	}

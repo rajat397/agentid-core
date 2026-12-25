@@ -176,6 +176,11 @@ func verifyStatusToken(token string, publicKeys map[string]string,
 	if _, ok := statusVersionOf(payload); !ok {
 		return nil, errors.New("LC-E003: statuslist+jwt missing monotonic version (>= 1)")
 	}
+	// P4-D: the subject URI is required so every token is bindable to a hop's
+	// status_list.uri.
+	if strings.TrimSpace(stringField(payload, "sub")) == "" {
+		return nil, errors.New("statuslist+jwt missing subject URI (sub)")
+	}
 	issued := intValue(payload["iat"])
 	ttl := intValue(payload["ttl"])
 	if ttl == 0 {

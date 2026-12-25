@@ -15,8 +15,9 @@ import (
 // front end reusing MCPWrapper core. It sits in front of a downstream
 // tool surface; consequential calls are validated by the wrapper before
 // downstream execution. No downstream credential is ever exposed to the
-// caller. /healthz is unauthenticated; /mcp and /metrics require bearer
-// when the wrapper has an auth token. downstreamURL is reserved for
+// caller. /healthz is unauthenticated; every other route (/mcp, /metrics,
+// /status/push) requires the bearer auth token and the gateway fails closed
+// with 503 when no auth token is configured. downstreamURL is reserved for
 // gateway-level reverse-proxying of NON-consequential methods; it is
 // never used to execute tools/call a second time, and mapping-level
 // downstreams are handled inside MCPWrapper.

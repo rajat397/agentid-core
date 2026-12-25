@@ -381,11 +381,18 @@ func TestP4StatusSkewBound(t *testing.T) {
 	}
 	zeroSkew := mcpTestProfile()
 	zeroSkew.MaxClockSkew = 0
-	if _, err := func() (*MCPWrapper, error) {
-		cfg := wrapperConfigForSkewTest(t, token, statusSigner, rootPub, rootSigner, leafSigner, zeroSkew)
-		return NewMCPWrapper(cfg)
-	}(); err == nil {
+	// P4-D: a stale/future-dated startup token does not prevent the gate from
+	// loading, but every status-dependent consequential call fails closed.
+	cfg := wrapperConfigForSkewTest(t, token, statusSigner, rootPub, rootSigner, leafSigner, zeroSkew)
+	zeroWrapper, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatalf("unusable startup status token prevented load: %v", err)
+	}
+	if resp := p4Call(zeroWrapper); AsMap(resp["error"]) == nil {
 		t.Fatal("future-dated status token accepted with zero clock skew")
+	}
+	if reason := lastReceiptReason(t, zeroWrapper); !strings.Contains(reason, ChainErrStatusUnavailable) {
+		t.Fatalf("future-dated status denial does not name %s: %s", ChainErrStatusUnavailable, reason)
 	}
 }
 

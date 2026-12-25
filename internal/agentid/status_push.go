@@ -31,6 +31,10 @@ func StatusPushHandler(wrapper *MCPWrapper) http.Handler {
 }
 
 func handleStatusPush(w http.ResponseWriter, r *http.Request, wrapper *MCPWrapper) {
+	handleStatusPushWith(w, r, wrapper.ingestStatusPush)
+}
+
+func handleStatusPushWith(w http.ResponseWriter, r *http.Request, accept func(string) (uint64, string, error)) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -61,7 +65,7 @@ func handleStatusPush(w http.ResponseWriter, r *http.Request, wrapper *MCPWrappe
 			"accepted": false, "error": "status token is required"})
 		return
 	}
-	version, digest, err := wrapper.ingestStatusPush(token)
+	version, digest, err := accept(token)
 	if err != nil {
 		status := http.StatusBadRequest
 		if strings.Contains(err.Error(), "LC-E003") {

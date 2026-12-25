@@ -1,7 +1,9 @@
 package agentid
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/rajat397/agentid-core/attest"
 )
@@ -72,16 +74,8 @@ func DelegationFromMap(raw map[string]any) (Delegation, error) {
 		}
 	}
 	if rawStatus, present := raw["status_list"]; present && rawStatus != nil {
-		sl := AsMap(rawStatus)
-		if sl == nil || stringValue(sl["uri"]) == "" {
-			return Delegation{}, fmt.Errorf("delegation load: status_list.uri is required")
-		}
-		if sl["idx"] == nil {
-			return Delegation{}, fmt.Errorf("delegation load: status_list.idx is required")
-		}
-		idx, err := intField(sl, "idx")
-		if err != nil || idx < 0 {
-			return Delegation{}, fmt.Errorf("delegation load: status_list.idx must be a non-negative integer")
+		if _, _, err := statusRefFromDelegation(Delegation{StatusList: AsMap(rawStatus)}); err != nil {
+			return Delegation{}, fmt.Errorf("delegation load: %w", err)
 		}
 	}
 	return Delegation{
@@ -318,4 +312,25 @@ func (r Receipt) EnvelopeNonce() string {
 		return v
 	}
 	return stringField(AsMap(r.Resource["attributes"]), "nonce")
+}
+
+// statusRefFromDelegation reads and validates a hop's status_list reference.
+// Nil status_list means no status reference; otherwise uri and a non-negative
+// integer idx are required (fail closed).
+func statusRefFromDelegation(d Delegation) (string, int, error) {
+	if d.StatusList == nil {
+		return "", 0, nil
+	}
+	uri := stringValue(d.StatusList["uri"])
+	if strings.TrimSpace(uri) == "" {
+		return "", 0, errors.New("status_list.uri is required")
+	}
+	if d.StatusList["idx"] == nil {
+		return "", 0, errors.New("status_list.idx is required")
+	}
+	idx, err := intField(d.StatusList, "idx")
+	if err != nil || idx < 0 {
+		return "", 0, errors.New("status_list.idx must be a non-negative integer")
+	}
+	return uri, idx, nil
 }
