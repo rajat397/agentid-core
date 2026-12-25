@@ -1,0 +1,24 @@
+# Deferred / future-module backlog
+
+Every item deferred during P1–P6 implementation lives here so nothing is
+silently dropped. Each entry: what it is, where it was deferred, what would
+trigger doing it, and the owning point. Remove an entry only when implemented
+and tested; update `IMPLEMENTATION.md`/`LIMITATIONS.md` in the same commit.
+
+| ID | Item | Deferred at | Trigger / evidence needed | Owner point |
+|---|---|---|---|---|
+| D-01 | mTLS workload attestor module (`method=mtls`) | P6-A (R06 SHOULD) | A deployment shape whose workload identity is its mTLS client certificate; design the evidence format + verifier. | P6 follow-up |
+| D-02 | Cloud workload-identity attestor module | P6-A (R06 SHOULD) | A cloud deployment pilot (GCP/Azure metadata identity) needing attestation without SPIRE. | P6 follow-up |
+| D-03 | SPIRE binary wiring (`compile`/`mcp-serve` selecting SPIRE without custom code) | P6-A | A binary-only SPIRE deployment; needs attestor selection in compile/CLI (SPIRE adapter is a separate module today). | P6/P17 |
+| D-04 | Multi-instance `attestation_bindings_file` sharing (locking / cross-process refresh) | P6-A round 5 | HA gate deployment (>1 process sharing one bindings file). | P18 operations |
+| D-05 | Bindings-file periodic compaction/rotation (currently startup-only compaction) | P6-A round 5 | Long-running gate with high call volume; add periodic rewrite or size-triggered compaction. | P18 operations |
+| D-06 | Non-amount `require_approval` rule enforcement (compile currently refuses them) | P5-A/P6 follow-ups | P7 projection of approval rules onto non-amount actions (effect/system selectors). | P7 |
+| D-07 | `Atom.Dual` enforcement (dual control above thresholds, validator-side) | P5-A | P7 dual-approval design; field is signed today but unenforced. | P7 |
+| D-08 | Explicit status reference on every delegation (`status_ref REQUIRED`, P2 §3) | P4-D | Compile attaches `status_list` today; hand-built/library delegations may still omit it. Requires delegation-schema change. | P2 follow-up |
+| D-09 | P1 remaining partials (full v1 field consumption, gate-side re-derivation, opaque tool_schema arrays, provenance label surfacing, import-only tool mappings) | P1 tracker row | Point-by-point design items in `IMPLEMENTATION.md` P1 row; implement when P1 is revisited. | P1 follow-up |
+| D-10 | P2-R05 operational partials (continuous reconciliation, live unresolved gauge, monthly sum_max bucketing, receipt-less holds) | P2 tracker row | Production budget-store operations at scale. | P2/P18 |
+| D-11 | Direct `Act`/`Validate` callers must pass replay/allowlist hooks explicitly | P6-A | Only if a library-API deployment needs opinionated defaults; gate path wires them automatically. | P6 follow-up |
+| D-12 | `RemovePQLeg` best-effort removal failures (drain-visible orphan residual) | P6-A final | PQ drain observes an orphan leg for a missing receipt; then surface/log removal failure. | P13/P18 |
+| D-13 | GitHub Actions does not run `optional/spire` or `scripts/commit-check.sh` | P6-A | Add a CI job for the SPIRE module (and optionally the commit gate) when CI is next touched. | P18 operations |
+| D-14 | P4-R02/R03/R04 other-path uniformity beyond gate/broker/approval (direct `Act`/`Validate` library callers) | P4-D | Only if a library deployment needs the uniform contract without the wrapper. | P4 follow-up |
+

@@ -4,6 +4,7 @@
 **Inputs:** `VISION.md` (21 points), `specs/P01…P21` (normative), `00-INDEX.md`.
 **Discipline:** one point at a time; TDD (RED test first, then the smallest implementation, then refactor); Ponytail (smallest complete change, reuse the existing code, no speculative abstractions). Each slice is appended here and the affected spec row in `00-INDEX.md` gets its status.
 **Fast loop:** see `RUNBOOK.md` (tiered verification, review packets, crash checkpoints).
+**Deferred backlog:** every future-module / deferred item is tracked in `DEFERRED.md`; do not re-defer without adding a row there.
 
 Status values: `not started` · `in progress` · `done` (all MUSTs implemented and tested) · `blocked`.
 
