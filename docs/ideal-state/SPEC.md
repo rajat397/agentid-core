@@ -1006,6 +1006,7 @@ Approval context contains action details; the receipt records the approval diges
 
 ---
 
+> **P8-A implemented 2026-12-25:** this consolidated SPEC.md is a frozen 2026-12-22 snapshot; canonical P8 labels and today-status live in `specs/P08-one-path.md` §P8.10 (P8 `partial`: R05/R08/R09 shipped, R01/R02/R03/R04/R06/R07/R10/R11 partial).
 # P8. There is exactly one path
 
 **Impact:** core. **Invariants touched:** I1, I3.

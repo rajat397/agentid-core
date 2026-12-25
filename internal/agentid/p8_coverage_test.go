@@ -496,6 +496,13 @@ func TestP8DigestCoversRecertifyBreakGlassTTLAndURI(t *testing.T) {
 			t.Fatalf("%s flip did not change digest", flip.name)
 		}
 	}
+	bgBase := base
+	bgBase.BreakGlassRule = &BreakGlassRule{Role: "oncall", Dual: true, ReviewRequired: true}
+	bgDigest := EffectiveConfigDigest(bgBase)
+	bgBase.BreakGlassRule.Role = "other-role"
+	if EffectiveConfigDigest(bgBase) == bgDigest {
+		t.Fatal("break-glass role flip did not change digest (role not isolated)")
+	}
 	broken := base
 	broken.Profile.TypeProfile = map[string]any{"bad": make(chan int)}
 	if EffectiveConfigDigest(broken) == digest {
@@ -503,5 +510,8 @@ func TestP8DigestCoversRecertifyBreakGlassTTLAndURI(t *testing.T) {
 	}
 	if EffectiveConfigDigest(broken) == EffectiveConfigDigest(p8TestConfig()) {
 		t.Fatal("undigestible profile collides with valid-profile digest path")
+	}
+	if got := configDigestInputForConfig(broken).ProfileDigest; got != "sha256:profile-undigestible" {
+		t.Fatalf("undigestible profile marker = %q, want sha256:profile-undigestible", got)
 	}
 }
