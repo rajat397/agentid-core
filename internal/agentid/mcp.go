@@ -191,6 +191,9 @@ func (w *MCPWrapper) ShadowTrials() []ShadowTrial {
 	out := make([]ShadowTrial, len(w.shadowTrials))
 	copy(out, w.shadowTrials)
 	for i := range out {
+		if out[i].Status != "active" {
+			continue // concluded records are terminal, never rewritten to expired
+		}
 		if expiry, err := time.Parse(time.RFC3339, out[i].ExpiresAt); err == nil && time.Now().UTC().After(expiry) {
 			out[i].Status = "expired"
 		}
@@ -1338,10 +1341,11 @@ type MCPConfigFile struct {
 	// unless allow_unmapped is set).
 	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
 	// ConfigDigestPin is the P8 effective-config digest pin stamped by compile.
-	ConfigDigestPin string `json:"config_digest_pin,omitempty"`
-	HookBinary      string `json:"hook_binary,omitempty"`
-	AgentUID        *int   `json:"agent_uid,omitempty"`
-	ShadowExpiresAt string `json:"shadow_expires_at,omitempty"`
+	ConfigDigestPin string   `json:"config_digest_pin,omitempty"`
+	HookBinary      string   `json:"hook_binary,omitempty"`
+	AgentUID        *int     `json:"agent_uid,omitempty"`
+	KeyPaths        []string `json:"key_paths,omitempty"`
+	ShadowExpiresAt string   `json:"shadow_expires_at,omitempty"`
 	// AllowUnmapped: legacy opt-out — unmapped hook tools allow through.
 	AllowUnmapped bool `json:"allow_unmapped,omitempty"`
 	// Broker installs the lease broker (env-resolved secrets).
@@ -1705,7 +1709,12 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		config.AgentUID = *file.AgentUID
 		config.AgentUIDSet = true
 	}
-	for _, kp := range []string{file.SignerKey, file.RootKey, file.HookBinary} {
+	keyPathCandidates := []string{file.SignerKey, file.RootKey, file.HookBinary,
+		file.TrustedApproverKeys, file.TrustedApproverRoles, file.ApprovalReviewerKey,
+		file.AttestorKeysFile, file.LifecycleTrustedKeys, file.StatusKeys}
+	keyPathCandidates = append(keyPathCandidates, file.BundleTrustedKeys...)
+	keyPathCandidates = append(keyPathCandidates, file.KeyPaths...)
+	for _, kp := range keyPathCandidates {
 		if kp != "" {
 			config.KeyPaths = append(config.KeyPaths, kp)
 		}

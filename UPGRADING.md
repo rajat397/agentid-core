@@ -30,6 +30,11 @@ These changes are on `main` after the P4 implementation and are breaking where n
 - `compile` refuses `require_approval` rules without an `amount_above` threshold (it previously dropped them silently), and compiled delegations now carry `actor.verification_key` (the agent's public key) so approvals signed with the agent key are rejected.
 - `require_approval` rules with `amount_above` now sign `approver_role` (and `dual` when set) into the `cosign_above` predicate; configure approver roles through the pinned `approver_registry_source` or `trusted_approver_roles`, and keys through `trusted_approver_keys` or `public_key` registry entries.
 
+## Unreleased: P8 coverage evidence flags
+
+- `doctor coverage --egress-evidence` / `--os-evidence` plain digest strings were removed (breaking): G3/G4 evidence now comes only from real artifact files via `--egress-evidence-file` / `--os-evidence-file`, whose contents are digested and bound into the report. Scripts passing plain digests must switch to evidence files.
+- Shadow mode now requires `shadow_expires_at` at gate construction (RFC3339); configs without it are refused (NB-E006) instead of running unbounded trials.
+
 ## Unreleased: P7 approval binding changes
 
 - Legacy amount-only approvals (no `envelope_digest`) no longer satisfy `cosign_above` by default. Library/direct callers that still mint amount-only approvals must either bind `envelope_digest` (recommended) or explicitly set `AllowLegacyAmountApproval` (the shipped quickstart demo and frozen legacy vectors do). Approvals carrying a `mandate_head` are also enforced on the `cosign_untrusted` branch.

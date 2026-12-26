@@ -555,18 +555,30 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	stampProfile, _ := ProfileFromMap(profileDoc)
 	stampTrustedKeys := map[string]string{}
 	stampApproverRoles := map[string]string{}
-	if config.TrustedApproverKeys != "" {
-		stampTrustedKeys, _ = loadStringMapFile(config.TrustedApproverKeys)
-	} else if config.ApproverRegistrySource != "" && mandate.ApproverRegistry != nil {
-		if registryRoles, registryKeys, rerr := loadVerifiedApproverRegistry(mandate.ApproverRegistry, config.ApproverRegistrySource); rerr == nil {
-			stampTrustedKeys = registryKeys
-			stampApproverRoles = registryRoles
+	// Mirror loader precedence exactly: registry first, then the explicit
+	// keys file overrides keys-only, the roles file overrides roles-only.
+	// Load errors fail compilation (never stamp a wrong prediction).
+	if config.ApproverRegistrySource != "" && mandate.ApproverRegistry != nil {
+		registryRoles, registryKeys, rerr := loadVerifiedApproverRegistry(mandate.ApproverRegistry, config.ApproverRegistrySource)
+		if rerr != nil {
+			return "", nil, fmt.Errorf("approver registry for digest stamp: %w", rerr)
 		}
+		stampTrustedKeys = registryKeys
+		stampApproverRoles = registryRoles
+	}
+	if config.TrustedApproverKeys != "" {
+		keys, kerr := loadStringMapFile(config.TrustedApproverKeys)
+		if kerr != nil {
+			return "", nil, fmt.Errorf("trusted approver keys for digest stamp: %w", kerr)
+		}
+		stampTrustedKeys = keys
 	}
 	if config.TrustedApproverRoles != "" {
-		if roles, rerr := loadStringMapFile(config.TrustedApproverRoles); rerr == nil {
-			stampApproverRoles = roles
+		roles, rerr := loadStringMapFile(config.TrustedApproverRoles)
+		if rerr != nil {
+			return "", nil, fmt.Errorf("trusted approver roles for digest stamp: %w", rerr)
 		}
+		stampApproverRoles = roles
 	}
 	stampRequireTrusted := config.RequireTrustedApprover || len(stampTrustedKeys) > 0
 	stampRecertify, _ := time.ParseDuration(config.RecertifyEvery)

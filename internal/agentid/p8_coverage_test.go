@@ -706,3 +706,147 @@ func TestP8CompileTrustedWiringRoundTrips(t *testing.T) {
 		t.Fatalf("trusted wiring not live after load: %+v", w.config.TrustedApproverKeys)
 	}
 }
+
+// P8-B round-2 finding 5: direct falsifiers for scrub names and roles digest.
+func TestP8ScrubAndRolesFalsifiers(t *testing.T) {
+	env := []string{
+		"AWS_ACCESS_KEY_ID=AKIA", "MY_APIKEY=k", "REDIS_URL=redis://x", "KUBECONFIG=/k", "SSH_AUTH_SOCK=/s",
+		"APP_ACCESS_KEY_ID=AK", "PATH=/bin",
+	}
+	scrubbed := strings.Join(ScrubChildEnv(env, nil), "\n")
+	for _, name := range []string{"AWS_ACCESS_KEY_ID", "MY_APIKEY", "REDIS_URL", "KUBECONFIG", "SSH_AUTH_SOCK", "APP_ACCESS_KEY_ID"} {
+		if strings.Contains(scrubbed, name) {
+			t.Fatalf("scrub missed %s: %s", name, scrubbed)
+		}
+	}
+	if !strings.Contains(scrubbed, "PATH=/bin") {
+		t.Fatalf("scrub lost PATH: %s", scrubbed)
+	}
+	base := p8TestConfig()
+	base.Profile = mcpTestProfile()
+	digest := EffectiveConfigDigest(base)
+	roled := base
+	roled.ApproverRoles = map[string]string{"carol": "finance-lead"}
+	if EffectiveConfigDigest(roled) == digest {
+		t.Fatal("approver-roles content not in digest")
+	}
+	roled.ApproverRoles = map[string]string{"carol": "viewer"}
+	if EffectiveConfigDigest(roled) == digest {
+		t.Fatal("approver-role swap not in digest")
+	}
+}
+
+// P8-B round-2 finding 1: loader-level KeyPaths wiring — a writable
+// trusted-approver keys file refuses startup through LoadMCPWrapper.
+func TestP8LoaderRefusesWritableTrustedKeysFile(t *testing.T) {
+	dir := compileBundleDir(t)
+	keysPath := filepath.Join(t.TempDir(), "approver-keys.json")
+	if err := os.WriteFile(keysPath, []byte(`{"carol":"k"}`), 0666); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["trusted_approver_keys"] = keysPath
+		delete(cfg, "config_digest_pin")
+	})
+	if _, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("writable trusted keys file not refused at load: %v", err)
+	}
+}
+
+// P8-B round-2 finding 2: compile predicts the loader for registry-only and
+// keys+registry combinations (precedence-mirrored stamp).
+func TestP8CompileRegistryPrecedenceRoundTrips(t *testing.T) {
+	_, approverPub := newSigner(t, "p8_prec_approver")
+	regDoc := approverRegistryDoc(1, "alice")
+	regDigest, err := approverRegistryDigest(regDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registryPath := writeRegistryFile(t, regDoc)
+	keysDoc, err := json.Marshal(map[string]string{"carol": string(approverPub)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keysPath := filepath.Join(t.TempDir(), "keys.json")
+	if err := os.WriteFile(keysPath, keysDoc, 0600); err != nil {
+		t.Fatal(err)
+	}
+	compileWith := func(extra ...string) string {
+		t.Helper()
+		mandatePath, toolsPath := compileFixtures(t, "http://127.0.0.1:19998/")
+		doc := readJSONDoc(t, mandatePath)
+		AsMap(doc["approver_registry"])["digest"] = regDigest
+		writeJSONDoc(t, mandatePath, doc)
+		out := t.TempDir()
+		args := append([]string{"compile", "--mandate", mandatePath, "--tools", toolsPath, "--out", out}, extra...)
+		if _, errOut, code := runCLI(t, args...); code != 0 {
+			t.Fatalf("compile exit %d stderr=%s", code, errOut)
+		}
+		return out
+	}
+	// Registry only.
+	dir := compileWith("--approver-registry-source", registryPath)
+	w, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json"))
+	if err != nil {
+		t.Fatalf("registry-only compiled config refused (pin prediction wrong): %v", err)
+	}
+	if w.config.ApproverRoles["alice"] == "" {
+		t.Fatalf("registry roles not loaded: %+v", w.config.ApproverRoles)
+	}
+	// Keys file + registry: keys override keys-only, registry roles survive.
+	dir = compileWith("--approver-registry-source", registryPath, "--trusted-approver-keys", keysPath)
+	w, err = LoadMCPWrapper(filepath.Join(dir, "mcp.json"))
+	if err != nil {
+		t.Fatalf("keys+registry compiled config refused (pin prediction wrong): %v", err)
+	}
+	if w.config.TrustedApproverKeys["carol"] == "" || w.config.ApproverRoles["alice"] == "" {
+		t.Fatalf("precedence wrong after load: keys=%v roles=%v", w.config.TrustedApproverKeys, w.config.ApproverRoles)
+	}
+}
+
+// P8-B round-2 finding 4: malformed trusted wiring fails compilation itself.
+func TestP8CompileFailsOnMalformedTrustedKeys(t *testing.T) {
+	badPath := filepath.Join(t.TempDir(), "keys.json")
+	if err := os.WriteFile(badPath, []byte(`{not json`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mandatePath, toolsPath := compileFixtures(t, "http://127.0.0.1:19998/")
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath,
+		"--trusted-approver-keys", badPath, "--out", out); code == 0 {
+		t.Fatalf("compile with malformed trusted keys succeeded (stderr=%s)", errOut)
+	}
+}
+
+// P8-B round-2 finding 3: shadow trial history survives reload (concluded,
+// never discarded or rewritten to expired).
+func TestP8ShadowTrialsSurviveReload(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Mode = OperatorModeShadow
+	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
+	shadow1, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Shadow -> shadow reload: prior trial concluded, new trial appended.
+	cfg2 := shadow1.config
+	cfg2.ShadowExpiresAt = "2000-01-01T00:00:00Z" // candidate already expired
+	shadow2, err := NewMCPWrapper(cfg2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shadow1.applyReload(shadow2); err != nil {
+		t.Fatal(err)
+	}
+	trials := shadow1.ShadowTrials()
+	if len(trials) != 2 {
+		t.Fatalf("trials after shadow reload = %+v, want concluded+new", trials)
+	}
+	if trials[0].Status != "concluded" {
+		t.Fatalf("prior trial status = %q, want concluded (not discarded/expired)", trials[0].Status)
+	}
+	if trials[1].Status != "expired" {
+		t.Fatalf("new trial status = %q, want expired", trials[1].Status)
+	}
+}

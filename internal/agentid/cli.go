@@ -3943,13 +3943,20 @@ func cmdDoctorCoverage(path, owner, egressDigest, osDigest string, stdout, stder
 	}
 	_ = wrapper.config
 	homeDir, _ := os.UserHomeDir()
+	agentHomeUnresolved := false
 	if wrapper.config.AgentUIDSet {
 		if u, err := user.LookupId(strconv.Itoa(wrapper.config.AgentUID)); err == nil {
 			homeDir = u.HomeDir
+		} else {
+			agentHomeUnresolved = true
 		}
 	}
+	findings := InspectCredentialChecklist(os.Environ(), homeDir, wrapper.credentialEnvNames())
+	if agentHomeUnresolved {
+		findings = append(findings, "agent_home_unresolved")
+	}
 	evidence := CoverageEvidence{
-		AlternateFindings: InspectCredentialChecklist(os.Environ(), homeDir, wrapper.credentialEnvNames()),
+		AlternateFindings: findings,
 		Owner:             owner,
 		// Resolved = credentials present in the gate (doctor) environment.
 		// Alternate-credential inspection targets the AGENT process env,

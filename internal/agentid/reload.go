@@ -172,15 +172,14 @@ func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
 	if err := w.statusPinRegressionLocked(candidate); err != nil {
 		return err
 	}
-	if candidate.config.Mode != OperatorModeShadow {
-		for i := range w.shadowTrials {
-			if w.shadowTrials[i].Status == "active" {
-				w.shadowTrials[i].Status = "concluded"
-			}
+	// Trial history survives reload: prior active trials conclude, then the
+	// candidate's trial (if any) is appended — never silently discarded.
+	for i := range w.shadowTrials {
+		if w.shadowTrials[i].Status == "active" {
+			w.shadowTrials[i].Status = "concluded"
 		}
-	} else {
-		w.shadowTrials = candidate.shadowTrials
 	}
+	w.shadowTrials = append(w.shadowTrials, candidate.shadowTrials...)
 	w.config = candidate.config
 	if w.approvalAuthTokenOverride != "" {
 		w.config.ApprovalAuthToken = w.approvalAuthTokenOverride
