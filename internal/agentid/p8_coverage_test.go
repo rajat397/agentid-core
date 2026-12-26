@@ -1671,16 +1671,37 @@ func TestP8ServeEntryPointsFailClosedOnReportPath(t *testing.T) {
 		t.Fatalf("claude-hook unwritable report exit=%d, want blocking 2 (stderr=%s)", code, stderr.String())
 	}
 	// mcp-serve and gateway reach the same fail-closed startup write.
+	// Use a read-only directory (not a blocker file) so-load integrity
+	// passes and the failure is specifically the report write.
+	roDir := t.TempDir()
+	if err := os.Chmod(roDir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(roDir, 0700)
+	roCfgDir := compileBundleDir(t)
+	patchMCPConfig(t, roCfgDir, func(cfg map[string]any) {
+		cfg["mode"] = OperatorModeShadow
+		cfg["shadow_expires_at"] = "2999-01-01T00:00:00Z"
+		cfg["shadow_report_path"] = filepath.Join(roDir, "report.json")
+		delete(cfg, "config_digest_pin")
+	})
+	configPath = filepath.Join(roCfgDir, "mcp.json")
 	t.Setenv("P8_SERVE_TOKEN", "tok")
 	stdout.Reset()
 	stderr.Reset()
-	if code := cmdMCPServe([]string{"--config", configPath, "--auth-token-env", "P8_SERVE_TOKEN"}, &stdout, &stderr); code != 1 {
+	if code := cmdMCPServe([]string{"--config", configPath, "--auth-token-env", "P8_SERVE_TOKEN"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "write shadow trial report") {
 		t.Fatalf("mcp-serve unwritable report exit=%d stderr=%s", code, stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := cmdGateway([]string{"--config", configPath, "--auth-token-env", "P8_SERVE_TOKEN"}, &stdout, &stderr); code != 1 {
+	if code := cmdGateway([]string{"--config", configPath, "--auth-token-env", "P8_SERVE_TOKEN"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "write shadow trial report") {
 		t.Fatalf("gateway unwritable report exit=%d stderr=%s", code, stderr.String())
+	}
+	// Claude-hook load failure is also blocking (exit 2), not exit 1.
+	stdout.Reset()
+	stderr.Reset()
+	if code := cmdClaudeHook([]string{"--config", "/nonexistent/mcp.json"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("claude-hook load failure exit=%d, want blocking 2 (stderr=%s)", code, stderr.String())
 	}
 }
 

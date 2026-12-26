@@ -788,21 +788,28 @@ func writeShadowReportTo(path string, trials []ShadowTrial) (string, error) {
 	}
 	if _, err := tmpFile.Write(append(data, '\n')); err != nil {
 		tmpFile.Close()
+		_ = os.Remove(tmpPath)
 		return "", err
 	}
 	if err := tmpFile.Sync(); err != nil {
 		tmpFile.Close()
+		_ = os.Remove(tmpPath)
 		return "", err
 	}
 	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
 		return "", err
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
 		return "", err
 	}
-	if dirHandle, err := os.Open(filepath.Dir(path)); err == nil {
-		_ = dirHandle.Sync()
+	if dirHandle, err := os.Open(filepath.Dir(path)); err != nil {
+		return "", err
+	} else if err := dirHandle.Sync(); err != nil {
+		dirHandle.Close()
+		return "", err
+	} else {
 		dirHandle.Close()
 	}
 	return report.Digest, nil
