@@ -99,7 +99,7 @@ func TestW5ManifestDriftAfterApprovalDeniesBeforeDownstream(t *testing.T) {
 	if !ok {
 		t.Fatalf("manifest drift was not denied: %+v", response)
 	}
-	if !strings.Contains(stringField(errorObject, "message"), "tool manifest drift after approval") {
+	if !strings.Contains(stringField(errorObject, "message"), "drift_blocked") {
 		t.Fatalf("unexpected denial reason: %+v", errorObject)
 	}
 	if atomic.LoadInt64(&downstreamCalls) != 0 {
