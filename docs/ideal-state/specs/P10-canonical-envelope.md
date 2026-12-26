@@ -6,6 +6,8 @@
 
 **Rev 2026-12-22 (round 3):** the reserved-key list adds `provenance` and `tool_manifest_digest` and is now derived from the Envelope schema plus the non-envelope authority fields, so it cannot drift (pass-3 P2-8).
 
+**Rev 2026-12-26 (P10-A):** implemented the canonical envelope model (operator fields actor/delegation/provenance/tool digests/policy digest on the Envelope, structural-key handling, deep-copy immutability), Unicode/exponent canonicalization rules, executing-stage digest re-verification (EN-E004) with envelope-derived payloads, wire-schema pinning in the proxy (EN-E003), unified reserved-key scan with EN-E002/EN-E005 tagging, envelope parse round-trip, and verifier recompute from retained receipt fields (R11). Legacy unstamped envelopes keep their pre-P10 digests (new fields omitted when empty); frozen decision vectors unchanged.
+
 **Impact:** core. **Invariants touched:** I1, I4, I6.
 
 ## P10.1 Scope and conformance target
@@ -100,17 +102,17 @@ Attributes may hold sensitive arguments (personal data, amounts). Receipts MUST 
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P10-R01 | `partial` | Canonicalization exists in receipt/body hashing (canonical JSON); the typed envelope form is not complete (float-value canonicalization failures surface as mint errors - LIMITATIONS "Receipted gate denials"). |
-| P10-R02 | `partial` | Operator mapping wins over agent fields (point file §9); reserved-key flagging in the receipt is not recorded. |
-| P10-R03 | `partial` | Schema/manifest drift is checked (LIMITATIONS S2-16: schema + manifest drift append `not_executed`); pinning in the envelope is partial. |
-| P10-R04 | `target` | Drift blocking between decision and execution is shipped (LIMITATIONS S2-16: schema + manifest drift append `not_executed`); a single derivation path from decision to execution is not recorded, so no today label beyond drift is claimed. |
-| P10-R05 | `partial` | Receipt body digest includes `issued_at` by design (evidentiary); envelope digest stability is checked only partially. |
-| P10-R06 | `target` | Mutation-abort between decide and execute is not recorded as shipped. |
-| P10-R07 | `partial` | Schema/manifest drift blocks with `not_executed` (S2-16 partial); pinning between decision and execution is not complete. |
-| P10-R08 | `partial` | `envelope_digest` presence/length is checked; full recompute is a hard blocker (original envelope not retained) (LIMITATIONS). |
-| P10-R09 | `target` | Idempotence property test is not recorded. |
-| P10-R10 | `target` | Typed-difference digest vectors are not recorded. |
-| P10-R11 | `target` | Original-envelope retention is a hard blocker (LIMITATIONS "envelope_digest recompute"). |
+| P10-R01 | `shipped` | Deterministic typed canonicalization: duplicate keys rejected (existing), lone surrogates/invalid UTF-8 rejected at parse (EN-E001), combining marks rejected (precomposed form required), exponent integral forms converge (1e3 == 1000), map order irrelevant (goldens). |
+| P10-R02 | `shipped` | Single derived reserved-key list (authority fields + structural envelope keys); operator mapping overwrites agent values; attempts flagged `reserved_key_ignored` (+ `EN-E002` spec code) on every outcome. Nested `args` keys remain normal args, never authority (structural handling in BuildEnvelope). |
+| P10-R03 | `shipped` | Tool schema/manifest digests pinned into every gate envelope (absent schema pins to the empty-schema digest, so later appearance is drift). Wire-schema pin enforced in the proxy against the compiled pin. |
+| P10-R04 | `partial` | Gate HTTP path derives the executed payload from the decided envelope snapshot (deep-copied at construction; flat reconstruction de-synthesizes money). Remaining: direct `Act` library callers still execute from their own map (decision-only API), and wrap-mode child-forward execution happens in the child from the forwarded line. |
+| P10-R05 | `shipped` | Envelope digest depends only on canonical envelope content (omitempty operator fields; no timestamps/randomness). Receipt body hash still includes issued_at by evidence design (separate from envelope digest). |
+| P10-R06 | `shipped` | Executing-stage re-digest (`verifyExecutingEnvelope`, EN-E004) aborts mutation with `not_executed` before any downstream effect; falsified at unit level. In-process mutation between decide and execute is the only reachable seam in the gate's synchronous flow. |
+| P10-R07 | `shipped` | Schema/manifest drift blocks with `not_executed` (approval-bound and wire-pin paths, EN-E003); falsified for schema-only, manifest-only, and wire drift. |
+| P10-R08 | `shipped` | Approval binds the same recomputed envelope digest + mandate head (P7 rules); digest mismatches deny EN-E005. Legacy amount-only fallback exists only behind explicit `AllowLegacyAmountApproval` (P7-A). |
+| P10-R09 | `shipped` | `ParseEnvelope(ToMap)` round-trip is canonicalization-idempotent (property falsifier over generated envelopes incl. money/sets/bools); legacy unstamped envelopes digest identically to pre-P10. |
+| P10-R10 | `shipped` | Typed pairs falsified (`500` vs `"500"` on plain attributes differ; money forms converge by P3 synthesis design). |
+| P10-R11 | `shipped` | Receipts retain envelope fields (attributes + operator fields, refs only when supplied); the external verifier recomputes the envelope digest from retained fields instead of length-checking (tamper falsifier). Retention is the existing receipt store (no new sensitive payload storage). |
 
 ## P10.11 Open questions
 

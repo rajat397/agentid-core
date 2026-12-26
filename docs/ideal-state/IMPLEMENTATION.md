@@ -21,7 +21,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 | P7 | Approval is bound, single-use and contextual | done | P7-A | - ; all P7 MUSTs implemented and tested (R10 SHOULD: dedup + paging metrics; alert threshold is operator policy) |
 | P8 | There is exactly one path | partial | P8-A | - ; mechanical G1/G2 core shipped (coverage predicate + grades, doctor coverage, startup integrity refusals, env scrub, shadow bounds, receipt policy digest); G3/G4 evidence templates + shadow lifecycle records tracked in DEFERRED.md |
 | P9 | Credentials are brokered just in time | partial | P9-A | - ; R01/R02/R03/R05/R06/R07/R08/R09/R10 shipped, R04/R11 partial; OAuth exchange (D-17) + sender-constrained leases (D-18) tracked |
-| P10 | The envelope is canonical and the executed action is the decided action | not started | - | - |
+| P10 | The envelope is canonical and the executed action is the decided action | partial | P10-A | - ; R01/R02/R03/R05/R06/R07/R08/R09/R10/R11 shipped, R04 partial (direct-Act callers + wrap child-forward execution outside gate derivation) |
 | P11 | Decision semantics are explicit and explainable | not started | - | - |
 | P12 | Concurrency, replay and crashes are safe | not started | - | - |
 | P13 | The receipt is the decision record | not started | - | - |
@@ -822,3 +822,18 @@ Rule for these slices: a failing test first, the smallest complete implementatio
 - **Tests:** new `internal/agentid/p9_brokering_test.go` (20+ TestP9* tests incl. review-round falsifiers). Two existing test fixtures updated in P8-B style where noted.
 - **Verification:** tier-1/3/4 per RUNBOOK (see commit message). Full suite green.
 - **Not done / limits:** downstream TTL declarations are operator-supplied (R04 partial); executor-deviation alerting is the coverage shape/deviation fields (R11 partial); OAuth token exchange (D-17), sender-constrained leases (D-18), atomic workflow+replay consumption (D-19, P12). Review rounds: bound-only surface + connector deferred consumption (7c5e18a), distinct static slot + digest coverage (51db248), corrupt-store startup refusal + revoke rollback (f5d65d1), construction mirroring + atomic persistence (eddde1c, 0143dae, dc73473).
+
+### P10-A - canonical envelope, executing re-digest, verifier recompute (2026-12-26)
+
+- **Spec:** P10-R01..R03, R05..R11 shipped; R04 partial (direct-Act library execution + wrap child-forward remain outside gate payload derivation).
+- **Fan-out:** three parallel research lanes (code-vs-spec audit, falsifier fixtures, Claude Code harness patterns) consolidated by the parent before implementation; adopted pattern recorded in global AGENTS.md (lane matrix, structured returns, isolated writes).
+- **RED:** `p10_envelope_test.go` failed to build before implementation (Envelope operator fields, ParseEnvelope undefined), then behaviorally (unicode/exponent/verifier gaps).
+- **Implemented:**
+  - **Envelope model (§P10.3):** Actor/DelegationID/Provenance/ToolSchemaDigest/ToolManifestDigest/PolicyDigest on Envelope; structural keys excluded from attributes; deep-copy immutability; omitempty digest compatibility (legacy/frozen vectors unchanged); ParseEnvelope + ToFlatAction (money de-synthesis); gate stamps operator fields + always-pinned tool digests (empty schema -> empty-schema digest pin).
+  - **Canonicalization:** raw-JSON lone-surrogate/invalid-UTF8 rejection (EN-E001), combining-mark rejection (precomposed required), exponent integral convergence via big.Rat.
+  - **Executing stage:** verifyExecutingEnvelope re-digest (EN-E004) before any effect; downstream payload derived from the envelope snapshot; proxy wire-schema pin enforcement (EN-E003).
+  - **Reserved/EN codes:** single derived reserved list scanned in validator (all outcomes flagged EN-E002 alias), approval digest mismatches tagged EN-E005.
+  - **Verifier recompute (R11):** receipts retain operator fields (refs only when supplied); external verifier recomputes envelope digest from retained fields (tamper falsifier).
+- **Tests:** new `internal/agentid/p10_envelope_test.go` (8 tests). Existing tests updated with reason: P5 reserved-args (gate-stamped fields asserted present-with-operator-values), provenance reads envelope field, simulate reconstruction consumes retained fields.
+- **Verification:** tier-1/3/4 per RUNBOOK (see commit message). Full suite green.
+- **Not done / limits:** direct `Act` library callers execute from their own maps (decision-only API, R04 partial); wrap child-forward execution occurs in the child from the forwarded line (R04 partial) — both stated in §P10.10, not hidden. Canonical-form contract question (P10.11 Q1) answered by omitempty compatibility: pre-P10 digests remain valid for unstamped envelopes.

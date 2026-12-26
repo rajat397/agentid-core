@@ -1,0 +1,224 @@
+package agentid
+
+import (
+	"context"
+	"strings"
+	"testing"
+)
+
+// P10-R03/R09: envelope carries operator-pinned fields, structural keys are
+// not attributes, and canonicalize(parse(canonicalize(e))) == canonicalize(e).
+func TestP10EnvelopeModelRoundTrip(t *testing.T) {
+	req := map[string]any{
+		"action": "x.do", "system": "sys", "resource_type": "thing", "resource_id": "t1",
+		"stage": StageSideEffect, "nonce": "n-1", "amount": 100, "currency": "USD",
+		"actor": "agent-1", "delegation_id": "dlg_1",
+		"provenance": []any{"trusted"}, "policy_digest": "pol-1",
+		"tool_schema_digest": "schema-1", "tool_manifest_digest": "manifest-1",
+		"note": "hi",
+	}
+	env, err := BuildEnvelope(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.Actor != "agent-1" || env.DelegationID != "dlg_1" || env.PolicyDigest != "pol-1" ||
+		env.ToolSchemaDigest != "schema-1" || env.ToolManifestDigest != "manifest-1" {
+		t.Fatalf("operator fields not in envelope: %+v", env)
+	}
+	for _, k := range []string{"actor", "delegation_id", "provenance", "policy_digest", "tool_schema_digest", "tool_manifest_digest"} {
+		if _, present := env.Attributes[k]; present {
+			t.Fatalf("structural key %q leaked into attributes", k)
+		}
+	}
+	if len(env.Provenance) != 1 || env.Provenance[0] != "trusted" {
+		t.Fatalf("provenance = %v", env.Provenance)
+	}
+	// Deep copy: mutating the source maps must not affect the envelope.
+	// (Digest comparison below uses the pre-mutation request snapshot.)
+	reqSnapshot := map[string]any{}
+	for k, v := range req {
+		reqSnapshot[k] = v
+	}
+	req["note"] = "tampered"
+	if env.Attributes["note"] != "hi" {
+		t.Fatal("envelope aliases caller map (no deep copy)")
+	}
+	// Round-trip: parse(toMap) re-canonicalizes identically.
+	parsed, err := ParseEnvelope(env.ToMap())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := CanonicalJSON(env.ToMap())
+	second, _ := CanonicalJSON(parsed.ToMap())
+	if string(first) != string(second) {
+		t.Fatalf("envelope canonicalization not idempotent:\n%s\nvs\n%s", first, second)
+	}
+	d1, err := EnvelopeDigest(reqSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, err := EnvelopeDigest(parsed.ToFlatAction())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d1 != d2 {
+		t.Fatalf("round-trip digest mismatch: %s vs %s", d1, d2)
+	}
+}
+
+// P10-R10: typed attribute differences change the digest.
+func TestP10TypedAttributeDifferences(t *testing.T) {
+	base := func(v any) map[string]any {
+		return map[string]any{"action": "x.do", "system": "sys", "amount": v, "currency": "USD"}
+	}
+	dInt, err := EnvelopeDigest(base(500))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dStr, err := EnvelopeDigest(base("500"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dInt != dStr {
+		t.Fatal("money 500 vs \"500\" should converge via synthesis (P3 tagged form)")
+	}
+	plain := func(v any) map[string]any {
+		return map[string]any{"action": "x.do", "system": "sys", "count": v}
+	}
+	dCountInt, _ := EnvelopeDigest(plain(500))
+	dCountStr, _ := EnvelopeDigest(plain("500"))
+	if dCountInt == dCountStr {
+		t.Fatal("count 500 vs \"500\" digests collide")
+	}
+	dBool, _ := EnvelopeDigest(plain(true))
+	dBoolStr, _ := EnvelopeDigest(plain("true"))
+	if dBool == dBoolStr {
+		t.Fatal("true vs \"true\" digests collide")
+	}
+}
+
+// P10-R01: lone surrogates and invalid UTF-8 are rejected at parse; combining
+// marks rejected at canonicalize (precomposed form required).
+func TestP10UnicodeRejections(t *testing.T) {
+	if _, err := DecodeJSON([]byte(`{"a":"\ud800x"}`)); err == nil {
+		t.Fatal("lone surrogate escape accepted")
+	}
+	if _, err := DecodeJSON([]byte("{\"a\":\"\xff\"}")); err == nil {
+		t.Fatal("invalid UTF-8 accepted")
+	}
+	if _, err := CanonicalJSON(map[string]any{"a": "é"}); err == nil {
+		t.Fatal("decomposed combining sequence accepted by canonicalizer")
+	}
+	if _, err := CanonicalJSON(map[string]any{"a": "é"}); err != nil {
+		t.Fatalf("precomposed form rejected: %v", err)
+	}
+}
+
+// P10-R01/R09: exponent integral forms converge to the integer canonical form.
+func TestP10ExponentConvergence(t *testing.T) {
+	a, err := CanonicalJSON(mustDecode(t, []byte(`{"n":1e3}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := CanonicalJSON(mustDecode(t, []byte(`{"n":1000}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(a) != string(b) {
+		t.Fatalf("1e3 vs 1000 canonical forms differ: %s vs %s", a, b)
+	}
+	if strings.Contains(string(a), "e") {
+		t.Fatalf("canonical form kept exponent: %s", a)
+	}
+}
+
+// P10-R06: mutation between decision and execution is detected.
+func TestP10ExecutingMutationDetected(t *testing.T) {
+	action := map[string]any{
+		"action": "x.do", "system": "sys", "resource_type": "thing", "resource_id": "t1",
+		"amount": 100, "currency": "USD", "nonce": "n-1",
+	}
+	receipt := &Receipt{Decision: map[string]any{}}
+	digest, err := EnvelopeDigest(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt.Decision["envelope_digest"] = digest
+	if err := verifyExecutingEnvelope(action, receipt); err != nil {
+		t.Fatalf("unmutated envelope rejected: %v", err)
+	}
+	action["amount"] = 999999
+	if err := verifyExecutingEnvelope(action, receipt); err == nil || !strings.Contains(err.Error(), "EN-E004") {
+		t.Fatalf("mutated envelope not detected: %v", err)
+	}
+}
+
+// P10-R11: verifier recomputes the envelope digest from retained receipt
+// fields; a tampered retained attribute fails recompute.
+func TestP10VerifierRecomputesEnvelopeDigest(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	resp := w.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
+			"account": "a1", "amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) != nil {
+		t.Fatalf("call denied: %v", resp["error"])
+	}
+	var receipt *Receipt
+	for _, r := range w.ledger.Receipts {
+		if stringField(r.Decision, "envelope_digest") != "" {
+			receipt = r
+		}
+	}
+	if receipt == nil {
+		t.Fatal("no receipt with envelope digest")
+	}
+	keys := w.config.Signer.PublicKeys()
+	result := VerifyReceiptExternal(*receipt, keys)
+	found := false
+	for _, check := range result.Checks {
+		if check.Name == "envelope_digest" && check.OK {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("verifier did not recompute-match envelope digest: %+v", result.Checks)
+	}
+	// Tamper retained amount -> recompute must fail the check.
+	tampered := *receipt
+	tampered.Resource = cloneAnyMap(receipt.Resource)
+	attrs := cloneAnyMap(AsMap(tampered.Resource["attributes"]))
+	if amt := AsMap(attrs["amount"]); amt != nil {
+		amt["value"] = "999999"
+	}
+	tampered.Resource["attributes"] = attrs
+	result = VerifyReceiptExternal(tampered, keys)
+	for _, check := range result.Checks {
+		if check.Name == "envelope_digest" && check.OK {
+			t.Fatal("tampered retained envelope passed verifier recompute")
+		}
+	}
+}
+
+// P10-R07: proxy wire-schema digest must match the compiled pin.
+func TestP10ProxyWirePinBlocksDrift(t *testing.T) {
+	wrapper := proxyTestWrapper(t, false)
+	wrapper.config.Tools[0].ToolSchemaDigest = "pinned-schema"
+	wrapper.setToolSnapshot(wrapper.config.Tools)
+	proxy := NewMCPProxy(wrapper)
+	proxy.mu.Lock()
+	if proxy.wireSchemas == nil {
+		proxy.wireSchemas = map[string]string{}
+	}
+	proxy.wireSchemas["purchase"] = "drifted-schema"
+	proxy.mu.Unlock()
+	forward, response := proxy.ProcessClient(context.Background(), []byte(
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"purchase","arguments":{"amount":100,"currency":"USD"}}}`))
+	if forward {
+		t.Fatalf("drifted wire schema forwarded: %s", response)
+	}
+	if !strings.Contains(string(response), "EN-E003") {
+		t.Fatalf("drift denial missing EN-E003: %s", response)
+	}
+}

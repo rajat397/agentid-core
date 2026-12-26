@@ -73,7 +73,14 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 
 func reservedKeyAttempts(action map[string]any, extra []string) []string {
 	attempts := append([]string{}, extra...)
-	for _, key := range []string{"principal", "approver", "actor", "delegation_id", "caps", "policy_digest", "resource"} {
+	// Scan the single normative reserved-key list (P10-R02 derivation from
+	// reservedAuthorityKeys), sorted for deterministic obligation order.
+	reservedKeys := make([]string, 0, len(reservedAuthorityKeys))
+	for key := range reservedAuthorityKeys {
+		reservedKeys = append(reservedKeys, key)
+	}
+	sort.Strings(reservedKeys)
+	for _, key := range reservedKeys {
 		if _, present := action[key]; present {
 			attempts = append(attempts, key)
 		}
@@ -471,7 +478,10 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 		})
 	}
 	if profile.RequireTrustedProvenance {
-		provenance := stringValue(envelope.Attributes["provenance"])
+		provenance := ""
+		if len(envelope.Provenance) > 0 {
+			provenance = envelope.Provenance[0]
+		}
 		if provenance != ProvenanceTrusted {
 			ok, why := checkUntrustedApproval(opts.Approval, leaf, action, now,
 				profile.RequireSignedApprovals, opts.MandateHead)
@@ -1019,7 +1029,7 @@ func checkApproval(approval map[string]any, leaf Delegation, action map[string]a
 	if digest := stringField(approval, "envelope_digest"); digest != "" {
 		want, err := EnvelopeDigest(action)
 		if err != nil || digest != want {
-			return false, "approval digest does not bind this action envelope"
+			return false, "EN-E005: approval digest does not bind this action envelope"
 		}
 		if schemaDigest := stringField(approval, "tool_schema_digest"); schemaDigest != "" &&
 			schemaDigest != stringField(action, "tool_schema_digest") {
@@ -1077,7 +1087,7 @@ func checkUntrustedApproval(approval map[string]any, leaf Delegation,
 	}
 	want, err := EnvelopeDigest(action)
 	if err != nil || digest != want {
-		return false, "approval digest does not bind this action envelope"
+		return false, "EN-E005: approval digest does not bind this action envelope"
 	}
 	if schemaDigest := stringField(approval, "tool_schema_digest"); schemaDigest != "" &&
 		schemaDigest != stringField(action, "tool_schema_digest") {
@@ -1110,7 +1120,7 @@ func checkConsequentialApproval(approval map[string]any, leaf Delegation, action
 		return false, "cannot recompute envelope_digest"
 	}
 	if provided != expected {
-		return false, "approval envelope_digest does not match action"
+		return false, "EN-E005: approval envelope_digest does not match action"
 	}
 	if stringField(action, "stage") != StageSideEffect {
 		return false, "stage is not side_effect"

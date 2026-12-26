@@ -45,6 +45,15 @@ func actionFromReceipt(receipt Receipt) (map[string]any, bool) {
 	add("resource_type", resource["type"])
 	add("resource_id", resource["id"])
 	add("nonce", resource["nonce"])
+	// P10 retained operator fields (present on receipts minted since P10-A).
+	add("actor", resource["actor"])
+	add("delegation_id", resource["delegation_id"])
+	add("policy_digest", resource["policy_digest"])
+	add("tool_schema_digest", resource["tool_schema_digest"])
+	add("tool_manifest_digest", resource["tool_manifest_digest"])
+	if prov := stringListValue(resource["provenance"]); len(prov) > 0 {
+		base["provenance"] = prov
+	}
 	attributes := AsMap(resource["attributes"])
 	for key, value := range attributes {
 		base[key] = value

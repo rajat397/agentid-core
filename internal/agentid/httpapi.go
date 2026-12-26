@@ -135,7 +135,11 @@ func VerifyReceiptExternal(receipt Receipt, keys map[string]string) verifyRespon
 	add("profile_digest", len(profileDigest) == 43 || len(profileDigest) == 64,
 		"receipt must name a SHA-256 profile digest (base64url or hex)")
 	envelopeDigest := stringField(decision, "envelope_digest")
-	add("envelope_digest", len(envelopeDigest) == 64, "receipt must name the action envelope digest")
+	if recomputed, ok := envelopeDigestFromReceipt(&receipt); ok {
+		add("envelope_digest", recomputed == envelopeDigest, "receipt envelope digest recomputes from retained envelope")
+	} else {
+		add("envelope_digest", len(envelopeDigest) == 64, "receipt must name the action envelope digest")
+	}
 
 	if receipt.Signature == nil {
 		add("primary_signature", false, "receipt is unsigned")
@@ -206,4 +210,31 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(digits)
+}
+
+// envelopeDigestFromReceipt reconstructs the flat action from retained
+// receipt fields and recomputes its envelope digest (P10-R11). Returns
+// ok=false when the receipt retains too little (denial receipts).
+func envelopeDigestFromReceipt(receipt *Receipt) (string, bool) {
+	resource := AsMap(receipt.Resource)
+	attrs := AsMap(resource["attributes"])
+	if receipt.Action == "" || len(attrs) == 0 {
+		return "", false
+	}
+	flat := map[string]any{
+		"action": receipt.Action, "system": stringValue(resource["system"]),
+		"resource_type": resource["type"], "resource_id": resource["id"],
+		"stage": resource["stage"], "nonce": resource["nonce"],
+		"actor": resource["actor"], "delegation_id": resource["delegation_id"],
+		"provenance": resource["provenance"], "tool_schema_digest": resource["tool_schema_digest"],
+		"tool_manifest_digest": resource["tool_manifest_digest"], "policy_digest": resource["policy_digest"],
+	}
+	for k, v := range attrs {
+		flat[k] = cloneAnyValue(desynthesizeMoneyAttribute(k, v))
+	}
+	digest, err := EnvelopeDigest(flat)
+	if err != nil {
+		return "", false
+	}
+	return digest, true
 }

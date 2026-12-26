@@ -11,12 +11,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // CanonicalJSON implements the deterministic subset used by signed artifacts:
@@ -41,12 +44,23 @@ func writeCanonical(buf *bytes.Buffer, value any) error {
 			buf.WriteString("false")
 		}
 	case string:
+		if err := validateCanonicalString(v); err != nil {
+			return err
+		}
 		writeCanonicalString(buf, v)
 	case json.Number:
-		if _, err := strconv.ParseInt(v.String(), 10, 64); err != nil {
+		if _, err := strconv.ParseInt(v.String(), 10, 64); err == nil {
+			buf.WriteString(v.String())
+			break
+		}
+		// Exponent/fraction spellings of integral values converge to the
+		// integer canonical form (1e3 == 1000, P10-R09); non-integral
+		// rationals remain rejected (typed int-only canonical numbers).
+		rat, ok := new(big.Rat).SetString(v.String())
+		if !ok || !rat.IsInt() {
 			return fmt.Errorf("floating point values are not allowed in signed artifacts: %s", v)
 		}
-		buf.WriteString(v.String())
+		buf.WriteString(rat.Num().String())
 	default:
 		rv := reflect.ValueOf(value)
 		switch rv.Kind() {
@@ -57,6 +71,9 @@ func writeCanonical(buf *bytes.Buffer, value any) error {
 		case reflect.Float32, reflect.Float64:
 			return errors.New("floating point values are not allowed in signed artifacts")
 		case reflect.String:
+			if err := validateCanonicalString(rv.String()); err != nil {
+				return err
+			}
 			writeCanonicalString(buf, rv.String())
 		case reflect.Bool:
 			writeCanonicalBool(buf, rv.Bool())
@@ -210,6 +227,9 @@ func base64RawURL(data []byte) string {
 // duplicate object keys (PR-E002 - Go keeps the last one otherwise), NaN and
 // Infinity literals (PR-E003), and trailing data after the value.
 func DecodeJSON(data []byte) (any, error) {
+	if err := validateRawJSONUnicode(data); err != nil {
+		return nil, err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	value, err := decodeJSONValue(decoder)
@@ -339,3 +359,78 @@ func dateTimeNow() time.Time { return time.Now().UTC() }
 func TimestampNow() string { return dateTimeNow().Format(timeLayout) }
 
 func FormatTimestamp(at time.Time) string { return at.Format(timeLayout) }
+
+// validateCanonicalString rejects combining marks (decomposed sequences
+// must use the precomposed canonical form, P10-R01) and invalid UTF-8.
+func validateCanonicalString(s string) error {
+	if !utf8.ValidString(s) {
+		return errors.New("EN-E001: invalid UTF-8 in canonical string")
+	}
+	for _, r := range s {
+		if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) {
+			return errors.New("EN-E001: combining mark in canonical string (precomposed form required)")
+		}
+	}
+	return nil
+}
+
+// validateRawJSONUnicode rejects invalid UTF-8 bytes and lone surrogate
+// escapes in raw JSON before decoding coerces them to U+FFFD (P10-R01).
+func validateRawJSONUnicode(data []byte) error {
+	inString := false
+	for i := 0; i < len(data); {
+		b := data[i]
+		if !inString {
+			if b == '"' {
+				inString = true
+			}
+			i++
+			continue
+		}
+		if b == '"' {
+			inString = false
+			i++
+			continue
+		}
+		if b == '\\' {
+			if i+1 < len(data) && data[i+1] == 'u' {
+				if i+5 >= len(data) {
+					return errors.New("EN-E001: truncated unicode escape")
+				}
+				code, err := strconv.ParseUint(string(data[i+2:i+6]), 16, 32)
+				if err != nil {
+					return errors.New("EN-E001: invalid unicode escape")
+				}
+				if code >= 0xD800 && code <= 0xDBFF {
+					// High surrogate must be followed by a low-surrogate escape.
+					if i+11 >= len(data) || data[i+6] != '\\' || data[i+7] != 'u' {
+						return errors.New("EN-E001: lone surrogate escape")
+					}
+					low, err := strconv.ParseUint(string(data[i+8:i+12]), 16, 32)
+					if err != nil || low < 0xDC00 || low > 0xDFFF {
+						return errors.New("EN-E001: lone surrogate escape")
+					}
+					i += 12
+					continue
+				}
+				if code >= 0xDC00 && code <= 0xDFFF {
+					return errors.New("EN-E001: lone surrogate escape")
+				}
+				i += 6
+				continue
+			}
+			i += 2
+			continue
+		}
+		if b < 0x80 {
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRune(data[i:])
+		if r == utf8.RuneError && size <= 1 {
+			return errors.New("EN-E001: invalid UTF-8 in JSON string")
+		}
+		i += size
+	}
+	return nil
+}

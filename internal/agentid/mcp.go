@@ -969,6 +969,15 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		return response
 	}
+	// P10-R06: re-verify the executing envelope digest before any effect.
+	if result.Outcome == "valid" {
+		if err := verifyExecutingEnvelope(action, receipt); err != nil {
+			if aerr := w.appendDownstreamResult(receipt, "not_executed", "envelope_mutated", false, false, "error_code:EN-E004"); aerr != nil {
+				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+			}
+			return rpcError(id, -32000, "EN-E004: envelope mutated after decision", receipt.ID)
+		}
+	}
 	if mapping.DownstreamURL == "" && mapping.Connector == nil {
 		if aerr := w.appendDownstreamResult(receipt, "not_executed", "no_downstream", false, false); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
@@ -1271,11 +1280,26 @@ func (w *MCPWrapper) actionFrom(mapping ToolMapping, arguments map[string]any) (
 	if mapping.BudgetKey != "" {
 		action["budget_key"] = mapping.BudgetKey
 	}
-	if schemaDigest := ToolSchemaDigest(mapping); schemaDigest != "" {
-		action["tool_schema_digest"] = schemaDigest
+	// P10-R03: tool identity digests are pinned in the envelope; an absent
+	// schema pins to the empty-schema digest so later schema appearance is
+	// drift, not a silent upgrade.
+	schemaDigest := ToolSchemaDigest(mapping)
+	if schemaDigest == "" {
+		schemaDigest = DigestSHA256(nil)
 	}
-	if manifestDigest := ToolManifestDigest(mapping); manifestDigest != "" {
-		action["tool_manifest_digest"] = manifestDigest
+	action["tool_schema_digest"] = schemaDigest
+	action["tool_manifest_digest"] = ToolManifestDigest(mapping)
+	if len(w.config.Chain) > 0 {
+		leaf := w.config.Chain[len(w.config.Chain)-1]
+		if id := stringField(leaf.Actor, "id"); id != "" {
+			action["actor"] = id
+		}
+		if leaf.ID != "" {
+			action["delegation_id"] = leaf.ID
+		}
+	}
+	if w.configDigest != "" {
+		action["policy_digest"] = w.configDigest
 	}
 	if mapping.Action == "" || mapping.System == "" {
 		return nil, errors.New("tool mapping is missing action or system")
@@ -1299,7 +1323,11 @@ func (w *MCPWrapper) callDownstream(ctx context.Context, mapping ToolMapping,
 	if method == "" {
 		method = http.MethodPost
 	}
-	payload, err := CanonicalJSON(action)
+	envelope, err := BuildEnvelope(action)
+	if err != nil {
+		return "", err
+	}
+	payload, err := CanonicalJSON(envelope.ToFlatAction())
 	if err != nil {
 		return "", err
 	}
@@ -2915,6 +2943,9 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 		if strings.HasPrefix(ref, "fallback:") {
 			out["fallback"] = strings.TrimPrefix(ref, "fallback:")
 		}
+		if strings.HasPrefix(ref, "error_code:") {
+			out["error_code"] = strings.TrimPrefix(ref, "error_code:")
+		}
 	}
 	if mismatch {
 		out["agentid_mismatch"] = true
@@ -3047,4 +3078,20 @@ func requireSecureSinkURL(raw, name string) error {
 		}
 	}
 	return fmt.Errorf("%s must use https for non-loopback hosts (credential in transit): %q", name, raw)
+}
+
+// verifyExecutingEnvelope recomputes the envelope digest at execution time
+// and compares it with the decided digest recorded in the receipt (P10-R06).
+func verifyExecutingEnvelope(action map[string]any, receipt *Receipt) error {
+	if receipt == nil {
+		return errors.New("EN-E004: missing decision receipt")
+	}
+	current, err := EnvelopeDigest(action)
+	if err != nil {
+		return err
+	}
+	if current != stringField(receipt.Decision, "envelope_digest") {
+		return errors.New("EN-E004: envelope digest mismatch at execution")
+	}
+	return nil
 }

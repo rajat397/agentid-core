@@ -178,7 +178,11 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	if !ok {
 		refs = []any{}
 	}
-	attributes["personal_data_refs"] = refs
+	// Only retained when the action actually carried refs (verifier
+	// recompute must reproduce the decided envelope exactly, P10-R11).
+	if _, present := action["personal_data_refs"]; present {
+		attributes["personal_data_refs"] = refs
+	}
 	amount := action["amount"]
 	if amount == nil {
 		amount = "0"
@@ -255,6 +259,13 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 			"nonce":      action["nonce"],
 			"amount":     amount,
 			"currency":   currency,
+			// P10-R11 retained envelope fields for verifier recompute.
+			"actor":                envelope.Actor,
+			"delegation_id":        envelope.DelegationID,
+			"provenance":           envelope.Provenance,
+			"tool_schema_digest":   envelope.ToolSchemaDigest,
+			"tool_manifest_digest": envelope.ToolManifestDigest,
+			"policy_digest":        envelope.PolicyDigest,
 		},
 		Decision: decision,
 		Outcome: map[string]any{

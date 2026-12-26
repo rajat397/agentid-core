@@ -194,6 +194,12 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 	if stale {
 		return false, mustJSON(rpcError(request["id"], -32000, "tool list changed: fetch tools/list before call", ""))
 	}
+	// P10-R07: wire schema digest must match the compiled pin when both exist.
+	if mapping, ok := p.wrapper.tool(stringField(AsMap(request["params"]), "name")); ok && mapping.ToolSchemaDigest != "" {
+		if wire := p.WireToolSchemaDigest(mapping.Name); wire != "" && wire != mapping.ToolSchemaDigest {
+			return false, mustJSON(rpcError(request["id"], -32000, "EN-E003: tool schema drift from compiled pin", ""))
+		}
+	}
 	response := p.wrapper.handleRPC(ctx, request)
 	receiptID := receiptIDFromRPC(response)
 	key := requestIDKey(request["id"])

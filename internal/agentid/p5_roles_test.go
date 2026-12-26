@@ -84,13 +84,18 @@ func TestP5ActionFromStripsReservedAllowedArgs(t *testing.T) {
 		t.Fatalf("operator mapping did not win: %v", action)
 	}
 	for _, key := range []string{
-		"principal", "actor", "approver", "caps", "delegation_id", "policy_digest",
+		"principal", "approver", "caps",
 		"resource", "external_ref", "approval_request_id", "budget_key",
 		"sensitivity_tier",
 	} {
 		if _, present := action[key]; present {
 			t.Fatalf("reserved allowed arg %q leaked into action: %v", key, action[key])
 		}
+	}
+	// actor/delegation_id/policy_digest are gate-stamped from the session
+	// (P10 envelope fields): agent values are overwritten, never retained.
+	if action["actor"] == "attacker-value" || action["delegation_id"] == "attacker-value" || action["policy_digest"] == "attacker-value" {
+		t.Fatalf("agent-supplied authority field survived actionFrom: %v", action)
 	}
 	// effect is gate-derived from the mapping (P4-C), never agent-supplied:
 	// the attacker value ("attacker-value") must not survive.

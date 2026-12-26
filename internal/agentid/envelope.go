@@ -1,10 +1,12 @@
 package agentid
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -19,6 +21,8 @@ var reservedEnvelopeKeys = map[string]bool{
 	"principal": true, "approver": true, "actor": true,
 	"delegation_id": true, "caps": true, "policy_digest": true,
 	"resource": true, "attestation": true,
+	// P10 §P10.3 operator-pinned fields live on the Envelope itself.
+	"provenance": true, "tool_schema_digest": true, "tool_manifest_digest": true,
 }
 
 // reservedAuthorityKeys is the single normative reserved-key list (P10 §3
@@ -86,6 +90,13 @@ type Envelope struct {
 	Attributes map[string]any
 	Nonce      any
 	Stage      string
+	// P10 §P10.3 operator/session-owned fields (never agent attributes).
+	Actor              string
+	DelegationID       string
+	Provenance         []string
+	ToolSchemaDigest   string
+	ToolManifestDigest string
+	PolicyDigest       string
 }
 
 // BuildEnvelope projects a flat action request into the canonical envelope.
@@ -101,7 +112,10 @@ func BuildEnvelope(request map[string]any) (Envelope, error) {
 	attributes := make(map[string]any)
 	for key, value := range request {
 		if !reservedEnvelopeKeys[key] {
-			attributes[key] = value
+			// Deep copy: the envelope is immutable after construction
+			// (decided == executed, P10-R04/R06) and must not alias the
+			// caller's nested maps/slices.
+			attributes[key] = cloneAnyValue(value)
 		}
 	}
 	stage, _ := request["stage"].(string)
@@ -117,9 +131,37 @@ func BuildEnvelope(request map[string]any) (Envelope, error) {
 			"type": request["resource_type"],
 			"id":   request["resource_id"],
 		},
-		Attributes: attributes,
-		Nonce:      request["nonce"],
+		Attributes:         attributes,
+		Nonce:              cloneAnyValue(request["nonce"]),
+		Actor:              stringValue(request["actor"]),
+		DelegationID:       stringValue(request["delegation_id"]),
+		Provenance:         stringListValue(request["provenance"]),
+		ToolSchemaDigest:   stringValue(request["tool_schema_digest"]),
+		ToolManifestDigest: stringValue(request["tool_manifest_digest"]),
+		PolicyDigest:       stringValue(request["policy_digest"]),
 	}, nil
+}
+
+// stringListValue coerces a JSON array of strings (or []string) to []string.
+func stringListValue(v any) []string {
+	switch t := v.(type) {
+	case string:
+		if t == "" {
+			return nil
+		}
+		return []string{t}
+	case []string:
+		return append([]string{}, t...)
+	case []any:
+		out := []string{}
+		for _, item := range t {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // synthesizeMoney turns the `amount` + `currency` envelope attributes into
@@ -218,7 +260,150 @@ func (e Envelope) ToMap() map[string]any {
 	if e.Stage != "" {
 		out["stage"] = e.Stage
 	}
+	if e.Actor != "" {
+		out["actor"] = e.Actor
+	}
+	if e.DelegationID != "" {
+		out["delegation_id"] = e.DelegationID
+	}
+	if len(e.Provenance) > 0 {
+		prov := make([]any, len(e.Provenance))
+		for i, p := range e.Provenance {
+			prov[i] = p
+		}
+		out["provenance"] = prov
+	}
+	if e.ToolSchemaDigest != "" {
+		out["tool_schema_digest"] = e.ToolSchemaDigest
+	}
+	if e.ToolManifestDigest != "" {
+		out["tool_manifest_digest"] = e.ToolManifestDigest
+	}
+	if e.PolicyDigest != "" {
+		out["policy_digest"] = e.PolicyDigest
+	}
 	return out
+}
+
+// ParseEnvelope reconstructs an Envelope from its canonical ToMap form
+// (P10-R09: canonicalize(parse(canonicalize(e))) == canonicalize(e)).
+func ParseEnvelope(m map[string]any) (Envelope, error) {
+	action, ok := m["action"].(string)
+	if !ok || action == "" {
+		return Envelope{}, errors.New("action envelope requires 'action'")
+	}
+	system, ok := m["system"].(string)
+	if !ok || system == "" {
+		return Envelope{}, errors.New("action envelope requires 'system'")
+	}
+	resource := AsMap(m["resource"])
+	rawAttrs := AsMap(m["attributes"])
+	attributes := make(map[string]any, len(rawAttrs))
+	for k, v := range rawAttrs {
+		attributes[k] = cloneAnyValue(v)
+	}
+	if err := synthesizeMoney(attributes); err != nil {
+		return Envelope{}, err
+	}
+	return Envelope{
+		Action:             action,
+		System:             system,
+		Stage:              stringValue(m["stage"]),
+		Resource:           map[string]any{"type": resource["type"], "id": resource["id"]},
+		Attributes:         attributes,
+		Nonce:              cloneAnyValue(m["nonce"]),
+		Actor:              stringValue(m["actor"]),
+		DelegationID:       stringValue(m["delegation_id"]),
+		Provenance:         stringListValue(m["provenance"]),
+		ToolSchemaDigest:   stringValue(m["tool_schema_digest"]),
+		ToolManifestDigest: stringValue(m["tool_manifest_digest"]),
+		PolicyDigest:       stringValue(m["policy_digest"]),
+	}, nil
+}
+
+// ToFlatAction reconstructs the flat request shape from the envelope
+// (execution payload derivation, P10-R04): structural fields flatten back,
+// money de-synthesizes to a numeric major amount. Agent-only keys that were
+// never envelope attributes cannot reappear here.
+func (e Envelope) ToFlatAction() map[string]any {
+	out := map[string]any{
+		"action": e.Action, "system": e.System,
+	}
+	if e.Resource != nil {
+		out["resource_type"] = e.Resource["type"]
+		out["resource_id"] = e.Resource["id"]
+	}
+	if e.Stage != "" {
+		out["stage"] = e.Stage
+	}
+	if e.Nonce != nil {
+		out["nonce"] = cloneAnyValue(e.Nonce)
+	}
+	if e.Actor != "" {
+		out["actor"] = e.Actor
+	}
+	if e.DelegationID != "" {
+		out["delegation_id"] = e.DelegationID
+	}
+	if len(e.Provenance) > 0 {
+		prov := make([]any, len(e.Provenance))
+		for i, p := range e.Provenance {
+			prov[i] = p
+		}
+		out["provenance"] = prov
+	}
+	if e.ToolSchemaDigest != "" {
+		out["tool_schema_digest"] = e.ToolSchemaDigest
+	}
+	if e.ToolManifestDigest != "" {
+		out["tool_manifest_digest"] = e.ToolManifestDigest
+	}
+	if e.PolicyDigest != "" {
+		out["policy_digest"] = e.PolicyDigest
+	}
+	for key, value := range e.Attributes {
+		out[key] = cloneAnyValue(desynthesizeMoneyAttribute(key, value))
+	}
+	return out
+}
+
+// desynthesizeMoneyAttribute converts a tagged money attribute back to a
+// numeric major-unit amount for the executed payload.
+func desynthesizeMoneyAttribute(key string, value any) any {
+	if key != "amount" {
+		return value
+	}
+	tagged := AsMap(value)
+	if tagged["kind"] != "decimal" {
+		return value
+	}
+	unit := stringValue(tagged["unit"])
+	if !strings.HasSuffix(unit, "-minor") {
+		return value
+	}
+	minor, err := strconv.ParseInt(stringValue(tagged["value"]), 10, 64)
+	if err != nil {
+		return value
+	}
+	return json.Number(formatMajorUnits(minor))
+}
+
+func formatMajorUnits(minor int64) string {
+	sign := ""
+	if minor < 0 {
+		sign = "-"
+		minor = -minor
+	}
+	whole := minor / 100
+	frac := minor % 100
+	if frac == 0 {
+		return sign + strconv.FormatInt(whole, 10)
+	}
+	fracStr := strconv.FormatInt(frac, 10)
+	if frac < 10 {
+		fracStr = "0" + fracStr
+	}
+	return sign + strconv.FormatInt(whole, 10) + "." + strings.TrimRight(fracStr, "0")
 }
 
 // EnvelopeDigest is the content-address of a canonical action envelope.
