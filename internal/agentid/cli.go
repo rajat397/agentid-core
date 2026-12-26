@@ -136,6 +136,9 @@ func cmdReceipts(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "promote" {
 		return cmdReceiptsPromote(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "disclosure" {
+		return cmdReceiptsDisclosure(args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "monitor" {
 		return cmdReceiptsMonitor(args[1:], stdout, stderr)
 	}
@@ -2201,6 +2204,7 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 		outPath := "evidence-bundle.json"
 		demo := false
 		ledgerPath, delegationsPath, profilePath := "", "", ""
+		keysPath := ""
 		anchorsPath := ""
 		for i := 1; i < len(args); i++ {
 			switch args[i] {
@@ -2230,6 +2234,11 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 				if i+1 < len(args) {
 					i++
 					anchorsPath = args[i]
+				}
+			case "--keys":
+				if i+1 < len(args) {
+					i++
+					keysPath = args[i]
 				}
 			}
 		}
@@ -2261,6 +2270,24 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 			ledger = loaded
+			if keysPath != "" {
+				keysData, kerr := readBoundedFile(keysPath, maxBundleBytes)
+				if kerr != nil {
+					fmt.Fprintln(stderr, kerr)
+					return 1
+				}
+				seeded := map[string]string{}
+				if derr := DecodeJSONInto(keysData, &seeded); derr != nil {
+					fmt.Fprintln(stderr, derr)
+					return 1
+				}
+				if ledger.SignerKeys == nil {
+					ledger.SignerKeys = map[string]string{}
+				}
+				for kid, material := range seeded {
+					ledger.SignerKeys[kid] = material
+				}
+			}
 			if profilePath != "" {
 				data, err := os.ReadFile(profilePath)
 				if err != nil {
@@ -4249,4 +4276,64 @@ func classifyVerifyProblems(problems []string) (hard, keyMissing []string) {
 		hard = append(hard, problem)
 	}
 	return hard, keyMissing
+}
+
+// cmdReceiptsDisclosure implements `agentid receipts disclosure --sink DIR
+// --principal ID [--from T] [--to T]`: plain-language per-principal
+// disclosure (P15-R06). Read-only; prints no payloads or amounts.
+func cmdReceiptsDisclosure(args []string, stdout, stderr io.Writer) int {
+	sinkDir, principal := "", ""
+	var from, to time.Time
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--sink":
+			if i+1 < len(args) {
+				i++
+				sinkDir = args[i]
+			}
+		case "--principal":
+			if i+1 < len(args) {
+				i++
+				principal = args[i]
+			}
+		case "--from":
+			if i+1 < len(args) {
+				i++
+				parsed, err := time.Parse(timeLayout, args[i])
+				if err != nil {
+					fmt.Fprintln(stderr, "--from must be RFC3339")
+					return 2
+				}
+				from = parsed
+			}
+		case "--to":
+			if i+1 < len(args) {
+				i++
+				parsed, err := time.Parse(timeLayout, args[i])
+				if err != nil {
+					fmt.Fprintln(stderr, "--to must be RFC3339")
+					return 2
+				}
+				to = parsed
+			}
+		}
+	}
+	if sinkDir == "" || principal == "" {
+		fmt.Fprintln(stderr, "usage: agentid receipts disclosure --sink DIR --principal ID [--from T] [--to T]")
+		return 2
+	}
+	ledger, err := LoadLedgerFromSinkDir(sinkDir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	entries := DisclosureEntries(ledger, PseudonymousID(principal), from, to)
+	if len(entries) == 0 {
+		fmt.Fprintln(stdout, "no recorded actions for this principal in the period")
+		return 0
+	}
+	for _, entry := range entries {
+		fmt.Fprintf(stdout, "%s %s on %s: %s\n", entry.At, entry.Action, entry.System, entry.Outcome)
+	}
+	return 0
 }

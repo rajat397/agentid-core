@@ -80,6 +80,9 @@ type MCPWrapperConfig struct {
 	// DownstreamTimeout bounds one downstream HTTP call; expiry classifies
 	// as unknown (P12-R05/CN-E003), never failed-with-release.
 	DownstreamTimeout time.Duration
+	// EvidenceRetention (Go duration) is the operator/mandate retention
+	// horizon; object-lock retain-until must cover it at load (P15-R01).
+	EvidenceRetention string `json:"evidence_retention,omitempty"`
 	// ApprovalStoreDir persists durable approval-consumption markers;
 	// production consequential paths require it or a durable workflow (P12-R08).
 	ApprovalStoreDir string
@@ -1696,6 +1699,8 @@ type MCPConfigFile struct {
 	// ApprovalStoreDir persists durable approval-consumption markers
 	// (ApprovalStoreDir on the ledger; required with fleet production).
 	ApprovalStoreDir string `json:"approval_store_dir,omitempty"`
+	// EvidenceRetention is the retention horizon the object lock must cover.
+	EvidenceRetention string `json:"evidence_retention,omitempty"`
 	// SinkMaxBytes bounds the local receipt spool (0 = unbounded).
 	SinkMaxBytes int64 `json:"sink_max_bytes,omitempty"`
 	// ApprovalReviewerKey, when set, loads the reviewer signer (PEM
@@ -2038,6 +2043,19 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if file.EvidenceObjectLockMode != "" || file.EvidenceObjectLockRetainUntil != "" {
 		if err := validateObjectLock(file.EvidenceObjectLockMode, file.EvidenceObjectLockRetainUntil); err != nil {
 			return nil, err
+		}
+	}
+	if file.EvidenceRetention != "" {
+		retention, rerr := time.ParseDuration(file.EvidenceRetention)
+		if rerr != nil {
+			return nil, fmt.Errorf("evidence_retention must be a Go duration: %w", rerr)
+		}
+		if file.EvidenceObjectLockMode == "" {
+			return nil, fmt.Errorf("evidence_retention set but no object lock configured: retention is unenforceable without WORM storage (P15-R01)")
+		}
+		retainUntil, perr := time.Parse(timeLayout, file.EvidenceObjectLockRetainUntil)
+		if perr != nil || retainUntil.Before(time.Now().Add(retention)) {
+			return nil, fmt.Errorf("object lock retain_until %s is shorter than evidence_retention %s: refusing shorter-than-policy retention (P15-R01)", file.EvidenceObjectLockRetainUntil, file.EvidenceRetention)
 		}
 	}
 	if file.EvidenceDir != "" || file.EvidenceWebhook != "" || file.EvidenceObjectURL != "" || file.EvidenceSIEMURL != "" {

@@ -141,7 +141,13 @@ func BuildEvidenceBundle(fleet string, ledger *Ledger, delegations []Delegation,
 	for kid, material := range extraKeys {
 		bundle.SignerKeys[kid] = material
 	}
+	tombstones := TombstonesFromLedger(ledger)
 	for _, receipt := range ledger.Receipts {
+		if tb, redacted := tombstones[receipt.ID]; redacted {
+			copy := RedactedCopy(receipt, tb)
+			bundle.Receipts = append(bundle.Receipts, copy.ToMap())
+			continue
+		}
 		bundle.Receipts = append(bundle.Receipts, receipt.ToMap())
 	}
 	for _, delegation := range delegations {
@@ -256,31 +262,120 @@ func VerifyEvidenceBundle(bundle EvidenceBundle) []string {
 		}
 	}
 
+	parsed := make([]Receipt, 0, len(bundle.Receipts))
+	for _, raw := range bundle.Receipts {
+		parsed = append(parsed, ReceiptFromMap(AsMap(raw)))
+	}
+	parsedLedger := &Ledger{Receipts: make([]*Receipt, 0, len(parsed))}
+	for i := range parsed {
+		parsedLedger.Receipts = append(parsedLedger.Receipts, &parsed[i])
+	}
+	tombTargets := TombstonesFromLedger(parsedLedger)
 	ledger := &Ledger{SignerKeys: bundle.SignerKeys}
-	for i, raw := range bundle.Receipts {
-		rawMap := AsMap(raw)
-		receipt := ReceiptFromMap(rawMap)
-		// verify-only: reject missing/empty id instead of Ledger.Append auto-assign.
-		if stringField(rawMap, "id") == "" {
-			problems = append(problems, fmt.Sprintf("receipt[%d] missing receipt id", i))
-			continue
+	if len(tombTargets) == 0 {
+		for i, raw := range bundle.Receipts {
+			rawMap := AsMap(raw)
+			receipt := ReceiptFromMap(rawMap)
+			// verify-only: reject missing/empty id instead of Ledger.Append auto-assign.
+			if stringField(rawMap, "id") == "" {
+				problems = append(problems, fmt.Sprintf("receipt[%d] missing receipt id", i))
+				continue
+			}
+			if err := ledger.Append(&receipt); err != nil {
+				problems = append(problems, fmt.Sprintf("receipt[%d] broken chain link: %v", i, err))
+				continue
+			}
+			decision := AsMap(receipt.Decision)
+			if got := stringField(decision, "profile_digest"); !acceptedProfiles[got] {
+				problems = append(problems, fmt.Sprintf(
+					"receipt[%d] does not name the bundled profile", i))
+			}
+			if _, ok := delegations[receipt.DelegationID]; !ok {
+				problems = append(problems, fmt.Sprintf(
+					"receipt[%d] references missing delegation %s", i, receipt.DelegationID))
+			}
 		}
-		if err := ledger.Append(&receipt); err != nil {
-			problems = append(problems, fmt.Sprintf("receipt[%d] broken chain link: %v", i, err))
-			continue
-		}
-		decision := AsMap(receipt.Decision)
-		if got := stringField(decision, "profile_digest"); !acceptedProfiles[got] {
-			problems = append(problems, fmt.Sprintf(
-				"receipt[%d] does not name the bundled profile", i))
-		}
-		if _, ok := delegations[receipt.DelegationID]; !ok {
-			problems = append(problems, fmt.Sprintf(
-				"receipt[%d] references missing delegation %s", i, receipt.DelegationID))
+		problems = append(problems, ledger.VerifyChain(bundle.SignerKeys)...)
+	} else {
+		// Tombstone-aware walk (P15-R02/R07): redacted copies replace
+		// originals in the export; linkage across a redaction is proven by
+		// the tombstone's successor_head. Untombstoned redaction fails
+		// signature/id checks below (EV-E004).
+		expected := stringsRepeatedZero
+		for i := range parsed {
+			receipt := parsed[i]
+			decision := AsMap(receipt.Decision)
+			if got := stringField(decision, "profile_digest"); !acceptedProfiles[got] {
+				problems = append(problems, fmt.Sprintf(
+					"receipt[%d] does not name the bundled profile", i))
+			}
+			if tb, redacted := tombTargets[receipt.ID]; redacted && receipt.ActionType != "tombstone" {
+				if receipt.PrevHash != expected {
+					problems = append(problems, fmt.Sprintf("receipt[%d] EV-E004 broken successor link before redacted receipt", i))
+				}
+				attrs := AsMap(AsMap(receipt.Resource)["attributes"])
+				for _, field := range tb.RedactedFields {
+					if value, present := attrs[field]; present && value != "REDACTED" {
+						problems = append(problems, fmt.Sprintf("receipt[%d] field %q not redacted though tombstoned", i, field))
+					}
+				}
+				expected = tb.SuccessorHead
+				continue
+			}
+			if receipt.PrevHash != expected {
+				problems = append(problems, fmt.Sprintf("receipt[%d] EV-E004 broken successor link", i))
+			}
+			hash, herr := receipt.Hash()
+			if herr != nil {
+				problems = append(problems, fmt.Sprintf("receipt[%d] hash failed: %v", i, herr))
+				continue
+			}
+			if receipt.ID != "rcp_"+hash {
+				problems = append(problems, fmt.Sprintf("receipt[%d] id does not match body digest", i))
+			}
+			if receipt.Signature == nil {
+				problems = append(problems, fmt.Sprintf("receipt[%d] missing primary signature", i))
+			} else if material := bundle.SignerKeys[receipt.Signature.Kid]; material == "" {
+				problems = append(problems, fmt.Sprintf("receipt[%d] signer key missing (kid %s)", i, receipt.Signature.Kid))
+			} else if !VerifySignature(receipt.Signature.Alg, material, receipt.Body(), receipt.Signature.Value) {
+				problems = append(problems, fmt.Sprintf("receipt[%d] signature invalid or kid unknown", i))
+			}
+			for j, signature := range receipt.Signatures {
+				if material := bundle.SignerKeys[signature.Kid]; material == "" {
+					problems = append(problems, fmt.Sprintf("receipt[%d] additional signature[%d] signer key missing (kid %s)", i, j, signature.Kid))
+				} else if !VerifySignature(signature.Alg, material, receipt.Body(), signature.Value) {
+					problems = append(problems, fmt.Sprintf("receipt[%d] additional signature[%d] not verified: key unknown", i, j))
+				}
+			}
+			if _, ok := delegations[receipt.DelegationID]; !ok && receipt.ActionType != "tombstone" {
+				problems = append(problems, fmt.Sprintf(
+					"receipt[%d] references missing delegation %s", i, receipt.DelegationID))
+			}
+			expected = hash
+			ledger.Receipts = append(ledger.Receipts, &parsed[i])
 		}
 	}
-	problems = append(problems, ledger.VerifyChain(bundle.SignerKeys)...)
 	problems = append(problems, rederiveBundleVerdicts(bundle, ledger, delegations, profile)...)
+	// P15-R09/EV-E005: anchor heads must name a chain head in this bundle.
+	if len(bundle.Anchors) > 0 {
+		heads := map[string]bool{}
+		for i := range parsed {
+			if _, redacted := tombTargets[parsed[i].ID]; redacted && parsed[i].ActionType != "tombstone" {
+				heads[tombTargets[parsed[i].ID].SuccessorHead] = true
+				continue
+			}
+			if h, err := parsed[i].Hash(); err == nil {
+				heads[h] = true
+			}
+			heads[strings.TrimPrefix(parsed[i].ID, "rcp_")] = true
+		}
+		for i, anchor := range bundle.Anchors {
+			head := stringField(anchor, "head_hash")
+			if head != "" && !heads[head] {
+				problems = append(problems, fmt.Sprintf("anchor[%d] EV-E005 head %s not in bundle chain", i, head))
+			}
+		}
+	}
 
 	for i, anchor := range bundle.Anchors {
 		problems = append(problems, prefixProblems(
@@ -755,16 +850,25 @@ func rederiveBundleVerdicts(bundle EvidenceBundle, ledger *Ledger, delegations m
 		}
 		return chain, []byte(rootPEM), true
 	}
+	targets := TombstonesFromLedger(ledger)
 	for _, receipt := range ledger.Receipts {
+		if _, redacted := targets[receipt.ID]; redacted {
+			continue // envelope/evidence intentionally redacted under tombstone
+		}
 		if _, isResult := receipt.Outcome["downstream_status"]; isResult {
 			continue
 		}
 		// Integrity first: retained-evidence envelope digest must recompute.
 		// (actionFromReceipt is integrity-gated and fails exactly on
 		// tampered evidence, so detect that here as VF-E007.)
-		if recomputed, ok := envelopeDigestFromReceipt(receipt); ok && recomputed != stringField(receipt.Decision, "envelope_digest") {
-			problems = append(problems, fmt.Sprintf("VF-E007 receipt[%s] recorded envelope does not recompute (evidence tampered)", receipt.ID))
+		if receipt.ActionType == "tombstone" {
 			continue
+		}
+		if recorded := stringField(receipt.Decision, "envelope_digest"); recorded != "" {
+			if recomputed, ok := envelopeDigestFromReceipt(receipt); ok && recomputed != recorded {
+				problems = append(problems, fmt.Sprintf("VF-E007 receipt[%s] recorded envelope does not recompute (evidence tampered)", receipt.ID))
+				continue
+			}
 		}
 		if stringField(receipt.Decision, "result") != "allowed" {
 			continue

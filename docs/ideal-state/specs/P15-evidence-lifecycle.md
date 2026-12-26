@@ -2,6 +2,8 @@
 
 # P15. Evidence has a lifecycle
 
+**Rev 2026-12-26 (P15-A):** shipped: chain-preserving tombstone mint + export-time redaction with tombstone-aware bundle verification (successor_head linkage, EV-E004 on broken links); signed legal-hold gate refusing erasure (EV-E003, fail-closed on unverified manifests); EV-E005 anchor-head-in-chain check in bundle verification; principal disclosure generator + CLI (allow+deny, pseudonym-filtered, no payloads); `--ledger` export key seeding (`--keys`) for complete offline bundles; retention load check (shorter-than-policy object lock refused, retention without WORM refused). Remaining: retention executor deletion-under-lock behavior (customer-side), spool alerting/drain, seq field, full CheckReport.
+
 **Impact:** supporting (load-bearing for the second half of the job). **Invariants touched:** I6.
 
 ## P15.1 Scope and conformance target
@@ -85,15 +87,15 @@ Data-subject rights execute customer-side. Redaction replaces sensitive values w
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P15-R01 | `partial` | Evidence sinks ship (fsynced spool, webhook, object/S3 with Object Lock headers, HEC SIEM) and `provision-bucket --object-lock` creates a locked bucket (LIMITATIONS "S3 Object Lock (WORM) headers"); retention per mandate policy is partial (mandate has `evidence_retention` as a design field). |
-| P15-R02 | `partial` | An erasure-planner slice plans tombstones (point file §9); full tombstone + successor re-anchor is target. |
-| P15-R03 | `target` | Legal-hold manifest workflow is not recorded as shipped. |
-| P15-R04 | `partial` | Evidence export ships (`evidence export --ledger`); it omits the receipt signer key, so offline verification of that export fails (LIMITATIONS "Scenario 01 validated" finding). Complete verifiable export is target. |
+| P15-R01 | `partial` | Sinks ship (fsync spool, webhook, object/S3 lock, SIEM); loader enforces retention horizon vs object-lock retain-until (shorter refused; retention without WORM refused). Remaining: retention executor deletion behavior is customer-side; compile does not stamp evidence_retention into deployment config yet. |
+| P15-R02 | `shipped` | MintTombstone appends chain-preserving tombstone receipts (originals untouched); exports redact listed fields; bundle verification walks successor_head linkage across redactions (falsified incl. broken-link EV-E004). |
+| P15-R03 | `partial` | HoldManifest type + signature verification shipped; erasure refused (EV-E003) under active covering holds and under unverified presented manifests (fail-closed). Remaining: hold-aware retention executor deletion paths (customer-side), hold registry. |
+| P15-R04 | `partial` | `--ledger` export accepts `--keys` seeding so exported bundles verify offline (falsified end-to-end). Remaining: completeness gate when keys/delegations absent (export succeeds but verifies UNVERIFIED/INVALID downstream), minimization options beyond tombstone redaction. |
 | P15-R05 | `partial` | Anchoring loop ships but is operator-scheduled; the demo anchor is an own mock, not an external TSA (LIMITATIONS). |
-| P15-R06 | `target` | Disclosure report generator is target. |
-| P15-R07 | `target` | Tombstone-enforced redaction verification is target. |
+| P15-R06 | `shipped` | Disclosure generator + CLI (`receipts disclosure --principal`): pseudonym-filtered allow+deny plain-language entries, no payloads/amounts, cross-principal exclusion falsified. |
+| P15-R07 | `shipped` | Redacted export without its tombstone fails bundle verification (falsified); SIG/ID bypass applies only to tombstone-covered fields with successor linkage. |
 | P15-R08 | `partial` | Spool and fail-closed behavior ship per D5 framing (LIMITATIONS). |
-| P15-R09 | `partial` | `VerifyAnchor` checks binding; `VerifyBucketStamp` verifies bucket stamps (LIMITATIONS "Evidence webhook + anchor CLI"); full head-mismatch coverage in bundles is partial. |
+| P15-R09 | `partial` | Standalone VerifyAnchor/VerifyBucketStamp check heads; bundle verification now also requires anchor head_hash in the bundle chain (EV-E005, falsified with foreign head). Remaining: TSA-flavor head membership uses same set (physical TSA anchoring cadence remains operator-scheduled, R05). |
 
 ## P15.11 Open questions
 
