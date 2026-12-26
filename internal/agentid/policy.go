@@ -23,8 +23,11 @@ func PolicySetDigest(profiles []Profile) (string, error) {
 func EvaluatePolicySet(chain []Delegation, action map[string]any, profiles []Profile,
 	publicPEM []byte, opts ValidationOptions) (ValidationResult, error) {
 	if len(profiles) == 0 {
-		return ValidationResult{Outcome: "invalid",
-			Reason: "implicit deny: no policy decision"}, nil
+		result := ValidationResult{Outcome: "invalid",
+			Reason: "implicit deny: no policy decision"}
+		result.ReasonCode = deriveReasonCode(result)
+		result.Explanation = explainDecision(result, result.ReasonCode)
+		return result, nil
 	}
 	decisions := make([]Decision, 0, len(profiles))
 	for _, profile := range profiles {
@@ -39,8 +42,11 @@ func EvaluatePolicySet(chain []Delegation, action map[string]any, profiles []Pro
 		})
 	}
 	combined := Combine(decisions)
-	return ValidationResult{
+	result := ValidationResult{
 		Outcome: combined.Outcome, Reason: combined.Reason,
 		Obligations: combined.Obligations, ConstraintsEvaluated: combined.Evaluated,
-	}, nil
+	}
+	result.ReasonCode = deriveReasonCode(result)
+	result.Explanation = explainDecision(result, result.ReasonCode)
+	return result, nil
 }

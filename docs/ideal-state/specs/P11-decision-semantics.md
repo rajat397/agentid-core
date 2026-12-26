@@ -110,17 +110,17 @@ Reason codes and explanations may name systems, amounts and data classes. The re
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P11-R01 | `partial` | A decision core ships (documented deny-overrides in `reference/policy-combining.md`); purity with injected `now` is not evidenced. |
+| P11-R01 | `shipped` | Injected decision clock threads gate, bundle TTL, recertification, attestation eviction, approval workflow, status skew, budget store, and lifecycle stores (P11-A slice 1 + round 5); direct `Act` callers without `At` remain wall-clock by design. |
 | P11-R02 | `shipped` | Default deny on routed paths: MCP unknown-tool rejection, hook mapped-or-deny by default (LIMITATIONS 2026-12-12 hook bullet). |
 | P11-R03 | `partial` | Deny-overrides is the fail-closed combining on routed MCP paths (HLD §9: routed MCP paths fail closed); an explicit deny+allow truth-table test is not recorded. |
 | P11-R04 | `partial` | Invalid-arguments denial ships on MCP; the full indeterminate-renders-deny contract across all branches is not evidenced. |
-| P11-R05 | `partial` | Stage gating ships on production MCP paths (`RequireApprovalForSideEffect` forced in production, LIMITATIONS F1); exhaustive stage-ceiling semantics are not complete (`stage` is a hard-blocker field in the receipt). |
+| P11-R05 | `shipped` | Mandate `stage_ceiling` projects into delegation constraints at compile (provenance-indexed `/stage_ceiling`) and the validator denies above-ceiling stages (`denied_stage_ceiling`); compiled grants also narrow by ceiling. |
 | P11-R06 | `partial` | Unknown tools deny on MCP and unannotated tools classify side_effect (fail-closed); the approval-or-denial routing for all unknown classes is not complete. |
-| P11-R07 | `partial` | Reason strings exist; a versioned catalog with a test per code and a generated explanation is target (point file §9). |
+| P11-R07 | `shipped` | Versioned 16-code catalog derived at the Validate chokepoint, stamped into every receipt (incl. denial/policy-set/bind-failure paths), completeness-falsified; generated explanations never falsely claim all-satisfied on denials. |
 | P11-R08 | `target` | Golden determinism tests are not recorded. |
 | P11-R09 | `partial` | Receipted denials ship for unknown-tool, invalid-arguments, policy-unavailable; not every verdict path is receipted (LIMITATIONS "Receipted gate denials"). |
 | P11-R10 | `partial` | Only-allow-executes holds on wrapped paths; cross-entrypoint enforcement is target. |
-| P11-R11 | `target` | `agentid explain` is target (point file §9). |
+| P11-R11 | `shipped` | `agentid explain` coarse/full views; gate denials coarse everywhere (code only), full evaluated facts receipt-side; explanations derived from evaluated facts. |
 
 ## P11.11 Open questions
 
