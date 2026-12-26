@@ -37,7 +37,7 @@ func TestSessionLeasePersistsAcrossRestart(t *testing.T) {
 		t.Fatalf("after restart secret=%q err=%v", got, err)
 	}
 	// Revoke persists too.
-	b2.Revoke(lease.ID)
+	_, _ = b2.Revoke(lease.ID)
 	b3 := NewLeaseBrokerWithDir(dir, provider)
 	if _, err := b3.SecretFor(lease.ID, "ad.credit.purchase"); err == nil {
 		t.Fatal("revoked lease resolved after restart")
@@ -47,7 +47,7 @@ func TestSessionLeasePersistsAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b3.RevokeSystem("meta-ads")
+	_ = b3.RevokeSystem("meta-ads")
 	b4 := NewLeaseBrokerWithDir(dir, provider)
 	if _, err := b4.SecretFor(lease2.ID, "ad.credit.purchase"); err == nil {
 		t.Fatal("system-revoked lease resolved after restart")

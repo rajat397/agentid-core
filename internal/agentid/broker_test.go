@@ -46,14 +46,14 @@ func TestLeaseBrokerIssueSecretRevokeExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !broker.Revoke(lease2.ID) {
+	if revoked, _ := broker.Revoke(lease2.ID); !revoked {
 		t.Fatal("Revoke returned false for live lease")
 	}
 	if _, err := broker.SecretForBinding(lease2.ID, lease2.Action, LeaseBinding{Kind: "legacy", Value: lease2.Action}); err == nil {
 		t.Fatal("revoked lease still resolves a secret")
 	}
 	// RevokeSystem blocks new issues for that system only.
-	broker.RevokeSystem("meta-ads")
+	_ = broker.RevokeSystem("meta-ads")
 	if _, err := broker.Issue("meta-ads", "ad.credit.purchase", "TOKEN_A", time.Minute); err == nil {
 		t.Fatal("issue after RevokeSystem succeeded")
 	}
@@ -113,7 +113,7 @@ func TestBrokerWrapperUsesLeaseAndNeverLeaksSecret(t *testing.T) {
 		t.Fatal("broker recorded no leases")
 	}
 	// RevokeSystem → next call fails closed on credential resolution.
-	wrapper.config.Broker.RevokeSystem("meta-ads")
+	_ = wrapper.config.Broker.RevokeSystem("meta-ads")
 	resp = wrapper.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
 		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 100, "currency": "USD"}},
