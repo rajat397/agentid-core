@@ -58,6 +58,10 @@ type RegistrationStore struct {
 
 // NewRegistrationStore creates a store; when dir is non-empty it loads
 // <dir>/registrations.json if present and persists mutations there.
+// The store file is trusted operator-local input: persisted signatures
+// are NOT re-verified on load (trusted keys are caller-held, not stored);
+// records loaded from disk keep their recorded provenance. Load failures
+// (oversize/corrupt/decode) fail closed via loadErr on Apply.
 func NewRegistrationStore(dir string) *RegistrationStore {
 	store := &RegistrationStore{
 		drifted:   map[string]string{},

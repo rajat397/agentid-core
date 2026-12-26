@@ -122,9 +122,9 @@ func checkToolMapping(index int, mapping ToolMapping) error {
 	if len(mapping.Name) > 64 {
 		return fmt.Errorf("config invalid: %s: name must be <=64 chars", label)
 	}
-	if mapping.Effect == "" {
-		return fmt.Errorf("config invalid: %s: effect class is required (closed set: read|write|spend|deploy|delete|export|privilege)", label)
-	}
+	// Empty effect is filled fail-closed at load (stage-aware default in
+	// NewMCPWrapper); config-check only refuses out-of-set values so the
+	// diagnostic surface agrees with the loader.
 	if !validEffectClass(mapping.Effect) {
 		return fmt.Errorf("config invalid: %s: effect class %q not in closed set (read|write|spend|deploy|delete|export|privilege)", label, mapping.Effect)
 	}
