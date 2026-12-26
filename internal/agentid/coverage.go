@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -331,11 +330,11 @@ func ownerWritableBy(path string, uid int) bool {
 	if err != nil {
 		return false
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
+	statUID, _, ok := statUIDGID(info)
 	if !ok {
 		return false
 	}
-	if int(stat.Uid) == uid && info.Mode().Perm()&0o200 != 0 {
+	if statUID == uid && info.Mode().Perm()&0o200 != 0 {
 		return true
 	}
 	// A writable parent directory lets the owner replace the file outright.
@@ -350,7 +349,7 @@ func ownerWritableBy(path string, uid int) bool {
 		if err != nil {
 			continue
 		}
-		if pstat, ok := pinfo.Sys().(*syscall.Stat_t); ok && int(pstat.Uid) == uid && pinfo.Mode().Perm()&0o300 == 0o300 {
+		if puid, _, ok := statUIDGID(pinfo); ok && puid == uid && pinfo.Mode().Perm()&0o300 == 0o300 {
 			return true
 		}
 		break
@@ -720,7 +719,7 @@ func groupWritableByAgent(path string, uid int) bool {
 	if err != nil || info.Mode().Perm()&0o020 == 0 {
 		return false
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
+	_, statGID, ok := statUIDGID(info)
 	if !ok {
 		return false
 	}
@@ -728,7 +727,7 @@ func groupWritableByAgent(path string, uid int) bool {
 	if err != nil {
 		return false
 	}
-	gid := strconv.Itoa(int(stat.Gid))
+	gid := strconv.Itoa(statGID)
 	if usr.Gid == gid {
 		return true
 	}
