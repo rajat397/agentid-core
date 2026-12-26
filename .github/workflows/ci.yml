@@ -36,7 +36,7 @@ jobs:
       - name: core and integration tests
         run: go test ./...
       - name: race detector (concurrency-critical tests)
-        run: go test -race -run 'TestAutoRegisterConcurrentListAndCall|TestPQQueueDrainConcurrent|TestDualControlConcurrent|TestP12Parallel|TestP12DownstreamTimeout|TestBudgetParallel|TestBudgetNonceConcurrent|TestP7Parallel|TestStreamableHTTPGatewayConcurrent' ./internal/agentid/
+        run: go test -race -run 'TestAutoRegisterConcurrentListAndCall|TestPQQueueDrainConcurrent|TestDualControlConcurrent|TestP12Parallel|TestP12DownstreamTimeout|TestBudgetParallel|TestBudgetNonceConcurrent|TestP7Parallel|TestStreamableHTTPGatewayConcurrent|TestP12Kill9CrashRecovery' ./internal/agentid/
       - name: vet
         run: go vet ./...
       - name: cross-artifact signature verification (Go)

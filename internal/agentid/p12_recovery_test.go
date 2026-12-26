@@ -24,6 +24,7 @@ func TestP12DownstreamTimeoutUnknownNoRelease(t *testing.T) {
 	}))
 	defer slow.Close()
 	store := openTestBudgetStore(t)
+	store.TTL = 300 * time.Millisecond
 	wrapper := budgetWrapper(t, store, slow.URL, [][]any{
 		{budgetEntry("org", 100000), budgetEntry("org/team", 100000)},
 		{budgetEntry("org", 100000), budgetEntry("org/team", 100000), budgetEntry("org/team/agent", 100000)},
@@ -51,6 +52,19 @@ func TestP12DownstreamTimeoutUnknownNoRelease(t *testing.T) {
 	}
 	if availAfter >= availBefore {
 		t.Fatalf("budget hold released on timeout: available %d -> %d (want still held)", availBefore, availAfter)
+	}
+	// Heartbeat must be stopped: reservation expiry stops advancing.
+	expiry := func() int64 {
+		var exp int64
+		if err := store.db.QueryRow(`SELECT expires_at FROM budget_reservation ORDER BY rowid DESC LIMIT 1`).Scan(&exp); err != nil {
+			t.Fatal(err)
+		}
+		return exp
+	}
+	first := expiry()
+	time.Sleep(400 * time.Millisecond)
+	if second := expiry(); second != first {
+		t.Fatalf("heartbeat still extending after timeout: expiry %d -> %d", first, second)
 	}
 }
 
@@ -242,8 +256,8 @@ func TestP12NoExactlyOnceDownstreamClaims(t *testing.T) {
 	}
 }
 
-// scanExactlyOnceClaims returns doc lines claiming exactly-once downstream
-// execution without an explicit negation on the same line (P12-R06).
+// scanExactlyOnceClaims is a lint tripwire for unqualified exactly-once
+// downstream claims in docs (window negation; P12-R06).
 func scanExactlyOnceClaims(t *testing.T) []string {
 	t.Helper()
 	var violations []string
@@ -286,7 +300,7 @@ func scanExactlyOnceClaims(t *testing.T) []string {
 						window += "\n" + strings.ToLower(lines[lineNo+1])
 					}
 					negated := false
-					for _, tok := range []string{"not ", "no exactly", "no `exactly", "not\n", "remains p12", "cannot", "can't", "never", "unproven", "impossible", "fails", "rejected", "must not", "not claimed", "not claimable", "idempotency over"} {
+					for _, tok := range []string{"not ", "no exactly", "no `exactly", "not\n", "remains p12", "cannot", "can't", "never", "unproven", "impossible", "must not", "not claimed", "not claimable", "idempotency over", "fails the", "rejected: not"} {
 						if strings.Contains(window, tok) {
 							negated = true
 							break
@@ -532,4 +546,85 @@ func p12ChildMain(mode string) {
 			"amount": 100, "currency": "USD"}},
 	})
 	os.Exit(0)
+}
+
+// P12-R04: recovery is intent-keyed, not positional. Chain [A,B,R(A)]
+// recovers B only; A stays untouched.
+func TestP12RecoveryIntentKeyedMultiIntent(t *testing.T) {
+	w, _, rootPub := mcpTestWrapper(t, "", nil, nil)
+	mint := func(nonce string) *Receipt {
+		action := map[string]any{
+			"action": "ad.credit.purchase", "system": "meta-ads", "stage": StageSideEffect,
+			"account": "a1", "amount": 100, "currency": "USD", "nonce": nonce,
+		}
+		receipt, result, err := Act(w.ledger, w.config.Chain, action, w.config.Profile, rootPub, ActOptions{
+			Signer: w.config.Signer, At: time.Now().UTC().Format(timeLayout),
+		})
+		if err != nil || result.Outcome != "valid" {
+			t.Fatalf("intent Act = %v %+v", err, result)
+		}
+		return receipt
+	}
+	intentA := mint("multi-a")
+	intentB := mint("multi-b")
+	// T1 finishes after T2's intent landed: result receipt keys to A.
+	if err := w.appendDownstreamResult(intentA, "succeeded", "ok", true, false); err != nil {
+		t.Fatal(err)
+	}
+	before := len(w.ledger.Receipts)
+	recovered, err := w.RecoverOrphanedIntents()
+	if err != nil || recovered != 1 {
+		t.Fatalf("recovered=%d err=%v, want exactly B", recovered, err)
+	}
+	last := w.ledger.Receipts[len(w.ledger.Receipts)-1]
+	if stringField(last.Outcome, "intent_receipt_id") != intentB.ID {
+		t.Fatalf("recovered intent = %q, want B %q", stringField(last.Outcome, "intent_receipt_id"), intentB.ID)
+	}
+	if stringField(last.Outcome, "status") != "not_executed" {
+		t.Fatalf("B recovery status = %q", stringField(last.Outcome, "status"))
+	}
+	if len(w.ledger.Receipts) != before+1 {
+		t.Fatalf("recovery appended %d receipts, want 1", len(w.ledger.Receipts)-before)
+	}
+}
+
+type p12TimeoutConnector struct{}
+
+func (p12TimeoutConnector) Call(context.Context, map[string]any) (string, error) {
+	return "", fmt.Errorf("upstream rpc: %w", context.DeadlineExceeded)
+}
+func (p12TimeoutConnector) ResolveCredential(context.Context) (string, error) { return "tok-x", nil }
+func (p12TimeoutConnector) CallWithCredential(context.Context, map[string]any, string) (string, error) {
+	return "", fmt.Errorf("upstream rpc: %w", context.DeadlineExceeded)
+}
+
+// P12-R05: connector deadline errors classify unknown too (no release).
+func TestP12ConnectorTimeoutUnknown(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Ledger = &Ledger{}
+	cfg.DownstreamTimeout = 123 * time.Millisecond
+	cfg.Tools = append([]ToolMapping{}, w.config.Tools...)
+	cfg.Tools[0].Connector = p12TimeoutConnector{}
+	cfg.Tools[0].DownstreamURL = ""
+	cfg.Tools[0].CredentialEnv = ""
+	w2, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w2.httpClient.Timeout != 123*time.Millisecond {
+		t.Fatalf("DownstreamTimeout config not wired: httpClient.Timeout=%v", w2.httpClient.Timeout)
+	}
+	resp := w2.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
+			"account": "a1", "amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) == nil {
+		t.Fatalf("connector timeout succeeded: %v", resp)
+	}
+	last := w2.ledger.Receipts[len(w2.ledger.Receipts)-1]
+	if stringField(last.Outcome, "status") != "unknown" {
+		t.Fatalf("connector timeout outcome = %q, want unknown", stringField(last.Outcome, "status"))
+	}
 }

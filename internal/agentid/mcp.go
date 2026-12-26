@@ -1134,6 +1134,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		responseBody, err = mapping.Connector.CallWithCredential(ctx, flatForConnector, connToken)
 		if err != nil {
 			if isDownstreamTimeout(err) {
+				stopHeartbeat()
 				if aerr := w.appendUnknownResult(receipt); aerr != nil {
 					return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 				}
@@ -1219,6 +1220,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	}
 	if err != nil {
 		if isDownstreamTimeout(err) {
+			stopHeartbeat()
 			if aerr := w.appendUnknownResult(receipt, leaseRefs...); aerr != nil {
 				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 			}
@@ -3038,6 +3040,9 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 	out["status"] = status
 	out["downstream_status"] = downstreamStatus
 	out["executed"] = executed
+	// Intent identity for recovery linkage (P12-R04): positional PrevHash
+	// alone misattributes results under concurrent intents.
+	out["intent_receipt_id"] = prev.ID
 	// Record the downstream HTTP method as observed evidence for
 	// behavior-derived classification (design §4.6). Only an unambiguous
 	// method across tools sharing the action is recorded.
@@ -3249,9 +3254,34 @@ func (w *MCPWrapper) RecoverOrphanedIntents() (int, error) {
 	w.mu.Unlock()
 	resulted := map[string]bool{}
 	for i := range snapshot {
-		if snapshot[i].PrevHash != "" && snapshot[i].PrevHash != stringsRepeatedZero {
-			resulted[snapshot[i].PrevHash] = true
+		if id := stringField(snapshot[i].Outcome, "intent_receipt_id"); id != "" {
+			resulted[id] = true
 		}
+	}
+	// Legacy fallback (pre-stamp receipts): match result receipts to the
+	// oldest unmatched intent with the same envelope digest, in chain
+	// order — never positional PrevHash alone.
+	unmatchedByDigest := map[string][]string{}
+	for i := range snapshot {
+		if stringField(snapshot[i].Outcome, "status") == "allowed_pending" {
+			unmatchedByDigest[stringField(snapshot[i].Decision, "envelope_digest")] = append(unmatchedByDigest[stringField(snapshot[i].Decision, "envelope_digest")], snapshot[i].ID)
+		}
+	}
+	for i := range snapshot {
+		if stringField(snapshot[i].Outcome, "intent_receipt_id") != "" {
+			continue
+		}
+		if _, hasStatus := snapshot[i].Outcome["downstream_status"]; !hasStatus {
+			continue
+		}
+		digest := stringField(snapshot[i].Decision, "envelope_digest")
+		queue := unmatchedByDigest[digest]
+		if len(queue) == 0 {
+			continue
+		}
+		matched := queue[0]
+		unmatchedByDigest[digest] = queue[1:]
+		resulted[matched] = true
 	}
 	recovered := 0
 	for i := range snapshot {
@@ -3259,11 +3289,7 @@ func (w *MCPWrapper) RecoverOrphanedIntents() (int, error) {
 		if stringField(intent.Outcome, "status") != "allowed_pending" {
 			continue
 		}
-		hash, err := intent.Hash()
-		if err != nil {
-			return recovered, err
-		}
-		if resulted[hash] {
+		if resulted[intent.ID] {
 			continue
 		}
 		status, downstreamStatus, code := "not_executed", "recovered_not_executed", "error_code:CN-E004"
