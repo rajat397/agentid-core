@@ -314,9 +314,30 @@ func VerifyEvidenceBundle(bundle EvidenceBundle) []string {
 					problems = append(problems, fmt.Sprintf("receipt[%d] EV-E004 broken successor link before redacted receipt", i))
 				}
 				attrs := AsMap(AsMap(receipt.Resource)["attributes"])
+				listed := map[string]bool{}
 				for _, field := range tb.RedactedFields {
+					listed[field] = true
 					if value, present := attrs[field]; present && value != "REDACTED" {
 						problems = append(problems, fmt.Sprintf("receipt[%d] field %q not redacted though tombstoned", i, field))
+					}
+					if value, present := receipt.Resource[field]; present && value != "REDACTED" {
+						problems = append(problems, fmt.Sprintf("receipt[%d] top-level field %q not redacted though tombstoned", i, field))
+					}
+				}
+				for key, value := range attrs {
+					if value == "REDACTED" && !listed[key] {
+						problems = append(problems, fmt.Sprintf("receipt[%d] EV-E004 field %q redacted beyond tombstone scope", i, key))
+					}
+				}
+				for _, raw := range AsSlice(receipt.Decision["constraints_evaluated"]) {
+					entry := AsMap(raw)
+					path := stringField(entry, "path")
+					for field := range listed {
+						if strings.HasSuffix(path, "/"+field) {
+							if entry["observed"] != "REDACTED" {
+								problems = append(problems, fmt.Sprintf("receipt[%d] evaluated %q not redacted though tombstoned", i, path))
+							}
+						}
 					}
 				}
 				expected = tb.SuccessorHead

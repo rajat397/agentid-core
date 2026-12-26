@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -105,12 +106,34 @@ func MintTombstone(ledger *Ledger, signer Signer, tb Tombstone, hold *HoldManife
 	if targetIdx < 0 {
 		return nil, fmt.Errorf("tombstone target %s not in ledger", tb.ReceiptID)
 	}
+	// Hold subject derives from the target receipt's principal_ref digest,
+	// never from caller declaration alone (raw-vs-pseudonym mismatch must
+	// not bypass a hold).
+	target := ledger.Receipts[targetIdx]
+	expectedSubject := stringField(AsMap(target.Resource["principal_ref"]), "digest")
+	if tb.SubjectRef == "" {
+		tb.SubjectRef = expectedSubject
+	} else if expectedSubject != "" && tb.SubjectRef != expectedSubject {
+		return nil, fmt.Errorf("EV-E003: tombstone subject_ref %q does not match target principal_ref digest %q", tb.SubjectRef, expectedSubject)
+	}
 	if hold != nil {
 		if err := VerifyHoldManifest(*hold, holdKeys); err != nil {
 			return nil, fmt.Errorf("EV-E003: erasure refused under unverified hold manifest: %w", err)
 		}
-		if hold.holdActive(tb.SubjectRef, now) {
+		if hold.Until != "" {
+			if _, perr := time.Parse(timeLayout, hold.Until); perr != nil {
+				return nil, fmt.Errorf("EV-E003: hold manifest expiry malformed (%q): refusing erasure fail-closed", hold.Until)
+			}
+		}
+		if hold.holdActive(expectedSubject, now) {
 			return nil, fmt.Errorf("EV-E003: erasure refused under active legal hold (matter %s)", hold.Matter)
+		}
+	}
+	// Every listed field must exist somewhere on the target (attributes,
+	// Resource top level, or constraints_evaluated paths).
+	for _, field := range tb.RedactedFields {
+		if !receiptHasField(target, field) {
+			return nil, fmt.Errorf("tombstone field %q not present on target receipt (attributes, resource, or evaluated paths)", field)
 		}
 	}
 	successor, ok := successorHeadFor(ledger, tb.ReceiptID)
@@ -193,15 +216,51 @@ func TombstonesFromLedger(ledger *Ledger) map[string]Tombstone {
 			SuccessorHead:  stringField(r.Decision, "successor_head"),
 		}
 		if tb.ReceiptID != "" {
+			if existing, ok := out[tb.ReceiptID]; ok {
+				// Union fields across consecutive tombstones for one target
+				// (successor_head is target-invariant); never lose a field.
+				seen := map[string]bool{}
+				for _, f := range existing.RedactedFields {
+					seen[f] = true
+				}
+				for _, f := range tb.RedactedFields {
+					if !seen[f] {
+						existing.RedactedFields = append(existing.RedactedFields, f)
+						seen[f] = true
+					}
+				}
+				out[tb.ReceiptID] = existing
+				continue
+			}
 			out[tb.ReceiptID] = tb
 		}
 	}
 	return out
 }
 
-// RedactedCopy returns a copy of receipt with the tombstoned attribute
-// fields replaced by REDACTED markers (export-time only; the live chain
-// receipt is never mutated).
+// receiptHasField reports whether field appears on the receipt as an
+// attribute, a Resource top-level key, or an evaluated-constraint path.
+func receiptHasField(r *Receipt, field string) bool {
+	if _, ok := AsMap(r.Resource["attributes"])[field]; ok {
+		return true
+	}
+	if _, ok := r.Resource[field]; ok {
+		return true
+	}
+	for _, raw := range AsSlice(r.Decision["constraints_evaluated"]) {
+		entry := AsMap(raw)
+		path := stringField(entry, "path")
+		if path == "/"+field || strings.HasSuffix(path, "/"+field) {
+			return true
+		}
+	}
+	return false
+}
+
+// RedactedCopy returns a copy of receipt with the tombstoned fields
+// replaced by REDACTED markers everywhere they mirror: Resource
+// attributes, Resource top-level keys, and constraints_evaluated observed
+// values (export-time only; the live chain receipt is never mutated).
 func RedactedCopy(r *Receipt, tb Tombstone) Receipt {
 	copied := *r
 	for _, m := range []*map[string]any{&copied.Decision, &copied.Resource, &copied.Outcome, &copied.Actor} {
@@ -220,7 +279,30 @@ func RedactedCopy(r *Receipt, tb Tombstone) Receipt {
 		if _, present := redactedAttrs[field]; present {
 			redactedAttrs[field] = "REDACTED"
 		}
+		if _, present := copied.Resource[field]; present {
+			copied.Resource[field] = "REDACTED"
+		}
 	}
 	copied.Resource["attributes"] = redactedAttrs
+	if entries, ok := copied.Decision["constraints_evaluated"].([]any); ok {
+		newEntries := make([]any, 0, len(entries))
+		for _, raw := range entries {
+			entry := AsMap(raw)
+			path := stringField(entry, "path")
+			for _, field := range tb.RedactedFields {
+				if strings.HasSuffix(path, "/"+field) {
+					clone := map[string]any{}
+					for k, v := range entry {
+						clone[k] = v
+					}
+					clone["observed"] = "REDACTED"
+					entry = clone
+					break
+				}
+			}
+			newEntries = append(newEntries, entry)
+		}
+		copied.Decision["constraints_evaluated"] = newEntries
+	}
 	return copied
 }

@@ -22,7 +22,7 @@ func TestP15TombstoneRedactedExportVerifies(t *testing.T) {
 	now := time.Now()
 	tb := Tombstone{
 		ReceiptID:      target.ID,
-		SubjectRef:     PseudonymousID("cust_4471"),
+		SubjectRef:     PseudonymousID(stringField(demo.delegation.Subject, "id")),
 		RedactedFields: []string{"personal_data_refs"},
 		Reason:         "subject erasure request",
 		ExecutedBy:     "privacy-officer",
@@ -34,7 +34,7 @@ func TestP15TombstoneRedactedExportVerifies(t *testing.T) {
 	if tomb.ActionType != "tombstone" {
 		t.Fatalf("tombstone action type %q", tomb.ActionType)
 	}
-	if !IsTombstoned(ledger, PseudonymousID("cust_4471")) {
+	if !IsTombstoned(ledger, PseudonymousID(stringField(demo.delegation.Subject, "id"))) {
 		t.Fatal("IsTombstoned misses minted tombstone")
 	}
 	// Live chain intact (original untouched, tombstone appended).
@@ -128,7 +128,7 @@ func TestP15LegalHoldBlocksErasure(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	subject := PseudonymousID("cust_4471")
+	subject := PseudonymousID(stringField(demo.delegation.Subject, "id"))
 	hold := HoldManifest{Matter: "lit-2026-1", Custodian: "legal", SubjectRef: subject}
 	sig, err := demo.signer.Sign(hold.holdBody())
 	if err != nil {
@@ -303,5 +303,133 @@ func TestP15LedgerExportWithSeededKeysVerifies(t *testing.T) {
 	stdout, _, vcode := runCLI(t, "evidence", "verify", "--self-consistent", "--file", bundlePath)
 	if vcode != 0 {
 		t.Fatalf("exported bundle verify exit=%d out=%s", vcode, stdout)
+	}
+}
+
+// P15-R02: tombstoning `amount` redacts every mirror (attributes,
+// top-level Resource.amount, constraints observed) in exports.
+func TestP15TombstoneAmountMirrorsRedacted(t *testing.T) {
+	demo, err := buildDemoLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject := PseudonymousID(stringField(demo.delegation.Subject, "id"))
+	tb := Tombstone{
+		ReceiptID: demo.allowed.ID, SubjectRef: subject,
+		RedactedFields: []string{"amount"}, Reason: "amount erasure", ExecutedBy: "privacy",
+	}
+	if _, err := MintTombstone(demo.ledger, demo.signer, tb, nil, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	now := int(time.Now().Unix())
+	tok := mustStatusToken(t, demo.signer, []int{StatusValid, StatusValid}, now, 1)
+	bundle, err := BuildEvidenceBundle("audit", demo.ledger, []Delegation{demo.delegation}, ExampleProfile(), nil, []string{tok}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exported string
+	for _, raw := range bundle.Receipts {
+		r := ReceiptFromMap(AsMap(raw))
+		if r.ID == demo.allowed.ID {
+			data, _ := CanonicalJSON(r.ToMap())
+			exported = string(data)
+		}
+	}
+	if strings.Contains(exported, "200000") || strings.Contains(exported, `"amount":2000`) {
+		t.Fatalf("raw amount survives redacted export: %s", exported)
+	}
+	if problems := VerifyEvidenceBundle(bundle); len(problems) != 0 {
+		t.Fatalf("amount-redacted bundle failed verification: %v", problems)
+	}
+}
+
+// P15-R02: consecutive tombstones for one target union their fields.
+func TestP15ConsecutiveTombstonesUnion(t *testing.T) {
+	demo, err := buildDemoLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject := PseudonymousID(stringField(demo.delegation.Subject, "id"))
+	for _, field := range []string{"personal_data_refs", "amount"} {
+		tb := Tombstone{ReceiptID: demo.allowed.ID, SubjectRef: subject,
+			RedactedFields: []string{field}, Reason: "r", ExecutedBy: "p"}
+		if _, err := MintTombstone(demo.ledger, demo.signer, tb, nil, nil, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := int(time.Now().Unix())
+	tok := mustStatusToken(t, demo.signer, []int{StatusValid, StatusValid}, now, 1)
+	bundle, err := BuildEvidenceBundle("audit", demo.ledger, []Delegation{demo.delegation}, ExampleProfile(), nil, []string{tok}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range bundle.Receipts {
+		r := ReceiptFromMap(AsMap(raw))
+		if r.ID == demo.allowed.ID {
+			attrs := AsMap(r.Resource["attributes"])
+			if attrs["personal_data_refs"] != "REDACTED" || attrs["amount"] != "REDACTED" {
+				t.Fatalf("union redaction incomplete: attrs=%v", attrs)
+			}
+		}
+	}
+	if problems := VerifyEvidenceBundle(bundle); len(problems) != 0 {
+		t.Fatalf("union-redacted bundle failed verification: %v", problems)
+	}
+}
+
+// P15-R03: hold subject derives from target principal_ref (raw-id
+// mismatch fails closed); malformed expiry refuses.
+func TestP15HoldSubjectDerivation(t *testing.T) {
+	demo, err := buildDemoLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	subject := PseudonymousID(stringField(demo.delegation.Subject, "id"))
+	hold := HoldManifest{Matter: "m1", Custodian: "legal", SubjectRef: subject}
+	sig, err := demo.signer.Sign(hold.holdBody())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold.SignedBy = []Signature{sig}
+	keys := demo.signer.PublicKeys()
+	// Caller declares RAW subject id instead of pseudonym: must refuse.
+	tbRaw := Tombstone{ReceiptID: demo.allowed.ID, SubjectRef: stringField(demo.delegation.Subject, "id"),
+		RedactedFields: []string{"personal_data_refs"}, Reason: "r", ExecutedBy: "p"}
+	if _, err := MintTombstone(demo.ledger, demo.signer, tbRaw, &hold, keys, now); err == nil || !strings.Contains(err.Error(), "EV-E003") {
+		t.Fatalf("raw-subject tombstone under hold = %v, want EV-E003 mismatch refusal", err)
+	}
+	// Correct pseudonym subject: hold blocks.
+	tbOK := tbRaw
+	tbOK.SubjectRef = subject
+	if _, err := MintTombstone(demo.ledger, demo.signer, tbOK, &hold, keys, now); err == nil || !strings.Contains(err.Error(), "EV-E003") {
+		t.Fatalf("pseudonym tombstone under hold = %v, want EV-E003 hold refusal", err)
+	}
+	// Malformed expiry on a signed hold: refuse fail-closed.
+	badUntil := HoldManifest{Matter: "m2", Custodian: "legal", SubjectRef: subject, Until: "next-tuesday"}
+	sig2, err := demo.signer.Sign(badUntil.holdBody())
+	if err != nil {
+		t.Fatal(err)
+	}
+	badUntil.SignedBy = []Signature{sig2}
+	if _, err := MintTombstone(demo.ledger, demo.signer, tbOK, &badUntil, keys, now); err == nil || !strings.Contains(err.Error(), "EV-E003") {
+		t.Fatalf("malformed-expiry hold erasure = %v, want EV-E003 refusal", err)
+	}
+}
+
+// P15-R01: constructor-level retention refusal (library configs).
+func TestP15ConstructorRetentionRefusal(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Fleet = "production"
+	cfg.EvidenceRetention = "8760h"
+	cfg.ApprovalStoreDir = t.TempDir() // satisfy CN-E007; targets retention rule
+	cfg.Ledger = &Ledger{ObjectLockMode: "COMPLIANCE", ObjectLockRetainUntil: "2027-01-01T00:00:00Z"}
+	cfg.Signer = NewExternalSigner("ext_kid", string(w.config.RootKeyPEM), func(b []byte) ([]byte, error) {
+		v, err := w.config.Signer.SignRaw(b)
+		return []byte(v), err
+	})
+	if _, err := NewMCPWrapper(cfg); err == nil || !strings.Contains(err.Error(), "shorter") {
+		t.Fatalf("constructor short-retention = %v, want shorter refusal", err)
 	}
 }

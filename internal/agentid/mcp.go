@@ -370,6 +370,25 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			return nil, errors.New("CN-E007: production consequential actions require a durable approval consumption store (approval_store_dir or durable approval workflow)")
 		}
 	}
+	// P15-R01: retention horizon vs object-lock retain-until (constructor
+	// placement so library configs cannot bypass the loader check).
+	if config.EvidenceRetention != "" {
+		retention, rerr := time.ParseDuration(config.EvidenceRetention)
+		if rerr != nil {
+			return nil, fmt.Errorf("evidence_retention must be a Go duration: %w", rerr)
+		}
+		lockMode, retainUntilStr := "", ""
+		if config.Ledger != nil {
+			lockMode, retainUntilStr = config.Ledger.ObjectLockMode, config.Ledger.ObjectLockRetainUntil
+		}
+		if lockMode == "" {
+			return nil, fmt.Errorf("evidence_retention set but no object lock configured: retention is unenforceable without WORM storage (P15-R01)")
+		}
+		retainUntil, perr := time.Parse(timeLayout, retainUntilStr)
+		if perr != nil || retainUntil.Before(time.Now().Add(retention)) {
+			return nil, fmt.Errorf("object lock retain_until %s is shorter than evidence_retention %s: refusing shorter-than-policy retention (P15-R01)", retainUntilStr, config.EvidenceRetention)
+		}
+	}
 	if config.Fleet == "production" {
 		if _, ok := config.Signer.(*DevSigner); ok {
 			return nil, errors.New("dev keys not allowed in production: use ExternalSigner or RotatingSigner via key rotation")
