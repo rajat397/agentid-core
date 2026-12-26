@@ -487,6 +487,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		return "", nil, err
 	}
 	config.MandateVersion = mandate.Version
+	config.SessionScope = mandate.SessionScope
 	config.MandateDigest = mandateHash
 	// The projection lineage travels to the gate: the deployed digest and
 	// provenance index must equal the signed bundle's and satisfy the floor
@@ -619,6 +620,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		RecertifyEvery:           stampRecertify, BreakGlassRule: config.BreakGlass,
 		BundleTTL: stampTTL, KeyPaths: config.KeyPaths,
 		BrokerSecretDir: config.BrokerSecretDir, StatusFile: config.StatusFile, BundlePath: config.Bundle,
+		SessionScope: config.SessionScope,
 	})
 	configData, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {

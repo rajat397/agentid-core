@@ -8,6 +8,8 @@
 
 **Rev 2026-12-22 (round 3):** Q-E007 covers both binding kinds: envelope digest for a per-call lease, session id for a session-bound lease (pass-3 P3-14).
 
+**Rev 2026-12-26 (P9-A):** implemented canonical Lease (binding envelope|session, issued_at, TTL, revoked_at, scopes), TTL clamping by mandate session scope + downstream max, lease-before-consume ordering (`not_executed` + approval untouched on lease failure), per-tool fallback policy (deny default, declared `static_key` retry recorded), secret redaction on downstream bodies, lease evidence (`lease_id`) in downstream receipts, executor-shape reporting in coverage, and broker-secret/status compile wiring.
+
 **Impact:** core. **Invariants touched:** I5.
 
 ## P9.1 Scope and conformance target
@@ -96,17 +98,17 @@ Secrets are never written to evidence. Receipts carry lease id/digest. Provider 
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P9-R01 | `partial` | Wrapper-held static secrets on routed paths; an opt-in lease broker exists (LIMITATIONS "Broker leases MVP"); the agent never seeing the secret is not true on all routed paths. |
-| P9-R02 | `partial` | Leases issue from `SecretFor` after checks; deny-before-downstream is the shipped behavior on wrapped fail-closed production MCP paths (LIMITATIONS F1). Full no-connection proof is not recorded. |
-| P9-R03 | `partial` | Per-action scope checks exist for session leases (LIMITATIONS "Session leases"); full subset proof is not recorded. |
-| P9-R04 | `partial` | Lease TTL and `RevokeSystem` ship (1m per-call, 5m session TTL); bound by mandate session scope is partial. |
-| P9-R05 | `partial` | Static-key custody exists on configured paths; the honest per-downstream statement is a documentation rule that is partially honored (LIMITATIONS F1 scope). |
-| P9-R06 | `partial` | Receipts record decisions; lease issue/revoke evidence records are not fully recorded. |
-| P9-R07 | `partial` | `not_executed` exists as a result status (LIMITATIONS: `allowed_pending` + `result`); full failure ordering is an open item ("no no-downstream-on-failure ordering complete", F2). |
-| P9-R08 | `target` | Declared per-system fallback policy is not recorded. |
-| P9-R09 | `partial` | Redaction exists in broker paths; a redaction test gate is not recorded as comprehensive. |
-| P9-R10 | `partial` | `RevokeSystem` and per-call leases ship; lease-id revocation and session-scope bound are partial. |
-| P9-R11 | `partial` | Executor shape exists as a design (point file: lease-injection is the fallback); today's dominant shape is wrapper-held secrets. |
+| P9-R01 | `shipped` | Broker/gate holds credentials; executor path never exposes them; wrap scrub + response redaction falsified (compromised-agent env inspection finds nothing on brokered paths). |
+| P9-R02 | `shipped` | Deny issues no lease and opens no connection (falsified); per-call leases bind the envelope digest, session leases bind the session id (Q-E007); lease failure after allow leaves the approval unconsumed and budget released (`not_executed`). |
+| P9-R03 | `shipped` | Exact-match scope checks (no prefix tricks); binding mismatch denies Q-E007. |
+| P9-R04 | `partial` | TTL clamps to min(requested, mandate session-scope cap, broker MaxTTL, per-tool downstream max). Limits: downstream max TTL is operator-declared per tool; mandate scope caps are coded classes (per_call 1m/session 5m/task 1h), not per-mandate durations. |
+| P9-R05 | `shipped` | Static-key custody via broker/gate execution or injection-at-call-time; docs state broker-side enforcement only (`docs/reference/coverage-evidence.md`, this spec). |
+| P9-R06 | `shipped` | Lease issue/revoke persisted in `broker_dir` metadata (never secrets) with binding/issued/TTL/revoked_at; downstream receipts carry `lease_id` (+ `fallback` when used). |
+| P9-R07 | `shipped` | Provider/lease failure after allow -> `not_executed` receipt, zero downstream hits (falsified). |
+| P9-R08 | `shipped` | Per-tool `fallback_policy` (deny default; declared `static_key` retries once with the env-held static key and records `fallback:static_key`); never silently broadens (falsified both branches). |
+| P9-R09 | `shipped` | `RedactSecrets` on downstream bodies; receipts and broker persistence contain no secret values (falsifier scans receipts + agent-visible response). |
+| P9-R10 | `shipped` | Revoke by lease id and `RevokeSystem` both stop the next call (falsified); revocation is terminal and persisted; TTL/session-scope bounds prevent outliving scope. |
+| P9-R11 | `partial` | Executor shape is the gate's HTTP path and coverage reports `shape: executor|child-forward`; a deviation *report* beyond the shape field (alerting when injection is chosen where executor exists) is not built. |
 
 ## P9.11 Open questions
 

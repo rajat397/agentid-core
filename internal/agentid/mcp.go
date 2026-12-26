@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,9 +45,14 @@ type ToolMapping struct {
 	CredentialEnv    string `json:"credential_env"`
 	// SessionScoped reuses one broker session lease per system across
 	// calls instead of issuing a fresh lease per call.
-	SessionScoped    bool   `json:"session_scoped,omitempty"`
-	ToolSchema       any    `json:"tool_schema,omitempty"`
-	ToolSchemaDigest string `json:"tool_schema_digest,omitempty"`
+	SessionScoped bool `json:"session_scoped,omitempty"`
+	// FallbackPolicy is the declared per-system downstream-rejection policy
+	// (P9-R08): "" or "deny" never broadens; "static_key" retries once with
+	// the broker-held static credential and records the fallback.
+	FallbackPolicy          string `json:"fallback_policy,omitempty"`
+	DownstreamMaxTTLSeconds int    `json:"downstream_max_ttl_seconds,omitempty"`
+	ToolSchema              any    `json:"tool_schema,omitempty"`
+	ToolSchemaDigest        string `json:"tool_schema_digest,omitempty"`
 	// Connector is an optional real transport adapter. When set, the gate
 	// delegates delivery to it (after the policy decision) instead of the
 	// static bearer call used for local/reference downstreams.
@@ -66,6 +72,7 @@ type MCPWrapperConfig struct {
 	LifecycleDirs          []string
 	ShadowExpiresAt        string
 	ShadowReportPath       string
+	SessionScope           string
 	HookBinary             string
 	AgentUID               int
 	AgentUIDSet            bool
@@ -224,6 +231,7 @@ type MCPWrapper struct {
 	statusSize       int64
 	sessionsMu       sync.Mutex
 	sessions         map[string]string
+	sessionIDs       map[string]string
 	// attested binds an attestation digest to the delegation/session that
 	// first presented it (P6-R05 replay prevention).
 	attMu        sync.Mutex
@@ -462,6 +470,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			wrapper.statusMod = info.ModTime()
 			wrapper.statusSize = info.Size()
 		}
+	}
+	if config.Broker != nil && config.SessionScope != "" {
+		config.Broker.SessionScope = config.SessionScope
 	}
 	if config.Broker != nil && config.Broker.StatusCheck == nil {
 		// The broker is an authority path too (lease issue/resolve): route its
@@ -843,20 +854,32 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		return rpcError(id, -32000, "tool manifest drift after approval", receipt.ID)
 	}
-	if result.Outcome == "valid" && approvalRequestID != "" && w.config.ApprovalWorkflow != nil {
-		if _, err := w.config.ApprovalWorkflow.Consume(approvalRequestID); err != nil {
-			return rpcError(id, -32000, err.Error(), receipt.ID)
+	// Approval consumption: for broker-leased HTTP tools it is deferred
+	// until after credential resolution succeeds, so a lease failure after
+	// an allow releases the consumption instead of burning it (P9-R02).
+	consumeApproval := func() error {
+		if result.Outcome != "valid" || approvalRequestID == "" || w.config.ApprovalWorkflow == nil {
+			return nil
 		}
-		// consume validated approval replay keys now (deferred from Act)
+		if _, err := w.config.ApprovalWorkflow.Consume(approvalRequestID); err != nil {
+			return err
+		}
 		if policy.RequireApprovalForSideEffect && stringField(action, "stage") == StageSideEffect && !policy.AllowUnapprovedSideEffect {
 			if appr := firstApproval(approval, w.config.Approval); appr != nil {
 				if rk := approvalReplayKey(appr); rk != "" && !w.ledger.ConsumeApproval(rk) {
-					return rpcError(id, -32000, "approval replay: already used", receipt.ID)
+					return errors.New("approval replay: already used")
 				}
 				if nk := approvalNonceKey(appr); nk != "" && !w.ledger.ConsumeApproval(nk) {
-					return rpcError(id, -32000, "approval replay: nonce already used", receipt.ID)
+					return errors.New("approval replay: nonce already used")
 				}
 			}
+		}
+		return nil
+	}
+	deferApprovalConsume := mapping.DownstreamURL != "" && mapping.Connector == nil
+	if !deferApprovalConsume {
+		if err := consumeApproval(); err != nil {
+			return rpcError(id, -32000, err.Error(), receipt.ID)
 		}
 	}
 	verdict := "allow"
@@ -985,10 +1008,14 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		return success
 	}
-	credential, credErr := w.resolveCredential(mapping)
+	credential, leaseID, credErr := w.resolveCredential(mapping, action)
 	if credErr != nil || credential == "" {
 		_ = settleBudget(false)
-		if aerr := w.appendDownstreamResult(receipt, "failed", "missing_credential", false, false); aerr != nil {
+		downstreamStatus := "missing_credential"
+		if w.config.Broker != nil {
+			downstreamStatus = "lease_failed"
+		}
+		if aerr := w.appendDownstreamResult(receipt, "not_executed", downstreamStatus, false, false); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 		}
 		msg := "downstream credential is not configured"
@@ -997,18 +1024,50 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		return rpcError(id, -32000, msg, receipt.ID)
 	}
+	if err := consumeApproval(); err != nil {
+		_ = settleBudget(false)
+		if aerr := w.appendDownstreamResult(receipt, "not_executed", "approval_consume_failed", false, false); aerr != nil {
+			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+		}
+		return rpcError(id, -32000, err.Error(), receipt.ID)
+	}
+	leaseRefs := []string{}
+	if leaseID != "" {
+		leaseRefs = append(leaseRefs, "lease_id:"+leaseID)
+	}
 	responseBody, err := w.callDownstream(ctx, mapping, action, credential)
+	usedCredential := credential
+	if err != nil {
+		var rejected *downstreamRejectedError
+		if errors.As(err, &rejected) && mapping.FallbackPolicy == "static_key" {
+			staticSecret := ""
+			if w.config.Broker != nil {
+				staticSecret, _ = w.config.Broker.StaticSecret(mapping.CredentialEnv)
+			} else {
+				staticSecret = os.Getenv(mapping.CredentialEnv)
+			}
+			if staticSecret != "" && staticSecret != credential {
+				if retryBody, retryErr := w.callDownstream(ctx, mapping, action, staticSecret); retryErr == nil {
+					responseBody = retryBody
+					usedCredential = staticSecret
+					err = nil
+					leaseRefs = append(leaseRefs, "fallback:static_key")
+				}
+			}
+		}
+	}
 	if err != nil {
 		_ = settleBudget(false)
-		if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil {
+		if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false, leaseRefs...); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 		}
 		return rpcError(id, -32000, "downstream call failed", receipt.ID)
 	}
+	responseBody = RedactSecrets(responseBody, credential, usedCredential)
 	if berr := settleBudget(true); berr != nil {
 		return rpcError(id, -32000, "budget commit failed: "+berr.Error(), receipt.ID)
 	}
-	if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false); aerr != nil {
+	if aerr := w.appendDownstreamResult(receipt, "succeeded", "ok", true, false, leaseRefs...); aerr != nil {
 		return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 	}
 	success := map[string]any{
@@ -1194,9 +1253,20 @@ func (w *MCPWrapper) callDownstream(ctx context.Context, mapping ToolMapping,
 		return "", err
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			return "", &downstreamRejectedError{StatusCode: response.StatusCode}
+		}
 		return "", fmt.Errorf("downstream HTTP %d", response.StatusCode)
 	}
 	return strings.TrimSpace(string(body)), nil
+}
+
+// downstreamRejectedError marks a 401/403 downstream rejection of the
+// scoped credential (P9-R08 fallback trigger).
+type downstreamRejectedError struct{ StatusCode int }
+
+func (e *downstreamRejectedError) Error() string {
+	return fmt.Sprintf("downstream HTTP %d", e.StatusCode)
 }
 
 func rpcError(id any, code int, message, receiptID string) map[string]any {
@@ -1276,12 +1346,13 @@ func MCPRequestJSON(id int, tool string, arguments map[string]any) []byte {
 // MCPConfigFile is the on-disk configuration. Credentials are referenced by
 // environment-variable name only; no secret is ever stored in this file.
 type MCPConfigFile struct {
-	Mode        string        `json:"mode"`
-	Tools       []ToolMapping `json:"tools"`
-	Delegations string        `json:"delegations"`
-	Profile     string        `json:"profile"`
-	RootKey     string        `json:"root_key"`
-	SignerKey   string        `json:"signer_key"`
+	Mode         string        `json:"mode"`
+	SessionScope string        `json:"session_scope,omitempty"`
+	Tools        []ToolMapping `json:"tools"`
+	Delegations  string        `json:"delegations"`
+	Profile      string        `json:"profile"`
+	RootKey      string        `json:"root_key"`
+	SignerKey    string        `json:"signer_key"`
 	// KMS custody for the gate signing key (mutually exclusive with
 	// signer_key): provider awskms|gcpkms, key id, optional endpoint and
 	// (AWS) region. Credentials come from the cloud env vars at load.
@@ -1549,6 +1620,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		return nil, errors.New("mode must be enforce or shadow")
 	}
 	for i, tool := range file.Tools {
+		if tool.FallbackPolicy != "" && tool.FallbackPolicy != "deny" && tool.FallbackPolicy != "static_key" {
+			return nil, fmt.Errorf("tools[%d] (%s): fallback_policy must be empty, deny, or static_key", i, tool.Name)
+		}
 		if !StageIsValid(tool.Stage) {
 			return nil, fmt.Errorf("tools[%d] (%s): stage must be one of plan, read, write, side_effect", i, tool.Name)
 		}
@@ -1584,7 +1658,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile}
+	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile}
 	var lifecycleTrustedKeys map[string]string
 	if file.LifecycleTrustedKeys != "" {
 		lifecycleTrustedKeys, err = LoadLifecycleTrustedKeys(file.LifecycleTrustedKeys)
@@ -2598,20 +2672,32 @@ func (w *MCPWrapper) HasTool(name string) bool {
 const sessionLeaseTTL = 5 * time.Minute
 
 // resolveCredential returns the downstream credential for a call: via a
-// per-call broker lease, a reused session lease (session-scoped tools),
-// or the legacy env lookup when no broker is configured. A non-nil error or
-// an empty string means resolution failed (caller fails closed).
-func (w *MCPWrapper) resolveCredential(mapping ToolMapping) (string, error) {
+// per-call broker lease bound to the envelope digest, a reused session
+// lease bound to the wrapper session id (session-scoped tools), or the
+// legacy env lookup when no broker is configured. A non-nil error or an
+// empty string means resolution failed (caller fails closed, P9-R02/Q-E001).
+func (w *MCPWrapper) resolveCredential(mapping ToolMapping, action map[string]any) (string, string, error) {
 	if w.config.Broker == nil {
-		return os.Getenv(mapping.CredentialEnv), nil
+		return os.Getenv(mapping.CredentialEnv), "", nil
+	}
+	ttl := time.Minute
+	if mapping.SessionScoped {
+		ttl = sessionLeaseTTL
+	}
+	if mapping.DownstreamMaxTTLSeconds > 0 {
+		if capTTL := time.Duration(mapping.DownstreamMaxTTLSeconds) * time.Second; ttl > capTTL {
+			ttl = capTTL
+		}
 	}
 	if mapping.SessionScoped {
+		sessionID := w.sessionIDFor(mapping.System)
+		binding := LeaseBinding{Kind: "session", Value: sessionID}
 		w.sessionsMu.Lock()
 		leaseID := w.sessions[mapping.System]
 		w.sessionsMu.Unlock()
 		if leaseID != "" {
-			if secret, err := w.config.Broker.SecretFor(leaseID, mapping.Action); err == nil {
-				return secret, nil
+			if secret, err := w.config.Broker.SecretForBinding(leaseID, mapping.Action, binding); err == nil {
+				return secret, leaseID, nil
 			}
 		}
 		actions := []string{}
@@ -2622,9 +2708,9 @@ func (w *MCPWrapper) resolveCredential(mapping ToolMapping) (string, error) {
 				actions = append(actions, tool.Action)
 			}
 		}
-		lease, err := w.config.Broker.IssueSession(mapping.System, actions, mapping.CredentialEnv, sessionLeaseTTL)
+		lease, err := w.config.Broker.IssueSessionWithBinding(mapping.System, actions, mapping.CredentialEnv, ttl, binding)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		w.sessionsMu.Lock()
 		if w.sessions == nil {
@@ -2632,21 +2718,46 @@ func (w *MCPWrapper) resolveCredential(mapping ToolMapping) (string, error) {
 		}
 		w.sessions[mapping.System] = lease.ID
 		w.sessionsMu.Unlock()
-		secret, err := w.config.Broker.SecretFor(lease.ID, mapping.Action)
+		secret, err := w.config.Broker.SecretForBinding(lease.ID, mapping.Action, binding)
 		if err != nil {
-			return "", err
+			return "", lease.ID, err
 		}
-		return secret, nil
+		return secret, lease.ID, nil
 	}
-	lease, err := w.config.Broker.Issue(mapping.System, mapping.Action, mapping.CredentialEnv, time.Minute)
+	digest, err := EnvelopeDigest(action)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	secret, err := w.config.Broker.Secret(lease.ID)
+	binding := LeaseBinding{Kind: "envelope", Value: digest}
+	lease, err := w.config.Broker.IssueWithBinding(mapping.System, mapping.Action, mapping.CredentialEnv, ttl, binding)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return secret, nil
+	secret, err := w.config.Broker.SecretForBinding(lease.ID, mapping.Action, binding)
+	if err != nil {
+		return "", lease.ID, err
+	}
+	return secret, lease.ID, nil
+}
+
+// sessionIDFor returns the stable wrapper session id for a system,
+// generating it on first use (session-lease binding anchor, P9-R02).
+func (w *MCPWrapper) sessionIDFor(system string) string {
+	w.sessionsMu.Lock()
+	defer w.sessionsMu.Unlock()
+	if w.sessionIDs == nil {
+		w.sessionIDs = map[string]string{}
+	}
+	if id, ok := w.sessionIDs[system]; ok {
+		return id
+	}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "session-" + system
+	}
+	id := "session-" + hex.EncodeToString(raw)
+	w.sessionIDs[system] = id
+	return id
 }
 
 func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downstreamStatus string, executed bool, mismatch bool, downstreamRefs ...string) error {
@@ -2694,6 +2805,14 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 		out["downstream_ref"] = downstreamRefs[0]
 	} else {
 		out["downstream_ref"] = nil
+	}
+	for _, ref := range downstreamRefs {
+		if strings.HasPrefix(ref, "lease_id:") {
+			out["lease_id"] = strings.TrimPrefix(ref, "lease_id:")
+		}
+		if strings.HasPrefix(ref, "fallback:") {
+			out["fallback"] = strings.TrimPrefix(ref, "fallback:")
+		}
 	}
 	if mismatch {
 		out["agentid_mismatch"] = true

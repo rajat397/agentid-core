@@ -20,7 +20,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 | P6 | Agent identity is attested, not declared | done | P6-A | - ; all P6 MUSTs implemented and tested (SPIRE optional module is the documented production default; mTLS/cloud adapters are future modules) |
 | P7 | Approval is bound, single-use and contextual | done | P7-A | - ; all P7 MUSTs implemented and tested (R10 SHOULD: dedup + paging metrics; alert threshold is operator policy) |
 | P8 | There is exactly one path | partial | P8-A | - ; mechanical G1/G2 core shipped (coverage predicate + grades, doctor coverage, startup integrity refusals, env scrub, shadow bounds, receipt policy digest); G3/G4 evidence templates + shadow lifecycle records tracked in DEFERRED.md |
-| P9 | Credentials are brokered just in time | not started | - | - |
+| P9 | Credentials are brokered just in time | partial | P9-A | - ; R01/R02/R03/R05/R06/R07/R08/R09/R10 shipped, R04/R11 partial; OAuth exchange (D-17) + sender-constrained leases (D-18) tracked |
 | P10 | The envelope is canonical and the executed action is the decided action | not started | - | - |
 | P11 | Decision semantics are explicit and explainable | not started | - | - |
 | P12 | Concurrency, replay and crashes are safe | not started | - | - |
@@ -807,3 +807,18 @@ Rule for these slices: a failing test first, the smallest complete implementatio
   - **Evidence files:** `--egress-evidence-file`/`--os-evidence-file` digest real artifacts (`sha256:`-prefixed file digests) for G3/G4.
 - **Tests:** P8-B falsifiers in `p8_coverage_test.go` (trusted digest, shadow expiry+records, AgentUID/keypaths, checklist, evidence files). Existing shadow/trusted test fixtures updated to declare expiry/effect and to re-pin after post-compile wiring (documented in-test).
 - **Not done (deployment evidence only):** G3/G4 artifact *content* semantics (D-15), host-level alternate-credential proof (R10), gate-binary writability is startup-checked via `gateBinaryWritable` (single-UID dev refusal documented in §P8.10 R04), shadow-trial automatic persistence on pure time-passage expiry (D-16 narrowed). Everything else buildable is built.
+
+### P9-A - credential brokering: bound leases, TTL clamps, ordered consumption, fallback policy, redaction (2026-12-26)
+
+- **Spec:** P9-R01..R10 shipped; R04/R11 partial (see §P9.10).
+- **RED:** `p9_brokering_test.go` failed to build before implementation (LeaseBinding, IssueWithBinding, SecretForBinding, FallbackPolicy undefined), then behaviorally (approval burned by lease failure in the pre-fix ordering shape).
+- **Implemented:**
+  - **Canonical Lease:** BindingKind/BindingValue (envelope digest | session id), IssuedAt, TTLSeconds, RevokedAt, Scopes; JSON-tagged persistence (never secrets). `IssueWithBinding`/`IssueSessionWithBinding`/`SecretForBinding` (Q-E007 on mismatch); `per_call` session scope refuses session leases.
+  - **TTL clamp:** broker SessionScope caps (per_call 1m/session 5m/task 1h) + broker MaxTTL + per-tool `downstream_max_ttl_seconds`; mandate `session_scope` stamped by compile and wired to the broker at load.
+  - **Ordering (R02/R07):** HTTP path resolves the lease BEFORE consuming the workflow approval/replay keys; lease/provider failure -> `not_executed` receipt, budget released, approval untouched (falsified end-to-end incl. retry recovery). Connector/child-forward consumption order unchanged (single-use first).
+  - **Fallback (R08):** per-tool `fallback_policy` (deny default; `static_key` declared retry once via env-held static key, recorded as `fallback:static_key`); 401/403 typed rejection error; loader validates enum.
+  - **Redaction + evidence (R06/R09):** downstream bodies redacted of resolved credentials before returning to the agent; downstream receipts carry `lease_id` (+ fallback); broker persistence never contains secrets (falsifier scans receipts + agent response).
+  - **Executor shape (R11):** coverage `PathCoverage.Shape` (executor vs child-forward).
+- **Tests:** new `internal/agentid/p9_brokering_test.go` (7 tests). Two existing test fixtures updated in P8-B style where noted.
+- **Verification:** tier-1/3/4 per RUNBOOK (see commit message). Full suite green.
+- **Not done / limits:** downstream TTL declarations are operator-supplied (R04 partial); executor-deviation alerting beyond the shape field (R11 partial); OAuth token exchange (D-17), sender-constrained leases (D-18).

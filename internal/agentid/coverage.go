@@ -27,6 +27,7 @@ type PathCoverage struct {
 	GateOnPath   bool   `json:"gate_on_path"`
 	ConfigPinned bool   `json:"config_pinned"`
 	Grade        string `json:"grade"`
+	Shape        string `json:"shape"`
 }
 
 type UncoveredPath struct {
@@ -95,6 +96,7 @@ type configDigestInput struct {
 	ChainIDs             []string           `json:"chain_ids,omitempty"`
 	ShadowExpiresAt      string             `json:"shadow_expires_at,omitempty"`
 	ShadowReportPath     string             `json:"shadow_report_path,omitempty"`
+	SessionScope         string             `json:"session_scope,omitempty"`
 	HookBinary           string             `json:"hook_binary,omitempty"`
 	AutoRegisterTools    bool               `json:"auto_register_tools,omitempty"`
 	AutoRegisterSystem   string             `json:"auto_register_system,omitempty"`
@@ -208,7 +210,7 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 		TrustDomainAllowlist: cfg.TrustDomainAllowlist,
 		Tools:                tools, Mode: cfg.Mode, Fleet: cfg.Fleet, AllowUnmapped: cfg.AllowUnmapped,
 		StrictUnmapped: cfg.StrictUnmapped, ChainIDs: chainIDs,
-		ShadowExpiresAt: cfg.ShadowExpiresAt, ShadowReportPath: cfg.ShadowReportPath,
+		ShadowExpiresAt: cfg.ShadowExpiresAt, ShadowReportPath: cfg.ShadowReportPath, SessionScope: cfg.SessionScope,
 		HookBinary:        cfg.HookBinary,
 		AutoRegisterTools: cfg.AutoRegisterTools, AutoRegisterSystem: cfg.AutoRegisterSystem,
 		AttestationBindings: cfg.AttestationBindingsFile, LifecycleDirs: cfg.LifecycleDirs,
@@ -416,10 +418,14 @@ func GenerateCoverageReport(cfg MCPWrapperConfig, evidence CoverageEvidence) Cov
 				grade = "G4"
 			}
 		}
+		shape := "child-forward"
+		if tool.DownstreamURL != "" || tool.Connector != nil {
+			shape = "executor"
+		}
 		report.Paths = append(report.Paths, PathCoverage{
 			Harness: "mcp", Tool: tool.Name, System: tool.System,
 			Custody: custody, NoAlternate: noAlternate, GateOnPath: gateOnPath,
-			ConfigPinned: configOK, Grade: grade,
+			ConfigPinned: configOK, Grade: grade, Shape: shape,
 		})
 		if gradeRank(grade) < gradeRank(worst) {
 			worst = grade
@@ -874,4 +880,16 @@ func ValidateOSConfEvidenceContent(content []byte) error {
 // refused. Extracted for branch-level falsifier tests.
 func dirWritabilityRefused(perm os.FileMode, ownerWritable, groupWritable bool) bool {
 	return perm&0o002 != 0 || ownerWritable || groupWritable
+}
+
+// RedactSecrets replaces every occurrence of each non-empty secret in text
+// with [REDACTED] (P9-R09: secrets never reach logs, receipts, or argv).
+func RedactSecrets(text string, secrets ...string) string {
+	out := text
+	for _, secret := range secrets {
+		if len(secret) >= 4 {
+			out = strings.ReplaceAll(out, secret, "[REDACTED]")
+		}
+	}
+	return out
 }

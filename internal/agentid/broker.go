@@ -23,6 +23,11 @@ type LeaseBroker struct {
 	leases    map[string]*leaseRecord
 	revoked   map[string]bool
 	revokedAt map[string]bool
+	// SessionScope is the mandate session scope (per_call|session|task):
+	// per_call refuses session leases; wider scopes cap lease TTL.
+	SessionScope string
+	// MaxTTL caps every lease TTL regardless of caller request.
+	MaxTTL time.Duration
 	// Dir, when set, persists lease *metadata* (never secrets) to
 	// <Dir>/leases.json so leases survive restart (§4.4 session leases).
 	Dir string
@@ -43,15 +48,29 @@ type persistedLease struct {
 	CredentialEnv string `json:"credential_env"`
 }
 
-// Lease is a scoped, expiring credential grant. Single-action leases
-// (Issue) carry Action; session leases (IssueSession) carry Actions.
+// LeaseBinding binds a lease to the exact authorization it was issued
+// for: envelope digest (per-call) or session id (session lease) (P9-R02/Q-E007).
+type LeaseBinding struct {
+	Kind  string `json:"kind,omitempty"`
+	Value string `json:"value,omitempty"`
+}
+
+// Lease is a scoped, expiring credential grant (canonical P9 §P9.3 shape).
+// Single-action leases (Issue) carry Action; session leases
+// (IssueSession) carry Actions. Scopes mirrors the covered actions.
 type Lease struct {
-	ID        string
-	System    string
-	Action    string
-	Actions   []string
-	ExpiresAt time.Time
-	Revoked   bool
+	ID           string     `json:"id"`
+	System       string     `json:"system"`
+	Action       string     `json:"action"`
+	Actions      []string   `json:"actions,omitempty"`
+	Scopes       []string   `json:"scopes,omitempty"`
+	BindingKind  string     `json:"binding_kind,omitempty"`
+	BindingValue string     `json:"binding_value,omitempty"`
+	IssuedAt     time.Time  `json:"issued_at"`
+	TTLSeconds   int64      `json:"ttl_seconds"`
+	ExpiresAt    time.Time  `json:"expires_at"`
+	Revoked      bool       `json:"revoked"`
+	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
 }
 
 // SecretProvider resolves a credential value for a named env slot.
@@ -179,13 +198,38 @@ func (b *LeaseBroker) checkStatus() error {
 
 // issueLocked resolves the secret and records a lease. Caller holds mu
 // via the public wrappers below (Issue/IssueSession lock separately).
+func (b *LeaseBroker) effectiveTTL(requested time.Duration) time.Duration {
+	ttl := requested
+	var scopeCap time.Duration
+	switch b.SessionScope {
+	case "per_call":
+		scopeCap = time.Minute
+	case "session":
+		scopeCap = 5 * time.Minute
+	case "task":
+		scopeCap = time.Hour
+	}
+	if scopeCap > 0 && ttl > scopeCap {
+		ttl = scopeCap
+	}
+	if b.MaxTTL > 0 && ttl > b.MaxTTL {
+		ttl = b.MaxTTL
+	}
+	return ttl
+}
+
 func (b *LeaseBroker) issueLocked(system, action string, actions []string, credentialEnv string, ttl time.Duration) (Lease, error) {
+	return b.issueBoundLocked(system, action, actions, credentialEnv, ttl, LeaseBinding{})
+}
+
+func (b *LeaseBroker) issueBoundLocked(system, action string, actions []string, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
 	if system == "" || action == "" {
 		return Lease{}, errors.New("lease needs system and action")
 	}
 	if ttl <= 0 {
 		return Lease{}, errors.New("lease TTL must be positive")
 	}
+	ttl = b.effectiveTTL(ttl)
 	if err := b.checkStatus(); err != nil {
 		return Lease{}, err
 	}
@@ -206,9 +250,15 @@ func (b *LeaseBroker) issueLocked(system, action string, actions []string, crede
 		return Lease{}, err
 	}
 	id := "lease_" + hex.EncodeToString(raw)[:16]
+	now := b.now()
+	scopes := actions
+	if len(scopes) == 0 && action != "" {
+		scopes = []string{action}
+	}
 	lease := Lease{
-		ID: id, System: system, Action: action, Actions: actions,
-		ExpiresAt: b.now().Add(ttl),
+		ID: id, System: system, Action: action, Actions: actions, Scopes: scopes,
+		BindingKind: binding.Kind, BindingValue: binding.Value,
+		IssuedAt: now, TTLSeconds: int64(ttl / time.Second), ExpiresAt: now.Add(ttl),
 	}
 	b.leases[id] = &leaseRecord{lease: lease, secret: secret, credentialEnv: credentialEnv, secretResolved: true}
 	b.persistLocked()
@@ -221,9 +271,16 @@ func (b *LeaseBroker) Issue(system, action, credentialEnv string, ttl time.Durat
 	return b.issueLocked(system, action, nil, credentialEnv, ttl)
 }
 
-// IssueSession records one lease covering multiple actions on a system,
-// resolved once and reused until expiry/revocation (wrapper session mode).
-func (b *LeaseBroker) IssueSession(system string, actions []string, credentialEnv string, ttl time.Duration) (Lease, error) {
+// IssueWithBinding is Issue with an explicit envelope/session binding.
+func (b *LeaseBroker) IssueWithBinding(system, action, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
+	return b.issueBoundLocked(system, action, nil, credentialEnv, ttl, binding)
+}
+
+// IssueSessionWithBinding is IssueSession with an explicit session binding.
+func (b *LeaseBroker) IssueSessionWithBinding(system string, actions []string, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
+	if b.SessionScope == "per_call" {
+		return Lease{}, errors.New("session lease refused: mandate session scope is per_call")
+	}
 	if len(actions) == 0 {
 		return Lease{}, errors.New("session lease needs at least one action")
 	}
@@ -238,7 +295,13 @@ func (b *LeaseBroker) IssueSession(system string, actions []string, credentialEn
 			uniq = append(uniq, a)
 		}
 	}
-	return b.issueLocked(system, uniq[0], uniq, credentialEnv, ttl)
+	return b.issueBoundLocked(system, uniq[0], uniq, credentialEnv, ttl, binding)
+}
+
+// IssueSession records one lease covering multiple actions on a system,
+// resolved once and reused until expiry/revocation (wrapper session mode).
+func (b *LeaseBroker) IssueSession(system string, actions []string, credentialEnv string, ttl time.Duration) (Lease, error) {
+	return b.IssueSessionWithBinding(system, actions, credentialEnv, ttl, LeaseBinding{})
 }
 
 // SecretFor returns the credential only when the lease's scope covers
@@ -275,6 +338,58 @@ func (b *LeaseBroker) SecretFor(leaseID, action string) (string, error) {
 	return b.resolveLocked(rec)
 }
 
+// SecretForBinding is SecretFor plus binding enforcement (Q-E007): a
+// per-call lease only resolves for its envelope digest, a session lease
+// only for its session id. Empty binding matches only unbound leases.
+func (b *LeaseBroker) SecretForBinding(leaseID, action string, binding LeaseBinding) (string, error) {
+	if err := b.checkStatus(); err != nil {
+		return "", err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rec, ok := b.leases[leaseID]
+	if !ok {
+		return "", errors.New("unknown lease")
+	}
+	if rec.lease.BindingKind != binding.Kind || rec.lease.BindingValue != binding.Value {
+		return "", fmt.Errorf("Q-E007: lease binding mismatch (lease %s/%q, presented %s/%q)", rec.lease.BindingKind, rec.lease.BindingValue, binding.Kind, binding.Value)
+	}
+	// Scope + expiry/revocation checks mirror SecretFor.
+	if rec.lease.Revoked || b.revoked[rec.lease.System] {
+		return "", errors.New("lease revoked")
+	}
+	if !b.now().Before(rec.lease.ExpiresAt) {
+		return "", errors.New("lease expired")
+	}
+	if len(rec.lease.Actions) > 0 {
+		found := false
+		for _, a := range rec.lease.Actions {
+			if a == action {
+				found = true
+			}
+		}
+		if !found {
+			return "", fmt.Errorf("lease does not cover action %s", action)
+		}
+	} else if rec.lease.Action != "" && rec.lease.Action != action {
+		return "", fmt.Errorf("lease does not cover action %s", action)
+	}
+	return b.resolveLocked(rec)
+}
+
+// StaticSecret resolves the raw static credential for a system without a
+// lease (declared fallback path only, P9-R08). It reads the env-held static
+// key directly: scoped leases may come from a token-exchange provider
+// while the static fallback is the long-lived env credential. When the
+// provider is env-based both are equal and the caller's equality check
+// skips the pointless retry.
+func (b *LeaseBroker) StaticSecret(credentialEnv string) (string, error) {
+	if err := b.checkStatus(); err != nil {
+		return "", err
+	}
+	return os.Getenv(credentialEnv), nil
+}
+
 // Secret returns the credential bound to a live lease. Expired, revoked,
 // system-revoked, or unknown leases fail closed.
 func (b *LeaseBroker) Secret(leaseID string) (string, error) {
@@ -299,6 +414,8 @@ func (b *LeaseBroker) Revoke(leaseID string) bool {
 		return false
 	}
 	rec.lease.Revoked = true
+	now := b.now()
+	rec.lease.RevokedAt = &now
 	b.persistLocked()
 	return true
 }
@@ -310,6 +427,13 @@ func (b *LeaseBroker) RevokeSystem(system string) {
 	defer b.mu.Unlock()
 	b.revoked[system] = true
 	b.revokedAt[system] = true
+	now := b.now()
+	for _, rec := range b.leases {
+		if rec.lease.System == system && !rec.lease.Revoked {
+			rec.lease.Revoked = true
+			rec.lease.RevokedAt = &now
+		}
+	}
 	b.persistLocked()
 }
 
