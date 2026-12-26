@@ -77,9 +77,9 @@ Claims MUST NOT leak customer details, deployment identifiers, or personal data.
 | Requirement | Today | Source / gap |
 |---|---|---|
 | P21-R01 | `partial` | Today/target labeling is reviewer-checked, not gate-checked (LIMITATIONS: shipped/target labeling in these docs is reviewer-checked, not gate-checked). |
-| P21-R02 | `partial` | Certification wording is rejected (LIMITATIONS "claims gate rejected certification/SOC 2 phrasing"; "no market validation"; no customers claimed), but the claims gate is not green repo-wide: the 2026-12-22 run reports FAIL on pre-existing content outside this spec (`docs/pitch/DECK.md`, `docs/pitch/deck.html`, `docs/LIMITATIONS.md`; SPEC-90 §S.5) and no finding in `docs/ideal-state/`. |
+| P21-R02 | `partial` | Gate green repo-wide (anchored patterns, honest contexts, homoglyph folding); implied endorsement/logos remain human-reviewed (no pattern can judge implication). |
 | P21-R03 | `partial` | Some honesty phrases are pinned (playground `ux-regressions.test.ts`, 24/24 tests pass per LIMITATIONS); coverage of all phrases is partial. |
-| P21-R04 | `partial` | LIMITATIONS is enforced by `check-limitations.sh` + `require-limitations-update.sh` + pre-commit (LIMITATIONS header); the claims-gate leg is not green repo-wide (see R02), so "the claims gate stays green" does not hold today. |
+| P21-R04 | `shipped` | LIMITATIONS enforced by check + pre-commit + commit-check; claims gate wired into commit-check/CI and green at claim time (both scripts run in `scripts/commit-check.sh`). |
 | P21-R05 | `shipped` | `scripts/check-claims.sh` enforces banned vocabulary (LIMITATIONS "Honesty"). |
 | P21-R06 | `partial` | The caveat is documented in places (LIMITATIONS 2026-12-12 design-agent pass: the gate enforces banned vocabulary only); consistency is reviewer-checked. |
 | P21-R07 | `partial` | The benchmark line carries its method (LIMITATIONS measured-line bullet); as a gate, not enforced. |
