@@ -3097,18 +3097,49 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 		}
 		dec["mode"] = "shadow"
 		dec["shadow_verdict"] = verdict
-		dec["trial_authority"] = "operator_shadow_config expires=" + w.config.ShadowExpiresAt + " config_digest=" + w.configDigest
+		digest := w.configDigest
+		if digest == "" {
+			digest = EffectiveConfigDigest(w.config)
+		}
+		dec["trial_authority"] = "operator_shadow_config expires=" + w.config.ShadowExpiresAt + " config_digest=" + digest
 	}
 	r.Decision = dec
-	if w.config.Signer != nil {
+	sign := func() error {
+		if w.config.Signer == nil {
+			return nil
+		}
 		sig, err := w.config.Signer.Sign(r.Body())
 		if err != nil {
 			return err
 		}
 		r.Signature = &sig
 		r.Signatures = nil
+		return nil
 	}
-	return w.ledger.Append(&r)
+	if err := sign(); err != nil {
+		return err
+	}
+	if err := w.ledger.Append(&r); err != nil && strings.Contains(err.Error(), "CN-E006") {
+		// Concurrent writer advanced the head: retry the append only
+		// (never the effect) against the fresh head, re-signed.
+		head := stringsRepeatedZero
+		if n := len(w.ledger.Receipts); n > 0 {
+			h, herr := w.ledger.Receipts[n-1].Hash()
+			if herr != nil {
+				return herr
+			}
+			head = h
+		}
+		r.PrevHash = head
+		r.ID = ""
+		if err := sign(); err != nil {
+			return err
+		}
+		return w.ledger.Append(&r)
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 // appendDenialReceipt mints a signed denial receipt for failures that

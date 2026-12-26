@@ -3,7 +3,7 @@
 # P12. Concurrency, replay and crashes are safe
 
 **Rev 2026-12-22:** per-action consumption is explicit even under a session lease (adversarial review finding 13, with P9-R02).
-**Rev 2026-12-26 (P12-A):** shipped: downstream timeout -> first-class `unknown` (CN-E003, no budget release); orphan-intent recovery scanner at wrapper construction (CN-E004 not_executed / CN-E005 unknown from budget evidence); production CN-E007 refusal without durable approval store; N=16 parallel same-approval gate falsifier; claims-scan falsifier; real SIGKILL subprocess crash-recovery test; CI -race covers the named P12 concurrency tests incl. the kill-9 subprocess recovery test. Remaining: unified ConsumptionStore interface, durable approval wiring in loader defaults, multi-process append serialization (flock/CAS), structured IntentRecord/started_at.
+**Rev 2026-12-26 (P12-A):** shipped: downstream timeout -> first-class `unknown` (CN-E003, no budget release); orphan-intent recovery scanner at wrapper construction (CN-E004 not_executed / CN-E005 unknown from budget evidence); production CN-E007 refusal without durable approval store; N=16 parallel same-approval gate falsifier; claims-scan lint tripwire; real SIGKILL subprocess crash-recovery test; CI -race covers the named P12 concurrency tests incl. the kill-9 subprocess recovery test. Remaining: unified ConsumptionStore interface, durable approval wiring in loader defaults, multi-process append serialization (flock/CAS), structured IntentRecord/started_at. Recovery matches result receipts by stamped intent id (`intent_receipt_id`); pre-stamp legacy results do not suppress recovery, so a legacy completed intent may receive one additional evidence-decided recovery receipt at first post-upgrade construction (bounded: stamp and recovery shipped together, no release intervened).
 
 **Rev 2026-12-22 (round 3):** R04, §3 recovery and CN-E004 now agree: consume-without-execute recovers `not_executed` when the intent proves execution never started, otherwise `unknown`; execute-without-result recovers `unknown` (pass-3 P3-12).
 
@@ -103,7 +103,7 @@ Intent records hold digests, not payloads. Reconciliation records MUST reference
 | P12-R06 | `partial` | No exactly-once claim is made (LIMITATIONS repeats "NOT exactly-once downstream"); at-most-once for the authorization side is not proven beyond the narrow replay marker (LIMITATIONS F2). |
 | P12-R07 | `partial` | Fail-closed on policy unavailable ships; store-unavailable-specific behavior is not recorded. |
 | P12-R08 | `partial` | Production consequential load refuses without durable approval consumption (CN-E007: approval_store_dir or durable workflow); budget-store refusal already shipped. Loader defaults still do not auto-wire approval_store_dir. |
-| P12-R09 | `partial` | `mcp` serializes `Act` receipt append (`w.mu`); a full no-fork guarantee across processes is not proven. |
+| P12-R09 | `partial` | In-process appends serialize (`Ledger.mu`); sink-backed ledgers take an exclusive cross-process file lock, sync the tail, and conflict signed stale appends (CN-E006, retry-append-only with re-sign in `appendDownstreamResult`) — two-instance single-host falsifier. Multi-region/CAS merge remains deferred (D4). |
 | P12-R10 | `partial` | Real SIGKILL subprocess crash-recovery falsifier + simulated crash-point recovery tests; CI -race covers P12 concurrency tests. Full matrix (every crash point incl. torn append) remains. |
 
 ## P12.11 Open questions

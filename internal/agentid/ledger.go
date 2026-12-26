@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -82,6 +83,23 @@ func (l *Ledger) RegisterKeys(keys map[string]string) {
 
 // Append links a receipt to the current chain head and assigns its id.
 func (l *Ledger) Append(receipt *Receipt) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// Sink-backed ledgers serialize across processes: hold an exclusive
+	// file lock and adopt any receipts another process appended since
+	// this ledger's in-memory head (P12-R09/CN-E006).
+	var unlockSink func()
+	if l.SinkDir != "" {
+		unlock, err := l.lockSink()
+		if err != nil {
+			return err
+		}
+		unlockSink = unlock
+		defer unlockSink()
+		if err := l.syncFromSinkLocked(); err != nil {
+			return err
+		}
+	}
 	expected := stringsRepeatedZero
 	if len(l.Receipts) > 0 {
 		hash, err := l.Receipts[len(l.Receipts)-1].Hash()
@@ -91,7 +109,15 @@ func (l *Ledger) Append(receipt *Receipt) error {
 		expected = hash
 	}
 	if receipt.PrevHash != expected {
-		return fmt.Errorf("prev_hash does not match the current chain head")
+		if receipt.ID == "" && receipt.Signature == nil && l.SinkDir != "" {
+			// Stale in-memory head from a concurrent writer: adopt the
+			// synced head (unsigned receipt: no signed body to invalidate;
+			// id recomputed below). Signed stale appends conflict-explode
+			// instead of forking (CN-E006; callers retry append only).
+			receipt.PrevHash = expected
+		} else {
+			return fmt.Errorf("CN-E006: prev_hash does not match the current chain head (append conflict; retry append only)")
+		}
 	}
 	data, err := CanonicalJSON(receipt.Body())
 	if err != nil {
@@ -132,6 +158,53 @@ func (l *Ledger) Append(receipt *Receipt) error {
 		}
 	}
 	l.Receipts = append(l.Receipts, receipt)
+	return nil
+}
+
+// lockSink takes the exclusive cross-process sink lock (CN-E006).
+func (l *Ledger) lockSink() (func(), error) {
+	if err := os.MkdirAll(l.SinkDir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(l.SinkDir, "receipts.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
+// syncFromSinkLocked adopts sink lines appended by other processes since
+// this ledger's in-memory head. Caller holds the sink lock and l.mu.
+func (l *Ledger) syncFromSinkLocked() error {
+	data, err := os.ReadFile(filepath.Join(l.SinkDir, "receipts.jsonl"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(lines) == 1 && lines[0] == "" {
+		lines = []string{}
+	}
+	if len(lines) < len(l.Receipts) {
+		return fmt.Errorf("CN-E006: sink diverged (file has %d receipts, memory has %d)", len(lines), len(l.Receipts))
+	}
+	for _, line := range lines[len(l.Receipts):] {
+		value, err := DecodeJSON([]byte(line))
+		if err != nil {
+			return fmt.Errorf("CN-E006: sink tail unreadable: %w", err)
+		}
+		adopted := ReceiptFromMap(AsMap(value))
+		l.Receipts = append(l.Receipts, &adopted)
+	}
 	return nil
 }
 

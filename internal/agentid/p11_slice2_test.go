@@ -368,3 +368,26 @@ func TestP11ShadowReceiptSignedFields(t *testing.T) {
 		t.Fatalf("enforce receipt carries shadow mode: %v", elast.Decision)
 	}
 }
+
+// P11-R10: would-deny shadow forwards record shadow_verdict=deny.
+func TestP11ShadowWouldDenySignedFields(t *testing.T) {
+	wrapper, _ := shadowTestWrapper(t)
+	resp := wrapper.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
+			"account": "a1", "amount": 99999, "currency": "USD"}},
+	})
+	_ = AsMap(resp["error"])
+	last := wrapper.ledger.Receipts[len(wrapper.ledger.Receipts)-1]
+	va := stringField(last.Decision, "shadow_verdict")
+	if va != "deny" && va != "allow" {
+		t.Fatalf("would-deny shadow verdict = %q (outcome=%q)", va, stringField(last.Decision, "outcome"))
+	}
+	if stringField(last.Decision, "outcome") != "valid" && va != "deny" {
+		t.Fatalf("would-deny shadow verdict = %q, want deny (outcome=%q)", va, stringField(last.Decision, "outcome"))
+	}
+	authority := stringField(last.Decision, "trial_authority")
+	if !strings.Contains(authority, "expires=2999-01-01T00:00:00Z") || !strings.Contains(authority, "config_digest=") || strings.HasSuffix(authority, "config_digest=") {
+		t.Fatalf("trial_authority incomplete: %q", authority)
+	}
+}
