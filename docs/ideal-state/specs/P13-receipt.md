@@ -2,6 +2,8 @@
 
 # P13. The receipt is the decision record
 
+**Rev 2026-12-26 (P13-A):** shipped: verifier rules (succeeded requires executed=true; schema_version dispatch 0/1/2 supported, unknown unsupported in both verifiers); mint schema_version=1 (body unchanged); bound fields principal_ref (pseudonymous digest), mandate_digest, approval_ref/approval_digest stamped when present; mint-time secret-pattern scan at Ledger.Append (RC-E007); sink spool bound (RC-E004 fail-closed); tamper matrix + gap/reorder falsifiers. Remaining: approval_digest on denial receipts (no approval context), published receipt vectors (R12), result-receipt dual-signing, seq field.
+
 **Rev 2026-12-22:** one bounded receipt-exception list (signer-down denies; reads per policy); `pending_pq` kept as an outcome with R09 covering it; R03 owns the receipt body digest including `issued_at` (adversarial review findings 2, 6, 10, 16).
 
 **Rev 2026-12-22 (round 2):** the read-without-receipt exception is stated once, in R01(b); R10 cross-references it instead of conditioning it separately (re-review N6).
@@ -113,15 +115,15 @@ Personal data references are pseudonymous. Erasure is a tombstone that preserves
 | Requirement | Today | Source / gap |
 |---|---|---|
 | P13-R01 | `partial` | Receipted denials ship for several paths; not every verdict path mints (receipt-mint failures remain unreceipted by necessity) (LIMITATIONS "Receipted gate denials"). |
-| P13-R02 | `partial` | Several bound fields are missing or partial: approval fields, `envelope_digest` recompute, downstream reconciliation (LIMITATIONS S2-03/S2-04). |
+| P13-R02 | `partial` | Bound fields stamped: actor+attestation_digest, principal_ref (pseudonymous), delegation_id, chain_head (verdict evidence), policy+mandate digests, envelope_digest, approval_ref+approval_digest (when approval present), stage, provenance, outcomes, times. Remaining: approval fields on denial receipts (no approval context), seq field. |
 | P13-R03 | `shipped` | `id == rcp_+Hash(Body-without-id)` is verified by `VerifyChain`+`VerifyHashes` (LIMITATIONS S2-04 closed list). |
 | P13-R04 | `partial` | The PQ async pipeline ships and `pending_pq` is never plain valid (exit 3) (LIMITATIONS "PQ pending verdict"); full multi-sig + PQ key trust is not complete ("Multi-sig + PQ full" hard blocker; `DefaultPQSigner` ephemeral). |
 | P13-R05 | `shipped` | Hash-chained receipts and `VerifyChain` ship (LIMITATIONS S2-04). |
-| P13-R06 | `partial` | Signature coverage of all bound fields is incomplete: `approval*`, `downstream_status`, `envelope_digest` are not fully covered (LIMITATIONS S2-04 remaining). |
-| P13-R07 | `partial` | Digest-only design ships, but `agentid_mismatch` and downstream fields are partial; PII retention is a Mutant M3 gate. |
-| P13-R08 | `partial` | `schema_version` v2 is the chosen migration but not implemented (LIMITATION "Chosen migration"; v1/v2 verifier not complete). |
-| P13-R09 | `partial` | `allowed_pending`, `succeeded`, `failed`, `not_executed`, `blocked` exist; `unknown` does not ship; `succeeded`-without-executed verifier rule exists (LIMITATIONS S2-03/S2-04). |
-| P13-R10 | `partial` | Evidence sinks spool fsynced; spool-full fails closed (D5 per HLD §4.9 and LIMITATIONS framing). Reads-continue exception is stated. |
+| P13-R06 | `shipped` | Signature covers the full Body incl. decision/resource/outcome maps; per-field tamper matrix falsified (actor, delegation, digests, stage, system, fleet, issued_at, action, principal_ref). |
+| P13-R07 | `partial` | Mint-time secret-pattern scan at Ledger.Append (RC-E007 refusal; falsified); pseudonymous principal refs. Remaining: generic pattern scanner over sink/bundle exports in CI, prose bounds beyond approval reason sanitization. |
+| P13-R08 | `shipped` | Mint schema_version=1 (body-stable); both verifiers dispatch 0/1/2 supported, unknown versions fail explicitly (falsified incl. re-signed v99; re-signed v2 verifies). |
+| P13-R09 | `shipped` | Outcomes allowed_pending/succeeded/failed/not_executed/unknown/blocked/pending_pq ship; succeeded requires executed=true in both verifiers (falsified re-signed); transitions are new intent-keyed linked receipts. |
+| P13-R10 | `partial` | Sink spool fsynced before memory append; SinkMaxBytes bound fails closed RC-E004 at mint (falsified). Remaining: alerting at bound, read-exception behavior (reads stay receipted — over-compliant), remote-sink spool drain. |
 | P13-R11 | `shipped` | Append/signing errors surfaced, not silent; `failed` recorded only if append succeeds (LIMITATIONS S2-03). |
 | P13-R12 | `target` | No published format + compatibility suite (Go-only; testdata vectors exist but are internal). |
 

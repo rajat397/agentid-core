@@ -246,6 +246,17 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		decision["policy_digest"] = opts.ConfigDigest
 	}
 	decision["verdict"] = result.Verdict.ToMap()
+	if opts.MandateHead != "" {
+		decision["mandate_digest"] = opts.MandateHead
+	}
+	if opts.Approval != nil {
+		if approvalData, aerr := CanonicalJSON(opts.Approval); aerr == nil {
+			decision["approval_digest"] = DigestSHA256(approvalData)
+		}
+		if ref := stringField(opts.Approval, "id"); ref != "" {
+			decision["approval_ref"] = ref
+		}
+	}
 	if result.Outcome == "valid" {
 		decision["result"] = "allowed"
 	}
@@ -280,11 +291,12 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		actor["attestation_digest"] = DigestSHA256(attestationJSON)
 	}
 	receipt := &Receipt{
-		IssuedAt:     issuedAtString(opts.At),
-		Fleet:        fleet,
-		Actor:        actor,
-		DelegationID: leaf.ID,
-		Action:       stringField(action, "action"),
+		SchemaVersion: 1,
+		IssuedAt:      issuedAtString(opts.At),
+		Fleet:         fleet,
+		Actor:         actor,
+		DelegationID:  leaf.ID,
+		Action:        stringField(action, "action"),
 		Resource: map[string]any{
 			"stage":      envelope.Stage,
 			"type":       action["resource_type"],
@@ -301,6 +313,11 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 			"tool_schema_digest":   envelope.ToolSchemaDigest,
 			"tool_manifest_digest": envelope.ToolManifestDigest,
 			"policy_digest":        envelope.PolicyDigest,
+			// P13-R02 bound fields: pseudonymous principal reference.
+			"principal_ref": map[string]any{
+				"type":   stringField(leaf.Subject, "type"),
+				"digest": PseudonymousID(stringField(leaf.Subject, "id")),
+			},
 		},
 		Decision: decision,
 		Outcome: map[string]any{

@@ -129,6 +129,14 @@ func VerifyReceiptExternal(receipt Receipt, keys map[string]string) verifyRespon
 	} else {
 		add("receipt_id", receipt.ID == "rcp_"+bodyHash, "id must be full body digest")
 	}
+	// P13-R08: schema versions dispatch explicitly; unknown versions are
+	// unsupported results, never best-effort parses.
+	add("schema_supported", receipt.SchemaVersion >= 0 && receipt.SchemaVersion <= 2,
+		"receipt schema_version must be a supported version (0, 1, 2)")
+	// P13-R09: succeeded requires executed=true.
+	if stringField(receipt.Outcome, "status") == "succeeded" {
+		add("outcome_executed", receipt.Outcome["executed"] == true, "succeeded outcome requires executed=true")
+	}
 	decision := AsMap(receipt.Decision)
 	profileDigest := stringField(decision, "profile_digest")
 	add("signature_alg", receipt.SignatureAlg != "" && receipt.Signature != nil && receipt.SignatureAlg == receipt.Signature.Alg, "signature_alg must match signature.alg")

@@ -83,6 +83,9 @@ type MCPWrapperConfig struct {
 	// ApprovalStoreDir persists durable approval-consumption markers;
 	// production consequential paths require it or a durable workflow (P12-R08).
 	ApprovalStoreDir string
+	// SinkMaxBytes bounds the local receipt spool (RC-E004 fail-closed);
+	// 0 = unbounded.
+	SinkMaxBytes int64
 	// Consumption, when set, overrides replay-key claims (P12 §P12.3);
 	// nil uses the ledger (with ApprovalStoreDir durability).
 	Consumption       ConsumptionStore
@@ -430,6 +433,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	}
 	if ledger.ApprovalStoreDir == "" && config.ApprovalStoreDir != "" {
 		ledger.ApprovalStoreDir = config.ApprovalStoreDir
+	}
+	if ledger.SinkMaxBytes == 0 && config.SinkMaxBytes != 0 {
+		ledger.SinkMaxBytes = config.SinkMaxBytes
 	}
 	if config.BudgetStore != nil {
 		if err := config.BudgetStore.RegisterChainCaps(config.Chain); err != nil {
@@ -3206,16 +3212,26 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 	if w.configDigest != "" {
 		decision["policy_digest"] = w.configDigest
 	}
+	if w.config.MandateDigest != "" {
+		decision["mandate_digest"] = w.config.MandateDigest
+	}
 	if len(obligations) > 0 {
 		decision["obligations"] = obligations
 	}
 	receipt := &Receipt{
-		IssuedAt:     w.now().UTC().Format(timeLayout),
-		Fleet:        fleet,
-		Actor:        map[string]any{"spiffe_id": stringField(leaf.Actor, "spiffe_id"), "agent_id": stringField(leaf.Actor, "id"), "credential_kid": leaf.Signature.Kid},
-		DelegationID: leaf.ID,
-		Action:       actionName,
-		Resource:     map[string]any{"system": system},
+		SchemaVersion: 1,
+		IssuedAt:      w.now().UTC().Format(timeLayout),
+		Fleet:         fleet,
+		Actor:         map[string]any{"spiffe_id": stringField(leaf.Actor, "spiffe_id"), "agent_id": stringField(leaf.Actor, "id"), "credential_kid": leaf.Signature.Kid},
+		DelegationID:  leaf.ID,
+		Action:        actionName,
+		Resource: map[string]any{
+			"system": system,
+			"principal_ref": map[string]any{
+				"type":   stringField(leaf.Subject, "type"),
+				"digest": PseudonymousID(stringField(leaf.Subject, "id")),
+			},
+		},
 		Decision:     decision,
 		Outcome:      map[string]any{"status": "blocked", "blocked": true},
 		ActionType:   "observed",

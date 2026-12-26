@@ -28,6 +28,9 @@ type Ledger struct {
 	// failure fails the mint and leaves the chain untouched (§4.7 ack =
 	// fsynced spool append). Empty = in-memory only.
 	SinkDir string
+	// SinkMaxBytes, when >0, bounds the local spool: appends beyond the
+	// bound fail closed (RC-E004) instead of growing without limit.
+	SinkMaxBytes int64
 	// WebhookURL, when set, POSTs each receipt JSON to this endpoint
 	// after spooling. With a spool the webhook is best-effort (spool is
 	// the durable record); webhook-only failure fails the mint.
@@ -127,6 +130,9 @@ func (l *Ledger) Append(receipt *Receipt) error {
 	data, err := CanonicalJSON(receipt.Body())
 	if err != nil {
 		return err
+	}
+	if hit := scanReceiptSecrets(data); hit != "" {
+		return fmt.Errorf("RC-E007: receipt body contains secret-like material (%s); refusing mint", hit)
 	}
 	wantID := "rcp_" + DigestSHA256(data)
 	if receipt.ID == "" {
@@ -261,6 +267,15 @@ func (l *Ledger) appendToSink(receipt *Receipt) error {
 	if err := os.MkdirAll(l.SinkDir, 0o700); err != nil {
 		return err
 	}
+	if l.SinkMaxBytes > 0 {
+		var size int64
+		if info, serr := os.Stat(filepath.Join(l.SinkDir, "receipts.jsonl")); serr == nil {
+			size = info.Size()
+		}
+		if size+int64(len(line))+1 > l.SinkMaxBytes {
+			return fmt.Errorf("RC-E004: sink spool full (%d+%d > %d bytes)", size, len(line)+1, l.SinkMaxBytes)
+		}
+	}
 	f, err := os.OpenFile(filepath.Join(l.SinkDir, "receipts.jsonl"),
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -367,6 +382,12 @@ func (l *Ledger) VerifyChain(publicKeys map[string]string) []string {
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("receipt[%d] hash failed: %v", i, err))
 			break
+		}
+		if receipt.SchemaVersion < 0 || receipt.SchemaVersion > 2 {
+			problems = append(problems, fmt.Sprintf("receipt[%d] unsupported schema_version %d", i, receipt.SchemaVersion))
+		}
+		if stringField(receipt.Outcome, "status") == "succeeded" && receipt.Outcome["executed"] != true {
+			problems = append(problems, fmt.Sprintf("receipt[%d] succeeded without executed=true (P13-R09)", i))
 		}
 		// S2-04: id integrity — id == "rcp_" + Hash(Body-without-id), full digest.
 		problems = append(problems, checkReceiptID(receipt, hash, i)...)
@@ -735,4 +756,22 @@ func (l *Ledger) putS3Object(receipt *Receipt) error {
 
 func signS3Request(req *http.Request, accessKey, secretKey, region, dateStamp, amzDate, payloadHashHex string) {
 	signSigV4Request(req, "s3", accessKey, secretKey, region, dateStamp, amzDate, payloadHashHex)
+}
+
+// secretPatterns are high-confidence credential markers; a receipt body
+// (canonical JSON) containing any of them is refused at mint (P13-R07).
+var secretPatterns = []string{
+	"bearer ", "password=", "password:", "api_key", "api-key",
+	"client_secret", "secret=", "sk-", "-----begin", "aws_access_key_id",
+}
+
+// scanReceiptSecrets returns the matched pattern, or "" when clean.
+func scanReceiptSecrets(body []byte) string {
+	lower := strings.ToLower(string(body))
+	for _, pattern := range secretPatterns {
+		if strings.Contains(lower, pattern) {
+			return pattern
+		}
+	}
+	return ""
 }
