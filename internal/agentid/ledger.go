@@ -777,10 +777,10 @@ func signS3Request(req *http.Request, accessKey, secretKey, region, dateStamp, a
 // (P13-R07). Near-miss prose ("task-42", "api_key rotation") must pass.
 var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)bearer\s+[a-z0-9\-_\.=]{12,}`),
-	regexp.MustCompile(`(?i)password"?\s*[:=]`),
-	regexp.MustCompile(`(?i)api[_-]?key"?\s*[:=]`),
-	regexp.MustCompile(`(?i)client[_-]?secret"?\s*[:=]`),
-	regexp.MustCompile(`(?i)secret"?\s*[:=]\s*\S{6,}`),
+	regexp.MustCompile(`(?i)password\\?"?\s*[:=]`),
+	regexp.MustCompile(`(?i)api[_-]?key\\?"?\s*[:=]`),
+	regexp.MustCompile(`(?i)client[_-]?secret\\?"?\s*[:=]`),
+	regexp.MustCompile(`(?i)secret\\?"?\s*[:=]\s*\S{6,}`),
 	regexp.MustCompile(`(?i)sk-[a-z0-9_-]{16,}`),
 	regexp.MustCompile(`-----begin`),
 	regexp.MustCompile(`(?i)aws_access_key_id\s*[:=]`),
