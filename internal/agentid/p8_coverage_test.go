@@ -1579,3 +1579,92 @@ func TestP8WriteInitialShadowReportHelper(t *testing.T) {
 		t.Fatal("startup write to unwritable path succeeded")
 	}
 }
+
+// P8-B round-9 finding 2: ReloadFrom retry half — after a refused reload, a
+// corrected file reloads cleanly with concluded+active history, no dupes.
+func TestP8ReloadFromRetryAfterRefusal(t *testing.T) {
+	dir := compileBundleDir(t)
+	path := filepath.Join(dir, "mcp.json")
+	goodReport := filepath.Join(t.TempDir(), "report.json")
+	// Serving wrapper starts as shadow with a working report path.
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["mode"] = OperatorModeShadow
+		cfg["shadow_expires_at"] = "2999-01-01T00:00:00Z"
+		cfg["shadow_report_path"] = goodReport
+		delete(cfg, "config_digest_pin")
+	})
+	serving, err := LoadMCPWrapper(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !writeInitialShadowReport(serving, &strings.Builder{}) {
+		t.Fatal("initial serve write failed")
+	}
+	// Break the report path; reload must refuse atomically.
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["shadow_report_path"] = filepath.Join(blocker, "report.json")
+	})
+	if err := serving.ReloadFrom(path); err == nil {
+		t.Fatal("ReloadFrom with unwritable report path succeeded")
+	}
+	if len(serving.ShadowTrials()) != 1 || serving.ShadowTrials()[0].Status != "active" {
+		t.Fatalf("refused ReloadFrom mutated trials: %+v", serving.ShadowTrials())
+	}
+	// Fix the path; retry succeeds with concluded prior + active candidate.
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["shadow_report_path"] = goodReport
+	})
+	if err := serving.ReloadFrom(path); err != nil {
+		t.Fatalf("retry ReloadFrom failed: %v", err)
+	}
+	trials := serving.ShadowTrials()
+	if len(trials) != 2 || trials[0].Status != "concluded" || trials[1].Status != "active" {
+		t.Fatalf("trials after retry = %+v, want concluded+active", trials)
+	}
+	data, err := os.ReadFile(goodReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report ShadowTrialReport
+	if err := DecodeJSONInto(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Trials) != 2 || report.Trials[0].Status != "concluded" {
+		t.Fatalf("persisted report after retry = %+v", report.Trials)
+	}
+}
+
+// P8-B round-9 finding 3: serve entry points fail closed on unwritable
+// shadow report paths before serving/starting children.
+func TestP8ServeEntryPointsFailClosedOnReportPath(t *testing.T) {
+	dir := compileBundleDir(t)
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["mode"] = OperatorModeShadow
+		cfg["shadow_expires_at"] = "2999-01-01T00:00:00Z"
+		cfg["shadow_report_path"] = filepath.Join(blocker, "report.json")
+		delete(cfg, "config_digest_pin")
+	})
+	configPath := filepath.Join(dir, "mcp.json")
+	var stdout, stderr strings.Builder
+	if code := cmdHookServe([]string{"--config", configPath, "--addr", "127.0.0.1:0"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("hook-serve unwritable report exit=%d stderr=%s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := cmdWrap([]string{"--config", configPath, "--", "true"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("wrap unwritable report exit=%d stderr=%s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := cmdClaudeHook([]string{"--config", configPath}, &stdout, &stderr); code != 1 {
+		t.Fatalf("claude-hook unwritable report exit=%d stderr=%s", code, stderr.String())
+	}
+}

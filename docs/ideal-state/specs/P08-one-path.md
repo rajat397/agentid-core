@@ -119,7 +119,7 @@ Coverage reports contain harness/tool names and owners: internal operational dat
 | P8-R08 | `shipped` | `wrap` children receive `ScrubChildEnv` output (configured credential names + credential-shaped names removed); reserved authority fields are stripped per P5/P10 (existing). |
 | P8-R09 | `shipped` | Static-key downstreams: the gate resolves the credential server-side (`resolveCredential`) and executes the downstream call itself; the agent/child never receives the key (also env-scrubbed in wrap mode). Richer broker-executor/lease machinery is P9. |
 | P8-R10 | `partial` | Alternate-credential checklist findings (env shape, known credential files, configured-name absence) grade-fail paths to UNCOVERED via doctor inspection input (NC1 falsifier). Arbitrary host hunting (metadata endpoints, unknown sibling configs) remains deployment inspection evidence (DEFERRED.md). |
-| P8-R11 | `partial` | G3/G4 grade only from evidence digests bound into the report (`EgressEvidenceDigest`/`OSConfEvidenceDigest` fields, part of the evidence digest); doctor takes real artifact files (`--egress-evidence-file`, `--os-evidence-file`), never plain strings. Artifact content semantics and reproducible template documents remain deployment work (D-15). |
+| P8-R11 | `partial` | G3/G4 grade only from evidence digests bound into the report (`EgressEvidenceDigest`/`OSConfEvidenceDigest` fields, part of the evidence digest); doctor takes real artifact files (`--egress-evidence-file`, `--os-evidence-file`), never plain strings. Artifact templates and semantic validators shipped (`docs/reference/coverage-evidence.md`); artifact *production* against a live deployment remains (D-15 narrowed). |
 
 ## P8.11 Open questions
 

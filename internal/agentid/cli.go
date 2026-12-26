@@ -3579,6 +3579,12 @@ func cmdClaudeHook(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	// One-shot hook processes persist their trial record too (fail closed
+	// before deciding): a shadow deployment must never lose trial history
+	// merely because the entry point is per-invocation.
+	if !writeInitialShadowReport(wrapper, stderr) {
+		return 1
+	}
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

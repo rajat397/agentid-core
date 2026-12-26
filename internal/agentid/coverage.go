@@ -777,12 +777,28 @@ func writeShadowReportTo(path string, trials []ShadowTrial) (string, error) {
 		}
 	}
 	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, append(data, '\n'), 0644); err != nil {
+	tmpFile, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tmpFile.Write(append(data, '\n')); err != nil {
+		tmpFile.Close()
+		return "", err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		tmpFile.Close()
+		return "", err
+	}
+	if err := tmpFile.Close(); err != nil {
 		return "", err
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
 		return "", err
+	}
+	if dirHandle, err := os.Open(filepath.Dir(path)); err == nil {
+		_ = dirHandle.Sync()
+		dirHandle.Close()
 	}
 	return report.Digest, nil
 }

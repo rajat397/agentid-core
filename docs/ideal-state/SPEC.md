@@ -1109,7 +1109,7 @@ Coverage reports contain harness/tool names and owners: internal operational dat
 | P8-R08 | `shipped` | `wrap` children run with scrubbed env (configured + credential-shaped names removed, snapshot-aware); reserved authority fields stripped (P5/P10). |
 | P8-R09 | `shipped` | Gate resolves static credentials server-side and executes downstream calls itself; agent/child never receives the key (wrap scrub enforced). |
 | P8-R10 | `partial` | Alternate-credential checklist (env shape + known files + configured-name absence) grade-fails paths via doctor inspection input; arbitrary host credential hunting remains deployment inspection. |
-| P8-R11 | `partial` | Evidence-file digests bind G3/G4 to real artifacts; reproducible template documents remain (D-15). |
+| P8-R11 | `partial` | Evidence-file digests bind G3/G4 to real artifacts; templates shipped in `docs/reference/coverage-evidence.md`; artifact production remains (D-15 narrowed). |
 
 ## P8.11 Open questions
 
