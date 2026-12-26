@@ -42,12 +42,12 @@ func TestClaimsRegisterMatchesEnforcement(t *testing.T) {
 	for _, m := range regexp.MustCompile(`rule "(R[0-9]+)"`).FindAllSubmatch(script, -1) {
 		ruleInScript[string(m[1])] = true
 	}
-	// R8/R9 are delegated/process rules (not grep patterns): R8 delegates
-	// to check-limitations.sh, R9 checks the update-script presence.
-	if strings.Contains(string(script), "check-limitations.sh") {
+	// R8/R9 are delegated/process rules: credit only on real invocation
+	// lines (not mere mentions in allowlists/comments).
+	if regexp.MustCompile(`(?m)^if bash .*check-limitations\.sh`).Match(script) {
 		ruleInScript["R8"] = true
 	}
-	if strings.Contains(string(script), "require-limitations-update.sh") {
+	if strings.Contains(string(script), "[ ! -f scripts/require-limitations-update.sh ]") {
 		ruleInScript["R9"] = true
 	}
 	for id := range ruleInScript {

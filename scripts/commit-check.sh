@@ -13,3 +13,6 @@ go test ./... -count=1 -timeout 300s
 if [ -d optional/spire ]; then (cd optional/spire && go build ./... && go test ./... -count=1 -timeout 120s); fi
 bash scripts/check-limitations.sh
 bash scripts/check-claims.sh
+# Per-task LIMITATIONS update rule fires whenever a staged set exists
+# (pre-commit semantics); on a clean index there is nothing to commit.
+if ! git diff --cached --quiet 2>/dev/null; then bash scripts/require-limitations-update.sh; fi
