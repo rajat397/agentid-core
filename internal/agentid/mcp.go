@@ -3255,9 +3255,17 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 	if err := sign(); err != nil {
 		return err
 	}
-	if err := w.ledger.Append(&r); err != nil && strings.Contains(err.Error(), "CN-E006") {
+	for attempt := 0; ; attempt++ {
+		err := w.ledger.Append(&r)
+		if err == nil {
+			return nil
+		}
+		if !strings.Contains(err.Error(), "CN-E006") || attempt >= 8 {
+			return err
+		}
 		// Concurrent writer advanced the head: retry the append only
 		// (never the effect) against the fresh head, re-signed.
+		time.Sleep(time.Duration(attempt+1) * 5 * time.Millisecond)
 		head := stringsRepeatedZero
 		if n := len(w.ledger.Receipts); n > 0 {
 			h, herr := w.ledger.Receipts[n-1].Hash()
@@ -3271,11 +3279,7 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 		if err := sign(); err != nil {
 			return err
 		}
-		return w.ledger.Append(&r)
-	} else if err != nil {
-		return err
 	}
-	return nil
 }
 
 // appendDenialReceipt mints a signed denial receipt for failures that
@@ -3381,10 +3385,15 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 		decision["signer_unavailable"] = true
 		receipt.SignatureAlg = ""
 	}
-	if err := w.ledger.Append(receipt); err != nil {
-		if !strings.Contains(err.Error(), "CN-E006") {
+	for attempt := 0; ; attempt++ {
+		err := w.ledger.Append(receipt)
+		if err == nil {
+			break
+		}
+		if !strings.Contains(err.Error(), "CN-E006") || attempt >= 8 {
 			return ""
 		}
+		time.Sleep(time.Duration(attempt+1) * 5 * time.Millisecond)
 		// Cross-process append conflict: retry append only against the
 		// fresh (just-synced) head, re-signed.
 		head := stringsRepeatedZero
@@ -3406,9 +3415,6 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 		if unsigned {
 			decision["signer_unavailable"] = true
 			receipt.SignatureAlg = ""
-		}
-		if err := w.ledger.Append(receipt); err != nil {
-			return ""
 		}
 	}
 	return receipt.ID

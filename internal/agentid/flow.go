@@ -423,7 +423,8 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		}
 	}
 	appendErr := ledger.Append(receipt)
-	if appendErr != nil && strings.Contains(appendErr.Error(), "CN-E006") && opts.Signer != nil {
+	for attempt := 0; appendErr != nil && strings.Contains(appendErr.Error(), "CN-E006") && opts.Signer != nil && attempt < 8; attempt++ {
+		time.Sleep(time.Duration(attempt+1) * 5 * time.Millisecond)
 		// Cross-process append conflict: retry the append only (never
 		// re-consume/re-validate) against the fresh head, re-signed.
 		head := "0000000000000000000000000000000000000000000000000000000000000000"
