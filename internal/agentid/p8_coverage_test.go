@@ -432,11 +432,15 @@ func TestP8ShadowBlocksUnclassifiedEffect(t *testing.T) {
 	cfg := w.config
 	cfg.Mode = OperatorModeShadow
 	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
-	cfg.Tools[0].Effect = ""
 	shadow, err := NewMCPWrapper(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Constructor now fills empty effects (fail-closed write); inject the
+	// unclassified legacy shape at the snapshot to exercise the shadow guard.
+	tools := shadow.toolSnapshot()
+	tools[0].Effect = ""
+	shadow.setToolSnapshot(tools)
 	resp := shadow.HandleRPC(context.Background(), map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{"account": "a1", "amount": 100, "currency": "USD"}},
