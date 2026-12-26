@@ -1054,6 +1054,9 @@ func validateMandate(m *Mandate) error {
 		return errors.New("mandate: agent_id is required")
 	}
 	for i, c := range m.Deny {
+		if c.Effect != "" && !validEffectClass(c.Effect) {
+			return fmt.Errorf("mandate: deny[%d] effect %q is not in the closed effect set (read|write|spend|deploy|delete|export|privilege)", i, c.Effect)
+		}
 		if c.Action == "" && c.System == "" {
 			return fmt.Errorf("mandate: deny[%d] needs an action or system selector", i)
 		}
@@ -1062,6 +1065,9 @@ func validateMandate(m *Mandate) error {
 		}
 	}
 	for i, rule := range m.RequireApproval {
+		if rule.Effect != "" && !validEffectClass(rule.Effect) {
+			return fmt.Errorf("mandate: require_approval[%d] effect %q is not in the closed effect set (read|write|spend|deploy|delete|export|privilege)", i, rule.Effect)
+		}
 		if rule.Action == "" && rule.Effect == "" && rule.System == "" && rule.AboveUSD == "" && rule.AmountAbove == nil {
 			return fmt.Errorf("mandate: require_approval[%d] needs at least one selector", i)
 		}

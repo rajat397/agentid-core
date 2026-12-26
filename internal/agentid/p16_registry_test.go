@@ -162,3 +162,19 @@ func TestP16ProxyDriftBlocksAndReclassifies(t *testing.T) {
 		t.Fatal("removed tool has no tombstone record")
 	}
 }
+
+// P16-R02 (mandate side): deny/require_approval effect selectors validate
+// against the closed set at compile.
+func TestP16MandateEffectSelectorsValidated(t *testing.T) {
+	mandateMap := validV1Mandate()
+	mandateMap["deny"] = []any{map[string]any{"effect": "obliterate", "action": "x.y"}}
+	mandatePath, toolsPath := compileFixtures(t, "http://127.0.0.1:19998/")
+	doc := readJSONDoc(t, mandatePath)
+	for k, v := range mandateMap {
+		doc[k] = v
+	}
+	writeJSONDoc(t, mandatePath, doc)
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath, "--out", t.TempDir()); code == 0 || !strings.Contains(errOut, "closed effect set") {
+		t.Fatalf("deny selector compile code=%d err=%s, want closed-set refusal", code, errOut)
+	}
+}
