@@ -1711,7 +1711,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		config.AgentUID = *file.AgentUID
 		config.AgentUIDSet = true
 	}
-	for _, xp := range []string{file.HookBinary, file.SignerCommand} {
+	for _, xp := range []string{file.HookBinary, file.SignerCommand, file.BrokerSecretCommand} {
 		if xp != "" {
 			config.ExecutablePaths = append(config.ExecutablePaths, xp)
 		}
@@ -1720,7 +1720,8 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		file.TrustedApproverKeys, file.TrustedApproverRoles, file.ApprovalReviewerKey,
 		file.AttestorKeysFile, file.LifecycleTrustedKeys, file.StatusKeys,
 		file.SignerCommandPublic, file.ApproverRegistrySource, file.AttestationBindingsFile,
-		file.ApprovalOIDCJWKSFile}
+		file.ApprovalOIDCJWKSFile, file.BrokerSecretDir, file.Bundle, file.StatusFile,
+		file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}
 
 	keyPathCandidates = append(keyPathCandidates, file.BundleTrustedKeys...)
 	keyPathCandidates = append(keyPathCandidates, file.KeyPaths...)

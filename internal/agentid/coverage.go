@@ -265,7 +265,23 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 	for _, keyPath := range append(append([]string{}, cfg.IntegrityKeyPaths...), cfg.KeyPaths...) {
 		writable, err := fileGroupOrWorldWritable(keyPath)
 		if err != nil {
-			return false, "gate key file is unreadable (NB-E003): " + err.Error()
+			if !os.IsNotExist(err) {
+				return false, "gate key file is unreadable (NB-E003): " + err.Error()
+			}
+			// Not-yet-created paths (e.g. lifecycle dirs the gate creates):
+			// the writability of the nearest existing ancestor governs.
+			ancestor := existingAncestor(keyPath)
+			if ancestor == "" {
+				return false, "gate key file is unreadable (NB-E003): " + err.Error()
+			}
+			// Ancestor rule: only world-writability or agent-owner writability
+			// proves the agent can create/replace there; group writability
+			// alone (common TempDir/deploy layouts) does not.
+			if ainfo, aerr := os.Stat(ancestor); aerr != nil || ainfo.Mode().Perm()&0o002 != 0 ||
+				(cfg.AgentUIDSet && ownerWritableBy(ancestor, cfg.AgentUID)) {
+				return false, "gate key path ancestor is agent-writable (NB-E003): " + ancestor
+			}
+			continue
 		}
 		if writable {
 			return false, "gate key file is group/world-writable (NB-E003): " + keyPath
@@ -620,4 +636,19 @@ func sortedUniqueStrings(values []string) []string {
 		}
 	}
 	return deduped
+}
+
+// existingAncestor returns the nearest existing ancestor directory of path
+// (or "" when none exists).
+func existingAncestor(path string) string {
+	for {
+		parent := filepath.Dir(path)
+		if parent == path {
+			return ""
+		}
+		path = parent
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
 }

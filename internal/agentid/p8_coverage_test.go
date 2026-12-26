@@ -929,6 +929,14 @@ func TestP8DoctorAgentHomeUnresolvedFails(t *testing.T) {
 		cfg["agent_uid"] = 999999
 		delete(cfg, "config_digest_pin")
 	})
+	// A credential file in the OPERATOR home must not be scanned (agent home
+	// is unresolved): findings must be env-only plus agent_home_unresolved.
+	if err := os.MkdirAll(filepath.Join(os.Getenv("HOME"), ".aws"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".aws", "credentials"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	var stdout, stderr strings.Builder
 	code := cmdDoctorCoverage(filepath.Join(dir, "mcp.json"), "ops", "", "", &stdout, &stderr)
 	if code != 1 {
@@ -936,5 +944,72 @@ func TestP8DoctorAgentHomeUnresolvedFails(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "agent_home_unresolved") {
 		t.Fatalf("agent_home_unresolved finding missing: %s", stdout.String())
+	}
+	if strings.Contains(stdout.String(), "file:.aws") {
+		t.Fatalf("operator-home credential file was scanned despite unresolved agent home: %s", stdout.String())
+	}
+}
+
+// P8-B round-3 finding 2: parent-directory writability, key_paths digest
+// binding, and executable-path refusal falsifiers.
+func TestP8ParentDirAndExecutableWritability(t *testing.T) {
+	// Parent-dir: config+key read-only (0400) but parent dir 0700 owned by
+	// the agent UID -> replaceable -> refused.
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "mcp.json")
+	keyPath := filepath.Join(dir, "signer.pem")
+	for path, mode := range map[string]os.FileMode{cfgPath: 0400, keyPath: 0400} {
+		if err := os.WriteFile(path, []byte("x"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := p8TestConfig()
+	cfg.ConfigPath = cfgPath
+	cfg.KeyPaths = []string{keyPath}
+	cfg.AgentUID = os.Geteuid()
+	cfg.AgentUIDSet = true
+	if _, err := NewMCPWrapper(cfg); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("agent-writable parent dir not refused: %v", err)
+	}
+	// ExecutablePaths: world-writable signer/hook executable refused.
+	exePath := filepath.Join(t.TempDir(), "signer-cmd")
+	if err := os.WriteFile(exePath, []byte("#!/bin/sh\n"), 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(exePath, 0777); err != nil { // WriteFile perm is umask-masked
+		t.Fatal(err)
+	}
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	ecfg := w.config
+	ecfg.ExecutablePaths = []string{exePath}
+	if _, err := NewMCPWrapper(ecfg); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("world-writable executable not refused: %v", err)
+	}
+}
+
+// P8-B round-3 finding 2c: patching key_paths post-compile breaks the pin.
+func TestP8KeyPathsDigestBinding(t *testing.T) {
+	binaryPath := filepath.Join(t.TempDir(), "agentid")
+	if err := os.WriteFile(binaryPath, []byte("bin"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mandatePath, toolsPath := compileFixtures(t, "http://127.0.0.1:19998/")
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath,
+		"--key-paths", binaryPath, "--out", out); code != 0 {
+		t.Fatalf("compile --key-paths exit %d stderr=%s", code, errOut)
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.WriteFile(other, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, out, func(cfg map[string]any) {
+		cfg["key_paths"] = []any{binaryPath, other} // pin retained on purpose
+	})
+	if _, err := LoadMCPWrapper(filepath.Join(out, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E004") {
+		t.Fatalf("key_paths patch with pin retained not refused (NB-E004): %v", err)
 	}
 }
