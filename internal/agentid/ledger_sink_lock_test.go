@@ -143,13 +143,14 @@ func TestLedgerSinkFlockReleasedBeforeWebhook(t *testing.T) {
 	a := &Ledger{SinkDir: dir, WebhookURL: slow.URL}
 	b := &Ledger{SinkDir: dir}
 	r1 := p12SinkReceipt(t, signer, "slow-webhook", stringsRepeatedZero, true)
+	r1Head := p12HeadHash(t, r1) // computed before Append mutates r1 (ID assignment)
 	doneA := make(chan error, 1)
 	go func() { doneA <- a.Append(r1) }()
 	// A holds l.mu+flock only until its file append; B must not wait for
 	// A's webhook (~1.2s).
 	time.Sleep(200 * time.Millisecond)
 	started := time.Now()
-	r2 := p12SinkReceipt(t, signer, "concurrent", p12HeadHash(t, r1), true)
+	r2 := p12SinkReceipt(t, signer, "concurrent", r1Head, true)
 	if err := b.Append(r2); err != nil {
 		t.Fatal(err)
 	}
