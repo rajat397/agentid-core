@@ -92,6 +92,11 @@ Core mechanism:
 
 ## Remaining gaps
 
+- P20 interoperability (see `conformance-p20.md`): receipt vectors are
+  published as data with a pinned-digest claim, but no second-language
+  verifier implementation exists yet; format naming drift is documented
+  in `formats.md` (spec alias vs wire identifiers).
+
 - no MCP wire extensions implemented (`_meta.auth`, `agentManifest`, `evidence`, `evidence/verify`, policy fields).
 - no trust tiers.
 - no `Ed25519` default; ES256 + ML-DSA-65.

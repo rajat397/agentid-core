@@ -2,6 +2,8 @@
 
 # P20. Interoperability is the point
 
+**Rev 2026-12-26 (P20-A):** shipped: published receipt conformance vectors (`testdata/p20-receipt-vectors.json`, pure verify-only data, digest-pinned in the claim artifact); formats registry (`docs/reference/formats.md`) documenting spec-name <-> wire-identifier mapping incl. the evidence alias; conformance claim artifact (`docs/reference/conformance-p20.md`) naming spec version, vector digest, and named tests; P20 rows in standards-conformance gaps. Remaining: second-language verifier (admitted absence), HTTP/mandate/pack vector sets, mechanical console-only gate.
+
 **Rev 2026-12-22:** typo fix in §10 ("princple" → "principle") (adversarial review finding 22).
 
 **Impact:** supporting. **Invariants touched:** I6.
