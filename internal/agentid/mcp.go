@@ -862,7 +862,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				StatusLookup:        statusLookup,
 				ExtraObligations:    extraObligations,
 				ReservedKeyAttempts: reservedAttempts,
-				Trace:               w.config.Trace, SkipReplayConsume: approvalRequestID != "" && w.config.ApprovalWorkflow != nil,
+				Trace:               w.config.Trace, SkipReplayConsume: true, // gate consumes replay keys post-verify in closure (P10-R06)
 				RequireTrustedApprover: w.config.RequireTrustedApprover, TrustedApproverKeys: w.config.TrustedApproverKeys,
 				ApproverRoles:             w.config.ApproverRoles,
 				MandateHead:               w.config.MandateDigest,
@@ -906,11 +906,13 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		return rpcError(id, -32000, "EN-E004: envelope mutated after decision", receipt.ID)
 	}
 	consumeApproval := func() error {
-		if result.Outcome != "valid" || approvalRequestID == "" || w.config.ApprovalWorkflow == nil {
+		if result.Outcome != "valid" {
 			return nil
 		}
-		if _, err := w.config.ApprovalWorkflow.Consume(approvalRequestID); err != nil {
-			return err
+		if approvalRequestID != "" && w.config.ApprovalWorkflow != nil {
+			if _, err := w.config.ApprovalWorkflow.Consume(approvalRequestID); err != nil {
+				return err
+			}
 		}
 		if policy.RequireApprovalForSideEffect && stringField(action, "stage") == StageSideEffect && !policy.AllowUnapprovedSideEffect {
 			if appr := firstApproval(approval, w.config.Approval); appr != nil {

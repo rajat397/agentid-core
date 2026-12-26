@@ -137,7 +137,7 @@ func VerifyReceiptExternal(receipt Receipt, keys map[string]string) verifyRespon
 	envelopeDigest := stringField(decision, "envelope_digest")
 	if recomputed, ok := envelopeDigestFromReceipt(&receipt); ok {
 		add("envelope_digest", recomputed == envelopeDigest, "receipt envelope digest recomputes from retained envelope")
-	} else if len(AsMap(receipt.Resource["attributes"])) > 0 {
+	} else if receiptRetainsEnvelope(&receipt) {
 		// Retained envelope present but not recomputable: fail closed
 		// instead of falling back to a length check (P10-R11).
 		add("envelope_digest", false, "retained envelope does not recompute")
@@ -219,12 +219,23 @@ func itoa(n int) string {
 // envelopeDigestFromReceipt reconstructs the flat action from retained
 // receipt fields and recomputes its envelope digest (P10-R11). Returns
 // ok=false when the receipt retains too little (denial receipts).
+// receiptRetainsEnvelope reports whether the receipt carries retained
+// envelope fields (attributes key present, as Act-minted receipts always
+// do — including action-only envelopes with empty attributes).
+func receiptRetainsEnvelope(receipt *Receipt) bool {
+	if receipt == nil || receipt.Action == "" {
+		return false
+	}
+	_, present := AsMap(receipt.Resource)["attributes"]
+	return present
+}
+
 func envelopeDigestFromReceipt(receipt *Receipt) (string, bool) {
-	resource := AsMap(receipt.Resource)
-	attrs := AsMap(resource["attributes"])
-	if receipt.Action == "" || len(attrs) == 0 {
+	if !receiptRetainsEnvelope(receipt) {
 		return "", false
 	}
+	resource := AsMap(receipt.Resource)
+	attrs := AsMap(resource["attributes"])
 	flat := map[string]any{
 		"action": receipt.Action, "system": stringValue(resource["system"]),
 		"resource_type": resource["type"], "resource_id": resource["id"],

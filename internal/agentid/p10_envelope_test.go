@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -402,5 +403,81 @@ func TestP10GateStampedEnvelopeRoundTripAndStrictTypes(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("oversized exponent BuildEnvelope hung (unbounded Rat)")
+	}
+}
+
+// P10 round-3 falsifiers 3/4: leading-zero convergence, Mc-mark keys,
+// mandate-path oversized numbers, verifier fail-closed branches.
+func TestP10LeadingZeroMcAndMandateBounds(t *testing.T) {
+	a, err := CanonicalJSON(map[string]any{"n": json.Number("0500")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := CanonicalJSON(map[string]any{"n": json.Number("500")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(a) != string(b) {
+		t.Fatalf("0500 vs 500 differ: %s vs %s", a, b)
+	}
+	// Mc (spacing mark, U+093E) in a map key is rejected like Mn/Me.
+	if _, err := CanonicalJSON(map[string]any{"\u093e": 1}); err == nil {
+		t.Fatal("Mc-mark map key accepted")
+	}
+	// Mandate import/widen decimal paths reject oversized exponents.
+	if _, err := legacyCapEntry("k", "1e999999999"); err == nil {
+		t.Fatal("oversized legacy cap exponent accepted")
+	}
+	if bound := capBoundFromString("1e999999999", "USD"); bound.amount != nil {
+		t.Fatalf("oversized widen bound accepted: %+v", bound)
+	}
+}
+
+func TestP10VerifierFailClosedBranches(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	resp := w.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
+			"account": "a1", "amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) != nil {
+		t.Fatalf("call denied: %v", resp["error"])
+	}
+	var receipt *Receipt
+	for _, r := range w.ledger.Receipts {
+		if stringField(r.Decision, "envelope_digest") != "" {
+			receipt = r
+		}
+	}
+	if receipt == nil {
+		t.Fatal("no receipt")
+	}
+	keys := w.config.Signer.PublicKeys()
+	envelopeCheck := func(r Receipt) (bool, bool) {
+		result := VerifyReceiptExternal(r, keys)
+		for _, check := range result.Checks {
+			if check.Name == "envelope_digest" {
+				return check.OK, true
+			}
+		}
+		return false, false
+	}
+	// (a) Zero-attribute tampered digest fails (no length fallback).
+	tampered := *receipt
+	tampered.Resource = cloneAnyMap(receipt.Resource)
+	tampered.Resource["attributes"] = map[string]any{}
+	tampered.Decision = cloneAnyMap(receipt.Decision)
+	tampered.Decision["envelope_digest"] = strings.Repeat("0", 64)
+	if ok, found := envelopeCheck(tampered); !found || ok {
+		t.Fatalf("zero-attribute tampered digest passed envelope check (ok=%v found=%v)", ok, found)
+	}
+	// (b) Retained-but-unrecomputable (bad tagged money) fails closed.
+	broken := *receipt
+	broken.Resource = cloneAnyMap(receipt.Resource)
+	attrs := cloneAnyMap(AsMap(broken.Resource["attributes"]))
+	attrs["amount"] = map[string]any{"kind": "decimal", "unit": "USD-minor", "value": "notanumber"}
+	broken.Resource["attributes"] = attrs
+	if ok, found := envelopeCheck(broken); !found || ok {
+		t.Fatalf("unrecomputable retained envelope passed (ok=%v found=%v)", ok, found)
 	}
 }
