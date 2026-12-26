@@ -171,12 +171,12 @@ func (b *LeaseBroker) persistLocked() error {
 	}
 	// Fsync the directory so the rename itself is durable: without it a
 	// crash can lose the publish (and resurrect a just-revoked lease).
-	if dirHandle, err := os.Open(b.Dir); err != nil {
-		return err
-	} else if err := dirHandle.Sync(); err != nil {
-		dirHandle.Close()
-		return err
-	} else {
+	// Best-effort directory sync after rename: the rename has already
+	// published the new state, so a sync failure must NOT roll back
+	// in-memory state (memory would diverge from disk). Power-loss
+	// durability of the rename itself is filesystem-dependent.
+	if dirHandle, err := os.Open(b.Dir); err == nil {
+		_ = dirHandle.Sync()
 		dirHandle.Close()
 	}
 	return nil
@@ -281,10 +281,6 @@ func (b *LeaseBroker) effectiveTTL(requested time.Duration) time.Duration {
 		ttl = b.MaxTTL
 	}
 	return ttl
-}
-
-func (b *LeaseBroker) issueLocked(system, action string, actions []string, credentialEnv string, ttl time.Duration) (Lease, error) {
-	return b.issueBoundLocked(system, action, actions, credentialEnv, ttl, LeaseBinding{})
 }
 
 func (b *LeaseBroker) issueBoundLocked(system, action string, actions []string, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
