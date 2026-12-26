@@ -489,6 +489,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		return nil, fmt.Errorf("session_scope must be per_call, session, or task, got %q", config.SessionScope)
 	}
 	for _, tool := range config.Tools {
+		if tool.FallbackPolicy != "" && tool.FallbackPolicy != "deny" && tool.FallbackPolicy != "static_key" {
+			return nil, fmt.Errorf("tools[%s]: fallback_policy must be empty, deny, or static_key", tool.Name)
+		}
 		if tool.FallbackPolicy == "static_key" {
 			if tool.Connector != nil {
 				return nil, fmt.Errorf("tools[%s]: fallback_policy static_key is not supported on connector tools", tool.Name)
@@ -506,7 +509,10 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			return nil, fmt.Errorf("broker lease store corrupt: %w", err)
 		}
 		config.Broker.SessionScope = config.SessionScope
-		wrapper.config.SessionScope = config.SessionScope
+	}
+	wrapper.config.SessionScope = config.SessionScope
+	if config.SessionScope != "" {
+		wrapper.configDigest = EffectiveConfigDigest(wrapper.config)
 	}
 	if config.Broker != nil && config.Broker.StatusCheck == nil {
 		// The broker is an authority path too (lease issue/resolve): route its

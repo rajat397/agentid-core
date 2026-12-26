@@ -49,6 +49,7 @@ func TestWrapperSessionLeaseReusedAcrossCalls(t *testing.T) {
 	w.config.Tools[0].DownstreamMethod = "POST"
 	w.config.Tools[0].CredentialEnv = "SESSION_TOKEN"
 	w.config.Tools[0].SessionScoped = true
+	w.config.SessionScope = "session" // P9: session-scoped tools require a declared session scope
 	w.config.Broker = NewLeaseBroker(provider)
 	wrapper, err := NewMCPWrapper(w.config)
 	if err != nil {
