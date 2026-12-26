@@ -143,3 +143,7 @@ TDD: `internal/agentid/s2_04_remaining_test.go` RED→GREEN; `go test ./... -cou
 - P10-A confirmed PASS (adversarial, HEAD c38c4f8): point `partial`, R04 `partial` only (direct-Act decision-only API + wrap child-forward). All other P10 rows shipped.
 - P11-A slice 1 confirmed PASS: injected clock (gate/bundle/recert/attestation/approval/status/budget/lifecycle), 16-code reason catalog stamped on every receipt, generated explanations, coarse agent denials on every gate path, `agentid explain`, stage-ceiling projection + provenance, obligation-kind registry. Spec rows R01/R02/R05/R07/R11 shipped; R03/R04/R06/R09/R10 partial; R08 target.
 - P3 residuals accepted as recorded debt: operational internal-error agent messages (receipt-append failures), stage-ceiling code assertion strength, constructor-only clock wiring + reload clock carry, connector-error falsifier, LIMITATIONS:48 S2-04 overlap wording.
+
+## Whole-design program completion (2026-12-26)
+
+P1-P21 ideal-state program complete at its partial labels: final adversarial sweep PASS (docs-consistency pass c91b91a, state recorded 16aa6dd). Remaining partials/deferrals are enumerated in IMPLEMENTATION.md tracker + DEFERRED.md; continue only on operator direction.
