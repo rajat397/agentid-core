@@ -60,7 +60,7 @@ func classifyRegistration(annotations map[string]any, trusted bool) (stage, effe
 	destructive, destructivePresent, destructiveValid := boolHint("destructiveHint")
 	_, _, idempotentValid := boolHint("idempotentHint")
 	openWorld, openPresent, openValid := boolHint("openWorldHint")
-	if !readValid || !destructiveValid || !idempotentValid || !openValid {
+	if !readValid || !destructiveValid {
 		return StageSideEffect, "write", "malformed annotation (non-boolean hint): fail-closed side effect/write"
 	}
 	if readPresent && readOnly && destructivePresent && destructive {
@@ -68,6 +68,9 @@ func classifyRegistration(annotations map[string]any, trusted bool) (stage, effe
 	}
 	if destructivePresent && destructive {
 		return StageSideEffect, "delete", "declared destructive (destructiveHint)"
+	}
+	if !idempotentValid || !openValid {
+		return StageSideEffect, "write", "malformed secondary annotation (idempotent/openWorld hint): fail-closed side effect/write"
 	}
 	if !trusted {
 		return StageSideEffect, "write", "untrusted annotation: fail-closed default (annotation alone never yields read floor)"
@@ -152,8 +155,8 @@ func schemaDigestOf(tool map[string]any) (string, error) {
 		}
 		return DigestSHA256(data), nil
 	}
-	schema := AsMap(raw)
-	if len(schema) == 0 {
+	schema, isObject := raw.(map[string]any)
+	if !isObject {
 		return "", fmt.Errorf("TL-E001: tool schema present but not an object")
 	}
 	data, err := CanonicalJSON(schema)
