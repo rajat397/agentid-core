@@ -143,7 +143,7 @@ func VerifyReceiptExternal(receipt Receipt, keys map[string]string) verifyRespon
 		add("envelope_digest", false, "retained envelope does not recompute")
 	} else if stringField(decision, "result") == "denied" && envelopeDigest == "" {
 		// Denial shape: pre-envelope gate denials carry no envelope digest;
-		// signature + reason_code + profile_digest still gate validity.
+		// signature + profile_digest checks still gate validity.
 		add("envelope_digest", true, "denial receipt carries no envelope digest (pre-envelope denial)")
 	} else {
 		add("envelope_digest", len(envelopeDigest) == 64, "receipt must name the action envelope digest")

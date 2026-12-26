@@ -3034,8 +3034,8 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 // appendDenialReceipt mints a signed denial receipt for failures that
 // never reach Act (unknown tool, invalid arguments, policy unavailable).
 // Returns the receipt id, or "" when minting itself fails (chain remains
-// untouched in that case). Receipt-mint failures inside Act remain
-// unreceipted by necessity — there is no signed artifact to chain from.
+// untouched in that case). Nil-receipt Act outcomes are re-receipted
+// through this path by the gate guard.
 func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obligations ...any) string {
 	if w.ledger == nil {
 		return ""
