@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -776,7 +777,11 @@ func writeShadowReportTo(path string, trials []ShadowTrial) (string, error) {
 			return "", err
 		}
 	}
-	tmpPath := path + ".tmp"
+	var randBytes [8]byte
+	if _, err := rand.Read(randBytes[:]); err != nil {
+		return "", err
+	}
+	tmpPath := fmt.Sprintf("%s.tmp-%d-%x", path, os.Getpid(), randBytes)
 	tmpFile, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 	if err != nil {
 		return "", err

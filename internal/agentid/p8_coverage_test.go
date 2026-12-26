@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1664,7 +1665,68 @@ func TestP8ServeEntryPointsFailClosedOnReportPath(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := cmdClaudeHook([]string{"--config", configPath}, &stdout, &stderr); code != 1 {
-		t.Fatalf("claude-hook unwritable report exit=%d stderr=%s", code, stderr.String())
+	// Claude Code semantics: exit 2 is the blocking error; exit 1 would let
+	// the tool call proceed. The hook must block (2), not merely refuse.
+	if code := cmdClaudeHook([]string{"--config", configPath}, &stdout, &stderr); code != 2 {
+		t.Fatalf("claude-hook unwritable report exit=%d, want blocking 2 (stderr=%s)", code, stderr.String())
+	}
+	// mcp-serve and gateway reach the same fail-closed startup write.
+	t.Setenv("P8_SERVE_TOKEN", "tok")
+	stdout.Reset()
+	stderr.Reset()
+	if code := cmdMCPServe([]string{"--config", configPath, "--auth-token-env", "P8_SERVE_TOKEN"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("mcp-serve unwritable report exit=%d stderr=%s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := cmdGateway([]string{"--config", configPath, "--auth-token-env", "P8_SERVE_TOKEN"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("gateway unwritable report exit=%d stderr=%s", code, stderr.String())
+	}
+}
+
+// P8-B round-10 finding 4: concurrent one-shot report writers cannot tear
+// each other's temp files (unique temp path per write).
+func TestP8ConcurrentShadowReportWrites(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Mode = OperatorModeShadow
+	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
+	shadow, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "report.json")
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := shadow.WriteShadowTrialReport(path); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent report write failed: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report ShadowTrialReport
+	if err := DecodeJSONInto(data, &report); err != nil {
+		t.Fatalf("persisted report torn/corrupt after concurrent writes: %v", err)
+	}
+	clearReport := report
+	clearReport.Digest = ""
+	canonical, err := CanonicalJSON(clearReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if DigestSHA256(canonical) != report.Digest {
+		t.Fatal("persisted report digest does not verify after concurrent writes")
 	}
 }

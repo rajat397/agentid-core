@@ -3577,23 +3577,25 @@ func cmdClaudeHook(args []string, stdout, stderr io.Writer) int {
 	wrapper, err := LoadMCPWrapper(configPath)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return 1
+		return 2
 	}
-	// One-shot hook processes persist their trial record too (fail closed
-	// before deciding): a shadow deployment must never lose trial history
-	// merely because the entry point is per-invocation.
+	// One-shot hook processes persist their trial record too. Every error
+	// path below exits 2: at the Claude Code boundary exit 2 is the blocking
+	// error (the tool call is stopped) whereas exit 1 lets the call proceed
+	// under normal permissions — fail closed means blocking here, not just
+	// refusing to decide in-process.
 	if !writeInitialShadowReport(wrapper, stderr) {
-		return 1
+		return 2
 	}
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return 1
+		return 2
 	}
 	output, err := NewClaudeHookAdapter(wrapper).ProcessHook(context.Background(), input)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return 1
+		return 2
 	}
 	if len(output) > 0 {
 		fmt.Fprintln(stdout, string(output))
