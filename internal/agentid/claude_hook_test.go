@@ -173,8 +173,8 @@ func TestHookStrictUnmappedDenies(t *testing.T) {
 	if !strings.Contains(decision.Reason, "unmapped") {
 		t.Fatalf("strict deny reason = %q, want unmapped", decision.Reason)
 	}
-	if decision.ReceiptID != "" {
-		t.Fatalf("unmapped deny must not carry a receipt id (no envelope), got %q", decision.ReceiptID)
+	if decision.ReceiptID == "" {
+		t.Fatalf("unmapped deny must carry a receipt id (P11-R09), got %q", decision.ReceiptID)
 	}
 	out, err := adapter.ProcessHook(context.Background(), hookInput(t, "Read", 10))
 	if err != nil {
@@ -304,9 +304,9 @@ func TestHookStrictDeniesEvenInShadow(t *testing.T) {
 
 func TestHookStrictEdgePins(t *testing.T) {
 	adapter := NewClaudeHookAdapter(hookTestWrapperStrict(t))
-	// Empty tool_name: pins reason + no receipt.
+	// Empty tool_name: pins reason + receipt (P11-R09).
 	decision := adapter.Decide(context.Background(), []byte(`{"tool_input":{}}`))
-	if decision.Allow || decision.ReceiptID != "" || !strings.Contains(decision.Reason, "missing tool_name") {
+	if decision.Allow || decision.ReceiptID == "" || !strings.Contains(decision.Reason, "missing tool_name") {
 		t.Fatalf("empty-name strict deny = %+v", decision)
 	}
 	// Whitespace and case variants are unmapped (exact-match HasTool) → deny.

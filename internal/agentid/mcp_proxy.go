@@ -192,12 +192,19 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 	stale := p.wireStale && p.wireSeen
 	p.mu.Unlock()
 	if stale {
-		return false, mustJSON(rpcError(request["id"], -32000, "tool list changed: fetch tools/list before call", ""))
+		name := stringField(AsMap(request["params"]), "name")
+		system := ""
+		if mapping, ok := p.wrapper.tool(name); ok {
+			system = mapping.System
+		}
+		receiptID := p.wrapper.appendDenialReceipt(name, system, "tool list changed: fetch tools/list before call")
+		return false, mustJSON(rpcError(request["id"], -32000, coarseBlockMessage("tool list changed"), receiptID))
 	}
 	// P10-R07: wire schema digest must match the compiled pin when both exist.
 	if mapping, ok := p.wrapper.tool(stringField(AsMap(request["params"]), "name")); ok && mapping.ToolSchemaDigest != "" {
 		if wire := p.WireToolSchemaDigest(mapping.Name); wire != "" && wire != mapping.ToolSchemaDigest {
-			return false, mustJSON(rpcError(request["id"], -32000, "EN-E003: tool schema drift from compiled pin", ""))
+			receiptID := p.wrapper.appendDenialReceipt(mapping.Action, mapping.System, "EN-E003: tool schema drift from compiled pin")
+			return false, mustJSON(rpcError(request["id"], -32000, "blocked: drift_blocked", receiptID))
 		}
 	}
 	response := p.wrapper.handleRPC(ctx, request)
@@ -217,9 +224,9 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 			return false, mustJSON(response)
 		}
 		p.mu.Lock()
-		p.evictStale(time.Now())
+		p.evictStale(p.wrapper.now())
 		p.pending[key] = receiptID
-		p.pendingAt[key] = time.Now()
+		p.pendingAt[key] = p.wrapper.now()
 		p.shadowVerdicts[key] = verdict
 		p.mu.Unlock()
 		return true, nil
@@ -229,9 +236,9 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 	}
 	if receiptID != "" {
 		p.mu.Lock()
-		p.evictStale(time.Now())
+		p.evictStale(p.wrapper.now())
 		p.pending[key] = receiptID
-		p.pendingAt[key] = time.Now()
+		p.pendingAt[key] = p.wrapper.now()
 		p.mu.Unlock()
 	}
 	return true, nil
@@ -317,7 +324,7 @@ func (p *MCPProxy) ProcessServerResponse(line []byte) ([]byte, error) {
 		return line, nil
 	}
 	p.mu.Lock()
-	p.evictStale(time.Now())
+	p.evictStale(p.wrapper.now())
 	receiptID, ok := p.pending[key]
 	shadowVerdict, shadowed := p.shadowVerdicts[key]
 	if ok {

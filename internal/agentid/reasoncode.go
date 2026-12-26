@@ -94,7 +94,7 @@ func deriveReasonCode(result ValidationResult) ReasonCode {
 			return ReasonDeniedStageCeiling
 		case strings.Contains(reason, "provenance"):
 			return ReasonDeniedProvenance
-		case strings.Contains(reason, "unknown tool"):
+		case strings.Contains(reason, "unknown tool") || strings.Contains(reason, "unmapped"):
 			return ReasonDeniedUnknownTool
 		case strings.Contains(reason, "policy unavailable") || strings.Contains(reason, "bundle"):
 			return ReasonDeniedPolicyUnavailable

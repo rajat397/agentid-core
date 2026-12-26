@@ -1,0 +1,27 @@
+[
+  {
+    "name": "allow",
+    "executed": true,
+    "reason_code": "allowed"
+  },
+  {
+    "name": "over_cap_requires_approval",
+    "executed": false,
+    "reason_code": "approval_required"
+  },
+  {
+    "name": "approval_required",
+    "executed": false,
+    "reason_code": "approval_required"
+  },
+  {
+    "name": "unknown_tool",
+    "executed": false,
+    "reason_code": "denied_unknown_tool"
+  },
+  {
+    "name": "stage_ceiling",
+    "executed": false,
+    "reason_code": "denied_stage_ceiling"
+  }
+]

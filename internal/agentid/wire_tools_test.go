@@ -95,7 +95,7 @@ func TestWireToolsListDigestAndListChangedInvalidation(t *testing.T) {
 	if fwd {
 		t.Fatal("tools/call forwarded after list_changed without fresh list fetch")
 	}
-	if !contains(string(resp), "tool list changed") && !contains(string(resp), "schema") {
+	if !contains(string(resp), "denied_indeterminate") && !contains(string(resp), "schema") {
 		t.Fatalf("expected list-changed denial, got %s", resp)
 	}
 	// Fresh list fetch re-enables calls.

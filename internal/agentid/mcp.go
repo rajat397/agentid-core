@@ -1341,7 +1341,10 @@ func (w *MCPWrapper) actionFrom(mapping ToolMapping, arguments map[string]any) (
 	action["tool_schema_digest"] = schemaDigest
 	action["tool_manifest_digest"] = ToolManifestDigest(mapping)
 	if len(w.config.Chain) > 0 {
-		leaf := w.config.Chain[len(w.config.Chain)-1]
+		var leaf Delegation
+		if len(w.config.Chain) > 0 {
+			leaf = w.config.Chain[len(w.config.Chain)-1]
+		}
 		if id := stringField(leaf.Actor, "id"); id != "" {
 			action["actor"] = id
 		}
@@ -3034,7 +3037,7 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 // untouched in that case). Receipt-mint failures inside Act remain
 // unreceipted by necessity — there is no signed artifact to chain from.
 func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obligations ...any) string {
-	if len(w.config.Chain) == 0 || w.config.Signer == nil {
+	if w.ledger == nil {
 		return ""
 	}
 	w.mu.Lock()
@@ -3075,19 +3078,26 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 		PrevHash:     previous,
 		SignatureAlg: "ES256",
 	}
-	sig, err := w.config.Signer.Sign(receipt.Body())
-	if err != nil {
-		return ""
-	}
-	receipt.Signature = &sig
-	w.ledger.RegisterKeys(w.config.Signer.PublicKeys())
-	if w.config.PQSigner != nil {
-		sigs, err := DualSign(receipt.Body(), []Signer{w.config.PQSigner})
+	// R09: a signer outage must not silence the denial — mint the receipt
+	// unsigned and surface signer_unavailable in the decision.
+	unsigned := w.config.Signer == nil
+	if w.config.Signer != nil {
+		sig, err := w.config.Signer.Sign(receipt.Body())
 		if err != nil {
-			return ""
+			unsigned = true
+		} else {
+			receipt.Signature = &sig
+			w.ledger.RegisterKeys(w.config.Signer.PublicKeys())
 		}
-		receipt.Signatures = sigs
-		w.ledger.RegisterKeys(w.config.PQSigner.PublicKeys())
+	}
+	if unsigned {
+		decision["signer_unavailable"] = true
+	}
+	if w.config.PQSigner != nil && !unsigned {
+		if sigs, err := DualSign(receipt.Body(), []Signer{w.config.PQSigner}); err == nil {
+			receipt.Signatures = sigs
+			w.ledger.RegisterKeys(w.config.PQSigner.PublicKeys())
+		}
 	}
 	if err := w.ledger.Append(receipt); err != nil {
 		return ""

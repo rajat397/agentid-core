@@ -117,9 +117,9 @@ Reason codes and explanations may name systems, amounts and data classes. The re
 | P11-R05 | `shipped` | Mandate `stage_ceiling` projects into delegation constraints at compile (provenance-indexed `/stage_ceiling`) and the validator denies above-ceiling stages (`denied_stage_ceiling`); compiled grants also narrow by ceiling. |
 | P11-R06 | `partial` | Unknown tools deny on MCP and unannotated tools classify side_effect (fail-closed); the approval-or-denial routing for all unknown classes is not complete. |
 | P11-R07 | `shipped` | Versioned 16-code catalog derived at the Validate chokepoint, stamped into every receipt (incl. denial/policy-set/bind-failure paths), completeness-falsified; generated explanations never falsely claim all-satisfied on denials. |
-| P11-R08 | `target` | Golden determinism tests are not recorded. |
-| P11-R09 | `partial` | Receipted denials ship for unknown-tool, invalid-arguments, policy-unavailable; not every verdict path is receipted (LIMITATIONS "Receipted gate denials"). |
-| P11-R10 | `partial` | Only-allow-executes holds on wrapped paths; cross-entrypoint enforcement is target. |
+| P11-R08 | `shipped` | Golden verdict suite (`testdata/p11/verdicts.json`, UPDATE_GOLDEN regen) with fixed clock + restart-determinism falsifier; proxy pending eviction uses the wrapper clock. |
+| P11-R09 | `partial` | Receipted denials now include hook strict-unmapped/missing-name, proxy list-changed and wire-drift, signer-absent (unsigned, `signer_unavailable` surfaced), and the nil-receipt Act path. Remaining: bounded-read exceptions live in P13-R01 (surfaced there). |
+| P11-R10 | `partial` | Cross-entrypoint matrix falsified (MCP/hook/proxy/HTTP: only allow executes). Remaining: shadow receipts must record `mode: shadow` + advisory verdict + trial authority inside the signed receipt (P8-B trial reports carry authority externally). |
 | P11-R11 | `shipped` | `agentid explain` coarse/full views; gate denials coarse everywhere (code only), full evaluated facts receipt-side; explanations derived from evaluated facts. |
 
 ## P11.11 Open questions

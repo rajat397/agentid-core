@@ -71,10 +71,17 @@ func (a *ClaudeHookAdapter) Decide(ctx context.Context, input []byte) HookDecisi
 		// Default deny (mapped-or-deny): unmapped tools deny unless the
 		// legacy allow_unmapped opt-in is set without strict_unmapped.
 		if a.wrapper.config.StrictUnmapped || !a.wrapper.config.AllowUnmapped {
-			if toolName == "" {
-				return HookDecision{Reason: "missing tool_name denied (strict mode)"}
+			reason := "unmapped tool denied (strict mode): " + toolName
+			actionName, system := toolName, ""
+			if mapping, ok := a.wrapper.tool(toolName); ok && toolName != "" {
+				actionName, system = mapping.Action, mapping.System
 			}
-			return HookDecision{Reason: "unmapped tool denied (strict mode): " + toolName}
+			if toolName == "" {
+				reason = "missing tool_name denied (strict mode)"
+				actionName = ""
+			}
+			receiptID := a.wrapper.appendDenialReceipt(actionName, system, reason)
+			return HookDecision{Reason: reason, ReceiptID: receiptID}
 		}
 		return HookDecision{Allow: true}
 	}

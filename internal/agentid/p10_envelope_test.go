@@ -220,8 +220,8 @@ func TestP10ProxyWirePinBlocksDrift(t *testing.T) {
 	if forward {
 		t.Fatalf("drifted wire schema forwarded: %s", response)
 	}
-	if !strings.Contains(string(response), "EN-E003") {
-		t.Fatalf("drift denial missing EN-E003: %s", response)
+	if !strings.Contains(string(response), "drift_blocked") {
+		t.Fatalf("drift denial not coarse drift_blocked: %s", response)
 	}
 }
 
