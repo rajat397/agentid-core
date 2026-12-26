@@ -1270,3 +1270,76 @@ func TestP8LoaderRefusesGroupWritableBrokerDir(t *testing.T) {
 		t.Fatalf("group-writable broker_dir (agent in group) not refused: %v", err)
 	}
 }
+
+// P8-B round-6 finding 2: pure dir-writability predicate branches.
+func TestP8DirWritabilityPredicateBranches(t *testing.T) {
+	cases := []struct {
+		name       string
+		perm       os.FileMode
+		owner, grp bool
+		want       bool
+	}{
+		{"0755 neither", 0755, false, false, false},
+		{"0777 world", 0777, false, false, true},
+		{"0775 owner", 0775, true, false, true},
+		{"0775 group-only", 0775, false, true, true},
+		{"0770 group-only", 0770, false, true, true},
+		{"0750 group no-write (caller-computed false)", 0750, false, false, false},
+		{"0700 owner", 0700, true, false, true},
+	}
+	for _, tc := range cases {
+		if got := dirWritabilityRefused(tc.perm, tc.owner, tc.grp); got != tc.want {
+			t.Fatalf("%s: dirWritabilityRefused(%04o,%v,%v)=%v want %v", tc.name, tc.perm, tc.owner, tc.grp, got, tc.want)
+		}
+	}
+}
+
+// P8-B round-6 finding addressed: shadow report auto-persists on reload
+// conclusion and via the CLI; digest verifies by recomputation.
+func TestP8ShadowReportAutoPersistAndCLI(t *testing.T) {
+	reportPath := filepath.Join(t.TempDir(), "trial-report.json")
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Mode = OperatorModeShadow
+	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
+	cfg.ShadowReportPath = reportPath
+	shadow, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(reportPath); err != nil {
+		t.Fatalf("construction did not persist trial report: %v", err)
+	}
+	// Reload to enforce: concluded report is rewritten and retained.
+	enforceCfg := shadow.config
+	enforceCfg.Mode = OperatorModeEnforce
+	enforceCfg.ShadowExpiresAt = ""
+	enforce, err := NewMCPWrapper(enforceCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shadow.applyReload(enforce); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report ShadowTrialReport
+	if err := DecodeJSONInto(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Trials) != 1 || report.Trials[0].Status != "concluded" {
+		t.Fatalf("persisted report trials = %+v, want one concluded", report.Trials)
+	}
+	// Digest verifies by recomputation (tamper-evident binding).
+	clearReport := report
+	clearReport.Digest = ""
+	canonical, err := CanonicalJSON(clearReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if DigestSHA256(canonical) != report.Digest {
+		t.Fatal("shadow trial report digest does not verify by recomputation")
+	}
+}

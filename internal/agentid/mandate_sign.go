@@ -69,6 +69,7 @@ type CompileOptions struct {
 	KeyPaths                 []string
 	BrokerSecretDir          string
 	StatusFilePath           string
+	ShadowReportPath         string
 }
 
 // readMandateFile parses a mandate file (JSON, YAML subset, or signed

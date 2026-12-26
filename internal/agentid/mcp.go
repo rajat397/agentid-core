@@ -65,6 +65,7 @@ type MCPWrapperConfig struct {
 	ApproverRegistrySource string
 	LifecycleDirs          []string
 	ShadowExpiresAt        string
+	ShadowReportPath       string
 	HookBinary             string
 	AgentUID               int
 	AgentUIDSet            bool
@@ -427,6 +428,11 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			MandateDigest: config.MandateDigest, Scope: scope, EffectClasses: effects,
 			StartsAt: time.Now().UTC().Format(timeLayout), ExpiresAt: config.ShadowExpiresAt, Status: "active",
 		})
+		if config.ShadowReportPath != "" {
+			if _, err := wrapper.WriteShadowTrialReport(config.ShadowReportPath); err != nil {
+				return nil, fmt.Errorf("write shadow trial report: %w", err)
+			}
+		}
 	}
 	if config.OTelEndpoint != "" {
 		wrapper.otelExporter = &OTLPExporter{Endpoint: config.OTelEndpoint}
@@ -1345,11 +1351,12 @@ type MCPConfigFile struct {
 	// unless allow_unmapped is set).
 	StrictUnmapped bool `json:"strict_unmapped,omitempty"`
 	// ConfigDigestPin is the P8 effective-config digest pin stamped by compile.
-	ConfigDigestPin string   `json:"config_digest_pin,omitempty"`
-	HookBinary      string   `json:"hook_binary,omitempty"`
-	AgentUID        *int     `json:"agent_uid,omitempty"`
-	KeyPaths        []string `json:"key_paths,omitempty"`
-	ShadowExpiresAt string   `json:"shadow_expires_at,omitempty"`
+	ConfigDigestPin  string   `json:"config_digest_pin,omitempty"`
+	HookBinary       string   `json:"hook_binary,omitempty"`
+	AgentUID         *int     `json:"agent_uid,omitempty"`
+	KeyPaths         []string `json:"key_paths,omitempty"`
+	ShadowExpiresAt  string   `json:"shadow_expires_at,omitempty"`
+	ShadowReportPath string   `json:"shadow_report_path,omitempty"`
 	// AllowUnmapped: legacy opt-out — unmapped hook tools allow through.
 	AllowUnmapped bool `json:"allow_unmapped,omitempty"`
 	// Broker installs the lease broker (env-resolved secrets).
@@ -1579,7 +1586,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile}
+	config := MCPWrapperConfig{Mode: mode, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile}
 	var lifecycleTrustedKeys map[string]string
 	if file.LifecycleTrustedKeys != "" {
 		lifecycleTrustedKeys, err = LoadLifecycleTrustedKeys(file.LifecycleTrustedKeys)

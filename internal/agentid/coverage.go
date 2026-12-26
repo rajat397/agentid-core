@@ -93,6 +93,7 @@ type configDigestInput struct {
 	StrictUnmapped       bool               `json:"strict_unmapped,omitempty"`
 	ChainIDs             []string           `json:"chain_ids,omitempty"`
 	ShadowExpiresAt      string             `json:"shadow_expires_at,omitempty"`
+	ShadowReportPath     string             `json:"shadow_report_path,omitempty"`
 	HookBinary           string             `json:"hook_binary,omitempty"`
 	AutoRegisterTools    bool               `json:"auto_register_tools,omitempty"`
 	AutoRegisterSystem   string             `json:"auto_register_system,omitempty"`
@@ -206,7 +207,7 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 		TrustDomainAllowlist: cfg.TrustDomainAllowlist,
 		Tools:                tools, Mode: cfg.Mode, Fleet: cfg.Fleet, AllowUnmapped: cfg.AllowUnmapped,
 		StrictUnmapped: cfg.StrictUnmapped, ChainIDs: chainIDs,
-		ShadowExpiresAt:   cfg.ShadowExpiresAt,
+		ShadowExpiresAt: cfg.ShadowExpiresAt, ShadowReportPath: cfg.ShadowReportPath,
 		HookBinary:        cfg.HookBinary,
 		AutoRegisterTools: cfg.AutoRegisterTools, AutoRegisterSystem: cfg.AutoRegisterSystem,
 		AttestationBindings: cfg.AttestationBindingsFile, LifecycleDirs: cfg.LifecycleDirs,
@@ -284,9 +285,9 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 			if ancestor == "" {
 				return false, "gate key file is unreadable (NB-E003): " + err.Error()
 			}
-			// Ancestor rule: only world-writability or agent-owner writability
-			// proves the agent can create/replace there; group writability
-			// alone (common TempDir/deploy layouts) does not.
+			// Ancestor rule: world-writability, agent-owner writability, or
+			// agent-group writability proves the agent can create/replace
+			// there.
 			if ainfo, aerr := os.Stat(ancestor); aerr != nil || ainfo.Mode().Perm()&0o002 != 0 ||
 				(cfg.AgentUIDSet && (ownerWritableBy(ancestor, cfg.AgentUID) || groupWritableByAgent(ancestor, cfg.AgentUID))) {
 				return false, "gate key path ancestor is agent-writable (NB-E003): " + ancestor
@@ -294,14 +295,15 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 			continue
 		}
 		if writable {
-			// Directories (state stores): group writability alone does not
-			// prove agent writability (shared deploy groups); refuse only
-			// world-writable dirs here and let the agent-owner check below
-			// catch agent-owned ones.
-			if info, serr := os.Stat(keyPath); serr == nil && info.IsDir() && info.Mode().Perm()&0o002 == 0 &&
-				!(cfg.AgentUIDSet && groupWritableByAgent(keyPath, cfg.AgentUID)) {
-				// fall through to agent-owner check only (group-writable dirs
-				// are refused when the agent is in the owning group)
+			// Directories (state stores): refuse on world writability or
+			// agent-group/agent-owner writability; group writability alone
+			// (shared deploy groups, agent not a member) is tolerated.
+			if info, serr := os.Stat(keyPath); serr == nil && info.IsDir() {
+				ownerW := cfg.AgentUIDSet && ownerWritableBy(keyPath, cfg.AgentUID)
+				groupW := cfg.AgentUIDSet && groupWritableByAgent(keyPath, cfg.AgentUID)
+				if dirWritabilityRefused(info.Mode().Perm(), ownerW, groupW) {
+					return false, "gate state directory is agent-writable (NB-E003): " + keyPath
+				}
 			} else {
 				return false, "gate key file is group/world-writable (NB-E003): " + keyPath
 			}
@@ -752,7 +754,20 @@ func (w *MCPWrapper) ExportShadowTrialReport() ([]byte, error) {
 // WriteShadowTrialReport persists the exported trial report to path
 // (creating parent directories), returning the report digest.
 func (w *MCPWrapper) WriteShadowTrialReport(path string) (string, error) {
-	data, err := w.ExportShadowTrialReport()
+	return writeShadowReportTo(path, w.ShadowTrials())
+}
+
+func writeShadowReportTo(path string, trials []ShadowTrial) (string, error) {
+	report := ShadowTrialReport{GeneratedAt: time.Now().UTC().Format(timeLayout), Trials: trials}
+	if report.Trials == nil {
+		report.Trials = []ShadowTrial{}
+	}
+	data, err := CanonicalJSON(report)
+	if err != nil {
+		return "", err
+	}
+	report.Digest = DigestSHA256(data)
+	data, err = CanonicalJSON(report)
 	if err != nil {
 		return "", err
 	}
@@ -762,10 +777,6 @@ func (w *MCPWrapper) WriteShadowTrialReport(path string) (string, error) {
 		}
 	}
 	if err := os.WriteFile(path, append(data, '\n'), 0644); err != nil {
-		return "", err
-	}
-	var report ShadowTrialReport
-	if err := DecodeJSONInto(data, &report); err != nil {
 		return "", err
 	}
 	return report.Digest, nil
@@ -823,4 +834,11 @@ func ValidateOSConfEvidenceContent(content []byte) error {
 		return errors.New("os confinement evidence does not declare restricted network access")
 	}
 	return nil
+}
+
+// dirWritabilityRefused is the pure directory-writability predicate:
+// world-writable, agent-owner-writable, or agent-group-writable dirs are
+// refused. Extracted for branch-level falsifier tests.
+func dirWritabilityRefused(perm os.FileMode, ownerWritable, groupWritable bool) bool {
+	return perm&0o002 != 0 || ownerWritable || groupWritable
 }

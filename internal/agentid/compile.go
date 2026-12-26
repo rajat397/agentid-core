@@ -557,6 +557,11 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 			config.BrokerSecretDir = abs
 		}
 	}
+	if opts.ShadowReportPath != "" {
+		if abs, err := filepath.Abs(opts.ShadowReportPath); err == nil {
+			config.ShadowReportPath = abs
+		}
+	}
 	if opts.StatusFilePath != "" {
 		if abs, err := filepath.Abs(opts.StatusFilePath); err == nil {
 			config.StatusFile = abs
@@ -604,7 +609,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		RequireTrustedApprover: stampRequireTrusted, TrustedApproverKeys: stampTrustedKeys, ApproverRoles: stampApproverRoles,
 		Fleet: config.Fleet, ApproverRegistrySource: config.ApproverRegistrySource,
 		LifecycleDirs:   []string{config.KillSwitchDir, config.BreakGlassDir, config.RecertificationDir},
-		ShadowExpiresAt: config.ShadowExpiresAt, HookBinary: config.HookBinary,
+		ShadowExpiresAt: config.ShadowExpiresAt, ShadowReportPath: config.ShadowReportPath, HookBinary: config.HookBinary,
 		AutoRegisterTools: config.AutoRegisterTools, AutoRegisterSystem: config.AutoRegisterSystem,
 		UnknownEffectRule:            config.UnknownEffectRule,
 		AutoRegisterTrustAnnotations: config.AutoRegisterTrustAnnotations,

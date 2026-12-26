@@ -186,6 +186,22 @@ func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
 		}
 	}
 	w.shadowTrials = append(w.shadowTrials, candidate.shadowTrials...)
+	if candidate.config.ShadowReportPath != "" {
+		merged := make([]ShadowTrial, len(w.shadowTrials))
+		copy(merged, w.shadowTrials)
+		for i := range merged {
+			if merged[i].Status == "active" {
+				if expiry, err := time.Parse(time.RFC3339, merged[i].ExpiresAt); err == nil && time.Now().UTC().After(expiry) {
+					merged[i].Status = "expired"
+				} else if candidate.config.Mode != OperatorModeShadow {
+					merged[i].Status = "concluded"
+				}
+			}
+		}
+		if _, err := writeShadowReportTo(candidate.config.ShadowReportPath, merged); err != nil {
+			return fmt.Errorf("write shadow trial report: %w", err)
+		}
+	}
 	w.config = candidate.config
 	if w.approvalAuthTokenOverride != "" {
 		w.config.ApprovalAuthToken = w.approvalAuthTokenOverride

@@ -54,6 +54,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdMandate(args[1:], stdout, stderr)
 	case "sign":
 		return cmdSign(args[1:], stdout, stderr)
+	case "shadow":
+		return cmdShadow(args[1:], stdout, stderr)
 	case "doctor":
 		return cmdDoctor(args[1:], stdout, stderr)
 	case "receipts":
@@ -1439,7 +1441,7 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 	attestationPath := ""
 	trustedApproverKeysPath, trustedApproverRolesPath, approverRegistrySourcePath := "", "", ""
 	var keyPathsOpt []string
-	brokerSecretDirOpt, statusFileOpt := "", ""
+	brokerSecretDirOpt, statusFileOpt, shadowReportPathOpt := "", "", ""
 	requireSigned := false
 	draft := false
 	var trustedSignerPaths []string
@@ -1536,6 +1538,13 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			brokerSecretDirOpt = v
+		case "--shadow-report-path":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			shadowReportPathOpt = v
 		case "--status-file":
 			v, ok := next()
 			if !ok {
@@ -1597,7 +1606,7 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 	opts := CompileOptions{RequireSigned: requireSigned, PredecessorPath: predecessorPath, Draft: draft,
 		KillSwitchDir: killSwitchDir, BreakGlassDir: breakGlassDir,
 		RecertificationDir: recertificationDir, LifecycleTrustedKeys: lifecycleTrustedKeys, AttestationPath: attestationPath, TrustedApproverKeysPath: trustedApproverKeysPath,
-		TrustedApproverRolesPath: trustedApproverRolesPath, ApproverRegistrySource: approverRegistrySourcePath, KeyPaths: keyPathsOpt, BrokerSecretDir: brokerSecretDirOpt, StatusFilePath: statusFileOpt}
+		TrustedApproverRolesPath: trustedApproverRolesPath, ApproverRegistrySource: approverRegistrySourcePath, KeyPaths: keyPathsOpt, BrokerSecretDir: brokerSecretDirOpt, StatusFilePath: statusFileOpt, ShadowReportPath: shadowReportPathOpt}
 	if trustBaselinePath != "" {
 		data, err := os.ReadFile(trustBaselinePath)
 		if err != nil {
@@ -4022,5 +4031,50 @@ func cmdDoctorCoverage(path, owner, egressDigest, osDigest string, stdout, stder
 	if len(report.Uncovered) > 0 || len(report.Paths) == 0 {
 		return 1
 	}
+	return 0
+}
+
+// cmdShadow implements `agentid shadow report --config M --out FILE`:
+// loads the gate config and writes its shadow trial report (P8-B).
+func cmdShadow(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "report" {
+		fmt.Fprintln(stderr, "usage: agentid shadow report --config <mcp.json> --out <file>")
+		return 2
+	}
+	configPath, outPath := "", ""
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--config", "--file":
+			if i+1 >= len(args) {
+				return 2
+			}
+			configPath = args[i+1]
+			i++
+		case "--out":
+			if i+1 >= len(args) {
+				return 2
+			}
+			outPath = args[i+1]
+			i++
+		default:
+			fmt.Fprintln(stderr, "usage: agentid shadow report --config <mcp.json> --out <file>")
+			return 2
+		}
+	}
+	if configPath == "" || outPath == "" {
+		fmt.Fprintln(stderr, "usage: agentid shadow report --config <mcp.json> --out <file>")
+		return 2
+	}
+	wrapper, err := LoadMCPWrapper(configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	digest, err := wrapper.WriteShadowTrialReport(outPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "shadow trial report: %s -> %s\n", outPath, digest)
 	return 0
 }
