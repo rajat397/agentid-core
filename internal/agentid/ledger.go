@@ -95,8 +95,8 @@ func (l *Ledger) Append(receipt *Receipt) error {
 			return err
 		}
 		unlockSink = unlock
-		defer unlockSink()
 		if err := l.syncFromSinkLocked(); err != nil {
+			unlockSink()
 			return err
 		}
 	}
@@ -116,11 +116,17 @@ func (l *Ledger) Append(receipt *Receipt) error {
 			// instead of forking (CN-E006; callers retry append only).
 			receipt.PrevHash = expected
 		} else {
+			if unlockSink != nil {
+				unlockSink()
+			}
 			return fmt.Errorf("CN-E006: prev_hash does not match the current chain head (append conflict; retry append only)")
 		}
 	}
 	data, err := CanonicalJSON(receipt.Body())
 	if err != nil {
+		if unlockSink != nil {
+			unlockSink()
+		}
 		return err
 	}
 	wantID := "rcp_" + DigestSHA256(data)
@@ -128,14 +134,22 @@ func (l *Ledger) Append(receipt *Receipt) error {
 		receipt.ID = wantID
 	} else if receipt.ID != wantID {
 		// S2-04 full-digest id; reject wrong/truncated id.
+		if unlockSink != nil {
+			unlockSink()
+		}
 		return fmt.Errorf("receipt id must be full body digest %q", wantID)
 	}
 	durable := false
 	if l.SinkDir != "" {
 		if err := l.appendToSink(receipt); err != nil {
+			unlockSink()
 			return err
 		}
 		durable = true
+		// Durable point reached: release the cross-process lock before
+		// best-effort network sinks so other writers never stall on them.
+		unlockSink()
+		unlockSink = nil
 	}
 	if l.ObjectSinkURL != "" {
 		if err := l.putObject(receipt); err != nil {
@@ -197,12 +211,28 @@ func (l *Ledger) syncFromSinkLocked() error {
 	if len(lines) < len(l.Receipts) {
 		return fmt.Errorf("CN-E006: sink diverged (file has %d receipts, memory has %d)", len(lines), len(l.Receipts))
 	}
+	head := stringsRepeatedZero
+	if len(l.Receipts) > 0 {
+		hash, err := l.Receipts[len(l.Receipts)-1].Hash()
+		if err != nil {
+			return err
+		}
+		head = hash
+	}
 	for _, line := range lines[len(l.Receipts):] {
 		value, err := DecodeJSON([]byte(line))
 		if err != nil {
 			return fmt.Errorf("CN-E006: sink tail unreadable: %w", err)
 		}
 		adopted := ReceiptFromMap(AsMap(value))
+		if adopted.PrevHash != head {
+			return fmt.Errorf("CN-E006: sink tail linkage broken (adopted prev %q, want head %q)", adopted.PrevHash, head)
+		}
+		hash, err := adopted.Hash()
+		if err != nil {
+			return err
+		}
+		head = hash
 		l.Receipts = append(l.Receipts, &adopted)
 	}
 	return nil

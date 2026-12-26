@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -318,6 +319,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		receipt.Outcome["status"] = "pending_pq"
 		pqDeferred = true
 	}
+	var extra []Signer
 	if opts.Signer != nil {
 		signature, err := opts.Signer.Sign(receipt.Body())
 		if err != nil {
@@ -327,7 +329,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		receipt.Signature = &signature
 		ledger.RegisterKeys(opts.Signer.PublicKeys())
 
-		extra := []Signer{}
+		extra = []Signer{}
 		if profile.PQSign {
 			pq := opts.PQSigner
 			switch {
@@ -392,12 +394,47 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 			return nil, ValidationResult{}, fmt.Errorf("commit attestation binding: %w", err)
 		}
 	}
-	if err := ledger.Append(receipt); err != nil {
+	appendErr := ledger.Append(receipt)
+	if appendErr != nil && strings.Contains(appendErr.Error(), "CN-E006") && opts.Signer != nil {
+		// Cross-process append conflict: retry the append only (never
+		// re-consume/re-validate) against the fresh head, re-signed.
+		head := "0000000000000000000000000000000000000000000000000000000000000000"
+		if n := len(ledger.Receipts); n > 0 {
+			h, herr := ledger.Receipts[n-1].Hash()
+			if herr != nil {
+				return nil, ValidationResult{}, herr
+			}
+			head = h
+		}
+		receipt.PrevHash = head
+		receipt.ID = ""
+		sig, serr := opts.Signer.Sign(receipt.Body())
+		if serr != nil {
+			return nil, ValidationResult{}, serr
+		}
+		receipt.Signature = &sig
+		if len(extra) > 0 {
+			signatures, derr := DualSign(receipt.Body(), extra)
+			if derr != nil {
+				return nil, ValidationResult{}, fmt.Errorf("dual-sign receipt: %w", derr)
+			}
+			receipt.Signatures = signatures
+		}
+		if pqDeferred {
+			hash, herr := receipt.Hash()
+			if herr != nil {
+				return nil, ValidationResult{}, herr
+			}
+			receipt.ID = "rcp_" + hash
+		}
+		appendErr = ledger.Append(receipt)
+	}
+	if appendErr != nil {
 		if pqDeferred {
 			// Best-effort removal (see commit path); failure leaves a drain-visible orphan.
 			_ = RemovePQLeg(opts.PQQueueDir, receipt.ID)
 		}
-		return nil, ValidationResult{}, err
+		return nil, ValidationResult{}, appendErr
 	}
 	return receipt, result, nil
 }

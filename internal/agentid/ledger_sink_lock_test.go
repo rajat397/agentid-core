@@ -1,6 +1,10 @@
 package agentid
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -123,5 +127,110 @@ func TestLedgerConcurrentAppendsSerialize(t *testing.T) {
 			t.Fatalf("receipt %d prev=%q, want chain head %q (fork)", i, receipt.PrevHash, prev)
 		}
 		prev = p12HeadHash(t, receipt)
+	}
+}
+
+// P12-R09: the cross-process flock is released after the durable file
+// append, so a slow webhook cannot stall another writer.
+func TestLedgerSinkFlockReleasedBeforeWebhook(t *testing.T) {
+	dir := t.TempDir()
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(1200 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer slow.Close()
+	signer, _ := newSigner(t, "sink_flock_signer")
+	a := &Ledger{SinkDir: dir, WebhookURL: slow.URL}
+	b := &Ledger{SinkDir: dir}
+	r1 := p12SinkReceipt(t, signer, "slow-webhook", stringsRepeatedZero, true)
+	doneA := make(chan error, 1)
+	go func() { doneA <- a.Append(r1) }()
+	// A holds l.mu+flock only until its file append; B must not wait for
+	// A's webhook (~1.2s).
+	time.Sleep(200 * time.Millisecond)
+	started := time.Now()
+	r2 := p12SinkReceipt(t, signer, "concurrent", p12HeadHash(t, r1), true)
+	if err := b.Append(r2); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed > 800*time.Millisecond {
+		t.Fatalf("B append blocked %v behind A's webhook (flock held across network I/O)", elapsed)
+	}
+	if err := <-doneA; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// P12-R09: a torn sink tail fails closed (CN-E006) rather than adopting
+// garbage, and divergence by linkage is detected.
+func TestLedgerSinkTornTailFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	signer, _ := newSigner(t, "sink_torn_signer")
+	a := &Ledger{SinkDir: dir}
+	r1 := p12SinkReceipt(t, signer, "one", stringsRepeatedZero, true)
+	if err := a.Append(r1); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "receipts.jsonl"), os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"id":"rcp_torn","prev_hash":"`); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	b := &Ledger{SinkDir: dir}
+	r2 := p12SinkReceipt(t, signer, "two", p12HeadHash(t, r1), true)
+	if err := b.Append(r2); err == nil || !strings.Contains(err.Error(), "CN-E006") {
+		t.Fatalf("torn tail append = %v, want CN-E006 fail-closed", err)
+	}
+}
+
+// P12-R09: concurrent appends from two instances (separate fds contend on
+// flock) with append-only retries produce one continuous chain.
+func TestLedgerSinkConcurrentTwoInstances(t *testing.T) {
+	dir := t.TempDir()
+	signer, _ := newSigner(t, "sink_race_signer")
+	ledgers := []*Ledger{{SinkDir: dir}, {SinkDir: dir}}
+	appendWithRetry := func(l *Ledger, action string) error {
+		for attempt := 0; attempt < 40; attempt++ {
+			head := stringsRepeatedZero
+			// Fresh head view: sync happens inside Append; seed prev from
+			// a fresh sink read via a throwaway load.
+			if loaded, err := LoadLedgerFromSinkDir(dir); err == nil && len(loaded.Receipts) > 0 {
+				head = p12HeadHash(t, loaded.Receipts[len(loaded.Receipts)-1])
+			}
+			r := p12SinkReceipt(t, signer, action, head, true)
+			err := l.Append(r)
+			if err == nil {
+				return nil
+			}
+			if !strings.Contains(err.Error(), "CN-E006") {
+				return err
+			}
+		}
+		t.Fatal("append retries exhausted")
+		return nil
+	}
+	var wg sync.WaitGroup
+	for _, l := range ledgers {
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func(l *Ledger) {
+				defer wg.Done()
+				_ = appendWithRetry(l, "race")
+			}(l)
+		}
+	}
+	wg.Wait()
+	loaded, err := LoadLedgerFromSinkDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Receipts) != 16 {
+		t.Fatalf("loaded %d receipts, want 16", len(loaded.Receipts))
+	}
+	if problems := loaded.VerifyChain(signer.PublicKeys()); len(problems) != 0 {
+		t.Fatalf("two-instance race chain broken: %v", problems)
 	}
 }

@@ -3198,27 +3198,57 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 	// R09: a signer outage must not silence the denial — mint the receipt
 	// unsigned and surface signer_unavailable in the decision.
 	unsigned := w.config.Signer == nil
-	if w.config.Signer != nil {
+	signDenial := func() {
+		if w.config.Signer == nil {
+			unsigned = true
+			return
+		}
 		sig, err := w.config.Signer.Sign(receipt.Body())
 		if err != nil {
 			unsigned = true
-		} else {
-			receipt.Signature = &sig
-			w.ledger.RegisterKeys(w.config.Signer.PublicKeys())
+			return
+		}
+		receipt.Signature = &sig
+		w.ledger.RegisterKeys(w.config.Signer.PublicKeys())
+		if w.config.PQSigner != nil {
+			if sigs, derr := DualSign(receipt.Body(), []Signer{w.config.PQSigner}); derr == nil {
+				receipt.Signatures = sigs
+				w.ledger.RegisterKeys(w.config.PQSigner.PublicKeys())
+			}
 		}
 	}
+	signDenial()
 	if unsigned {
 		decision["signer_unavailable"] = true
 		receipt.SignatureAlg = ""
 	}
-	if w.config.PQSigner != nil && !unsigned {
-		if sigs, err := DualSign(receipt.Body(), []Signer{w.config.PQSigner}); err == nil {
-			receipt.Signatures = sigs
-			w.ledger.RegisterKeys(w.config.PQSigner.PublicKeys())
-		}
-	}
 	if err := w.ledger.Append(receipt); err != nil {
-		return ""
+		if !strings.Contains(err.Error(), "CN-E006") {
+			return ""
+		}
+		// Cross-process append conflict: retry append only against the
+		// fresh (just-synced) head, re-signed.
+		head := stringsRepeatedZero
+		if n := len(w.ledger.Receipts); n > 0 {
+			h, herr := w.ledger.Receipts[n-1].Hash()
+			if herr != nil {
+				return ""
+			}
+			head = h
+		}
+		receipt.PrevHash = head
+		receipt.ID = ""
+		receipt.Signature = nil
+		receipt.Signatures = nil
+		unsigned = w.config.Signer == nil
+		signDenial()
+		if unsigned {
+			decision["signer_unavailable"] = true
+			receipt.SignatureAlg = ""
+		}
+		if err := w.ledger.Append(receipt); err != nil {
+			return ""
+		}
 	}
 	return receipt.ID
 }
