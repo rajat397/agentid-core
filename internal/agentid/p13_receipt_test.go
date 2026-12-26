@@ -79,7 +79,6 @@ func TestP13TamperMatrixBoundFields(t *testing.T) {
 		{"decision.profile_digest", func(r *Receipt) { r.Decision["profile_digest"] = strings.Repeat("a", 43) }},
 		{"resource.system", func(r *Receipt) { r.Resource["system"] = "evil" }},
 		{"resource.stage", func(r *Receipt) { r.Resource["stage"] = "read" }},
-		{"outcome.status", func(r *Receipt) { _ = r }},
 		{"fleet", func(r *Receipt) { r.Fleet = "other" }},
 		{"issued_at", func(r *Receipt) { r.IssuedAt = "2999-01-01T00:00:00Z" }},
 		{"action", func(r *Receipt) { r.Action = "evil.action" }},
@@ -89,15 +88,9 @@ func TestP13TamperMatrixBoundFields(t *testing.T) {
 		t.Run(flip.name, func(t *testing.T) {
 			mutated := cloneReceipt(intent)
 			flip.mutate(&mutated)
-			if mutated.ID == intent.ID && flip.name != "outcome.status" {
-				// outcome.status flip is a no-op placeholder guard below.
-			}
 			resp := VerifyReceiptExternal(mutated, keys)
 			ledger := &Ledger{Receipts: []*Receipt{&mutated}}
 			problems := ledger.VerifyChain(keys)
-			if flip.name == "outcome.status" {
-				t.Skip("covered by outcome rules test")
-			}
 			if resp.Verified {
 				t.Fatalf("tamper %s not detected by external verifier", flip.name)
 			}
@@ -387,5 +380,18 @@ func TestP13MandateApprovalStamps(t *testing.T) {
 	}
 	if got := stringField(receipt.Decision, "approval_digest"); got != DigestSHA256(data) {
 		t.Fatalf("approval_digest=%q recomputed=%q", got, DigestSHA256(data))
+	}
+}
+
+// P13-R07: JSON-quoted secret keys in canonical bodies still refuse.
+func TestP13SecretScanQuotedKeys(t *testing.T) {
+	signer, _ := newSigner(t, "p13_quoted_signer")
+	ledger := &Ledger{}
+	for _, reason := range []string{`{"password":"hunter2value"}`, `cfg SK-ABCDEFGHIJKLMNOPQR`, `{"api_key":"xyz999999999"}`} {
+		receipt := p12SinkReceipt(t, signer, "x.do", stringsRepeatedZero, true)
+		receipt.Decision["reason"] = reason
+		if err := ledger.Append(receipt); err == nil {
+			t.Fatalf("quoted/upper secret shape %q minted", reason)
+		}
 	}
 }
