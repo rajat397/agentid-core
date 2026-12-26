@@ -1101,3 +1101,74 @@ func TestP8GateBinaryWritableHelper(t *testing.T) {
 		t.Fatal("other-UID-owned 0755 binary flagged for unrelated agent UID")
 	}
 }
+
+// P8-B round-4 finding 1: loader-level writability for the remaining
+// state/trust paths, and digest binding for status_file/bundle patches.
+func TestP8LoaderWritabilityRemainingPaths(t *testing.T) {
+	// Profile file group-writable -> NB-E003 at load.
+	dir := compileBundleDir(t)
+	profilePath := filepath.Join(dir, "profile.json")
+	if err := os.Chmod(profilePath, 0664); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir, func(cfg map[string]any) { delete(cfg, "config_digest_pin") })
+	if _, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("group-writable profile not refused at load: %v", err)
+	}
+	// PQ queue dir world-writable -> NB-E003 at load.
+	dir2 := compileBundleDir(t)
+	pqDir := t.TempDir()
+	if err := os.Chmod(pqDir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir2, func(cfg map[string]any) {
+		cfg["pq_queue_dir"] = pqDir
+		cfg["pq_async"] = true
+		delete(cfg, "config_digest_pin")
+	})
+	if _, err := LoadMCPWrapper(filepath.Join(dir2, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("world-writable pq_queue_dir not refused at load: %v", err)
+	}
+	// Digest: status_file patch with pin retained -> NB-E004.
+	dir3 := compileBundleDir(t)
+	statusPath := filepath.Join(t.TempDir(), "status.jwt")
+	if err := os.WriteFile(statusPath, []byte("tok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir3, func(cfg map[string]any) { cfg["status_file"] = statusPath })
+	if _, err := LoadMCPWrapper(filepath.Join(dir3, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E004") {
+		t.Fatalf("status_file patch with pin retained not refused (NB-E004): %v", err)
+	}
+	// Digest: bundle path patch (same content, other path) -> NB-E004.
+	dir4 := compileBundleDir(t)
+	bundleBytes, err := os.ReadFile(filepath.Join(dir4, "bundle.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	altBundle := filepath.Join(t.TempDir(), "bundle.json")
+	if err := os.WriteFile(altBundle, bundleBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir4, func(cfg map[string]any) { cfg["bundle"] = altBundle })
+	if _, err := LoadMCPWrapper(filepath.Join(dir4, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E004") {
+		t.Fatalf("bundle path patch with pin retained not refused (NB-E004): %v", err)
+	}
+}
+
+// P8-B round-4 finding 3: group-writable executable owned by the agent's
+// group is flagged (0775 + agent in owning group).
+func TestP8GateBinaryGroupWritableFlagged(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "agentid")
+	if err := os.WriteFile(exe, []byte("bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(exe, 0775); err != nil {
+		t.Fatal(err)
+	}
+	if !gateBinaryWritable(exe, true, os.Geteuid()) {
+		t.Fatal("0775 binary owned by agent's group not flagged")
+	}
+	if gateBinaryWritable(exe, true, os.Geteuid()+1) {
+		t.Fatal("0775 binary flagged for unrelated UID")
+	}
+}

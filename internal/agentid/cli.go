@@ -1423,7 +1423,7 @@ func cmdSign(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdCompile(args []string, stdout, stderr io.Writer) int {
-	const usage = "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--draft] [--require-signed] [--trusted-signer pub.pem]... [--bundle-signer key.pem]... [--predecessor PREV.json] [--trust-baseline BASELINE.json] [--kill-switch-dir D] [--break-glass-dir D] [--recertification-dir D] [--lifecycle-trusted-keys FILE]"
+	const usage = "usage: agentid compile --mandate MANDATE.json [--tools TOOLS.json] --out DIR [--draft] [--require-signed] [--trusted-signer pub.pem]... [--bundle-signer key.pem]... [--predecessor PREV.json] [--trust-baseline BASELINE.json] [--kill-switch-dir D] [--break-glass-dir D] [--recertification-dir D] [--lifecycle-trusted-keys FILE] [--trusted-approver-keys FILE] [--trusted-approver-roles FILE] [--approver-registry-source FILE] [--broker-secret-dir DIR] [--status-file FILE] [--key-paths PATH]..."
 	mandatePath, toolsPath, outDir := "", "", ""
 	predecessorPath := ""
 	trustBaselinePath := ""

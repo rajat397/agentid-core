@@ -3,9 +3,11 @@ package agentid
 import (
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -262,8 +264,8 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 		if err != nil {
 			return false, "gate executable is unreadable (NB-E003): " + err.Error()
 		}
-		if info.Mode().Perm()&0o002 != 0 {
-			return false, "gate executable is world-writable (NB-E003): " + keyPath
+		if info.Mode().Perm()&0o002 != 0 || (cfg.AgentUIDSet && groupWritableByAgent(keyPath, cfg.AgentUID)) {
+			return false, "gate executable is world/agent-group-writable (NB-E003): " + keyPath
 		}
 		if cfg.AgentUIDSet && ownerWritableBy(keyPath, cfg.AgentUID) {
 			return false, "gate executable is writable by the agent OS user (NB-E003): " + keyPath
@@ -285,7 +287,7 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 			// proves the agent can create/replace there; group writability
 			// alone (common TempDir/deploy layouts) does not.
 			if ainfo, aerr := os.Stat(ancestor); aerr != nil || ainfo.Mode().Perm()&0o002 != 0 ||
-				(cfg.AgentUIDSet && ownerWritableBy(ancestor, cfg.AgentUID)) {
+				(cfg.AgentUIDSet && (ownerWritableBy(ancestor, cfg.AgentUID) || groupWritableByAgent(ancestor, cfg.AgentUID))) {
 				return false, "gate key path ancestor is agent-writable (NB-E003): " + ancestor
 			}
 			continue
@@ -681,5 +683,39 @@ func gateBinaryWritable(path string, agentUIDSet bool, agentUID int) bool {
 	if info.Mode().Perm()&0o002 != 0 {
 		return true
 	}
+	if agentUIDSet && groupWritableByAgent(path, agentUID) {
+		return true
+	}
 	return agentUIDSet && ownerWritableBy(path, agentUID)
+}
+
+// groupWritableByAgent reports whether path is group-writable and uid is a
+// member of the owning group (primary or supplementary).
+func groupWritableByAgent(path string, uid int) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm()&0o020 == 0 {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	usr, err := user.LookupId(strconv.Itoa(uid))
+	if err != nil {
+		return false
+	}
+	gid := strconv.Itoa(int(stat.Gid))
+	if usr.Gid == gid {
+		return true
+	}
+	groups, err := usr.GroupIds()
+	if err != nil {
+		return false
+	}
+	for _, g := range groups {
+		if g == gid {
+			return true
+		}
+	}
+	return false
 }
