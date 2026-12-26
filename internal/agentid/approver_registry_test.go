@@ -142,7 +142,10 @@ func TestLoadEnforcesApproverRegistryPin(t *testing.T) {
 			t.Fatal(err)
 		}
 		dir := compileWithRegistryDigest(t, digest)
-		patchMCPConfig(t, dir, func(cfg map[string]any) { cfg["approver_registry_source"] = writeRegistryFile(t, doc) })
+		patchMCPConfig(t, dir, func(cfg map[string]any) {
+			cfg["approver_registry_source"] = writeRegistryFile(t, doc)
+			delete(cfg, "config_digest_pin") // P8: post-compile wiring invalidates the stamp; operator re-pins via compile flags
+		})
 		wrapper, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json"))
 		if err != nil {
 			t.Fatalf("matching registry rejected: %v", err)

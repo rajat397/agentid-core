@@ -42,13 +42,15 @@ type ExcludedPath struct {
 }
 
 type CoverageReport struct {
-	Grade          string          `json:"grade"`
-	GradeBasis     string          `json:"grade_basis,omitempty"`
-	Paths          []PathCoverage  `json:"paths"`
-	Uncovered      []UncoveredPath `json:"uncovered"`
-	Excluded       []ExcludedPath  `json:"excluded"`
-	GeneratedAt    string          `json:"generated_at"`
-	EvidenceDigest string          `json:"evidence_digest"`
+	Grade                string          `json:"grade"`
+	EgressEvidenceDigest string          `json:"egress_evidence_digest,omitempty"`
+	OSConfEvidenceDigest string          `json:"os_conf_evidence_digest,omitempty"`
+	GradeBasis           string          `json:"grade_basis,omitempty"`
+	Paths                []PathCoverage  `json:"paths"`
+	Uncovered            []UncoveredPath `json:"uncovered"`
+	Excluded             []ExcludedPath  `json:"excluded"`
+	GeneratedAt          string          `json:"generated_at"`
+	EvidenceDigest       string          `json:"evidence_digest"`
 }
 
 type CoverageEvidence struct {
@@ -107,6 +109,7 @@ type configDigestInput struct {
 	ProfileURI           string             `json:"profile_uri,omitempty"`
 	RequireTrusted       bool               `json:"require_trusted_approver,omitempty"`
 	TrustedKeysDigest    string             `json:"trusted_keys_digest,omitempty"`
+	ApproverRolesDigest  string             `json:"approver_roles_digest,omitempty"`
 }
 
 // EffectiveConfigDigest is the gate's effective config digest (P8-R07): a
@@ -165,6 +168,14 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 	if cfg.BundleTTL != 0 {
 		bundleTTL = cfg.BundleTTL.String()
 	}
+	rolesDigest := ""
+	if len(cfg.ApproverRoles) > 0 {
+		if data, err := CanonicalJSON(cfg.ApproverRoles); err == nil {
+			rolesDigest = DigestSHA256(data)
+		} else {
+			rolesDigest = "sha256:approver-roles-undigestible"
+		}
+	}
 	trustedKeysDigest := ""
 	if len(cfg.TrustedApproverKeys) > 0 {
 		if data, err := CanonicalJSON(cfg.TrustedApproverKeys); err == nil {
@@ -174,7 +185,7 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 		}
 	}
 	return configDigestInput{
-		RequireTrusted: cfg.RequireTrustedApprover, TrustedKeysDigest: trustedKeysDigest,
+		RequireTrusted: cfg.RequireTrustedApprover, TrustedKeysDigest: trustedKeysDigest, ApproverRolesDigest: rolesDigest,
 		MaxAttestationAge: cfg.MaxAttestationAgeSeconds,
 		UnknownEffectRole: unknownRole, UnknownEffectDual: unknownDual,
 		RecertifyEvery: recertify, BreakGlassRole: breakGlassRole,
@@ -259,7 +270,27 @@ func ownerWritableBy(path string, uid int) bool {
 	if !ok {
 		return false
 	}
-	return int(stat.Uid) == uid && info.Mode().Perm()&0o200 != 0
+	if int(stat.Uid) == uid && info.Mode().Perm()&0o200 != 0 {
+		return true
+	}
+	// A writable parent directory lets the owner replace the file outright.
+	parent := path
+	for {
+		next := filepath.Dir(parent)
+		if next == parent {
+			break
+		}
+		parent = next
+		pinfo, err := os.Stat(parent)
+		if err != nil {
+			continue
+		}
+		if pstat, ok := pinfo.Sys().(*syscall.Stat_t); ok && int(pstat.Uid) == uid && pinfo.Mode().Perm()&0o300 == 0o300 {
+			return true
+		}
+		break
+	}
+	return false
 }
 
 // GenerateCoverageReport classifies every configured tool path. Grades are
@@ -280,6 +311,7 @@ func GenerateCoverageReport(cfg MCPWrapperConfig, evidence CoverageEvidence) Cov
 	}
 	report := CoverageReport{
 		Grade: "G0", GeneratedAt: generatedAt,
+		EgressEvidenceDigest: evidence.EgressDigest, OSConfEvidenceDigest: evidence.OSConfDigest,
 		Paths: []PathCoverage{}, Uncovered: []UncoveredPath{}, Excluded: []ExcludedPath{},
 	}
 	worst := "G4"
@@ -430,10 +462,11 @@ func credentialShapedName(name string) bool {
 		}
 	}
 	switch upper {
-	case "SECRET", "TOKEN", "PASSWORD", "AWS_SECRET_ACCESS_KEY", "DATABASE_URL":
+	case "SECRET", "TOKEN", "PASSWORD", "AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID", "DATABASE_URL", "REDIS_URL", "KUBECONFIG", "SSH_AUTH_SOCK":
 		return true
 	}
-	return strings.Contains(upper, "CREDENTIAL") || strings.HasSuffix(upper, "_DATABASE_URL")
+	return strings.Contains(upper, "CREDENTIAL") || strings.HasSuffix(upper, "_DATABASE_URL") ||
+		strings.HasSuffix(upper, "_ACCESS_KEY_ID") || strings.Contains(upper, "APIKEY")
 }
 
 // InspectEnvironmentForSecrets returns which of the named credential
@@ -532,7 +565,7 @@ func InspectCredentialChecklist(env []string, homeDir string, configuredNames []
 			findings = append(findings, "env:"+name)
 		}
 	}
-	for _, rel := range []string{".aws/credentials", ".config/gcloud/credentials.db", ".azure/accessTokens.json"} {
+	for _, rel := range []string{".aws/credentials", ".config/gcloud/credentials.db", ".azure/accessTokens.json", ".kube/config", ".docker/config.json", ".git-credentials", ".netrc", ".ssh/id_rsa", ".ssh/id_ed25519"} {
 		if homeDir == "" {
 			continue
 		}

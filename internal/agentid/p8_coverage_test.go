@@ -345,6 +345,21 @@ func TestP8ReadStageSpendEffectIsConsequential(t *testing.T) {
 // when the deployment is clean.
 func TestP8DoctorCoverageLoadRefusalAndCleanRun(t *testing.T) {
 	t.Setenv("TEST_TOKEN", "doctor-fixture-token")
+	// Doctor scans the process env checklist: start from a clean slate so
+	// the host's own agent sockets/tokens do not grade-fail the fixture.
+	t.Setenv("HOME", t.TempDir())
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if name != "TEST_TOKEN" && credentialShapedName(name) {
+			original, had := os.LookupEnv(name)
+			_ = os.Unsetenv(name)
+			t.Cleanup(func() {
+				if had {
+					os.Setenv(name, original)
+				}
+			})
+		}
+	}
 	dir := compileBundleDir(t)
 	cleanPath := filepath.Join(dir, "mcp.json")
 	var stdout, stderr strings.Builder
@@ -605,6 +620,10 @@ func TestP8AgentUIDAndKeyPathWritability(t *testing.T) {
 	if err := os.Chmod(keyPath, 0400); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0700)
 	if _, err := NewMCPWrapper(cfg); err != nil && strings.Contains(err.Error(), "NB-E003") {
 		t.Fatalf("read-only agent-owned config refused: %v", err)
 	}
@@ -658,5 +677,32 @@ func TestP8EvidenceFileDigest(t *testing.T) {
 	})
 	if len(report.Paths) != 1 || report.Paths[0].Grade != "G3" {
 		t.Fatalf("evidence-file digest did not yield G3: %+v", report)
+	}
+}
+
+// P8-B (adversarial finding 1): compile-time trusted-approver wiring stamps
+// a pin the loader accepts without manual pin deletion.
+func TestP8CompileTrustedWiringRoundTrips(t *testing.T) {
+	_, approverPub := newSigner(t, "p8_compile_approver")
+	keysPath := filepath.Join(t.TempDir(), "approver-keys.json")
+	doc, err := json.Marshal(map[string]string{"carol": string(approverPub)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keysPath, doc, 0600); err != nil {
+		t.Fatal(err)
+	}
+	mandatePath, toolsPath := compileFixtures(t, "http://127.0.0.1:19998/")
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath,
+		"--trusted-approver-keys", keysPath, "--out", out); code != 0 {
+		t.Fatalf("compile with trusted keys exit %d stderr=%s", code, errOut)
+	}
+	w, err := LoadMCPWrapper(filepath.Join(out, "mcp.json"))
+	if err != nil {
+		t.Fatalf("compiled trusted-wired config refused to load (pin prediction wrong): %v", err)
+	}
+	if !w.config.RequireTrustedApprover || w.config.TrustedApproverKeys["carol"] == "" {
+		t.Fatalf("trusted wiring not live after load: %+v", w.config.TrustedApproverKeys)
 	}
 }

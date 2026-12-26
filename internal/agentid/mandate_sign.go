@@ -60,6 +60,12 @@ type CompileOptions struct {
 	// AttestationPath optionally names a pre-issued attestation JSON file
 	// (e.g. from `agentid attest issue`) embedded instead of the dev attestor.
 	AttestationPath string
+	// P8-B: operator approver trust wiring stamped into mcp.json so the
+	// loaded gate's trusted flag/keys/roles are predictable at compile time
+	// (digest pin equivalence). Paths are made absolute like lifecycle dirs.
+	TrustedApproverKeysPath  string
+	TrustedApproverRolesPath string
+	ApproverRegistrySource   string
 }
 
 // readMandateFile parses a mandate file (JSON, YAML subset, or signed

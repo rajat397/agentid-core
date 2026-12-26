@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -1124,26 +1125,34 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		switch args[i] {
 		case "--coverage":
 			coverageMode = true
+		case "--egress-evidence-file":
+			if i+1 >= len(args) {
+				return 2
+			}
+			digest, ferr := EvidenceDigestForFile(args[i+1])
+			if ferr != nil {
+				fmt.Fprintf(stderr, "egress evidence file: %v\n", ferr)
+				return 1
+			}
+			coverageEgress = digest
+			i++
+		case "--os-evidence-file":
+			if i+1 >= len(args) {
+				return 2
+			}
+			digest, ferr := EvidenceDigestForFile(args[i+1])
+			if ferr != nil {
+				fmt.Fprintf(stderr, "os evidence file: %v\n", ferr)
+				return 1
+			}
+			coverageOS = digest
+			i++
 		case "--owner":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+				fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence-file FILE] [--os-evidence-file FILE]")
 				return 2
 			}
 			coverageOwner = args[i+1]
-			i++
-		case "--egress-evidence":
-			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
-				return 2
-			}
-			coverageEgress = args[i+1]
-			i++
-		case "--os-evidence":
-			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
-				return 2
-			}
-			coverageOS = args[i+1]
 			i++
 		case "--import":
 			if i+1 >= len(args) {
@@ -1264,7 +1273,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	if coverageMode {
 		if path == "" || importPath != "" || importMCPPath != "" || discoverPath != "" || importMatrix || discoverLive {
-			fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+			fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence-file FILE] [--os-evidence-file FILE]")
 			return 2
 		}
 		return cmdDoctorCoverage(path, coverageOwner, coverageEgress, coverageOS, stdout, stderr)
@@ -1420,6 +1429,7 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 	trustBaselinePath := ""
 	killSwitchDir, breakGlassDir, recertificationDir, lifecycleTrustedKeys := "", "", "", ""
 	attestationPath := ""
+	trustedApproverKeysPath, trustedApproverRolesPath, approverRegistrySourcePath := "", "", ""
 	requireSigned := false
 	draft := false
 	var trustedSignerPaths []string
@@ -1495,6 +1505,27 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			attestationPath = v
+		case "--trusted-approver-keys":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			trustedApproverKeysPath = v
+		case "--trusted-approver-roles":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			trustedApproverRolesPath = v
+		case "--approver-registry-source":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			approverRegistrySourcePath = v
 		case "--lifecycle-trusted-keys":
 			v, ok := next()
 			if !ok {
@@ -1534,7 +1565,8 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 	}
 	opts := CompileOptions{RequireSigned: requireSigned, PredecessorPath: predecessorPath, Draft: draft,
 		KillSwitchDir: killSwitchDir, BreakGlassDir: breakGlassDir,
-		RecertificationDir: recertificationDir, LifecycleTrustedKeys: lifecycleTrustedKeys, AttestationPath: attestationPath}
+		RecertificationDir: recertificationDir, LifecycleTrustedKeys: lifecycleTrustedKeys, AttestationPath: attestationPath, TrustedApproverKeysPath: trustedApproverKeysPath,
+		TrustedApproverRolesPath: trustedApproverRolesPath, ApproverRegistrySource: approverRegistrySourcePath}
 	if trustBaselinePath != "" {
 		data, err := os.ReadFile(trustBaselinePath)
 		if err != nil {
@@ -3831,14 +3863,14 @@ func cmdBudgetReconcile(args []string, stdout, stderr io.Writer) int {
 }
 
 // cmdDoctorCoverageArgs parses: doctor coverage --config <mcp.json>
-// [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST].
+// [--owner NAME] [--egress-evidence-file FILE] [--os-evidence-file FILE].
 func cmdDoctorCoverageArgs(args []string, stdout, stderr io.Writer) int {
 	path, owner, egress, osConf := "", "", "", ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--config", "--file":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+				fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence-file FILE] [--os-evidence-file FILE]")
 				return 2
 			}
 			path = args[i+1]
@@ -3848,12 +3880,6 @@ func cmdDoctorCoverageArgs(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			owner = args[i+1]
-			i++
-		case "--egress-evidence":
-			if i+1 >= len(args) {
-				return 2
-			}
-			egress = args[i+1]
 			i++
 		case "--egress-evidence-file":
 			if i+1 >= len(args) {
@@ -3877,19 +3903,13 @@ func cmdDoctorCoverageArgs(args []string, stdout, stderr io.Writer) int {
 			}
 			osConf = digest
 			i++
-		case "--os-evidence":
-			if i+1 >= len(args) {
-				return 2
-			}
-			osConf = args[i+1]
-			i++
 		default:
-			fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+			fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence-file FILE] [--os-evidence-file FILE]")
 			return 2
 		}
 	}
 	if path == "" {
-		fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence DIGEST] [--os-evidence DIGEST]")
+		fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence-file FILE] [--os-evidence-file FILE]")
 		return 2
 	}
 	return cmdDoctorCoverage(path, owner, egress, osConf, stdout, stderr)
@@ -3923,6 +3943,11 @@ func cmdDoctorCoverage(path, owner, egressDigest, osDigest string, stdout, stder
 	}
 	_ = wrapper.config
 	homeDir, _ := os.UserHomeDir()
+	if wrapper.config.AgentUIDSet {
+		if u, err := user.LookupId(strconv.Itoa(wrapper.config.AgentUID)); err == nil {
+			homeDir = u.HomeDir
+		}
+	}
 	evidence := CoverageEvidence{
 		AlternateFindings: InspectCredentialChecklist(os.Environ(), homeDir, wrapper.credentialEnvNames()),
 		Owner:             owner,

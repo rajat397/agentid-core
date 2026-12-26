@@ -415,6 +415,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		return "", nil, err
 	}
 	profileDoc := ExampleProfile().document()
+	profileDoc["uri"] = ExampleProfile().URI // P8-B: URI-bound profile digest (goldens regenerated)
 	profileData, err := CanonicalJSON(profileDoc)
 	if err != nil {
 		return "", nil, err
@@ -536,13 +537,35 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	}
 	// P8-R07: stamp the effective-config digest pin (NB-E004). The loader
 	// recomputes it from the loaded wrapper config and refuses a mismatch.
+	if opts.TrustedApproverKeysPath != "" {
+		if abs, err := filepath.Abs(opts.TrustedApproverKeysPath); err == nil {
+			config.TrustedApproverKeys = abs
+		}
+	}
+	if opts.TrustedApproverRolesPath != "" {
+		if abs, err := filepath.Abs(opts.TrustedApproverRolesPath); err == nil {
+			config.TrustedApproverRoles = abs
+		}
+	}
+	if opts.ApproverRegistrySource != "" {
+		if abs, err := filepath.Abs(opts.ApproverRegistrySource); err == nil {
+			config.ApproverRegistrySource = abs
+		}
+	}
 	stampProfile, _ := ProfileFromMap(profileDoc)
 	stampTrustedKeys := map[string]string{}
+	stampApproverRoles := map[string]string{}
 	if config.TrustedApproverKeys != "" {
 		stampTrustedKeys, _ = loadStringMapFile(config.TrustedApproverKeys)
 	} else if config.ApproverRegistrySource != "" && mandate.ApproverRegistry != nil {
-		if _, registryKeys, rerr := loadVerifiedApproverRegistry(mandate.ApproverRegistry, config.ApproverRegistrySource); rerr == nil {
+		if registryRoles, registryKeys, rerr := loadVerifiedApproverRegistry(mandate.ApproverRegistry, config.ApproverRegistrySource); rerr == nil {
 			stampTrustedKeys = registryKeys
+			stampApproverRoles = registryRoles
+		}
+	}
+	if config.TrustedApproverRoles != "" {
+		if roles, rerr := loadStringMapFile(config.TrustedApproverRoles); rerr == nil {
+			stampApproverRoles = roles
 		}
 	}
 	stampRequireTrusted := config.RequireTrustedApprover || len(stampTrustedKeys) > 0
@@ -551,7 +574,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	config.ConfigDigestPin = EffectiveConfigDigest(MCPWrapperConfig{Profile: stampProfile,
 		Mode: config.Mode, Tools: config.Tools, AllowUnmapped: config.AllowUnmapped,
 		StrictUnmapped: config.StrictUnmapped, Chain: []Delegation{delegation},
-		RequireTrustedApprover: stampRequireTrusted, TrustedApproverKeys: stampTrustedKeys,
+		RequireTrustedApprover: stampRequireTrusted, TrustedApproverKeys: stampTrustedKeys, ApproverRoles: stampApproverRoles,
 		Fleet: config.Fleet, ApproverRegistrySource: config.ApproverRegistrySource,
 		LifecycleDirs:   []string{config.KillSwitchDir, config.BreakGlassDir, config.RecertificationDir},
 		ShadowExpiresAt: config.ShadowExpiresAt, HookBinary: config.HookBinary,

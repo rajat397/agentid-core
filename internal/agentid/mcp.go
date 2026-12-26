@@ -310,6 +310,11 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	if config.Mode == OperatorModeShadow && config.ShadowExpiresAt == "" {
 		return nil, errors.New("NB-E006: shadow mode requires shadow_expires_at (time-boxed trial)")
 	}
+	if config.ShadowExpiresAt != "" {
+		if _, err := time.Parse(time.RFC3339, config.ShadowExpiresAt); err != nil {
+			return nil, fmt.Errorf("NB-E006: shadow_expires_at is not RFC3339: %w", err)
+		}
+	}
 	if config.Fleet == "production" {
 		if _, ok := config.Signer.(*DevSigner); ok {
 			return nil, errors.New("dev keys not allowed in production: use ExternalSigner or RotatingSigner via key rotation")
