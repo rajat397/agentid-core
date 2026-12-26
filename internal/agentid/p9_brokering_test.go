@@ -426,9 +426,10 @@ func TestP9ConnectorTokenFailureDoesNotBurnApproval(t *testing.T) {
 }
 
 type failingResolveConnector struct {
-	fail     bool
-	failCall bool
-	token    string
+	fail       bool
+	failCall   bool
+	token      string
+	lastAction map[string]any
 }
 
 func (c *failingResolveConnector) ResolveCredential(context.Context) (string, error) {
@@ -441,7 +442,8 @@ func (c *failingResolveConnector) ResolveCredential(context.Context) (string, er
 	return c.token, nil
 }
 
-func (c *failingResolveConnector) CallWithCredential(_ context.Context, _ map[string]any, credential string) (string, error) {
+func (c *failingResolveConnector) CallWithCredential(_ context.Context, action map[string]any, credential string) (string, error) {
+	c.lastAction = action
 	if c.failCall {
 		return "", errors.New("downstream HTTP 500")
 	}

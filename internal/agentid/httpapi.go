@@ -226,8 +226,17 @@ func receiptRetainsEnvelope(receipt *Receipt) bool {
 	if receipt == nil || receipt.Action == "" {
 		return false
 	}
-	_, present := AsMap(receipt.Resource)["attributes"]
-	return present
+	resource := AsMap(receipt.Resource)
+	if _, present := resource["attributes"]; present {
+		return true
+	}
+	// Any retained operator field also counts as retained envelope.
+	for _, key := range []string{"actor", "delegation_id", "policy_digest", "tool_schema_digest", "tool_manifest_digest", "provenance"} {
+		if v, present := resource[key]; present && v != nil && stringValue(v) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func envelopeDigestFromReceipt(receipt *Receipt) (string, bool) {

@@ -1050,7 +1050,11 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			}
 			return rpcError(id, -32000, cerr.Error(), receipt.ID)
 		}
-		responseBody, err = mapping.Connector.CallWithCredential(ctx, action, connToken)
+		flatForConnector := action
+		if envForPayload, berr := BuildEnvelope(action); berr == nil {
+			flatForConnector = envForPayload.ToFlatAction()
+		}
+		responseBody, err = mapping.Connector.CallWithCredential(ctx, flatForConnector, connToken)
 		if err != nil {
 			_ = settleBudget(false)
 			if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil {

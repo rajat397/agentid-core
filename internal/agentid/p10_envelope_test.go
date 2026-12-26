@@ -481,3 +481,68 @@ func TestP10VerifierFailClosedBranches(t *testing.T) {
 		t.Fatalf("unrecomputable retained envelope passed (ok=%v found=%v)", ok, found)
 	}
 }
+
+// P10 round-3 findings 1/4: connector payload is envelope-derived (money
+// de-synthesized, gate attributes preserved); a receipt retaining operator
+// fields without an attributes key still fails closed on tampered digest.
+func TestP10ConnectorPayloadDerivedFromEnvelope(t *testing.T) {
+	issuer, issuerPub := newSigner(t, "p10_conn_issuer")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}},
+		"max_amount":  map[string]any{"value": "5000.00", "currency": "USD"},
+	}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{Signer: issuer, NoPQ: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &failingResolveConnector{token: "tok-1234"}
+	signer, _ := newSigner(t, "p10_conn_signer")
+	cfg := MCPWrapperConfig{
+		Tools: []ToolMapping{{
+			Name: "do_x", Action: "x.do", System: "sys", Stage: StageSideEffect, Effect: "write",
+			Provenance: ProvenanceTrusted, Connector: fake,
+			AllowedArgs:  []string{"thing_id", "amount", "currency"},
+			ResourceType: "thing", ResourceIDField: "thing_id",
+		}},
+		Chain: []Delegation{delegation}, Profile: mcpTestProfile(), RootKeyPEM: issuerPub,
+		Signer: signer,
+	}
+	w, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := w.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "do_x", "arguments": map[string]any{
+			"thing_id": "t1", "amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) != nil {
+		t.Fatalf("connector call denied: %v", resp["error"])
+	}
+	recorded := fake.lastAction
+	if recorded == nil {
+		t.Fatal("connector received no action")
+	}
+	if _, isTagged := recorded["amount"].(map[string]any); isTagged {
+		t.Fatalf("connector payload carries tagged money instead of derived flat amount: %v", recorded["amount"])
+	}
+	if recorded["amount"] == nil || recorded["effect"] != "write" {
+		t.Fatalf("connector payload missing derived fields: %v", recorded)
+	}
+}
+
+func TestP10VerifierRetainedWithoutAttrsFailsClosed(t *testing.T) {
+	receipt := Receipt{
+		Action:       "x.do",
+		Resource:     map[string]any{"system": "sys", "actor": "agent-1"},
+		Decision:     map[string]any{"envelope_digest": strings.Repeat("0", 64)},
+		SignatureAlg: "ES256",
+	}
+	if recomputed, ok := envelopeDigestFromReceipt(&receipt); !ok || recomputed == strings.Repeat("0", 64) {
+		t.Fatalf("retained-without-attrs receipt should recompute to a real digest (ok=%v recomputed=%s)", ok, recomputed)
+	}
+	if !receiptRetainsEnvelope(&receipt) {
+		t.Fatal("operator-field retention not detected")
+	}
+}
