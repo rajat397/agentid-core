@@ -23,5 +23,25 @@
     "name": "stage_ceiling",
     "executed": false,
     "reason_code": "denied_stage_ceiling"
+  },
+  {
+    "name": "expired",
+    "executed": false,
+    "reason_code": "denied_expired"
+  },
+  {
+    "name": "revoked",
+    "executed": false,
+    "reason_code": "denied_revoked"
+  },
+  {
+    "name": "budget_exceeded",
+    "executed": true,
+    "reason_code": "budget_exceeded"
+  },
+  {
+    "name": "replay_rejected",
+    "executed": true,
+    "reason_code": "replay_rejected"
   }
 ]

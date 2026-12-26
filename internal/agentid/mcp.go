@@ -3050,7 +3050,10 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 		}
 		previous = h
 	}
-	leaf := w.config.Chain[len(w.config.Chain)-1]
+	var leaf Delegation
+	if len(w.config.Chain) > 0 {
+		leaf = w.config.Chain[len(w.config.Chain)-1]
+	}
 	fleet := w.config.Fleet
 	if fleet == "" {
 		fleet = "marketing"
@@ -3059,6 +3062,9 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 	denialResult.ReasonCode = deriveReasonCode(denialResult)
 	denialResult.Explanation = explainDecision(denialResult, denialResult.ReasonCode)
 	decision := map[string]any{"result": "denied", "outcome": "invalid", "reason": reason, "reason_code": string(denialResult.ReasonCode), "explanation": denialResult.Explanation}
+	if digest, derr := w.config.Profile.Digest(); derr == nil && digest != "" {
+		decision["profile_digest"] = digest
+	}
 	if w.configDigest != "" {
 		decision["policy_digest"] = w.configDigest
 	}
@@ -3092,6 +3098,7 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 	}
 	if unsigned {
 		decision["signer_unavailable"] = true
+		receipt.SignatureAlg = ""
 	}
 	if w.config.PQSigner != nil && !unsigned {
 		if sigs, err := DualSign(receipt.Body(), []Signer{w.config.PQSigner}); err == nil {

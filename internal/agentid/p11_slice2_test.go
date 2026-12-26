@@ -133,6 +133,56 @@ func TestP11VerdictGoldens(t *testing.T) {
 			t.Fatal(aerr)
 		}
 		rows = append(rows, p11VerdictRow{Name: "stage_ceiling", Executed: false, ReasonCode: string(stageResult.ReasonCode)})
+
+		at := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC).Format(timeLayout)
+		// Expired delegation (validator level, fixed now).
+		expSigner, expPub := newSigner(t, "p11_expired")
+		expiredDeleg, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "usr"}, "agent",
+			testConstraints(), "2026-01-01T00:00:00Z", DelegationOptions{Signer: expSigner, NoPQ: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, expResult, err := Act(&Ledger{}, []Delegation{expiredDeleg}, testAction(), ExampleProfile(), expPub, ActOptions{At: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, p11VerdictRow{Name: "expired", Executed: false, ReasonCode: string(expResult.ReasonCode)})
+		// Revoked delegation (validator level; expiry precedes revocation,
+		// so use the unexpired stage delegation here).
+		_, revResult, err := Act(&Ledger{}, []Delegation{stageDeleg}, stageAction(StageRead), ExampleProfile(), stagePub, ActOptions{
+			At:      at,
+			Revoked: map[string]bool{stageDeleg.ID: true},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, p11VerdictRow{Name: "revoked", Executed: false, ReasonCode: string(revResult.ReasonCode)})
+		// Budget cap + nonce replay (gate level through budgetWrapper).
+		budgetRow := func(name string, amounts []int) {
+			var budgetCalls atomic.Int64
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				budgetCalls.Add(1)
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			}))
+			defer server.Close()
+			store := openTestBudgetStore(t)
+			bw := budgetWrapper(t, store, server.URL, [][]any{
+				{budgetEntry("org", 100000), budgetEntry("org/team", 100000)},
+				{budgetEntry("org", 100000), budgetEntry("org/team", 100000), budgetEntry("org/team/agent", 100000)},
+			})
+			before := budgetCalls.Load()
+			var lastResp map[string]any
+			for _, amt := range amounts {
+				lastResp = callRPC(bw, 1, map[string]any{"amount": amt, "currency": "USD"})
+			}
+			code := "allowed"
+			if errResp := AsMap(lastResp["error"]); errResp != nil {
+				code = strings.TrimPrefix(stringField(errResp, "message"), "blocked: ")
+			}
+			rows = append(rows, p11VerdictRow{Name: name, Executed: budgetCalls.Load() > before, ReasonCode: code})
+		}
+		budgetRow("budget_exceeded", []int{900, 200})
+		budgetRow("replay_rejected", []int{5, 5})
 		return rows
 	}
 	first := run(t)
@@ -233,5 +283,44 @@ func TestP11EntrypointMatrix(t *testing.T) {
 	gateway.ServeHTTP(rec, req)
 	if atomic.LoadInt64(httpDownstream) != 0 {
 		t.Fatalf("HTTP gateway deny reached downstream: %d", atomic.LoadInt64(httpDownstream))
+	}
+}
+
+// P11-R09 verifiability: signed denial receipts pass both chain and
+// per-receipt external verification; unsigned signer-absent receipts fail
+// signature checks by design (surfaced, never mistaken for valid).
+func TestP11DenialReceiptsVerifyExternally(t *testing.T) {
+	wrapper := hookTestWrapperStrict(t)
+	adapter := &ClaudeHookAdapter{wrapper: wrapper}
+	decision := adapter.Decide(context.Background(), hookInput(t, "evil_tool", 100))
+	if decision.ReceiptID == "" {
+		t.Fatal("hook denial unreceipted")
+	}
+	keys := wrapper.config.Signer.PublicKeys()
+	if problems := wrapper.ledger.VerifyChain(keys); len(problems) != 0 {
+		t.Fatalf("signed hook denial breaks chain verification: %v", problems)
+	}
+	last := wrapper.ledger.Receipts[len(wrapper.ledger.Receipts)-1]
+	if resp := VerifyReceiptExternal(*last, keys); !resp.Verified {
+		t.Fatalf("signed denial receipt fails external verification: %+v", resp.Checks)
+	}
+
+	// Missing tool_name also receipts exactly once.
+	before := len(wrapper.ledger.Receipts)
+	empty := adapter.Decide(context.Background(), []byte(`{"tool_input":{}}`))
+	if empty.Allow || empty.ReceiptID == "" || len(wrapper.ledger.Receipts) != before+1 {
+		t.Fatalf("missing-name denial receipting wrong: %+v (before=%d after=%d)", empty, before, len(wrapper.ledger.Receipts))
+	}
+
+	// Signer-absent: external verification must fail on signature.
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	w.config.Signer = nil
+	w.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "no_such_tool", "arguments": map[string]any{}},
+	})
+	unsigned := w.ledger.Receipts[len(w.ledger.Receipts)-1]
+	if resp := VerifyReceiptExternal(*unsigned, keys); resp.Verified {
+		t.Fatal("unsigned signer-absent receipt verified externally")
 	}
 }
