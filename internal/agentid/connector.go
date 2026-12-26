@@ -35,9 +35,13 @@ type oauthToken struct {
 // client-credentials exchanges with a broker, caches the token until shortly
 // before expiry, and retries once with a fresh token on a 401.
 // Connector is the downstream transport adapter interface: the gate
-// executes the call itself (executor shape) after policy allow.
+// executes the call itself (executor shape) after policy allow. The split
+// ResolveCredential/CallWithCredential pair is mandatory so the gate can
+// resolve credentials before consuming approvals (P9-R02).
 type Connector interface {
 	Call(ctx context.Context, action map[string]any) (string, error)
+	ResolveCredential(ctx context.Context) (string, error)
+	CallWithCredential(ctx context.Context, action map[string]any, credential string) (string, error)
 }
 
 type OAuthConnector struct {
@@ -161,6 +165,7 @@ func (c *OAuthConnector) Call(ctx context.Context, action map[string]any) (strin
 // CallWithCredential sends the envelope with a pre-resolved credential,
 // refreshing once on a 401 via a fresh exchange.
 func (c *OAuthConnector) CallWithCredential(ctx context.Context, action map[string]any, token string) (string, error) {
+	usedTokens := []string{token}
 	payload, err := CanonicalJSON(action)
 	if err != nil {
 		return "", err
@@ -183,16 +188,18 @@ func (c *OAuthConnector) CallWithCredential(ctx context.Context, action map[stri
 			return "", err
 		}
 		if response.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			token, err = c.exchange(ctx)
+			freshToken, err := c.exchange(ctx)
 			if err != nil {
 				return "", err
 			}
+			usedTokens = append(usedTokens, freshToken)
+			token = freshToken
 			continue
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
 			return "", fmt.Errorf("downstream HTTP %d", response.StatusCode)
 		}
-		return strings.TrimSpace(string(body)), nil
+		return RedactSecrets(strings.TrimSpace(string(body)), usedTokens...), nil
 	}
 	return "", errors.New("downstream rejected refreshed token")
 }

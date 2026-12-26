@@ -28,16 +28,18 @@ type PathCoverage struct {
 	ConfigPinned bool   `json:"config_pinned"`
 	Grade        string `json:"grade"`
 	Shape        string `json:"shape"`
+	Deviation    string `json:"deviation,omitempty"`
 }
 
 type UncoveredPath struct {
-	Harness string   `json:"harness"`
-	Tool    string   `json:"tool"`
-	System  string   `json:"system"`
-	Owner   string   `json:"owner"`
-	Reason  string   `json:"reason"`
-	Missing []string `json:"missing"`
-	Shape   string   `json:"shape,omitempty"`
+	Harness   string   `json:"harness"`
+	Tool      string   `json:"tool"`
+	System    string   `json:"system"`
+	Owner     string   `json:"owner"`
+	Reason    string   `json:"reason"`
+	Missing   []string `json:"missing"`
+	Shape     string   `json:"shape,omitempty"`
+	Deviation string   `json:"deviation,omitempty"`
 }
 
 type ExcludedPath struct {
@@ -413,6 +415,7 @@ func GenerateCoverageReport(cfg MCPWrapperConfig, evidence CoverageEvidence) Cov
 			report.Uncovered = append(report.Uncovered, UncoveredPath{
 				Harness: "mcp", Tool: tool.Name, System: tool.System,
 				Owner: owner, Reason: reason, Missing: missing, Shape: shape,
+				Deviation: deviationForShape(shape),
 			})
 			continue
 		}
@@ -430,7 +433,7 @@ func GenerateCoverageReport(cfg MCPWrapperConfig, evidence CoverageEvidence) Cov
 		report.Paths = append(report.Paths, PathCoverage{
 			Harness: "mcp", Tool: tool.Name, System: tool.System,
 			Custody: custody, NoAlternate: noAlternate, GateOnPath: gateOnPath,
-			ConfigPinned: configOK, Grade: grade, Shape: shape,
+			ConfigPinned: configOK, Grade: grade, Shape: shape, Deviation: deviationForShape(shape),
 		})
 		if gradeRank(grade) < gradeRank(worst) {
 			worst = grade
@@ -898,4 +901,13 @@ func RedactSecrets(text string, secrets ...string) string {
 		}
 	}
 	return out
+}
+
+// deviationForShape reports executor-preference deviations (P9-R11): a
+// child-forward path deviates from the preferred executor shape.
+func deviationForShape(shape string) string {
+	if shape == "child-forward" {
+		return "executor-preferred shape unavailable (child-forward)"
+	}
+	return ""
 }

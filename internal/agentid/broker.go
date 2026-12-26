@@ -213,7 +213,10 @@ func (b *LeaseBroker) effectiveTTL(requested time.Duration) time.Duration {
 	case "task":
 		scopeCap = time.Hour
 	case "":
-		// Unset scope: no mandate cap (direct broker use).
+		// Unset scope (direct broker API use): session default cap. The gate
+		// path always normalizes scope at load/construction (per_call when
+		// undeclared), so file configs never reach here unset.
+		scopeCap = 5 * time.Minute
 	default:
 		// Unknown scope values fail closed to the tightest cap.
 		scopeCap = time.Minute
@@ -295,6 +298,9 @@ func (b *LeaseBroker) IssueWithBinding(system, action, credentialEnv string, ttl
 func (b *LeaseBroker) IssueSessionWithBinding(system string, actions []string, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
 	if b.SessionScope == "per_call" {
 		return Lease{}, errors.New("session lease refused: mandate session scope is per_call")
+	}
+	if b.SessionScope != "" && b.SessionScope != "session" && b.SessionScope != "task" {
+		return Lease{}, fmt.Errorf("session lease refused: unknown mandate session scope %q", b.SessionScope)
 	}
 	if len(actions) == 0 {
 		return Lease{}, errors.New("session lease needs at least one action")
@@ -407,24 +413,6 @@ func (b *LeaseBroker) StaticSecret(credentialEnv string) (string, error) {
 		return "", err
 	}
 	return b.provider(credentialEnv)
-}
-
-// Secret returns the credential bound to a live lease. Expired, revoked,
-// system-revoked, or unknown leases fail closed.
-func (b *LeaseBroker) Secret(leaseID string) (string, error) {
-	if err := b.checkStatus(); err != nil {
-		return "", err
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	rec, ok := b.leases[leaseID]
-	if !ok {
-		return "", errors.New("unknown lease")
-	}
-	if rec.lease.BindingKind != "" && rec.lease.BindingKind != "legacy" && rec.lease.BindingKind != "legacy-session" {
-		return "", fmt.Errorf("Q-E007: lease %s is %s-bound; SecretForBinding required", leaseID, rec.lease.BindingKind)
-	}
-	return b.resolveLocked(rec)
 }
 
 // Revoke kills one lease. Reports whether a live lease was revoked.

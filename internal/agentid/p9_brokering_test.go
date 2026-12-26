@@ -64,7 +64,7 @@ func TestP9RevokeByIDAndSystem(t *testing.T) {
 	if !broker.Revoke(lease.ID) {
 		t.Fatal("revoke reported false")
 	}
-	if _, err := broker.Secret(lease.ID); err == nil {
+	if _, err := broker.SecretForBinding(lease.ID, lease.Action, LeaseBinding{Kind: "legacy", Value: lease.Action}); err == nil {
 		t.Fatal("revoked lease still resolves")
 	}
 	lease2, err := broker.Issue("sys", "x.do", "CRED", time.Minute)
@@ -342,6 +342,11 @@ func TestP9CoverageShape(t *testing.T) {
 	if len(report.Paths) != 1 || report.Paths[0].Shape != "executor" {
 		t.Fatalf("executor shape not reported: %+v", report.Paths)
 	}
+	cfg.Tools[0].DownstreamURL = ""
+	report = GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", ResolvedCredentialNames: []string{"META_ADS_SECRET"}})
+	if len(report.Uncovered) != 1 || report.Uncovered[0].Shape != "child-forward" || report.Uncovered[0].Deviation == "" {
+		t.Fatalf("child-forward shape/deviation not reported: %+v", report.Uncovered)
+	}
 }
 
 // P9-R02 connector path: token resolution failure returns not_executed and
@@ -491,5 +496,89 @@ func TestP9LoaderRefusesSessionScopedUnderPerCall(t *testing.T) {
 	})
 	if _, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json")); err == nil || !strings.Contains(err.Error(), "per_call") {
 		t.Fatalf("per_call + session_scoped tool not refused at load: %v", err)
+	}
+}
+
+// P9 round-2 findings 1/3/4/6: empty-scope normalization refusal, connector
+// refresh-token redaction, fallback failure evidence, uncovered shape.
+func TestP9EmptyScopeNormalizesAtLoad(t *testing.T) {
+	// Wrapper normalization (direct construction): empty scope + no
+	// session tools -> per_call; session-scoped tool -> session. File
+	// configs normalize identically in the loader (see loader tests);
+	// compiled fixtures carry an explicit mandate scope and are
+	// bundle-bound, so the empty case is exercised here at the wrapper.
+	w, _, broker := p9BrokerWrapper(t, func(string) (string, error) { return "v", nil },
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) }), nil)
+	if w.config.SessionScope != "per_call" || broker.SessionScope != "per_call" {
+		t.Fatalf("empty scope normalized to cfg=%q broker=%q, want per_call", w.config.SessionScope, broker.SessionScope)
+	}
+	w2, _, broker2 := p9BrokerWrapper(t, func(string) (string, error) { return "v", nil },
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) }),
+		func(cfg *MCPWrapperConfig) { cfg.Tools[0].SessionScoped = true })
+	if w2.config.SessionScope != "session" || broker2.SessionScope != "session" {
+		t.Fatalf("session tool scope normalized to cfg=%q broker=%q, want session", w2.config.SessionScope, broker2.SessionScope)
+	}
+}
+
+func TestP9ConnectorRefreshTokenRedacted(t *testing.T) {
+	var tokenHits int64
+	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&tokenHits, 1)
+		json.NewEncoder(w).Encode(map[string]any{"access_token": "fresh-token-value", "expires_in": 3600})
+	}))
+	defer tokenServer.Close()
+	var downstreamHits int64
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&downstreamHits, 1)
+		auth := r.Header.Get("Authorization")
+		if downstreamHits == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`{"echo":"` + auth + `"}`))
+	}))
+	defer downstream.Close()
+	t.Setenv("P9_OAUTH_SECRET", "csecret")
+	connector, err := NewOAuthConnector(OAuthConnectorConfig{
+		TokenURL: tokenServer.URL, Downstream: downstream.URL,
+		ClientID: "cid", SecretEnv: "P9_OAUTH_SECRET", HTTPClient: downstream.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := connector.CallWithCredential(context.Background(),
+		map[string]any{"action": "x.do"}, "stale-token-value")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, "fresh-token-value") || strings.Contains(body, "stale-token-value") {
+		t.Fatalf("refreshed/stale token leaked in connector body: %s", body)
+	}
+}
+
+func TestP9FallbackFailureEvidence(t *testing.T) {
+	t.Setenv("P9_FALLBACK_STATIC", "static-secret")
+	downstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized) // always reject
+	})
+	calls := 0
+	provider := func(string) (string, error) {
+		calls++
+		if calls == 1 {
+			return "scoped-secret", nil
+		}
+		return "static-secret", nil
+	}
+	w, _, _ := p9BrokerWrapper(t, provider, downstream, func(cfg *MCPWrapperConfig) {
+		cfg.Tools[0].FallbackPolicy = "static_key"
+		cfg.Tools[0].CredentialEnv = "P9_FALLBACK_STATIC"
+	})
+	resp := p9Call(w, 10)
+	if AsMap(resp["error"]) == nil {
+		t.Fatal("always-reject downstream call succeeded")
+	}
+	last := w.ledger.Receipts[len(w.ledger.Receipts)-1]
+	if fb := stringField(last.Outcome, "fallback"); fb != "static_key_failed" {
+		t.Fatalf("fallback failure not recorded: outcome=%v", last.Outcome)
 	}
 }

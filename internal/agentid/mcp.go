@@ -471,8 +471,21 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			wrapper.statusSize = info.Size()
 		}
 	}
-	if config.Broker != nil && config.SessionScope != "" {
+	if config.Broker != nil {
+		if config.SessionScope == "" {
+			// Direct construction: session-scoped tools present means the
+			// embedder intends session scope; otherwise fail closed per_call.
+			// (File configs are normalized at load instead — see loader.)
+			config.SessionScope = "per_call"
+			for _, tool := range config.Tools {
+				if tool.SessionScoped {
+					config.SessionScope = "session"
+					break
+				}
+			}
+		}
 		config.Broker.SessionScope = config.SessionScope
+		wrapper.config.SessionScope = config.SessionScope
 	}
 	if config.Broker != nil && config.Broker.StatusCheck == nil {
 		// The broker is an authority path too (lease issue/resolve): route its
@@ -985,36 +998,22 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		var responseBody string
 		var err error
 		connToken := ""
-		if resolver, ok := any(mapping.Connector).(interface {
-			ResolveCredential(context.Context) (string, error)
-			CallWithCredential(context.Context, map[string]any, string) (string, error)
-		}); ok {
-			connToken, err = resolver.ResolveCredential(ctx)
-			if err != nil {
-				_ = settleBudget(false)
-				if aerr := w.appendDownstreamResult(receipt, "not_executed", "connector_credential_failed", false, false); aerr != nil {
-					return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
-				}
-				return rpcError(id, -32000, "downstream credential unavailable", receipt.ID)
-			}
-			if cerr := consumeApproval(); cerr != nil {
-				_ = settleBudget(false)
-				if aerr := w.appendDownstreamResult(receipt, "not_executed", "approval_consume_failed", false, false); aerr != nil {
-					return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
-				}
-				return rpcError(id, -32000, cerr.Error(), receipt.ID)
-			}
-			responseBody, err = resolver.CallWithCredential(ctx, action, connToken)
-		} else {
-			responseBody, err = mapping.Connector.Call(ctx, action)
-		}
+		connToken, err = mapping.Connector.ResolveCredential(ctx)
 		if err != nil {
 			_ = settleBudget(false)
-			if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil {
+			if aerr := w.appendDownstreamResult(receipt, "not_executed", "connector_credential_failed", false, false); aerr != nil {
 				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 			}
-			return rpcError(id, -32000, "downstream call failed", receipt.ID)
+			return rpcError(id, -32000, "downstream credential unavailable", receipt.ID)
 		}
+		if cerr := consumeApproval(); cerr != nil {
+			_ = settleBudget(false)
+			if aerr := w.appendDownstreamResult(receipt, "not_executed", "approval_consume_failed", false, false); aerr != nil {
+				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+			}
+			return rpcError(id, -32000, cerr.Error(), receipt.ID)
+		}
+		responseBody, err = mapping.Connector.CallWithCredential(ctx, action, connToken)
 		if connToken != "" {
 			responseBody = RedactSecrets(responseBody, connToken)
 		}
@@ -1069,6 +1068,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	if err != nil {
 		var rejected *downstreamRejectedError
 		if errors.As(err, &rejected) && mapping.FallbackPolicy == "static_key" {
+			fallbackAttempted = true
 			staticSecret := ""
 			if w.config.Broker != nil {
 				staticSecret, _ = w.config.Broker.StaticSecret(mapping.CredentialEnv)
@@ -1660,8 +1660,19 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 			return nil, fmt.Errorf("tools[%d] (%s): stage must be one of plan, read, write, side_effect", i, tool.Name)
 		}
 	}
+	if file.SessionScope == "" {
+		// Fail-closed default: no session leases without a declared scope,
+		// unless tools themselves declare session intent (then "session").
+		file.SessionScope = "per_call"
+		for _, tool := range file.Tools {
+			if tool.SessionScoped {
+				file.SessionScope = "session"
+				break
+			}
+		}
+	}
 	switch file.SessionScope {
-	case "", "per_call", "session", "task":
+	case "per_call", "session", "task":
 	default:
 		return nil, fmt.Errorf("session_scope must be per_call, session, or task, got %q", file.SessionScope)
 	}
@@ -2719,14 +2730,7 @@ const sessionLeaseTTL = 5 * time.Minute
 // connectorResolvable reports whether the mapping's connector can resolve
 // its credential ahead of consumption (enables deferred consumption).
 func (w *MCPWrapper) connectorResolvable(mapping ToolMapping) bool {
-	if mapping.Connector == nil {
-		return false
-	}
-	_, ok := any(mapping.Connector).(interface {
-		ResolveCredential(context.Context) (string, error)
-		CallWithCredential(context.Context, map[string]any, string) (string, error)
-	})
-	return ok
+	return mapping.Connector != nil
 }
 
 // resolveCredential returns the downstream credential for a call: via a
