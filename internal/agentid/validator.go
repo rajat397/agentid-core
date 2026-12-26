@@ -98,7 +98,7 @@ func reservedKeyAttempts(action map[string]any, extra []string, chain []Delegati
 	if len(chain) > 0 {
 		leaf := chain[len(chain)-1]
 		if id := stringField(leaf.Actor, "id"); id != "" {
-			if v, present := action["actor"]; present && stringValue(v) != id {
+			if v, present := action["actor"]; present && actorIDValue(v) != id {
 				add("actor")
 			}
 		}

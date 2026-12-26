@@ -234,6 +234,9 @@ func envelopeDigestFromReceipt(receipt *Receipt) (string, bool) {
 		"tool_manifest_digest": resource["tool_manifest_digest"], "policy_digest": resource["policy_digest"],
 	}
 	for k, v := range attrs {
+		if envelopeOperatorFields[k] {
+			continue // top-level operator fields above win; attrs never carry them
+		}
 		flat[k] = cloneAnyValue(desynthesizeMoneyAttribute(k, v))
 	}
 	digest, err := EnvelopeDigest(flat)

@@ -319,3 +319,88 @@ func TestP10EnvelopeRoundTripProperty(t *testing.T) {
 		}
 	}
 }
+
+// P10 round-2 findings 2/3: gate-stamped envelopes (effect/budget_key/
+// sensitivity_tier digested attributes) round-trip through ParseEnvelope;
+// operator-field type coercions are rejected, never silently merged.
+func TestP10GateStampedEnvelopeRoundTripAndStrictTypes(t *testing.T) {
+	req := map[string]any{
+		"action": "ad.credit.purchase", "system": "meta-ads",
+		"resource_type": "ad_credit_account", "resource_id": "a1",
+		"stage": StageSideEffect, "nonce": "n-9",
+		"amount": 2000, "currency": "USD",
+		"effect": "spend", "budget_key": "ads", "sensitivity_tier": "confidential",
+		"external_ref": "ext-1", "approval_request_id": "apr_1",
+		"actor": "agent-1", "delegation_id": "dlg_1", "policy_digest": "pol-1",
+		"tool_schema_digest": "schema-1", "tool_manifest_digest": "manifest-1",
+		"provenance": []any{"trusted"},
+	}
+	env, err := BuildEnvelope(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseEnvelope(env.ToMap())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := CanonicalJSON(env.ToMap())
+	second, _ := CanonicalJSON(parsed.ToMap())
+	if string(first) != string(second) {
+		t.Fatalf("gate envelope not idempotent:\n%s\nvs\n%s", first, second)
+	}
+	flat := parsed.ToFlatAction()
+	if flat["effect"] != "spend" || flat["budget_key"] != "ads" || flat["sensitivity_tier"] != "confidential" {
+		t.Fatalf("flat reconstruction lost gate fields: %v", flat)
+	}
+	// ExternalRef/ApprovalRequestID are flat-only fields (never digested):
+	// preserved on the original envelope's flat reconstruction, absent
+	// after ToMap round-trip by design (digest unaffected either way).
+	if origFlat := env.ToFlatAction(); origFlat["external_ref"] != "ext-1" || origFlat["approval_request_id"] != "apr_1" {
+		t.Fatalf("original flat reconstruction lost structural fields: %v", origFlat)
+	}
+	d1, err := EnvelopeDigest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, err := EnvelopeDigest(flat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d1 != d2 {
+		t.Fatalf("flat round-trip digest mismatch: %s vs %s", d1, d2)
+	}
+	// Strict operator-field types.
+	for name, mut := range map[string]func(map[string]any){
+		"actor number":       func(m map[string]any) { m["actor"] = 123 },
+		"delegation number":  func(m map[string]any) { m["delegation_id"] = 42 },
+		"provenance nonstr":  func(m map[string]any) { m["provenance"] = []any{7} },
+		"policy_digest bool": func(m map[string]any) { m["policy_digest"] = true },
+		"schema digest map":  func(m map[string]any) { m["tool_schema_digest"] = map[string]any{"x": 1} },
+	} {
+		bad := map[string]any{}
+		for k, v := range req {
+			bad[k] = v
+		}
+		mut(bad)
+		if _, err := BuildEnvelope(bad); err == nil || !strings.Contains(err.Error(), "EN-E001") {
+			t.Fatalf("%s accepted (err=%v), want EN-E001", name, err)
+		}
+	}
+	// Oversized exponent via money path (BuildEnvelope amount+currency) is
+	// rejected by bound, not allocated.
+	done := make(chan error, 1)
+	go func() {
+		_, err := BuildEnvelope(map[string]any{
+			"action": "x.do", "system": "sys", "amount": "1e999999999", "currency": "USD",
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("oversized exponent amount accepted")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("oversized exponent BuildEnvelope hung (unbounded Rat)")
+	}
+}

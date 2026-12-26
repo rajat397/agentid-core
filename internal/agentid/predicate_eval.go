@@ -131,12 +131,19 @@ func parseNumberText(text string) (AttributeValue, error) {
 	if !jsonDecimalPattern.MatchString(trimmed) {
 		return AttributeValue{}, fmt.Errorf("PR-E001: %q is not an exact JSON number", text)
 	}
+	// Bounded before Rat construction: exponent/digit caps prevent
+	// agent-triggered allocation attacks on every numeric path (EN-E001).
+	if err := validateNumberBound(trimmed); err != nil {
+		return AttributeValue{}, err
+	}
 	rational, ok := new(big.Rat).SetString(trimmed)
 	if !ok {
 		return AttributeValue{}, fmt.Errorf("PR-E001: %q is not an exact decimal", text)
 	}
 	// Negative zero is not an exact decimal spelling: it equals zero while its
 	// bytes differ, so a signed artifact would carry an unobservable sign.
+	// (Canonical JSON numbers still converge -0 -> 0 at canon.go; the typed
+	// decimal path keeps the stricter rejection.)
 	if rational.Sign() == 0 && strings.HasPrefix(trimmed, "-") {
 		return AttributeValue{}, fmt.Errorf("PR-E001: %q is a negative zero spelling", text)
 	}

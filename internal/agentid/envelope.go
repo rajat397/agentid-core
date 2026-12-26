@@ -31,6 +31,13 @@ var reservedEnvelopeKeys = map[string]bool{
 // authority values (provenance, effect, budget_key, sensitivity_tier,
 // tool digests); these are excluded from agent input, not from the envelope's
 // attributes when the gate stamps them from operator config.
+// envelopeOperatorFields are the §P10.3 operator fields carried on the
+// Envelope itself (never attributes, in either direction).
+var envelopeOperatorFields = map[string]bool{
+	"actor": true, "delegation_id": true, "provenance": true,
+	"policy_digest": true, "tool_schema_digest": true, "tool_manifest_digest": true,
+}
+
 var reservedAuthorityKeys = map[string]bool{
 	"action": true, "system": true, "resource": true,
 	"resource_type": true, "resource_id": true,
@@ -312,8 +319,11 @@ func ParseEnvelope(m map[string]any) (Envelope, error) {
 	}
 	attributes := make(map[string]any, len(rawAttrs))
 	for k, v := range rawAttrs {
-		if reservedAuthorityKeys[k] {
-			continue // canonical attributes never carry authority fields
+		// Mirror BuildEnvelope exactly: skip structural envelope keys and
+		// operator fields (which live on the Envelope itself); effect /
+		// budget_key / sensitivity_tier stay digested attributes.
+		if reservedEnvelopeKeys[k] || envelopeOperatorFields[k] {
+			continue
 		}
 		attributes[k] = cloneAnyValue(v)
 	}
