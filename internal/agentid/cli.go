@@ -3492,6 +3492,9 @@ func cmdWrap(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if !writeInitialShadowReport(wrapper, stderr) {
+		return 1
+	}
 	proxy := NewMCPProxy(wrapper)
 	command := exec.Command(args[separator+1], args[separator+2:]...)
 	// P8-R08: the wrapped child never inherits downstream credential material.
@@ -3773,6 +3776,9 @@ func cmdHookServe(args []string, stdout, stderr io.Writer) int {
 	wrapper, err := LoadMCPWrapper(configPath)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if !writeInitialShadowReport(wrapper, stderr) {
 		return 1
 	}
 	fmt.Fprintf(stdout, "agentid pre-tool decisions on %s/v1/pre-tool\n", addr)

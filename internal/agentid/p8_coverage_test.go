@@ -1424,8 +1424,9 @@ func TestP8ShadowReportCLI(t *testing.T) {
 }
 
 func TestP8AncestorWritabilityFalsifiers(t *testing.T) {
-	// Non-existent broker_secret_dir under a group-writable (0775) ancestor
-	// owned by the agent's group -> NB-E003 at load.
+	// Non-existent broker_secret_dir under a 0775 ancestor owned by the
+	// test uid (owner branch fires; group-only isolation is covered by the
+	// pure-predicate and groupWritableByAgent unit tests) -> NB-E003.
 	dir := compileBundleDir(t)
 	base := t.TempDir()
 	if err := os.Chmod(base, 0775); err != nil {
@@ -1454,5 +1455,127 @@ func TestP8AncestorWritabilityFalsifiers(t *testing.T) {
 	})
 	if _, err := LoadMCPWrapper(filepath.Join(dir2, "mcp.json")); err != nil {
 		t.Fatalf("non-existent path under safe ancestor refused: %v", err)
+	}
+}
+
+// P8-B round-8 findings 1-3: end-to-end ReloadFrom atomicity (unwritable
+// report path refuses with serving state untouched), candidate-path
+// fallback carry-forward, and serve-startup write helper.
+func TestP8ReloadFromAtomicityAndFallback(t *testing.T) {
+	dir := compileBundleDir(t)
+	path := filepath.Join(dir, "mcp.json")
+	serving, err := LoadMCPWrapper(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Patch the file into a shadow config with an unwritable report path
+	// (parent is a regular file).
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["mode"] = OperatorModeShadow
+		cfg["shadow_expires_at"] = "2999-01-01T00:00:00Z"
+		cfg["shadow_report_path"] = filepath.Join(blocker, "report.json")
+		delete(cfg, "config_digest_pin")
+	})
+	beforeMode := serving.config.Mode
+	beforeTrials := len(serving.ShadowTrials())
+	if err := serving.ReloadFrom(path); err == nil {
+		t.Fatal("ReloadFrom with unwritable shadow report path succeeded")
+	}
+	if serving.config.Mode != beforeMode || len(serving.ShadowTrials()) != beforeTrials {
+		t.Fatalf("refused ReloadFrom mutated serving state: mode=%q trials=%+v", serving.config.Mode, serving.ShadowTrials())
+	}
+}
+
+func TestP8ShadowReportFallbackCarryForward(t *testing.T) {
+	reportPath := filepath.Join(t.TempDir(), "report.json")
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Mode = OperatorModeShadow
+	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
+	cfg.ShadowReportPath = reportPath
+	shadow, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Candidate omits the report path; first reload (shadow, omitted) must
+	// write via fallback and carry the path into the serving config.
+	candCfg := shadow.config
+	candCfg.ShadowReportPath = ""
+	candidate, err := NewMCPWrapper(candCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shadow.applyReload(candidate); err != nil {
+		t.Fatal(err)
+	}
+	if shadow.config.ShadowReportPath != reportPath {
+		t.Fatalf("fallback path not carried: serving=%q", shadow.config.ShadowReportPath)
+	}
+	// Second concluding reload (also omitted) still writes to the fallback.
+	enforceCfg := shadow.config
+	enforceCfg.Mode = OperatorModeEnforce
+	enforceCfg.ShadowExpiresAt = ""
+	enforceCfg.ShadowReportPath = ""
+	enforce, err := NewMCPWrapper(enforceCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shadow.applyReload(enforce); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatalf("fallback report not persisted on concluding reload: %v", err)
+	}
+	var report ShadowTrialReport
+	if err := DecodeJSONInto(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	foundConcluded := false
+	for _, tr := range report.Trials {
+		if tr.Status == "concluded" {
+			foundConcluded = true
+		}
+	}
+	if !foundConcluded {
+		t.Fatalf("persisted report has no concluded trial: %+v", report.Trials)
+	}
+}
+
+func TestP8WriteInitialShadowReportHelper(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Mode = OperatorModeShadow
+	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
+	reportPath := filepath.Join(t.TempDir(), "report.json")
+	cfg.ShadowReportPath = reportPath
+	shadow, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr strings.Builder
+	if !writeInitialShadowReport(shadow, &stderr) {
+		t.Fatalf("startup write failed: %s", stderr.String())
+	}
+	if _, err := os.Stat(reportPath); err != nil {
+		t.Fatalf("startup report not written: %v", err)
+	}
+	// Unwritable path -> fail closed.
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ShadowReportPath = filepath.Join(blocker, "report.json")
+	shadow2, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if writeInitialShadowReport(shadow2, &stderr) {
+		t.Fatal("startup write to unwritable path succeeded")
 	}
 }

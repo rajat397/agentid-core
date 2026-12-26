@@ -148,6 +148,10 @@ func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
 	candidate.config.PolicyProvider = w.config.PolicyProvider
 	candidate.config.ApprovalWorkflow = w.config.ApprovalWorkflow
 	candidate.config.Broker = w.config.Broker
+	// Shadow report path survives reloads that omit it (fallback carry-forward).
+	if candidate.config.ShadowReportPath == "" {
+		candidate.config.ShadowReportPath = w.config.ShadowReportPath
+	}
 	// The budget store is durable shared state like the approval workflow:
 	// keep the running handle (same directory, checked above) and register the
 	// new chain's caps into it before the swap.
