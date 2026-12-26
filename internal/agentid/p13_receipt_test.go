@@ -98,8 +98,11 @@ func TestP13TamperMatrixBoundFields(t *testing.T) {
 			if flip.name == "outcome.status" {
 				t.Skip("covered by outcome rules test")
 			}
-			if resp.Verified && len(problems) == 0 {
-				t.Fatalf("tamper %s not detected", flip.name)
+			if resp.Verified {
+				t.Fatalf("tamper %s not detected by external verifier", flip.name)
+			}
+			if len(problems) == 0 {
+				t.Fatalf("tamper %s not detected by VerifyChain", flip.name)
 			}
 		})
 	}
@@ -193,7 +196,7 @@ func TestP13SecretScanRefusesMint(t *testing.T) {
 	signer, _ := newSigner(t, "p13_secret_signer")
 	ledger := &Ledger{}
 	receipt := p12SinkReceipt(t, signer, "x.do", stringsRepeatedZero, true)
-	receipt.Decision["reason"] = "downstream said Bearer abc123token"
+	receipt.Decision["reason"] = "downstream said Bearer abc123tokenvalue99"
 	if err := ledger.Append(receipt); err == nil || !strings.Contains(err.Error(), "RC-E007") {
 		t.Fatalf("secret-bearing receipt append = %v, want RC-E007", err)
 	}
@@ -278,4 +281,111 @@ func TestP13ChainGapAndReorderDetected(t *testing.T) {
 		t.Fatalf("reordered receipts not detected: %v", reordered.VerifyChain(keys))
 	}
 	_ = gapped
+}
+
+// P13-R07 near-misses: legitimate values resembling secret markers mint cleanly.
+func TestP13SecretScanNearMissesPass(t *testing.T) {
+	signer, _ := newSigner(t, "p13_nearmiss_signer")
+	ledger := &Ledger{}
+	for _, reason := range []string{
+		"task-42 completed", "risk-limit reviewed", "api_key rotation discussed",
+		"bearer instruments are out of scope", "the sk-layer design",
+	} {
+		receipt := p12SinkReceipt(t, signer, "x.do", stringsRepeatedZero, true)
+		receipt.Decision["reason"] = reason
+		if err := ledger.Append(receipt); err != nil {
+			t.Fatalf("near-miss %q refused at mint: %v", reason, err)
+		}
+		ledger.Receipts = ledger.Receipts[:len(ledger.Receipts)-1]
+	}
+	// Positive control: anchored shapes still refuse.
+	for _, reason := range []string{
+		"Authorization: Bearer abcdefghij1234", "password=hunter2xx", "api_key=AKIA1234567890", "sk-1234567890abcdefghij",
+	} {
+		receipt := p12SinkReceipt(t, signer, "x.do", stringsRepeatedZero, true)
+		receipt.Decision["reason"] = reason
+		if err := ledger.Append(receipt); err == nil {
+			t.Fatalf("secret shape %q minted", reason)
+		}
+	}
+}
+
+// P13-R08/R09 on the VerifyHashes path (hash-only gates in CLI/anchor flows).
+func TestP13VerifyHashesSchemaAndOutcome(t *testing.T) {
+	w, intent := p13GateReceipt(t)
+	unknown := cloneReceipt(intent)
+	unknown.SchemaVersion = 99
+	sig, err := w.config.Signer.Sign(unknown.Body())
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown.Signature = &sig
+	unknown.Signatures = nil
+	unknown.ID = ""
+	hash, err := unknown.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown.ID = "rcp_" + hash
+	problems := (&Ledger{Receipts: []*Receipt{&unknown}}).VerifyHashes()
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p, "unsupported schema_version") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("VerifyHashes missed v99: %v", problems)
+	}
+	bad := cloneReceipt(intent)
+	bad.Outcome["status"] = "succeeded"
+	bad.Outcome["executed"] = false
+	sig2, err := w.config.Signer.Sign(bad.Body())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad.Signature = &sig2
+	bad.Signatures = nil
+	bad.ID = ""
+	hash2, err := bad.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad.ID = "rcp_" + hash2
+	found = false
+	for _, p := range (&Ledger{Receipts: []*Receipt{&bad}}).VerifyHashes() {
+		if strings.Contains(p, "succeeded without executed") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("VerifyHashes missed succeeded+executed=false")
+	}
+}
+
+// P13-R02: mandate/approval digests stamped on direct Act when present.
+func TestP13MandateApprovalStamps(t *testing.T) {
+	chain, rootPub, _ := buildChain(t, 1, nil)
+	signer, _ := newSigner(t, "p13_stamps_signer")
+	approval := map[string]any{"id": "apr_1", "nonce": "n-1", "approver": "alice"}
+	receipt, _, err := Act(&Ledger{}, chain, testAction(), ExampleProfile(), rootPub, ActOptions{
+		Signer: signer, MandateHead: "mandate-head-123", Approval: approval,
+		At: time.Now().UTC().Format(timeLayout),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringField(receipt.Decision, "mandate_digest") != "mandate-head-123" {
+		t.Fatalf("mandate_digest=%q", stringField(receipt.Decision, "mandate_digest"))
+	}
+	if stringField(receipt.Decision, "approval_ref") != "apr_1" {
+		t.Fatalf("approval_ref=%q", stringField(receipt.Decision, "approval_ref"))
+	}
+	data, err := CanonicalJSON(approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stringField(receipt.Decision, "approval_digest"); got != DigestSHA256(data) {
+		t.Fatalf("approval_digest=%q recomputed=%q", got, DigestSHA256(data))
+	}
 }

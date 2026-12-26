@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -271,6 +272,8 @@ func (l *Ledger) appendToSink(receipt *Receipt) error {
 		var size int64
 		if info, serr := os.Stat(filepath.Join(l.SinkDir, "receipts.jsonl")); serr == nil {
 			size = info.Size()
+		} else if !os.IsNotExist(serr) {
+			return serr
 		}
 		if size+int64(len(line))+1 > l.SinkMaxBytes {
 			return fmt.Errorf("RC-E004: sink spool full (%d+%d > %d bytes)", size, len(line)+1, l.SinkMaxBytes)
@@ -354,6 +357,17 @@ func (l *Ledger) VerifyHashes() []string {
 		if problems2 := checkReceiptID(receipt, hash, i); len(problems2) > 0 {
 			problems = append(problems, problems2...)
 			break
+		}
+		if receipt.SchemaVersion < 0 || receipt.SchemaVersion > 2 {
+			problems = append(problems, fmt.Sprintf("receipt[%d] unsupported schema_version %d", i, receipt.SchemaVersion))
+		}
+		// Hash-only gate: legacy receipts predating the executed field are
+		// tolerated here; strict succeeded=>executed lives in VerifyChain /
+		// VerifyReceiptExternal.
+		if stringField(receipt.Outcome, "status") == "succeeded" {
+			if exec, present := receipt.Outcome["executed"]; present && exec != true {
+				problems = append(problems, fmt.Sprintf("receipt[%d] succeeded without executed=true (P13-R09)", i))
+			}
 		}
 		expected = hash
 	}
@@ -758,19 +772,25 @@ func signS3Request(req *http.Request, accessKey, secretKey, region, dateStamp, a
 	signSigV4Request(req, "s3", accessKey, secretKey, region, dateStamp, amzDate, payloadHashHex)
 }
 
-// secretPatterns are high-confidence credential markers; a receipt body
-// (canonical JSON) containing any of them is refused at mint (P13-R07).
-var secretPatterns = []string{
-	"bearer ", "password=", "password:", "api_key", "api-key",
-	"client_secret", "secret=", "sk-", "-----begin", "aws_access_key_id",
+// secretPatterns are anchored, high-confidence credential shapes; a
+// receipt body (canonical JSON) matching any is refused at mint
+// (P13-R07). Near-miss prose ("task-42", "api_key rotation") must pass.
+var secretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)bearer\s+[a-z0-9\-_\.=]{12,}`),
+	regexp.MustCompile(`(?i)password\s*[:=]`),
+	regexp.MustCompile(`(?i)api[_-]?key\s*[:=]`),
+	regexp.MustCompile(`(?i)client[_-]?secret\s*[:=]`),
+	regexp.MustCompile(`(?i)secret\s*[:=]\s*\S{6,}`),
+	regexp.MustCompile(`sk-[a-z0-9_-]{16,}`),
+	regexp.MustCompile(`-----begin`),
+	regexp.MustCompile(`(?i)aws_access_key_id\s*[:=]`),
 }
 
 // scanReceiptSecrets returns the matched pattern, or "" when clean.
 func scanReceiptSecrets(body []byte) string {
-	lower := strings.ToLower(string(body))
 	for _, pattern := range secretPatterns {
-		if strings.Contains(lower, pattern) {
-			return pattern
+		if pattern.Match(body) {
+			return pattern.String()
 		}
 	}
 	return ""

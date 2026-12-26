@@ -250,9 +250,12 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		decision["mandate_digest"] = opts.MandateHead
 	}
 	if opts.Approval != nil {
-		if approvalData, aerr := CanonicalJSON(opts.Approval); aerr == nil {
-			decision["approval_digest"] = DigestSHA256(approvalData)
+		approvalData, aerr := CanonicalJSON(opts.Approval)
+		if aerr != nil {
+			releaseReserved()
+			return nil, ValidationResult{}, fmt.Errorf("approval digest: %w", aerr)
 		}
+		decision["approval_digest"] = DigestSHA256(approvalData)
 		if ref := stringField(opts.Approval, "id"); ref != "" {
 			decision["approval_ref"] = ref
 		}

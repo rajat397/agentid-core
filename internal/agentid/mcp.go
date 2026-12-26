@@ -1696,6 +1696,8 @@ type MCPConfigFile struct {
 	// ApprovalStoreDir persists durable approval-consumption markers
 	// (ApprovalStoreDir on the ledger; required with fleet production).
 	ApprovalStoreDir string `json:"approval_store_dir,omitempty"`
+	// SinkMaxBytes bounds the local receipt spool (0 = unbounded).
+	SinkMaxBytes int64 `json:"sink_max_bytes,omitempty"`
 	// ApprovalReviewerKey, when set, loads the reviewer signer (PEM
 	// private key) used by the approval HTTP review endpoint.
 	ApprovalReviewerKey string `json:"approval_reviewer_key,omitempty"`
@@ -1930,7 +1932,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir}
+	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, SinkMaxBytes: file.SinkMaxBytes}
 	var lifecycleTrustedKeys map[string]string
 	if file.LifecycleTrustedKeys != "" {
 		lifecycleTrustedKeys, err = LoadLifecycleTrustedKeys(file.LifecycleTrustedKeys)
