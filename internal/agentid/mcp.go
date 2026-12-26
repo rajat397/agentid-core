@@ -756,7 +756,13 @@ func (w *MCPWrapper) shedOverload(request map[string]any) map[string]any {
 	if w.metrics != nil {
 		w.metrics.RecordDecision("shed")
 	}
-	receiptID := w.appendDenialReceipt("", "", "OP-E002: overloaded; shed explicit denial")
+	actionName, system := "", ""
+	if params := AsMap(request["params"]); params != nil {
+		if mapping, ok := w.tool(stringField(params, "name")); ok {
+			actionName, system = mapping.Action, mapping.System
+		}
+	}
+	receiptID := w.appendDenialReceipt(actionName, system, "OP-E002: overloaded; shed explicit denial")
 	return rpcError(request["id"], -32000, "blocked: OP-E002 overloaded; shed explicit denial", receiptID)
 }
 

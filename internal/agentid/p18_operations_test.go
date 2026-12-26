@@ -336,3 +336,50 @@ func TestP18HookEntryPointSheds(t *testing.T) {
 		t.Fatalf("semaphore cap=%d want 1", cap(w2.sem))
 	}
 }
+
+// P18-R03: proxy entrypoint sheds under overload via the shared funnel.
+func TestP18ProxyEntryPointSheds(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.MaxConcurrentCalls = 1
+	cfg.Tools = append([]ToolMapping{}, w.config.Tools...)
+	cfg.Tools[0].DownstreamURL = downstream.URL
+	cfg.Ledger = &Ledger{}
+	w2, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := NewMCPProxy(w2)
+	callLine := []byte(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"purchase_ad_credit","arguments":{"account":"a1","amount":100,"currency":"USD"}}}`)
+	done := make(chan bool, 1)
+	go func() {
+		forward, _ := proxy.ProcessClient(context.Background(), callLine)
+		done <- forward
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("first proxy call never reached downstream")
+	}
+	before := len(w2.ledger.Receipts)
+	forward, response := proxy.ProcessClient(context.Background(), callLine)
+	if forward || !strings.Contains(string(response), "OP-E002") {
+		t.Fatalf("proxy overload not shed OP-E002: forward=%v resp=%s", forward, response)
+	}
+	if len(w2.ledger.Receipts) != before+1 {
+		t.Fatalf("proxy shed denial not receipted: before=%d after=%d", before, len(w2.ledger.Receipts))
+	}
+	close(release)
+	<-done
+}
