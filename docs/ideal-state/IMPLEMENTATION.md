@@ -22,17 +22,17 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 | P8 | There is exactly one path | partial | P8-A | - ; mechanical G1/G2 core shipped (coverage predicate + grades, doctor coverage, startup integrity refusals, env scrub, shadow bounds, receipt policy digest); G3/G4 evidence templates + shadow lifecycle records tracked in DEFERRED.md |
 | P9 | Credentials are brokered just in time | partial | P9-A | - ; R01/R02/R03/R05/R06/R07/R08/R09/R10 shipped, R04/R11 partial; OAuth exchange (D-17) + sender-constrained leases (D-18) tracked |
 | P10 | The envelope is canonical and the executed action is the decided action | partial | P10-A | - ; R01/R02/R03/R05/R06/R07/R08/R09/R10/R11 shipped, R04 partial (direct-Act callers + wrap child-forward execution outside gate derivation) |
-| P11 | Decisions are total, deterministic, and explained | in progress | P11-A | - ; slice 1 shipped (clock seam, reason codes, explain, ceiling projection, obligation registry); golden verdicts + entrypoint matrix + receipt gaps remain |
-| P12 | Concurrency, replay and crashes are safe | not started | - | - |
-| P13 | The receipt is the decision record | not started | - | - |
-| P14 | Anyone can verify offline, and re-derive the verdict | not started | - | - |
-| P15 | Evidence has a lifecycle | not started | - | - |
+| P11 | Decisions are total, deterministic, and explained | in progress | P11-A | - ; R01/R02/R05/R07/R08/R10/R11 shipped, R03/R04/R06/R09 partial (runtime explicit-deny verdict, bounded-read exception surface remain; structured Verdict landed as receipt fields) |
+| P12 | Concurrency, replay and crashes are safe | partial | P12-A | - ; R04/R05/R06 shipped, R01/R02/R03/R07/R08/R09/R10 partial (unified consumption for replay keys; multi-process HA + IntentRecord typing remain) |
+| P13 | The receipt is the decision record | partial | P13-A | - ; R03/R05/R06/R08/R09 shipped, R01/R02/R04/R07/R10/R11/R12 partial (seq field, approval fields on denials, published vectors beyond receipts remain) |
+| P14 | Anyone can verify offline, and re-derive the verdict | partial | P14-A | - ; R03/R06/R07 shipped, R01/R02/R04/R05/R08/R09/R10 partial (full CheckReport struct, HTTP missing-key equivalence remain) |
+| P15 | Evidence has a lifecycle | partial | P15-A | - ; R02/R06/R07 shipped, R01/R03/R04/R05/R08/R09 partial (retention executor customer-side; spool alerting/drain remain) |
 | P16 | Tools are discovered and classified, not hand-mapped | in progress | P16-A | R02/R03/R04/R05/R07 shipped; R01/R06/R08/R09 partial (see spec Rev) |
-| P17 | Activation reaches a real denied receipt fast | not started | - | - |
-| P18 | Operations are bounded and fail closed | not started | - | - |
-| P19 | The broker is the most privileged component | not started | - | - |
-| P20 | Interoperability is the point | not started | - | - |
-| P21 | Claims never exceed proof | not started | - | - |
+| P17 | Activation reaches a real denied receipt fast | partial | P17-A | - ; R01/R02/R06/R07 shipped, R03/R04/R05/R08 partial (diff-confirm-apply command; enforce-gating; named-machine metric figure) |
+| P18 | Operations are bounded and fail closed | partial | P18-A | - ; R03/R07 shipped, R01/R02/R04/R05/R06/R08/R10 partial, R09 target (error-budget promotion pause) |
+| P19 | The broker is the most privileged component | partial | P19-A | - ; R01/R04 shipped, R02/R03/R05/R06/R07/R08/R10 partial, R09 target (per-customer keys SHOULD) |
+| P20 | Interoperability is the point | partial | P20-A | - ; R04 shipped, R01/R02/R03/R05/R06/R07/R08 partial (second-language verifier admitted absent) |
+| P21 | Claims never exceed proof | partial | P21-A | - ; R04/R05 shipped, R01/R02/R03/R06/R07/R08 partial (per-claim enumeration curated; implied-endorsement/logo review human) |
 
 ## Slice log
 

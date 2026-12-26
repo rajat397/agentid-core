@@ -127,15 +127,17 @@ func TestP21HomoglyphVariantsPerRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixtures := map[string]string{
-		"doc-r1-zerowidth.md":  "this product is certi\u200bfied secure\n",
-		"doc-r1-cyrillic.md":   "\u0441ertified product tier\n",
-		"doc-r1-plural.md":     "we hold certifications for this\n",
-		"doc-r2-soc2hyphen.md": "SOC-2 compliant operations\n",
-		"doc-r2-soctype2.md":   "SOC Type II attested\n",
-		"doc-r4-underscore.md": "tamper_proof storage layer\n",
-		"doc-r4-fullwidth.md":  "\uff54\uff41\uff4d\uff50\uff45\uff52\uff0d\uff50\uff52\uff4f\uff4f\uff46 storage\n",
-		"doc-r5-trustedby.md":  "trusted-by 500+ companies worldwide\n",
-		"doc-r7-slsalevel.md":  "SLSA-Level 2 achieved\n",
+		"doc-r1-zerowidth.md":   "this product is certi\u200bfied secure\n",
+		"doc-r1-cyrillic.md":    "\u0441ertified product tier\n",
+		"doc-r1-plural.md":      "we hold certifications for this\n",
+		"doc-r2-soc2hyphen.md":  "SOC-2 compliant operations\n",
+		"doc-r2-soctype2.md":    "SOC Type II attested\n",
+		"doc-r4-underscore.md":  "tamper_proof storage layer\n",
+		"doc-r4-fullwidth.md":   "\uff54\uff41\uff4d\uff50\uff45\uff52\uff0d\uff50\uff52\uff4f\uff4f\uff46 storage\n",
+		"doc-r5-trustedby.md":   "trusted-by 500+ companies worldwide\n",
+		"doc-r7-slsalevel.md":   "SLSA-Level 2 achieved\n",
+		"doc-r1-certifiable.md": "our certifiable offering\n",
+		"doc-r2-nbsp.md":        "SOC\u00a02 compliant ops\n",
 	}
 	for name, content := range fixtures {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
@@ -160,5 +162,63 @@ func TestP21HomoglyphVariantsPerRule(t *testing.T) {
 		if !strings.Contains(string(out), rule) {
 			t.Fatalf("expected %s in gate output:\n%s", rule, out)
 		}
+	}
+}
+
+// P21-R05: perl absence fails closed (no PASS emitted).
+func TestP21PerlAbsenceFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	run("git", "init", "-q")
+	run("git", "config", "user.email", "t@example.com")
+	run("git", "config", "user.name", "t")
+	root := repoRootForClaimsTest(t)
+	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"check-claims.sh", "check-limitations.sh", "require-limitations-update.sh"} {
+		data, err := os.ReadFile(filepath.Join(root, "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "scripts", name), data, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "docs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	limitations, err := os.ReadFile(filepath.Join(root, "docs", "LIMITATIONS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docs", "LIMITATIONS.md"), limitations, 0644); err != nil {
+		t.Fatal(err)
+	}
+	run("git", "add", "-A")
+	run("git", "commit", "-qm", "gate scripts")
+	shimDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(shimDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	shim := "#!/bin/sh\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(shimDir, "perl"), []byte(shim), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", filepath.Join(dir, "scripts", "check-claims.sh"))
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("perl-absent gate passed:\n%s", out)
+	}
+	if strings.Contains(string(out), "ALL CLAIMS GATES PASSED") {
+		t.Fatalf("perl-absent gate printed PASS:\n%s", out)
 	}
 }
