@@ -2,6 +2,8 @@
 
 # P16. Tools are discovered and classified, not hand-mapped
 
+**Rev 2026-12-26 (P16-A):** shipped: registration-time classification (closed effect set, fail-closed write default, TL-E001/TL-E002 validation at discovery/construction/compile/config-check); schema digests recorded on discovered/auto tools; signed RegistrationStore with drifted/tombstoned states wired into proxy auto-registration (drift blocks TL-E003 until stable re-registration; removal tombstones retained in inventory; signed records verified TL-E004 before apply; optional registrations.json persistence via RegistrationDir). Remaining: per-server explicit mappings in multi-server gateways, behavior-tier effect proposals (stage-only today), registration store in doctor drafts.
+
 **Rev 2026-12-22:** stage and effect class are separated explicitly (`side_effect` is a stage, never an effect class); `Signature` is defined in SPEC-00-CONVENTIONS §0.7 (adversarial review findings 10, 11).
 
 **Rev 2026-12-22 (round 3):** §3 names the mandate's `stage_ceiling` field as the stage bound (P1 §3, P11-R05) (pass-3 P2-2).
@@ -96,15 +98,15 @@ Tool names and schemas are metadata; schemas may reveal backend shape and are cu
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P16-R01 | `partial` | `doctor --discover` (offline and live stdio/HTTP) and wrap-mode auto-registration (opt-in) ship (LIMITATIONS "Discovery", "Startup auto-registration"). | 
-| P16-R02 | `partial` | The effect taxonomy exists in the docs; automatic classification at registration is target (point file §9). |
+| P16-R01 | `partial` | Discovery + wrap auto-registration record schema digests on every registration (absent schema pins canonical-null digest; malformed schema refused TL-E001). Remaining: persistent RegistrationStore is proxy-scoped (doctor drafts do not persist registrations); gateway tools/list does not auto-register. | 
+| P16-R02 | `shipped` | Closed effect set enforced at registration derivation (discovery/proxy), construction, compile, and config-check (TL-E002); destructive->delete, default write. |
 | P16-R03 | `shipped` | Unannotated/contradictory/malformed tools classify `side_effect`; unknown tools deny on MCP (LIMITATIONS "Discovery"; hook mapped-or-deny). |
 | P16-R04 | `shipped` | Annotations are declarations, not proof; annotation-derived stages are opt-in (`auto_register_trust_annotations`) because annotations are server-declared; default `side_effect`; `idempotentHint` never lowers (LIMITATIONS "Startup auto-registration", "Discovery"). |
 | P16-R05 | `shipped` | `classify propose|sign|apply` is raise-only; lowering refused without `--confirm-lower`; signed report verified against an explicitly trusted key (LIMITATIONS "Behavior classification"). |
-| P16-R06 | `partial` | `mcp_proxy.list_changed` strict invalidation and schema drift append `not_executed` (LIMITATIONS S2-16); full reclassification is partial. |
+| P16-R06 | `partial` | Schema-digest change in proxy auto-registration marks the tool drifted (blocked TL-E003 with receipt) until stable re-registration reclassifies it; compiled-pin drift still denies (EN-E003). Remaining: drifted explicit (non-auto) mappings have no reclassification workflow. |
 | P16-R07 | `shipped` | Explicit config mappings always win; auto entries no longer duplicate; auto cannot collide with explicit action (LIMITATIONS adversarial-review fix on wrap/registration). |
-| P16-R08 | `partial` | Classification reports are signed and verified against trusted keys; a general signed registration store is target. |
-| P16-R09 | `target` | Tombstoning removed tools is not recorded as shipped. |
+| P16-R08 | `partial` | RegistrationStore.Apply verifies record signatures against trusted keys before apply (TL-E004; falsified tampered/untrusted). Remaining: operator-signed registration files from doctor/compile flows are not yet emitted; auto records are unsigned-untrusted by design. |
+| P16-R09 | `partial` | Proxy removal tombstones registrations (inventory retained, reappearance registers anew; falsified). Remaining: persistence across gateway restarts without RegistrationDir is in-memory only. |
 
 ## P16.11 Open questions
 

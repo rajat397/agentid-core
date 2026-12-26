@@ -89,6 +89,9 @@ type MCPWrapperConfig struct {
 	// SinkMaxBytes bounds the local receipt spool (RC-E004 fail-closed);
 	// 0 = unbounded.
 	SinkMaxBytes int64
+	// RegistrationDir, when set, persists the tool registration
+	// inventory (registrations.json) for the proxy (P16-R08/R09).
+	RegistrationDir string
 	// Consumption, when set, overrides replay-key claims (P12 §P12.3);
 	// nil uses the ledger (with ApprovalStoreDir durability).
 	Consumption       ConsumptionStore

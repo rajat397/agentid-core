@@ -27,7 +27,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 | P13 | The receipt is the decision record | not started | - | - |
 | P14 | Anyone can verify offline, and re-derive the verdict | not started | - | - |
 | P15 | Evidence has a lifecycle | not started | - | - |
-| P16 | Tools are discovered and classified, not hand-mapped | not started | - | - |
+| P16 | Tools are discovered and classified, not hand-mapped | in progress | P16-A | R02/R03/R04/R05/R07 shipped; R01/R06/R08/R09 partial (see spec Rev) |
 | P17 | Activation reaches a real denied receipt fast | not started | - | - |
 | P18 | Operations are bounded and fail closed | not started | - | - |
 | P19 | The broker is the most privileged component | not started | - | - |

@@ -29,6 +29,9 @@ type MCPProxy struct {
 	wireSchemas map[string]string
 	wireStale   bool
 	wireSeen    bool
+	// registrations is the P16 registration inventory (drift/tombstone
+	// states shared with the auto-registration path below).
+	registrations *RegistrationStore
 	// autoRegistered tracks proxy-registered tool names so a changed list
 	// prunes tools the server no longer exposes.
 	autoRegistered map[string]bool
@@ -37,6 +40,7 @@ type MCPProxy struct {
 // NewMCPProxy creates a stdio/Streamable-HTTP transport proxy.
 func NewMCPProxy(wrapper *MCPWrapper) *MCPProxy {
 	return &MCPProxy{
+		registrations:  NewRegistrationStore(wrapper.config.RegistrationDir),
 		wrapper:        wrapper,
 		pending:        map[string]string{},
 		pendingAt:      map[string]time.Time{},
@@ -115,11 +119,24 @@ func (p *MCPProxy) registerDiscoveredTools(tools []any) {
 	for name := range p.autoRegistered {
 		if !listed[name] {
 			delete(p.autoRegistered, name) // pruned
+			_ = p.registrations.Tombstone("wrap", w.config.AutoRegisterSystem, name, time.Now().UTC().Format(timeLayout))
 		}
 	}
 	for _, entry := range entries {
 		if explicitNames[entry.Name] || explicitActions[entry.Action] {
 			continue // explicit config wins by name AND by action
+		}
+		rec := ToolRegistration{
+			HarnessID: "wrap", Server: w.config.AutoRegisterSystem, ToolName: entry.Name,
+			SchemaDigest: entry.ToolSchemaDigest, ManifestDigest: ToolManifestDigest(entry),
+			Effect: entry.Effect, Stage: entry.Stage, Source: "auto",
+			Provenance: ProvenanceUntrusted,
+		}
+		if err := p.registrations.Apply(rec, nil); err != nil {
+			continue // registration refused: tool stays unregistered (deny)
+		}
+		if p.registrations.IsDrifted("wrap", w.config.AutoRegisterSystem, entry.Name) {
+			continue // drifted: blocked pending reclassification (TL-E003)
 		}
 		kept = append(kept, entry)
 		p.autoRegistered[entry.Name] = true
@@ -192,6 +209,18 @@ func (p *MCPProxy) ProcessClient(ctx context.Context, line []byte) (bool, []byte
 	p.mu.Lock()
 	stale := p.wireStale && p.wireSeen
 	p.mu.Unlock()
+	if p.registrations != nil && method == "tools/call" {
+		name := stringField(AsMap(request["params"]), "name")
+		if p.registrations.IsDrifted("wrap", p.wrapper.config.AutoRegisterSystem, name) {
+			system := ""
+			actionName := name
+			if mapping, ok := p.wrapper.tool(name); ok {
+				system, actionName = mapping.System, mapping.Action
+			}
+			receiptID := p.wrapper.appendDenialReceipt(actionName, system, "TL-E003: tool schema drifted; blocked pending reclassification")
+			return false, mustJSON(rpcError(request["id"], -32000, "blocked: TL-E003 schema drifted; reclassification pending", receiptID))
+		}
+	}
 	if stale {
 		name := stringField(AsMap(request["params"]), "name")
 		system := ""
