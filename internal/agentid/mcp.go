@@ -82,7 +82,10 @@ type MCPWrapperConfig struct {
 	DownstreamTimeout time.Duration
 	// ApprovalStoreDir persists durable approval-consumption markers;
 	// production consequential paths require it or a durable workflow (P12-R08).
-	ApprovalStoreDir  string
+	ApprovalStoreDir string
+	// Consumption, when set, overrides replay-key claims (P12 §P12.3);
+	// nil uses the ledger (with ApprovalStoreDir durability).
+	Consumption       ConsumptionStore
 	SessionScope      string
 	HookBinary        string
 	AgentUID          int
@@ -927,6 +930,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				MandateHead:               w.config.MandateDigest,
 				ConfigDigest:              w.configDigest,
 				At:                        w.now().UTC().Format(timeLayout),
+				Consumption:               w.config.Consumption,
 				AllowLegacyAmountApproval: w.config.AllowLegacyAmountApproval,
 				TrustDomainAllowlist:      w.config.TrustDomainAllowlist,
 				MaxAttestationAgeSeconds:  w.config.MaxAttestationAgeSeconds,
@@ -1671,6 +1675,9 @@ type MCPConfigFile struct {
 	// ApprovalDir, when set, installs a durable approval workflow
 	// persisted under this directory (requests + used-keys survive restart).
 	ApprovalDir string `json:"approval_dir,omitempty"`
+	// ApprovalStoreDir persists durable approval-consumption markers
+	// (ApprovalStoreDir on the ledger; required with fleet production).
+	ApprovalStoreDir string `json:"approval_store_dir,omitempty"`
 	// ApprovalReviewerKey, when set, loads the reviewer signer (PEM
 	// private key) used by the approval HTTP review endpoint.
 	ApprovalReviewerKey string `json:"approval_reviewer_key,omitempty"`
@@ -1905,7 +1912,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile}
+	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir}
 	var lifecycleTrustedKeys map[string]string
 	if file.LifecycleTrustedKeys != "" {
 		lifecycleTrustedKeys, err = LoadLifecycleTrustedKeys(file.LifecycleTrustedKeys)
@@ -3169,10 +3176,10 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 	if fleet == "" {
 		fleet = "marketing"
 	}
-	denialResult := ValidationResult{Outcome: "invalid", Reason: reason}
+	denialResult := ValidationResult{Outcome: "invalid", Reason: reason, ConstraintsEvaluated: []any{}}
 	denialResult.ReasonCode = deriveReasonCode(denialResult)
 	denialResult.Explanation = explainDecision(denialResult, denialResult.ReasonCode)
-	decision := map[string]any{"result": "denied", "outcome": "invalid", "reason": reason, "reason_code": string(denialResult.ReasonCode), "explanation": denialResult.Explanation}
+	decision := map[string]any{"result": "denied", "outcome": "invalid", "reason": reason, "reason_code": string(denialResult.ReasonCode), "explanation": denialResult.Explanation, "constraints_evaluated": []any{}}
 	denialPolicyDigest := w.configDigest
 	if digest, derr := w.config.Profile.Digest(); derr == nil && digest != "" {
 		decision["profile_digest"] = digest

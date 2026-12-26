@@ -45,12 +45,15 @@ type ValidationOptions struct {
 	RequireAttestation       bool
 	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error
 	AttestorKeys             map[string]string
-	Ledger                   *Ledger
-	Approval                 map[string]any
-	At                       string
-	Revoked                  map[string]bool
-	PublicKeys               map[string]string
-	StatusLookup             func(uri string, idx int) (int, error)
+	// Consumption, when set, is the unified replay-key claim store
+	// (P12 §P12.3); nil falls back to Ledger.ConsumeApproval.
+	Consumption  ConsumptionStore
+	Ledger       *Ledger
+	Approval     map[string]any
+	At           string
+	Revoked      map[string]bool
+	PublicKeys   map[string]string
+	StatusLookup func(uri string, idx int) (int, error)
 }
 
 // errAttestationReplay is returned when an attestation is replayed under a
@@ -806,10 +809,10 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 		if opts.Ledger != nil && !opts.SkipReplayConsume {
 			rk := approvalReplayKey(opts.Approval)
 			nk := approvalNonceKey(opts.Approval)
-			if rk != "" && !opts.Ledger.ConsumeApproval(rk) {
+			if rk != "" && !consumeOnce(opts, rk) {
 				return fail("approval replay: already used")
 			}
-			if nk != "" && !opts.Ledger.ConsumeApproval(nk) {
+			if nk != "" && !consumeOnce(opts, nk) {
 				return fail("approval replay: nonce already used")
 			}
 		}

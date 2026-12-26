@@ -31,6 +31,7 @@ type ActOptions struct {
 	RequireAttestation       bool
 	AttestationReplay        func(digest, nonce, delegationID string, expiresAt time.Time, commit bool) error
 	AttestorKeys             map[string]string
+	Consumption              ConsumptionStore
 	// AttestationBind reserves bindings before receipt signing;
 	// AttestationCommit makes them durable after the receipt is signed;
 	// AttestationRelease drops reservations on failure. Callers wiring only
@@ -80,6 +81,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		RequireAttestation:       opts.RequireAttestation,
 		AttestationReplay:        opts.AttestationReplay,
 		AttestorKeys:             opts.AttestorKeys,
+		Consumption:              opts.Consumption,
 	}
 	if opts.Signer != nil {
 		validationOpts.PublicKeys = opts.Signer.PublicKeys()
