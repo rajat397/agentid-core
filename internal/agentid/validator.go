@@ -63,6 +63,16 @@ var errAttestationReplay = fmt.Errorf("WA-E004: attestation replayed under a dif
 func Validate(chain []Delegation, action map[string]any, profile Profile,
 	publicPEM []byte, opts ValidationOptions) ValidationResult {
 	result := validateInner(chain, action, profile, publicPEM, opts)
+	// P11 §P11.3: unknown obligation kinds are indeterminate => deny.
+	for _, raw := range result.Obligations {
+		if kind := stringField(AsMap(raw), "type"); kind != "" && !registeredObligationKind(kind) {
+			result.Outcome = "indeterminate"
+			result.Reason = "unknown obligation kind " + kind
+			break
+		}
+	}
+	result.ReasonCode = deriveReasonCode(result)
+	result.Explanation = explainDecision(result, result.ReasonCode)
 	attempts := reservedKeyAttempts(action, opts.ReservedKeyAttempts, chain, opts)
 	if len(attempts) > 0 && !hasReservedKeyObligation(result.Obligations) {
 		result.Obligations = CanonicalObligations(append(append([]any{}, result.Obligations...),
@@ -1409,3 +1419,13 @@ func checkChainStructureS2_20(chain []Delegation) []string {
 	}
 	return problems
 }
+
+// registeredObligationKinds is the obligation-kind registry (P11 §P11.3):
+// kinds the gate/validator may attach to a verdict. Unknown kinds deny.
+var registeredObligationKinds = map[string]bool{
+	"cosign_above": true, "cosign_untrusted": true,
+	"reserved_key_ignored": true, "status_unavailable_read": true,
+	"agent_version_drift": true, "break_glass": true,
+}
+
+func registeredObligationKind(kind string) bool { return registeredObligationKinds[kind] }

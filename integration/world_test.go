@@ -30,6 +30,7 @@ type World struct {
 	workflow       *agentid.ApprovalWorkflow
 	pendingWrapper *agentid.MCPWrapper
 	ledger         *agentid.Ledger
+	typedLedger    *agentid.Ledger
 }
 
 func NewWorld(t *testing.T) *World {
@@ -253,6 +254,7 @@ func (w *World) TypedCall(args map[string]any, typeProfile map[string]any) map[s
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	w.typedLedger = wrapper.Ledger()
 	request, _ := agentid.DecodeJSON(agentid.MCPRequestJSON(1, "typed.tool", args))
 	return wrapper.HandleRPC(context.Background(), agentid.AsMap(request))
 }

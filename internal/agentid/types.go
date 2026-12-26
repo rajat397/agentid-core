@@ -166,6 +166,8 @@ func (r Receipt) PersonalDataRefs() []string {
 type ValidationResult struct {
 	Outcome              string
 	Reason               string
+	ReasonCode           ReasonCode
+	Explanation          string
 	Obligations          []any
 	ConstraintsEvaluated []any
 }

@@ -56,6 +56,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdSign(args[1:], stdout, stderr)
 	case "shadow":
 		return cmdShadow(args[1:], stdout, stderr)
+	case "explain":
+		return cmdExplain(args[1:], stdout, stderr)
 	case "doctor":
 		return cmdDoctor(args[1:], stdout, stderr)
 	case "receipts":
@@ -4110,4 +4112,69 @@ func writeInitialShadowReport(wrapper *MCPWrapper, stderr io.Writer) bool {
 		return false
 	}
 	return true
+}
+
+// cmdExplain prints a receipt explanation: coarse by default (agent-facing
+// fields only), --full includes evaluated constraints and obligations
+// (P11-R11 separated surfaces).
+func cmdExplain(args []string, stdout, stderr io.Writer) int {
+	path := ""
+	full := false
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--file":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid explain --file <receipt.json> [--full]")
+				return 2
+			}
+			path = args[i+1]
+			i++
+		case "--full":
+			full = true
+		default:
+			if path == "" && !strings.HasPrefix(args[i], "-") {
+				path = args[i]
+			} else {
+				fmt.Fprintln(stderr, "usage: agentid explain --file <receipt.json> [--full]")
+				return 2
+			}
+		}
+	}
+	if path == "" {
+		fmt.Fprintln(stderr, "usage: agentid explain --file <receipt.json> [--full]")
+		return 2
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	receipt := ReceiptFromMap(AsMap(value))
+	decision := receipt.Decision
+	coarse := map[string]any{
+		"receipt_id":      receipt.ID,
+		"result":          stringField(decision, "result"),
+		"reason_code":     stringField(decision, "reason_code"),
+		"envelope_digest": stringField(decision, "envelope_digest"),
+		"profile_digest":  stringField(decision, "profile_digest"),
+		"policy_digest":   stringField(decision, "policy_digest"),
+	}
+	if full {
+		coarse["explanation"] = stringField(decision, "explanation")
+		coarse["constraints_evaluated"] = decision["constraints_evaluated"]
+		coarse["obligations"] = decision["obligations"]
+		coarse["reason"] = stringField(decision, "reason")
+	}
+	out, err := json.MarshalIndent(coarse, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, string(out))
+	return 0
 }

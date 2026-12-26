@@ -909,6 +909,11 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 		return a["system"].(string) < b["system"].(string)
 	})
 	constraints := map[string]any{"permissions": permissions}
+	// P11-R05: mandate stage ceiling projects into delegation constraints
+	// so the validator enforces it at decision time (not compile-only).
+	if mandate.StageCeiling != "" {
+		constraints["stage"] = mandate.StageCeiling
+	}
 	// Caps are emitted as typed predicates scoped to amount-bearing
 	// (spend) actions only — legacy global sugar would fail-closed every
 	// amount-less read. Scoping rule: tools whose allowed_args carry

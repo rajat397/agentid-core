@@ -22,7 +22,7 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 | P8 | There is exactly one path | partial | P8-A | - ; mechanical G1/G2 core shipped (coverage predicate + grades, doctor coverage, startup integrity refusals, env scrub, shadow bounds, receipt policy digest); G3/G4 evidence templates + shadow lifecycle records tracked in DEFERRED.md |
 | P9 | Credentials are brokered just in time | partial | P9-A | - ; R01/R02/R03/R05/R06/R07/R08/R09/R10 shipped, R04/R11 partial; OAuth exchange (D-17) + sender-constrained leases (D-18) tracked |
 | P10 | The envelope is canonical and the executed action is the decided action | partial | P10-A | - ; R01/R02/R03/R05/R06/R07/R08/R09/R10/R11 shipped, R04 partial (direct-Act callers + wrap child-forward execution outside gate derivation) |
-| P11 | Decision semantics are explicit and explainable | not started | - | - |
+| P11 | Decisions are total, deterministic, and explained | in progress | P11-A | - ; slice 1 shipped (clock seam, reason codes, explain, ceiling projection, obligation registry); golden verdicts + entrypoint matrix + receipt gaps remain |
 | P12 | Concurrency, replay and crashes are safe | not started | - | - |
 | P13 | The receipt is the decision record | not started | - | - |
 | P14 | Anyone can verify offline, and re-derive the verdict | not started | - | - |
@@ -837,3 +837,9 @@ Rule for these slices: a failing test first, the smallest complete implementatio
 - **Tests:** new `internal/agentid/p10_envelope_test.go` (8 tests). Existing tests updated with reason: P5 reserved-args (gate-stamped fields asserted present-with-operator-values), provenance reads envelope field, simulate reconstruction consumes retained fields.
 - **Verification:** tier-1/3/4 per RUNBOOK (see commit message). Full suite green.
 - **Not done / limits:** direct `Act` library callers execute from their own maps (decision-only API, R04 partial); wrap child-forward execution occurs in the child from the forwarded line (R04 partial) — both stated in §P10.10, not hidden. Canonical-form contract question (P10.11 Q1) answered by omitempty compatibility: pre-P10 digests remain valid for unstamped envelopes.
+
+### P11-A slice 1 - clock seam, reason codes, explain, ceiling projection (2026-12-26)
+
+- **Implemented:** injected decision clock (`MCPWrapperConfig.Now` -> ActOptions.At -> receipt IssuedAt; deterministic gate falsifier); versioned ReasonCode catalog (16 codes, completeness falsifier) derived in Validate and stamped into every receipt decision with a generated explanation; agent-facing gate denials coarse (code only, R11); `agentid explain` coarse/full views; mandate `stage_ceiling` projected into delegation constraints at compile; unknown obligation kinds downgrade to indeterminate/deny (registry in validator + flow extras).
+- **Tests:** `p11_decision_test.go` (catalog completeness, clock determinism, coarse+explain, ceiling projection, unknown obligation kind).
+- **Remaining:** verdict golden suite with fixed now (R08), cross-entrypoint matrix (R10), receipt gaps (hook strict denial, proxy wire-stale, signer-down surfaces — R09 slice 2), Verdict/EvidenceRef types per §P11.3 (reason_code/explanation landed; structured Verdict type remains).

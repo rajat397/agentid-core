@@ -8,6 +8,7 @@
 
 **Rev 2026-12-22 (round 3):** R05 names the mandate's `stage_ceiling` field (P1 §3); §3 defines `Obligation` and `EvidenceRef` (pass-3 P2-2, P3-16).
 
+**Rev 2026-12-26 (P11-A slice 1):** injected decision clock (`MCPWrapperConfig.Now` -> Act `At` -> receipt `issued_at`), versioned reason-code catalog derived at the Validate chokepoint and stamped into every receipt decision (`reason_code` + generated `explanation`), coarse agent-facing denial reasons (code only, full facts in receipt), `agentid explain` (coarse/full views), mandate stage-ceiling projection into delegation constraints, and unknown-obligation-kind denial (indeterminate). Remaining: verdict golden suite (R08), entrypoint matrix (R10), receipt gaps on hook/proxy paths (R09).
 **Impact:** core. **Invariants touched:** I7.
 
 ## P11.1 Scope and conformance target

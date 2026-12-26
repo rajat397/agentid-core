@@ -73,18 +73,21 @@ type MCPWrapperConfig struct {
 	LifecycleDirs          []string
 	ShadowExpiresAt        string
 	ShadowReportPath       string
-	SessionScope           string
-	HookBinary             string
-	AgentUID               int
-	AgentUIDSet            bool
-	KeyPaths               []string
-	IntegrityKeyPaths      []string
-	ExecutablePaths        []string
-	Chain                  []Delegation
-	Profile                Profile
-	RootKeyPEM             []byte
-	Signer                 Signer
-	PQSigner               Signer
+	// Now, when set, is the injected decision clock (P11-R01 determinism);
+	// nil means the real clock.
+	Now               func() time.Time
+	SessionScope      string
+	HookBinary        string
+	AgentUID          int
+	AgentUIDSet       bool
+	KeyPaths          []string
+	IntegrityKeyPaths []string
+	ExecutablePaths   []string
+	Chain             []Delegation
+	Profile           Profile
+	RootKeyPEM        []byte
+	Signer            Signer
+	PQSigner          Signer
 	// PQAsync defers the PQ leg to a durable queue (D3); PQQueueDir is
 	// required when enabled.
 	PQAsync    bool
@@ -586,6 +589,14 @@ func (w *MCPWrapper) credentialEnvNames() []string {
 	return names
 }
 
+// now returns the injected clock time or the real clock.
+func (w *MCPWrapper) now() time.Time {
+	if w.config.Now != nil {
+		return w.config.Now()
+	}
+	return time.Now()
+}
+
 // shadowActive reports whether a shadow trial is currently running
 // (mode shadow and not expired, P8-R06).
 func (w *MCPWrapper) shadowActive() bool {
@@ -599,7 +610,7 @@ func (w *MCPWrapper) shadowActive() bool {
 	if err != nil {
 		return false
 	}
-	return !time.Now().UTC().After(expiry)
+	return !w.now().UTC().After(expiry)
 }
 
 // shadowGuardBlocks reports whether shadow must not execute this tool:
@@ -867,6 +878,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				ApproverRoles:             w.config.ApproverRoles,
 				MandateHead:               w.config.MandateDigest,
 				ConfigDigest:              w.configDigest,
+				At:                        w.now().UTC().Format(timeLayout),
 				AllowLegacyAmountApproval: w.config.AllowLegacyAmountApproval,
 				TrustDomainAllowlist:      w.config.TrustDomainAllowlist,
 				MaxAttestationAgeSeconds:  w.config.MaxAttestationAgeSeconds,
@@ -952,7 +964,13 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		s2_01Denied = true
 	}
 	if (result.Outcome != "valid" && !w.shadowActive()) || s2_01Denied {
-		response := rpcError(id, -32000, "blocked: "+result.Reason, receipt.ID)
+		// P11-R11: agent-facing denial is coarse (reason code only); the
+		// full evaluated facts stay in the signed receipt.
+		coarse := string(result.ReasonCode)
+		if coarse == "" {
+			coarse = "denied_indeterminate"
+		}
+		response := rpcError(id, -32000, "blocked: "+coarse, receipt.ID)
 		if w.config.ApprovalWorkflow != nil {
 			obligation := firstObligationType(result.Obligations)
 			if obligation != "" {

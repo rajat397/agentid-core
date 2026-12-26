@@ -100,6 +100,17 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	if len(opts.ExtraObligations) > 0 {
 		result.Obligations = append(append([]any{}, result.Obligations...), opts.ExtraObligations...)
 	}
+	// P11 §P11.3: unknown obligation kinds (incl. caller-attached extras)
+	// render indeterminate => deny.
+	for _, raw := range result.Obligations {
+		if kind := stringField(AsMap(raw), "type"); kind != "" && !registeredObligationKind(kind) {
+			result.Outcome = "indeterminate"
+			result.Reason = "unknown obligation kind " + kind
+			result.ReasonCode = deriveReasonCode(result)
+			result.Explanation = explainDecision(result, result.ReasonCode)
+			break
+		}
+	}
 	// P6-R05: reserve attestations only after the combined decision is valid.
 	// The whole set is canonicalized first (intra-chain duplicates refused)
 	// and reserved by one batch call; the reservation is committed after the
@@ -198,6 +209,8 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	}
 	decision := map[string]any{
 		"result":                "denied",
+		"reason_code":           string(result.ReasonCode),
+		"explanation":           result.Explanation,
 		"outcome":               result.Outcome,
 		"reason":                result.Reason,
 		"envelope_digest":       digest,
@@ -245,7 +258,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		actor["attestation_digest"] = DigestSHA256(attestationJSON)
 	}
 	receipt := &Receipt{
-		IssuedAt:     time.Now().UTC().Format(timeLayout),
+		IssuedAt:     issuedAtString(opts.At),
 		Fleet:        fleet,
 		Actor:        actor,
 		DelegationID: leaf.ID,
@@ -374,4 +387,12 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		return nil, ValidationResult{}, err
 	}
 	return receipt, result, nil
+}
+
+// issuedAtString returns the injected decision time, or now when unset.
+func issuedAtString(at string) string {
+	if at != "" {
+		return at
+	}
+	return time.Now().UTC().Format(timeLayout)
 }
