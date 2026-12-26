@@ -113,7 +113,7 @@ func TestGCPSecretManagerBrokerSourceLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret, err := wrapper.config.Broker.Secret(lease.ID)
+	secret, err := wrapper.config.Broker.SecretForBinding(lease.ID, lease.Action, LeaseBinding{Kind: "legacy", Value: lease.Action})
 	if err != nil || secret != "cfg-gcp-secret" {
 		t.Fatalf("config gcp secret = %q, %v", secret, err)
 	}

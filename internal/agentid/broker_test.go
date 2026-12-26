@@ -27,7 +27,7 @@ func TestLeaseBrokerIssueSecretRevokeExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret, err := broker.Secret(lease.ID)
+	secret, err := broker.SecretForBinding(lease.ID, lease.Action, LeaseBinding{Kind: "legacy", Value: lease.Action})
 	if err != nil || secret != "secret-a" {
 		t.Fatalf("secret = %q, %v", secret, err)
 	}
@@ -37,7 +37,7 @@ func TestLeaseBrokerIssueSecretRevokeExpiry(t *testing.T) {
 	}
 	// Expiry: move clock past TTL.
 	now = now.Add(2 * time.Minute)
-	if _, err := broker.Secret(lease.ID); err == nil {
+	if _, err := broker.SecretForBinding(lease.ID, lease.Action, LeaseBinding{Kind: "legacy", Value: lease.Action}); err == nil {
 		t.Fatal("expired lease still resolves a secret")
 	}
 	// Revoke: fresh lease, revoke, secret must not resolve.
@@ -49,7 +49,7 @@ func TestLeaseBrokerIssueSecretRevokeExpiry(t *testing.T) {
 	if !broker.Revoke(lease2.ID) {
 		t.Fatal("Revoke returned false for live lease")
 	}
-	if _, err := broker.Secret(lease2.ID); err == nil {
+	if _, err := broker.SecretForBinding(lease2.ID, lease2.Action, LeaseBinding{Kind: "legacy", Value: lease2.Action}); err == nil {
 		t.Fatal("revoked lease still resolves a secret")
 	}
 	// RevokeSystem blocks new issues for that system only.
@@ -61,7 +61,7 @@ func TestLeaseBrokerIssueSecretRevokeExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("other system blocked by RevokeSystem: %v", err)
 	}
-	if _, err := broker.Secret(other.ID); err != nil {
+	if _, err := broker.SecretForBinding(other.ID, other.Action, LeaseBinding{Kind: "legacy", Value: other.Action}); err != nil {
 		t.Fatalf("other system secret broken: %v", err)
 	}
 }

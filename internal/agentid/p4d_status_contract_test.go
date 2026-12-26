@@ -197,7 +197,7 @@ func TestP4DBrokerConsultsLiveStatus(t *testing.T) {
 	if _, err := wrapper.config.Broker.SecretFor(lease.ID, "ad.credit.purchase"); err == nil {
 		t.Fatal("broker resolved a secret after status revocation")
 	}
-	if _, err := wrapper.config.Broker.Secret(lease.ID); err == nil {
+	if _, err := wrapper.config.Broker.SecretForBinding(lease.ID, lease.Action, LeaseBinding{Kind: "legacy", Value: lease.Action}); err == nil {
 		t.Fatal("broker Secret resolved after status revocation")
 	}
 	if _, err := wrapper.config.Broker.IssueSession("meta-ads", []string{"ad.credit.purchase"},
