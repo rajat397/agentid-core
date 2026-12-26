@@ -849,4 +849,92 @@ func TestP8ShadowTrialsSurviveReload(t *testing.T) {
 	if trials[1].Status != "expired" {
 		t.Fatalf("new trial status = %q, want expired", trials[1].Status)
 	}
+	// Shadow -> enforce reload: retained trials are concluded, never lost.
+	enforceCfg := shadow1.config
+	enforceCfg.Mode = OperatorModeEnforce
+	enforceCfg.ShadowExpiresAt = ""
+	enforce, err := NewMCPWrapper(enforceCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shadow1.applyReload(enforce); err != nil {
+		t.Fatal(err)
+	}
+	trials = shadow1.ShadowTrials()
+	if len(trials) != 2 || trials[0].Status != "concluded" || trials[1].Status != "expired" {
+		t.Fatalf("trials after enforce reload = %+v, want retained concluded+expired", trials)
+	}
+}
+
+// P8-B round-3 finding 1/4: loader-level writability via the file `key_paths`
+// list and compile-time --key-paths stamping.
+func TestP8LoaderKeyPathsFieldAndCompileFlag(t *testing.T) {
+	dir := compileBundleDir(t)
+	binaryPath := filepath.Join(t.TempDir(), "agentid")
+	if err := os.WriteFile(binaryPath, []byte("bin"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["key_paths"] = []any{binaryPath}
+		delete(cfg, "config_digest_pin")
+	})
+	if _, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("writable key_paths file not refused at load: %v", err)
+	}
+	// Compile-time flag round-trips the pin.
+	if err := os.Chmod(binaryPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	mandatePath, toolsPath := compileFixtures(t, "http://127.0.0.1:19998/")
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath,
+		"--key-paths", binaryPath, "--out", out); code != 0 {
+		t.Fatalf("compile --key-paths exit %d stderr=%s", code, errOut)
+	}
+	if _, err := LoadMCPWrapper(filepath.Join(out, "mcp.json")); err != nil {
+		t.Fatalf("compiled --key-paths config refused (stamp/keypaths mismatch): %v", err)
+	}
+}
+
+// P8-B round-3 finding 2: registry source without a mandate pin fails compile.
+func TestP8CompileRegistrySourceWithoutPinFails(t *testing.T) {
+	registryPath := writeRegistryFile(t, approverRegistryDoc(1, "alice"))
+	mandatePath, toolsPath := compileFixtures(t, "http://127.0.0.1:19998/")
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath,
+		"--approver-registry-source", registryPath, "--out", out); code == 0 {
+		t.Fatalf("compile with unpinned registry source succeeded (stderr=%s)", errOut)
+	}
+}
+
+// P8-B round-3 finding 6: malformed trusted roles file fails compilation.
+func TestP8CompileFailsOnMalformedTrustedRoles(t *testing.T) {
+	badPath := filepath.Join(t.TempDir(), "roles.json")
+	if err := os.WriteFile(badPath, []byte(`{not json`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mandatePath, toolsPath := compileFixtures(t, "http://127.0.0.1:19998/")
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath,
+		"--trusted-approver-roles", badPath, "--out", out); code == 0 {
+		t.Fatalf("compile with malformed trusted roles succeeded (stderr=%s)", errOut)
+	}
+}
+
+// P8-B round-3 finding 3: doctor with an unresolvable agent_uid fails visibly.
+func TestP8DoctorAgentHomeUnresolvedFails(t *testing.T) {
+	t.Setenv("TEST_TOKEN", "doctor-fixture-token")
+	dir := compileBundleDir(t)
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["agent_uid"] = 999999
+		delete(cfg, "config_digest_pin")
+	})
+	var stdout, stderr strings.Builder
+	code := cmdDoctorCoverage(filepath.Join(dir, "mcp.json"), "ops", "", "", &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("doctor with unresolvable agent_uid exit=%d, want 1 (stdout=%s stderr=%s)", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "agent_home_unresolved") {
+		t.Fatalf("agent_home_unresolved finding missing: %s", stdout.String())
+	}
 }

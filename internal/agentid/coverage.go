@@ -45,6 +45,7 @@ type CoverageReport struct {
 	Grade                string          `json:"grade"`
 	EgressEvidenceDigest string          `json:"egress_evidence_digest,omitempty"`
 	OSConfEvidenceDigest string          `json:"os_conf_evidence_digest,omitempty"`
+	AlternateFindings    []string        `json:"alternate_findings,omitempty"`
 	GradeBasis           string          `json:"grade_basis,omitempty"`
 	Paths                []PathCoverage  `json:"paths"`
 	Uncovered            []UncoveredPath `json:"uncovered"`
@@ -107,6 +108,7 @@ type configDigestInput struct {
 	BreakGlassRole       string             `json:"break_glass_role,omitempty"`
 	BundleTTL            string             `json:"bundle_ttl,omitempty"`
 	ProfileURI           string             `json:"profile_uri,omitempty"`
+	KeyPaths             []string           `json:"key_paths,omitempty"`
 	RequireTrusted       bool               `json:"require_trusted_approver,omitempty"`
 	TrustedKeysDigest    string             `json:"trusted_keys_digest,omitempty"`
 	ApproverRolesDigest  string             `json:"approver_roles_digest,omitempty"`
@@ -189,7 +191,7 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 		MaxAttestationAge: cfg.MaxAttestationAgeSeconds,
 		UnknownEffectRole: unknownRole, UnknownEffectDual: unknownDual,
 		RecertifyEvery: recertify, BreakGlassRole: breakGlassRole,
-		BundleTTL: bundleTTL, ProfileURI: cfg.Profile.URI,
+		BundleTTL: bundleTTL, ProfileURI: cfg.Profile.URI, KeyPaths: sortedUniqueStrings(cfg.KeyPaths),
 		ProfileDigest: profileDigest, UnknownEffectRule: cfg.UnknownEffectRule != nil,
 		AllowLegacyAmount:    cfg.AllowLegacyAmountApproval,
 		AutoRegisterTrustAnn: cfg.AutoRegisterTrustAnnotations,
@@ -245,7 +247,7 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 		}
 
 	}
-	for _, keyPath := range cfg.KeyPaths {
+	for _, keyPath := range append(append([]string{}, cfg.IntegrityKeyPaths...), cfg.KeyPaths...) {
 		writable, err := fileGroupOrWorldWritable(keyPath)
 		if err != nil {
 			return false, "gate key file is unreadable (NB-E003): " + err.Error()
@@ -312,7 +314,8 @@ func GenerateCoverageReport(cfg MCPWrapperConfig, evidence CoverageEvidence) Cov
 	report := CoverageReport{
 		Grade: "G0", GeneratedAt: generatedAt,
 		EgressEvidenceDigest: evidence.EgressDigest, OSConfEvidenceDigest: evidence.OSConfDigest,
-		Paths: []PathCoverage{}, Uncovered: []UncoveredPath{}, Excluded: []ExcludedPath{},
+		AlternateFindings: evidence.AlternateFindings,
+		Paths:             []PathCoverage{}, Uncovered: []UncoveredPath{}, Excluded: []ExcludedPath{},
 	}
 	worst := "G4"
 	for _, tool := range cfg.Tools {
@@ -585,4 +588,21 @@ func EvidenceDigestForFile(path string) (string, error) {
 		return "", err
 	}
 	return "sha256:" + DigestSHA256(data), nil
+}
+
+// sortedUniqueStrings returns a sorted deduplicated copy (digest-stable
+// regardless of KeyPaths assembly order in loader vs compile stamp).
+func sortedUniqueStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	out := append([]string{}, values...)
+	sort.Strings(out)
+	deduped := out[:1]
+	for _, v := range out[1:] {
+		if v != deduped[len(deduped)-1] {
+			deduped = append(deduped, v)
+		}
+	}
+	return deduped
 }

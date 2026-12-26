@@ -175,7 +175,13 @@ func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
 	// Trial history survives reload: prior active trials conclude, then the
 	// candidate's trial (if any) is appended — never silently discarded.
 	for i := range w.shadowTrials {
-		if w.shadowTrials[i].Status == "active" {
+		if w.shadowTrials[i].Status != "active" {
+			continue
+		}
+		// A trial whose expiry already passed is expired, not concluded.
+		if expiry, err := time.Parse(time.RFC3339, w.shadowTrials[i].ExpiresAt); err == nil && time.Now().UTC().After(expiry) {
+			w.shadowTrials[i].Status = "expired"
+		} else {
 			w.shadowTrials[i].Status = "concluded"
 		}
 	}

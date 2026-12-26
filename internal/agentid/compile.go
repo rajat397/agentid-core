@@ -552,13 +552,18 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 			config.ApproverRegistrySource = abs
 		}
 	}
+	for _, kp := range opts.KeyPaths {
+		if abs, err := filepath.Abs(kp); err == nil {
+			config.KeyPaths = append(config.KeyPaths, abs)
+		}
+	}
 	stampProfile, _ := ProfileFromMap(profileDoc)
 	stampTrustedKeys := map[string]string{}
 	stampApproverRoles := map[string]string{}
 	// Mirror loader precedence exactly: registry first, then the explicit
 	// keys file overrides keys-only, the roles file overrides roles-only.
 	// Load errors fail compilation (never stamp a wrong prediction).
-	if config.ApproverRegistrySource != "" && mandate.ApproverRegistry != nil {
+	if config.ApproverRegistrySource != "" {
 		registryRoles, registryKeys, rerr := loadVerifiedApproverRegistry(mandate.ApproverRegistry, config.ApproverRegistrySource)
 		if rerr != nil {
 			return "", nil, fmt.Errorf("approver registry for digest stamp: %w", rerr)
@@ -597,7 +602,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		AttestationBindingsFile:  config.AttestationBindingsFile,
 		MaxAttestationAgeSeconds: config.MaxAttestationAgeSeconds,
 		RecertifyEvery:           stampRecertify, BreakGlassRule: config.BreakGlass,
-		BundleTTL: stampTTL,
+		BundleTTL: stampTTL, KeyPaths: config.KeyPaths,
 	})
 	configData, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {

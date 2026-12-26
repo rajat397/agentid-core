@@ -66,6 +66,7 @@ type CompileOptions struct {
 	TrustedApproverKeysPath  string
 	TrustedApproverRolesPath string
 	ApproverRegistrySource   string
+	KeyPaths                 []string
 }
 
 // readMandateFile parses a mandate file (JSON, YAML subset, or signed

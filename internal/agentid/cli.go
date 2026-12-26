@@ -1430,6 +1430,7 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 	killSwitchDir, breakGlassDir, recertificationDir, lifecycleTrustedKeys := "", "", "", ""
 	attestationPath := ""
 	trustedApproverKeysPath, trustedApproverRolesPath, approverRegistrySourcePath := "", "", ""
+	var keyPathsOpt []string
 	requireSigned := false
 	draft := false
 	var trustedSignerPaths []string
@@ -1519,6 +1520,13 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			trustedApproverRolesPath = v
+		case "--key-paths":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			keyPathsOpt = append(keyPathsOpt, v)
 		case "--approver-registry-source":
 			v, ok := next()
 			if !ok {
@@ -1566,7 +1574,7 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 	opts := CompileOptions{RequireSigned: requireSigned, PredecessorPath: predecessorPath, Draft: draft,
 		KillSwitchDir: killSwitchDir, BreakGlassDir: breakGlassDir,
 		RecertificationDir: recertificationDir, LifecycleTrustedKeys: lifecycleTrustedKeys, AttestationPath: attestationPath, TrustedApproverKeysPath: trustedApproverKeysPath,
-		TrustedApproverRolesPath: trustedApproverRolesPath, ApproverRegistrySource: approverRegistrySourcePath}
+		TrustedApproverRolesPath: trustedApproverRolesPath, ApproverRegistrySource: approverRegistrySourcePath, KeyPaths: keyPathsOpt}
 	if trustBaselinePath != "" {
 		data, err := os.ReadFile(trustBaselinePath)
 		if err != nil {
@@ -3952,6 +3960,12 @@ func cmdDoctorCoverage(path, owner, egressDigest, osDigest string, stdout, stder
 		}
 	}
 	findings := InspectCredentialChecklist(os.Environ(), homeDir, wrapper.credentialEnvNames())
+	if agentHomeUnresolved {
+		// Never scan the doctor operator's home as a substitute for the
+		// agent home: env-shape findings also come from the gate env, so
+		// drop file-scan results by re-running env-only.
+		findings = InspectCredentialChecklist(os.Environ(), "", wrapper.credentialEnvNames())
+	}
 	if agentHomeUnresolved {
 		findings = append(findings, "agent_home_unresolved")
 	}

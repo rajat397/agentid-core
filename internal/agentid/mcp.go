@@ -69,6 +69,7 @@ type MCPWrapperConfig struct {
 	AgentUID               int
 	AgentUIDSet            bool
 	KeyPaths               []string
+	IntegrityKeyPaths      []string
 	Chain                  []Delegation
 	Profile                Profile
 	RootKeyPEM             []byte
@@ -1711,14 +1712,20 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	keyPathCandidates := []string{file.SignerKey, file.RootKey, file.HookBinary,
 		file.TrustedApproverKeys, file.TrustedApproverRoles, file.ApprovalReviewerKey,
-		file.AttestorKeysFile, file.LifecycleTrustedKeys, file.StatusKeys}
+		file.AttestorKeysFile, file.LifecycleTrustedKeys, file.StatusKeys,
+		file.SignerCommandPublic, file.ApproverRegistrySource, file.AttestationBindingsFile,
+		file.ApprovalOIDCJWKSFile}
+	if len(file.SignerCommand) > 0 {
+		keyPathCandidates = append(keyPathCandidates, file.SignerCommand)
+	}
 	keyPathCandidates = append(keyPathCandidates, file.BundleTrustedKeys...)
 	keyPathCandidates = append(keyPathCandidates, file.KeyPaths...)
 	for _, kp := range keyPathCandidates {
 		if kp != "" {
-			config.KeyPaths = append(config.KeyPaths, kp)
+			config.IntegrityKeyPaths = append(config.IntegrityKeyPaths, kp)
 		}
 	}
+	config.KeyPaths = append(config.KeyPaths, file.KeyPaths...)
 
 	delegationData, err := os.ReadFile(file.Delegations)
 	if err != nil {
