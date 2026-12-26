@@ -19,6 +19,9 @@ PASS: R7 clean
 ALL CLAIMS GATES PASSED
 ```
 
+> Historical transcripts below predate the PASS caveat line; gate PASS
+> means vocabulary compliance only, not honesty proof (P21-R06).
+
 ## What the first run caught (all triaged)
 
 - `licensing.md` "certified channels" → reworded to "partner channels".

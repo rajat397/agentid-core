@@ -2490,7 +2490,7 @@ Claims MUST NOT leak customer details, deployment identifiers, or personal data.
 | Requirement | Today | Source / gap |
 |---|---|---|
 | P21-R01 | `partial` | Today/target labeling is reviewer-checked, not gate-checked (LIMITATIONS: shipped/target labeling in these docs is reviewer-checked, not gate-checked). |
-| P21-R02 | `shipped` | The claims gate is green and certification wording is rejected (LIMITATIONS "claims gate rejected certification/SOC 2 phrasing"; "no market validation"; no customers claimed). |
+| P21-R02 | `partial` | Canonical rows live in specs/P21-claim-discipline.md (Rev 2026-12-26): gate green repo-wide with anchored patterns + homoglyph folding; implied-endorsement review remains human. This snapshot row is superseded by that Rev. |
 | P21-R03 | `partial` | Some honesty phrases are pinned (playground `ux-regressions.test.ts`, 24/24 tests pass per LIMITATIONS); coverage of all phrases is partial. |
 | P21-R04 | `shipped` | LIMITATIONS is enforced by `check-limitations.sh` + `require-limitations-update.sh` + pre-commit (LIMITATIONS header); the claims gate stays green. |
 | P21-R05 | `shipped` | `scripts/check-claims.sh` enforces banned vocabulary (LIMITATIONS "Honesty"). |
