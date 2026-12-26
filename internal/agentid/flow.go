@@ -406,6 +406,9 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 			}
 			head = h
 		}
+		if pqDeferred {
+			_ = RemovePQLeg(opts.PQQueueDir, receipt.ID)
+		}
 		receipt.PrevHash = head
 		receipt.ID = ""
 		sig, serr := opts.Signer.Sign(receipt.Body())
@@ -426,6 +429,10 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 				return nil, ValidationResult{}, herr
 			}
 			receipt.ID = "rcp_" + hash
+			if err := EnqueuePQLeg(opts.PQQueueDir, *receipt); err != nil {
+				_ = RemovePQLeg(opts.PQQueueDir, receipt.ID)
+				return nil, ValidationResult{}, fmt.Errorf("enqueue pq leg: %w", err)
+			}
 		}
 		appendErr = ledger.Append(receipt)
 	}

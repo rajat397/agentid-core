@@ -95,8 +95,13 @@ func (l *Ledger) Append(receipt *Receipt) error {
 			return err
 		}
 		unlockSink = unlock
+		// Defer-style release: no return path can leak the flock.
+		defer func() {
+			if unlockSink != nil {
+				unlockSink()
+			}
+		}()
 		if err := l.syncFromSinkLocked(); err != nil {
-			unlockSink()
 			return err
 		}
 	}
@@ -116,17 +121,11 @@ func (l *Ledger) Append(receipt *Receipt) error {
 			// instead of forking (CN-E006; callers retry append only).
 			receipt.PrevHash = expected
 		} else {
-			if unlockSink != nil {
-				unlockSink()
-			}
 			return fmt.Errorf("CN-E006: prev_hash does not match the current chain head (append conflict; retry append only)")
 		}
 	}
 	data, err := CanonicalJSON(receipt.Body())
 	if err != nil {
-		if unlockSink != nil {
-			unlockSink()
-		}
 		return err
 	}
 	wantID := "rcp_" + DigestSHA256(data)
@@ -134,15 +133,11 @@ func (l *Ledger) Append(receipt *Receipt) error {
 		receipt.ID = wantID
 	} else if receipt.ID != wantID {
 		// S2-04 full-digest id; reject wrong/truncated id.
-		if unlockSink != nil {
-			unlockSink()
-		}
 		return fmt.Errorf("receipt id must be full body digest %q", wantID)
 	}
 	durable := false
 	if l.SinkDir != "" {
 		if err := l.appendToSink(receipt); err != nil {
-			unlockSink()
 			return err
 		}
 		durable = true
@@ -210,6 +205,26 @@ func (l *Ledger) syncFromSinkLocked() error {
 	}
 	if len(lines) < len(l.Receipts) {
 		return fmt.Errorf("CN-E006: sink diverged (file has %d receipts, memory has %d)", len(lines), len(l.Receipts))
+	}
+	if len(l.Receipts) > 0 {
+		// Prefix identity: the file line at our head position must hash to
+		// our in-memory head (same-count divergence is never adopted).
+		value, err := DecodeJSON([]byte(lines[len(l.Receipts)-1]))
+		if err != nil {
+			return fmt.Errorf("CN-E006: sink prefix unreadable: %w", err)
+		}
+		fileHead := ReceiptFromMap(AsMap(value))
+		fileHash, err := fileHead.Hash()
+		if err != nil {
+			return err
+		}
+		memHash, err := l.Receipts[len(l.Receipts)-1].Hash()
+		if err != nil {
+			return err
+		}
+		if fileHash != memHash {
+			return fmt.Errorf("CN-E006: sink prefix diverged at receipt %d", len(l.Receipts)-1)
+		}
 	}
 	head := stringsRepeatedZero
 	if len(l.Receipts) > 0 {

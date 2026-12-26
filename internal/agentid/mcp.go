@@ -3240,6 +3240,8 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 		receipt.ID = ""
 		receipt.Signature = nil
 		receipt.Signatures = nil
+		delete(decision, "signer_unavailable")
+		receipt.SignatureAlg = "ES256"
 		unsigned = w.config.Signer == nil
 		signDenial()
 		if unsigned {

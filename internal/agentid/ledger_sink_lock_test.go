@@ -235,3 +235,54 @@ func TestLedgerSinkConcurrentTwoInstances(t *testing.T) {
 		t.Fatalf("two-instance race chain broken: %v", problems)
 	}
 }
+
+// P12-R09: a head-hash failure in Append must not leak the flock — a second
+// instance can still append afterwards.
+func TestLedgerSinkFlockNotLeakedOnHeadHashError(t *testing.T) {
+	dir := t.TempDir()
+	signer, _ := newSigner(t, "sink_leak_signer")
+	good := &Ledger{SinkDir: dir}
+	r1 := p12SinkReceipt(t, signer, "one", stringsRepeatedZero, true)
+	if err := good.Append(r1); err != nil {
+		t.Fatal(err)
+	}
+	// Ledger B has a corrupt in-memory head (unhashable decision value).
+	bad := &Ledger{SinkDir: dir, Receipts: []*Receipt{{
+		Decision: map[string]any{"bad": make(chan int)},
+	}}}
+	r2 := p12SinkReceipt(t, signer, "two", p12HeadHash(t, r1), true)
+	if err := bad.Append(r2); err == nil {
+		t.Fatal("append with unhashable head succeeded")
+	}
+	// Flock must be free: a fresh instance appends cleanly.
+	c := &Ledger{SinkDir: dir}
+	r3 := p12SinkReceipt(t, signer, "three", p12HeadHash(t, r1), true)
+	if err := c.Append(r3); err != nil {
+		t.Fatalf("append after head-hash error blocked/failed (flock leaked?): %v", err)
+	}
+}
+
+// P12-R09: same-count sink divergence is detected by prefix identity.
+func TestLedgerSinkPrefixDivergenceDetected(t *testing.T) {
+	dir := t.TempDir()
+	signerA, _ := newSigner(t, "sink_div_a")
+	signerB, _ := newSigner(t, "sink_div_b")
+	a := &Ledger{SinkDir: dir}
+	r1 := p12SinkReceipt(t, signerA, "one", stringsRepeatedZero, true)
+	if err := a.Append(r1); err != nil {
+		t.Fatal(err)
+	}
+	// Tamper: replace the sink line with a different valid receipt.
+	forged := p12SinkReceipt(t, signerB, "forged", stringsRepeatedZero, true)
+	line, err := CanonicalJSON(forged.ToMap())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "receipts.jsonl"), append(line, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r2 := p12SinkReceipt(t, signerA, "two", p12HeadHash(t, r1), true)
+	if err := a.Append(r2); err == nil || !strings.Contains(err.Error(), "CN-E006") {
+		t.Fatalf("diverged prefix append = %v, want CN-E006", err)
+	}
+}

@@ -661,3 +661,65 @@ func TestP12LegacyUnstampedResultDoesNotSuppressRecovery(t *testing.T) {
 		t.Fatalf("legacy recovery not keyed to intent: %v", relast.Outcome)
 	}
 }
+
+// P12-R04/PQ: CN-E006 retry at Act re-enqueues the PQ leg under the final
+// receipt id (no stale queued copy).
+func TestP12ActRetryReenqueuesPQLeg(t *testing.T) {
+	sinkDir := t.TempDir()
+	queueDir := t.TempDir()
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	signer := w.config.Signer.(*DevSigner)
+	// Another "process" appends first, so this wrapper's head is stale.
+	other := &Ledger{SinkDir: sinkDir}
+	blocker := p12SinkReceipt(t, signer, "blocker", stringsRepeatedZero, true)
+	if err := other.Append(blocker); err != nil {
+		t.Fatal(err)
+	}
+	cfg := w.config
+	cfg.Ledger = &Ledger{SinkDir: sinkDir}
+	cfg.PQAsync = true
+	cfg.PQQueueDir = queueDir
+	w2, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Construction-time recovery already adopted the blocker; clear the
+	// adoption by using a fresh stale view: build Act through w2 whose
+	// in-memory head now includes blocker — instead simulate contention
+	// by appending via other again after construction.
+	blocker2 := p12SinkReceipt(t, signer, "blocker2", p12HeadHash(t, blocker), true)
+	if err := other.Append(blocker2); err != nil {
+		t.Fatal(err)
+	}
+	resp := w2.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
+			"account": "a1", "amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) != nil {
+		t.Fatalf("PQ async call after contention denied: %v", resp["error"])
+	}
+	var lastID string
+	for _, r := range w2.ledger.Receipts {
+		if stringField(r.Outcome, "status") == "allowed_pending" || stringField(r.Outcome, "status") == "pending_pq" {
+			lastID = r.ID
+		}
+	}
+	if lastID == "" {
+		t.Fatal("no PQ-deferred intent receipt found")
+	}
+	entries, err := os.ReadDir(queueDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("queue entries = %d, want exactly 1 (no stale leg)", len(entries))
+	}
+	data, err := os.ReadFile(filepath.Join(queueDir, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), lastID) {
+		t.Fatalf("queued leg does not name final receipt %s: %s", lastID, entries[0].Name())
+	}
+}
