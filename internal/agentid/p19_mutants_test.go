@@ -33,7 +33,7 @@ func TestMutantM1CredentialLeakage(t *testing.T) {
 	cfg.Tools[0].DownstreamURL = downstream.URL
 	credentialValue = os.Getenv(cfg.Tools[0].CredentialEnv)
 	if credentialValue == "" {
-		t.Skip("no credential env configured for echo test")
+		t.Fatal("M1 requires a configured credential env (harness must be able to fail)")
 	}
 	cfg.Ledger = &Ledger{}
 	w2, err := NewMCPWrapper(cfg)
@@ -84,6 +84,62 @@ func TestMutantM2AuditReconstruction(t *testing.T) {
 	}
 	if problems := VerifyEvidenceBundle(bundle); len(problems) != 0 {
 		t.Fatalf("M2 clean bundle problems: %v", problems)
+	}
+	// Positive control (in-file): inflate the allowed receipt's amount,
+	// re-sign, rebuild — re-derivation must draw VF-E007.
+	tamperedLedger := &Ledger{SignerKeys: demo.ledger.SignerKeys}
+	prevHash := stringsRepeatedZero
+	for _, r := range demo.ledger.Receipts {
+		candidate := r
+		if r.ID == demo.allowed.ID {
+			copied := cloneReceipt(r)
+			attrs := AsMap(copied.Resource["attributes"])
+			attrs["amount"] = map[string]any{"kind": "decimal", "unit": "USD-minor", "value": "99999900"}
+			copied.Resource["attributes"] = attrs
+			copied.Resource["amount"] = 999999
+			copied.PrevHash = prevHash
+			sig, err := demo.signer.Sign(copied.Body())
+			if err != nil {
+				t.Fatal(err)
+			}
+			copied.Signature = &sig
+			copied.Signatures = nil
+			copied.ID = ""
+			h, err := copied.Hash()
+			if err != nil {
+				t.Fatal(err)
+			}
+			copied.ID = "rcp_" + h
+			candidate = &copied
+		} else {
+			copied := cloneReceipt(r)
+			copied.PrevHash = prevHash
+			candidate = &copied
+		}
+		if err := tamperedLedger.Append(candidate); err != nil {
+			t.Fatal(err)
+		}
+		h, err := candidate.Hash()
+		if err != nil {
+			t.Fatal(err)
+		}
+		prevHash = h
+		if r.ID == demo.allowed.ID {
+			break // truncate after the tampered receipt (bundle need not be complete for VF-E007)
+		}
+	}
+	tamperedBundle, err := BuildEvidenceBundle("audit", tamperedLedger, []Delegation{demo.delegation}, ExampleProfile(), nil, []string{tok}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, problem := range VerifyEvidenceBundle(tamperedBundle) {
+		if strings.Contains(problem, "VF-E007") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("M2 positive control failed: tampered bundle not caught: %v", VerifyEvidenceBundle(tamperedBundle))
 	}
 }
 

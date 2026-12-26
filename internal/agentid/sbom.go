@@ -24,7 +24,8 @@ func SBOMJSON() ([]byte, error) {
 		deps = append(deps, dep{Path: d.Path, Version: d.Version, Sum: d.Sum})
 	}
 	doc := map[string]any{
-		"format": "agentid-sbom/v1",
+		"format":  "agentid-sbom/v1",
+		"version": BuildVersion,
 		"main": map[string]any{
 			"path": info.Main.Path, "version": info.Main.Version, "sum": info.Main.Sum,
 		},
