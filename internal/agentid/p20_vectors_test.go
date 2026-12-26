@@ -1,8 +1,14 @@
 package agentid
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,8 +101,40 @@ func TestP20ReceiptVectors(t *testing.T) {
 	}
 }
 
+// deterministicVectorSigner derives a fixed P-256 key from a seeded
+// PRNG so vector regeneration diffs show only intended changes
+// (review residual P3-1). The key is a public test fixture by design:
+// vectors carry only the public half; private bytes never leave the
+// generator process beyond this test binary's memory.
+func deterministicVectorSigner() (*DevSigner, []byte, error) {
+	seed := sha256.Sum256([]byte("agentid-p20-vector-signer-seed-v1"))
+	key := &ecdsa.PrivateKey{
+		PublicKey: ecdsa.PublicKey{Curve: elliptic.P256()},
+		D:         new(big.Int).SetBytes(seed[:]),
+	}
+	key.PublicKey.X, key.PublicKey.Y = elliptic.P256().ScalarBaseMult(seed[:])
+	privDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	privPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privDER})
+	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
+	signer, err := NewDevSigner(privPEM, pubPEM, "p20_vector_signer")
+	if err != nil {
+		return nil, nil, err
+	}
+	return signer, pubPEM, nil
+}
+
 func generateP20Vectors(path string) error {
-	signer, pub := newSigner(&testing.T{}, "p20_vector_signer")
+	signer, pub, err := deterministicVectorSigner()
+	if err != nil {
+		return err
+	}
 	constraints := map[string]any{
 		"permissions": []any{map[string]any{"action": "ad.credit.purchase", "system": "meta-ads"}},
 		"predicates": []any{map[string]any{
@@ -109,6 +147,13 @@ func generateP20Vectors(path string) error {
 	if err != nil {
 		return err
 	}
+	// Determinism: delegation ID is random per creation and its ECDSA
+	// signature is randomized; pin the ID and zero the signature (vectors
+	// verify receipts, not this delegation) so regeneration is byte-stable.
+	delegation.ID = "dlg_p20_vector"
+	delegation.IssuedAt = "2026-12-26T12:00:00Z"
+	delegation.Signature = Signature{}
+	delegation.Signatures = nil
 	mint := func(amount int, nonce string) *Receipt {
 		action := map[string]any{
 			"action": "ad.credit.purchase", "system": "meta-ads", "stage": StageSideEffect,
@@ -125,7 +170,9 @@ func generateP20Vectors(path string) error {
 		return receipt
 	}
 	allow := mint(100, "p20-allow-1")
+	allow.Signatures = nil // deterministic vectors: primary-only (dev PQ key is per-process random)
 	deny := mint(99999, "p20-deny-1")
+	deny.Signatures = nil
 	pending := cloneReceipt(allow)
 	pending.Outcome["status"] = "pending_pq"
 	pending.Signatures = nil
@@ -161,11 +208,6 @@ func generateP20Vectors(path string) error {
 		}{Verified: false, Verdict: "invalid"}},
 	}
 	keys := map[string]string{signer.Kid(): string(pub)}
-	if pq, err := DefaultPQSigner(); err == nil {
-		for kid, material := range pq.PublicKeys() {
-			keys[kid] = material
-		}
-	}
 	file := p20VectorFile{
 		Format:  "agentid-receipt/v1",
 		Version: 1,

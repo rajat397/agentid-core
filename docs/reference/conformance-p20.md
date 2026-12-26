@@ -4,7 +4,7 @@ Claim: `agentid-conformance/P20/v1-core` for the scope listed below.
 Spec: `docs/ideal-state/specs/P20-interoperability.md` (revision
 2026-12-26 P20-A).
 Vectors: `testdata/p20-receipt-vectors.json`
-vectors_sha256: 8adf52476fd95ab3fdd3f458b73027cd1a24e8017d6ff9861a3b697c75a0f89d
+vectors_sha256: 13ebab76c1a7c131edf41e9eaef45b6e1c6ef34251970c960866faeb827dc62e
 Results: `TestP20ReceiptVectors` (allow/deny valid, pending-PQ
 verdict, tampered invalid) via `go test ./internal/agentid -run TestP20ReceiptVectors`;
 full suite via `bash scripts/commit-check.sh`.

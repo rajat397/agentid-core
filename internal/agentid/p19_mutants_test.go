@@ -164,6 +164,8 @@ func TestMutantM3RightToBeForgotten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Scope: receipts only — bundle delegations legitimately carry the
+	// subject as authority evidence (outside erasure scope by design).
 	data, _ := json.Marshal(bundle.Receipts)
 	if strings.Contains(string(data), "cust_4471") {
 		t.Fatalf("M3: raw subject refs survive erasure export: %s", data)

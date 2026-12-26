@@ -20,7 +20,11 @@ Published vectors: `testdata/p20-receipt-vectors.json`
 (`agentid-receipt/v1`, verify-only entries + expected verdicts; pure
 JSON data, consumed by `TestP20ReceiptVectors`). The file is immutable
 once published — corrections are a new version, never an in-place edit
-paired with silent expectation changes. Other vector sets
+paired with silent expectation changes. Regeneration uses a
+deterministic seeded signer (`UPDATE_P20_VECTORS=1 go test -run
+TestP20ReceiptVectors` in `internal/agentid`): re-runs rewrite only
+ECDSA signature values and derived receipt ids (keys fixed); update
+the pinned digest in `conformance-p20.md` in the same change. Other vector sets
 (`testdata/vectors.json` canon/envelope/decision/predicate/status
 sections, `internal/agentid/testdata/p1r05|p11` goldens) are internal
 determinism fixtures with env-gated regeneration; they are not the
