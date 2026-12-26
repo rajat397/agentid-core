@@ -157,7 +157,7 @@ func RunW5Demo(outDir string) (*W5DemoResult, error) {
 		},
 	})
 	blockedError := AsMap(blocked["error"])
-	if stringField(blockedError, "message") != "tool schema drift after approval" {
+	if stringField(blockedError, "message") != "blocked: drift_blocked" {
 		return nil, fmt.Errorf("expected schema drift denial, got %v", blockedError)
 	}
 	if len(ledger.Receipts) == 0 {

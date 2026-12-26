@@ -468,7 +468,7 @@ func TestP4DResolveCredentialSurfacesBrokerStatusError(t *testing.T) {
 	if AsMap(resp["error"]) == nil {
 		t.Fatal("call allowed while broker status check failed")
 	}
-	if msg := errorText(t, resp); !strings.Contains(msg, "broker status blocked") {
+	if msg := errorText(t, resp); !strings.Contains(msg, "denied_policy_unavailable") {
 		t.Fatalf("broker status error not surfaced: %s", msg)
 	}
 	if atomic.LoadInt64(hits) != 0 {

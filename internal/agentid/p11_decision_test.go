@@ -187,3 +187,28 @@ func TestP11UnknownObligationKindDenies(t *testing.T) {
 		t.Fatalf("unknown obligation kind verdict = %+v, want indeterminate/denied_indeterminate", result)
 	}
 }
+
+// P11 round-1 finding 5 (clock): budget store reservations use the injected
+// wrapper clock deterministically.
+func TestP11BudgetStoreUsesInjectedClock(t *testing.T) {
+	store := openTestBudgetStore(t, BudgetRef{Key: "org", Cap: usd(100000)})
+	fixed := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.BudgetStore = store
+	cfg.Now = func() time.Time { return fixed }
+	if _, err := NewMCPWrapper(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetCap("org", usd(100000)); err != nil {
+		t.Fatal(err)
+	}
+	reservation, err := store.Reserve("org", 100, strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fixed.Add(store.ttl())
+	if !reservation.ExpiresAt.Equal(want) {
+		t.Fatalf("reservation expiry = %v, want injected-clock expiry %v", reservation.ExpiresAt, want)
+	}
+}

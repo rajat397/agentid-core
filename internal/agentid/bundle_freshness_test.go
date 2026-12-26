@@ -59,12 +59,12 @@ func TestStaleBundleDeniesBeforeValidation(t *testing.T) {
 	}
 	resp := w.HandleRPC(context.Background(), request())
 	errObj := AsMap(resp["error"])
-	if errObj == nil || !strings.Contains(stringField(errObj, "message"), "stale") {
+	if errObj == nil || !strings.Contains(stringField(errObj, "message"), "denied_policy_unavailable") {
 		t.Fatalf("stale bundle response = %v, want a stale-bundle deny", resp)
 	}
 	w.config.BundleIssuedAt = time.Now()
 	resp = w.HandleRPC(context.Background(), request())
-	if errObj := AsMap(resp["error"]); errObj != nil && strings.Contains(stringField(errObj, "message"), "stale") {
+	if errObj := AsMap(resp["error"]); errObj != nil && strings.Contains(stringField(errObj, "message"), "denied_policy_unavailable") {
 		t.Fatalf("fresh bundle still reports stale: %v", resp)
 	}
 }

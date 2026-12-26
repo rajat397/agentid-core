@@ -316,7 +316,7 @@ func RunAdapterContractScenariosWithManifest(downstreamURL, credentialEnv, crede
 					"account_id": "acct", "amount": 2000, "currency": "USD", "approval_request_id": approvalID,
 				}},
 			})
-			if message := rpcMessage(response); !strings.Contains(message, "schema drift") {
+			if message := rpcMessage(response); !strings.Contains(message, "drift_blocked") {
 				fail("schema drift", "schema drift was not denied: "+message)
 			} else {
 				pass("schema drift", rpcReceiptID(response))

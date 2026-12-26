@@ -520,6 +520,20 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	if config.ApprovalWorkflow != nil && config.ApprovalWorkflow.NowFunc == nil && config.Now != nil {
 		config.ApprovalWorkflow.NowFunc = config.Now
 	}
+	if config.Now != nil {
+		if wrapper.config.BudgetStore != nil {
+			wrapper.config.BudgetStore.now = config.Now
+		}
+		if wrapper.config.KillSwitches != nil {
+			wrapper.config.KillSwitches.now = config.Now
+		}
+		if wrapper.config.BreakGlass != nil {
+			wrapper.config.BreakGlass.now = config.Now
+		}
+		if wrapper.config.Recerts != nil {
+			wrapper.config.Recerts.now = config.Now
+		}
+	}
 	if config.Broker != nil && config.Broker.StatusCheck == nil {
 		// The broker is an authority path too (lease issue/resolve): route its
 		// status consultation through the same live-status contract as Act.
@@ -723,7 +737,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	}
 	action, err := w.actionFrom(mapping, arguments)
 	if err != nil {
-		return rpcError(id, -32602, "invalid arguments: "+err.Error(),
+		return rpcError(id, -32602, coarseBlockMessage("invalid arguments: "+err.Error()),
 			w.appendDenialReceipt(mapping.Action, mapping.System, "invalid arguments: "+err.Error(), denialObligations...))
 	}
 	if w.config.BundleTTL > 0 && !w.config.BundleIssuedAt.IsZero() {
@@ -733,7 +747,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		if bundleExpired(w.now(), w.config.BundleIssuedAt, w.config.BundleTTL) {
 			msg := "bundle stale beyond TTL"
-			return rpcError(id, -32000, msg,
+			return rpcError(id, -32000, coarseBlockMessage(msg),
 				w.appendDenialReceipt(mapping.Action, mapping.System, msg, denialObligations...))
 		}
 	}
@@ -761,7 +775,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		resolved, err := provider()
 		if err != nil {
 			w.recordVerificationFailure()
-			return rpcError(id, -32000, "policy unavailable: "+err.Error(), w.appendDenialReceipt(stringField(action, "action"), mapping.System, "policy unavailable: "+err.Error(), denialObligations...))
+			return rpcError(id, -32000, coarseBlockMessage("policy unavailable: "+err.Error()), w.appendDenialReceipt(stringField(action, "action"), mapping.System, "policy unavailable: "+err.Error(), denialObligations...))
 		}
 		policy = resolved
 	}
@@ -897,17 +911,23 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		w.recordVerificationFailure()
 		return rpcError(id, -32000, "receipt failed: "+err.Error(), "")
 	}
+	if receipt == nil {
+		// Act minted no receipt (e.g. NormalizeSensitivity early return):
+		// receipt the denial here so the gate never proceeds unreceipted.
+		return rpcError(id, -32000, coarseBlockMessage(result.Reason),
+			w.appendDenialReceipt(mapping.Action, mapping.System, result.Reason, denialObligations...))
+	}
 	if schemaDrift {
 		if err := w.appendDownstreamResult(receipt, "not_executed", "not_executed", false, false); err != nil {
 			return rpcError(id, -32000, "receipt failed: "+err.Error(), receipt.ID)
 		}
-		return rpcError(id, -32000, "tool schema drift after approval", receipt.ID)
+		return rpcError(id, -32000, "blocked: drift_blocked", receipt.ID)
 	}
 	if manifestDrift {
 		if err := w.appendDownstreamResult(receipt, "not_executed", "not_executed", false, false); err != nil {
 			return rpcError(id, -32000, "receipt failed: "+err.Error(), receipt.ID)
 		}
-		return rpcError(id, -32000, "tool manifest drift after approval", receipt.ID)
+		return rpcError(id, -32000, "blocked: drift_blocked", receipt.ID)
 	}
 	// Approval consumption: for broker-leased HTTP tools it is deferred
 	// until after credential resolution succeeds, so a lease failure after
@@ -1071,10 +1091,15 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			}
 			return rpcError(id, -32000, cerr.Error(), receipt.ID)
 		}
-		flatForConnector := action
-		if envForPayload, berr := BuildEnvelope(action); berr == nil {
-			flatForConnector = envForPayload.ToFlatAction()
+		envForPayload, berr := BuildEnvelope(action)
+		if berr != nil {
+			_ = settleBudget(false)
+			if aerr := w.appendDownstreamResult(receipt, "not_executed", "envelope_mutated", false, false, "error_code:EN-E004"); aerr != nil {
+				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+			}
+			return rpcError(id, -32000, "EN-E004: envelope mutated after decision", receipt.ID)
 		}
+		flatForConnector := envForPayload.ToFlatAction()
 		responseBody, err = mapping.Connector.CallWithCredential(ctx, flatForConnector, connToken)
 		if err != nil {
 			_ = settleBudget(false)
@@ -1118,7 +1143,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		if credErr != nil {
 			msg = "downstream credential unavailable: " + credErr.Error()
 		}
-		return rpcError(id, -32000, msg, receipt.ID)
+		return rpcError(id, -32000, coarseBlockMessage(msg), receipt.ID)
 	}
 	if err := consumeApproval(); err != nil {
 		_ = settleBudget(false)
