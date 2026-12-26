@@ -153,7 +153,9 @@ type MCPWrapperConfig struct {
 	// StatusFile, when set, is re-read on change (mtime/size) at each
 	// HandleRPC call; a refreshed token replaces the lookup atomically.
 	// Malformed refreshes keep the last-good token.
-	StatusFile string
+	StatusFile      string
+	BrokerSecretDir string
+	BundlePath      string
 	// P4-B lifecycle (R06/R07/R10): the mandate identity this gate enforces
 	// and the optional file-backed lifecycle stores. MandateIssuedAt is the
 	// recertification issuance anchor (compile stamps the bundle issuance);
@@ -1721,7 +1723,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		file.AttestorKeysFile, file.LifecycleTrustedKeys, file.StatusKeys,
 		file.SignerCommandPublic, file.ApproverRegistrySource, file.AttestationBindingsFile,
 		file.ApprovalOIDCJWKSFile, file.BrokerSecretDir, file.Bundle, file.StatusFile,
-		file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}
+		file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir,
+		file.Delegations, file.Profile, file.ApprovalDir, file.BrokerDir,
+		file.BudgetStoreDir, file.EvidenceDir, file.PQQueueDir}
 
 	keyPathCandidates = append(keyPathCandidates, file.BundleTrustedKeys...)
 	keyPathCandidates = append(keyPathCandidates, file.KeyPaths...)
@@ -1731,6 +1735,8 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 	}
 	config.KeyPaths = append(config.KeyPaths, file.KeyPaths...)
+	config.BrokerSecretDir = file.BrokerSecretDir
+	config.BundlePath = file.Bundle
 
 	delegationData, err := os.ReadFile(file.Delegations)
 	if err != nil {

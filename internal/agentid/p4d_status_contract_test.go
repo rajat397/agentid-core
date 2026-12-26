@@ -833,6 +833,7 @@ func TestP4DStaleStartupRecoversFromExistingStatusFile(t *testing.T) {
 	}
 	doc := readMCPJSON(t, out)
 	doc["status_file"] = statusFilePath
+	delete(doc, "config_digest_pin") // P8: post-compile wiring invalidates the stamp; operator re-pins via compile
 	writeMCPJSON(t, out, doc)
 
 	w, err := LoadMCPWrapper(filepath.Join(out, "mcp.json"))

@@ -624,8 +624,11 @@ func TestP8AgentUIDAndKeyPathWritability(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(dir, 0700)
+	// A different agent UID owns nothing here: owner checks pass (the gate
+	// binary/test binary is owned by the operator, not the agent).
+	cfg.AgentUID = os.Geteuid() + 1
 	if _, err := NewMCPWrapper(cfg); err != nil && strings.Contains(err.Error(), "NB-E003") {
-		t.Fatalf("read-only agent-owned config refused: %v", err)
+		t.Fatalf("read-only non-agent-owned config refused: %v", err)
 	}
 }
 
@@ -923,6 +926,7 @@ func TestP8CompileFailsOnMalformedTrustedRoles(t *testing.T) {
 
 // P8-B round-3 finding 3: doctor with an unresolvable agent_uid fails visibly.
 func TestP8DoctorAgentHomeUnresolvedFails(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // isolate from the real operator home
 	t.Setenv("TEST_TOKEN", "doctor-fixture-token")
 	dir := compileBundleDir(t)
 	patchMCPConfig(t, dir, func(cfg map[string]any) {
@@ -942,10 +946,13 @@ func TestP8DoctorAgentHomeUnresolvedFails(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("doctor with unresolvable agent_uid exit=%d, want 1 (stdout=%s stderr=%s)", code, stdout.String(), stderr.String())
 	}
+	if !strings.Contains(stdout.String(), "\"grade\": \"UNCOVERED\"") {
+		t.Fatalf("doctor grade not UNCOVERED: %s", stdout.String())
+	}
 	if !strings.Contains(stdout.String(), "agent_home_unresolved") {
 		t.Fatalf("agent_home_unresolved finding missing: %s", stdout.String())
 	}
-	if strings.Contains(stdout.String(), "file:.aws") {
+	if strings.Contains(stdout.String(), "file:") {
 		t.Fatalf("operator-home credential file was scanned despite unresolved agent home: %s", stdout.String())
 	}
 }

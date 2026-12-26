@@ -109,6 +109,9 @@ type configDigestInput struct {
 	BundleTTL            string             `json:"bundle_ttl,omitempty"`
 	ProfileURI           string             `json:"profile_uri,omitempty"`
 	KeyPaths             []string           `json:"key_paths,omitempty"`
+	BrokerSecretDir      string             `json:"broker_secret_dir,omitempty"`
+	StatusFile           string             `json:"status_file,omitempty"`
+	BundlePath           string             `json:"bundle_path,omitempty"`
 	RequireTrusted       bool               `json:"require_trusted_approver,omitempty"`
 	TrustedKeysDigest    string             `json:"trusted_keys_digest,omitempty"`
 	ApproverRolesDigest  string             `json:"approver_roles_digest,omitempty"`
@@ -192,6 +195,7 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 		UnknownEffectRole: unknownRole, UnknownEffectDual: unknownDual,
 		RecertifyEvery: recertify, BreakGlassRole: breakGlassRole,
 		BundleTTL: bundleTTL, ProfileURI: cfg.Profile.URI, KeyPaths: sortedUniqueStrings(cfg.KeyPaths),
+		BrokerSecretDir: cfg.BrokerSecretDir, StatusFile: cfg.StatusFile, BundlePath: cfg.BundlePath,
 		ProfileDigest: profileDigest, UnknownEffectRule: cfg.UnknownEffectRule != nil,
 		AllowLegacyAmount:    cfg.AllowLegacyAmountApproval,
 		AutoRegisterTrustAnn: cfg.AutoRegisterTrustAnnotations,
@@ -247,6 +251,13 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 		}
 
 	}
+	if exe, err := os.Executable(); err == nil {
+		if info, err := os.Stat(exe); err == nil && info.Mode().Perm()&0o002 != 0 {
+			return false, "gate binary is world-writable (NB-E003): " + exe
+		} else if err == nil && cfg.AgentUIDSet && ownerWritableBy(exe, cfg.AgentUID) {
+			return false, "gate binary is writable by the agent OS user (NB-E003): " + exe
+		}
+	}
 	for _, keyPath := range cfg.ExecutablePaths {
 		// Executables: world-writable or agent-owner-writable only (group
 		// writability is common for shared tooling binaries and is the
@@ -284,7 +295,15 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 			continue
 		}
 		if writable {
-			return false, "gate key file is group/world-writable (NB-E003): " + keyPath
+			// Directories (state stores): group writability alone does not
+			// prove agent writability (shared deploy groups); refuse only
+			// world-writable dirs here and let the agent-owner check below
+			// catch agent-owned ones.
+			if info, serr := os.Stat(keyPath); serr == nil && info.IsDir() && info.Mode().Perm()&0o002 == 0 {
+				// fall through to agent-owner check only
+			} else {
+				return false, "gate key file is group/world-writable (NB-E003): " + keyPath
+			}
 		}
 		if cfg.AgentUIDSet && ownerWritableBy(keyPath, cfg.AgentUID) {
 			return false, "gate key file is writable by the agent OS user (NB-E003): " + keyPath
