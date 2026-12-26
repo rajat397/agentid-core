@@ -162,8 +162,8 @@ func TestP5ImpliedActsForDenied(t *testing.T) {
 	if AsMap(resp["error"]) == nil {
 		t.Fatal("implied acts-for argument allowed")
 	}
-	if msg := errorText(t, resp); !strings.Contains(msg, "ID-E006") {
-		t.Fatalf("denial does not name ID-E006: %s", msg)
+	if msg := errorText(t, resp); !strings.Contains(msg, "denied_explicit") {
+		t.Fatalf("denial not coarse denied_explicit: %s", msg)
 	}
 	if atomic.LoadInt64(calls) != 0 {
 		t.Fatal("implied acts-for call reached downstream")
