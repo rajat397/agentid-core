@@ -11,6 +11,7 @@ func shadowTestWrapper(t *testing.T) (*MCPWrapper, *int64) {
 	t.Helper()
 	wrapper, calls, _ := mcpTestWrapper(t, "", nil, nil)
 	wrapper.config.Mode = OperatorModeShadow
+	wrapper.config.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	wrapper.config.Profile.RequireApprovalForSideEffect = false
 	return wrapper, calls
 }
@@ -75,6 +76,7 @@ func TestShadowModeCountsShadowVerdictsSeparately(t *testing.T) {
 func TestShadowModeStillBlocksUnverdictableError(t *testing.T) {
 	wrapper, _ := shadowTestWrapper(t)
 	wrapper.config.Mode = OperatorModeShadow
+	wrapper.config.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	wrapper.config.Profile.RequireApprovalForSideEffect = false
 	proxy := NewMCPProxy(wrapper)
 	forward, response := proxy.ProcessClient(context.Background(), []byte(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"no_such_tool","arguments":{}}}`))
@@ -86,6 +88,7 @@ func TestShadowModeStillBlocksUnverdictableError(t *testing.T) {
 func TestShadowModeSurfacesVerdictOnHook(t *testing.T) {
 	wrapper := hookTestWrapper(t, false)
 	wrapper.config.Mode = OperatorModeShadow
+	wrapper.config.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	wrapper.config.Profile.RequireApprovalForSideEffect = false
 	adapter := NewClaudeHookAdapter(wrapper)
 	decision := adapter.Decide(context.Background(), hookInput(t, "purchase", 5000))
@@ -103,6 +106,7 @@ func TestShadowModeSurfacesVerdictOnHook(t *testing.T) {
 func TestShadowModeNeverExecutesDownstreamTwice(t *testing.T) {
 	wrapper, calls, _ := mcpTestWrapper(t, "", nil, nil)
 	wrapper.config.Mode = OperatorModeShadow
+	wrapper.config.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	wrapper.config.Profile.RequireApprovalForSideEffect = false
 	proxy := NewMCPProxy(wrapper)
 	// The line is exactly one JSON value: the strict decoder (P3-R07) refuses
@@ -146,6 +150,7 @@ func TestShadowModeCountsOperationalErrorsSeparately(t *testing.T) {
 func TestShadowModeProxyPathCountsExactlyOnce(t *testing.T) {
 	wrapper := proxyTestWrapper(t, false)
 	wrapper.config.Mode = OperatorModeShadow
+	wrapper.config.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	wrapper.config.Profile.RequireApprovalForSideEffect = false
 	wrapper.metrics = NewMetrics()
 	proxy := NewMCPProxy(wrapper)
@@ -189,6 +194,7 @@ func TestEnforceModeNeverEmitsShadowCounters(t *testing.T) {
 func TestShadowModeHookBlocksOperationalError(t *testing.T) {
 	wrapper, _, _ := mcpTestWrapper(t, "", nil, nil)
 	wrapper.config.Mode = OperatorModeShadow
+	wrapper.config.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	wrapper.config.Profile.RequireApprovalForSideEffect = false
 	t.Setenv("MOCK_ADS_CREDENTIAL", "")
 	adapter := NewClaudeHookAdapter(wrapper)
@@ -211,6 +217,7 @@ func TestShadowModeHookBlocksOperationalError(t *testing.T) {
 func TestShadowModeHookCarriesAllowVerdict(t *testing.T) {
 	wrapper := hookTestWrapper(t, false)
 	wrapper.config.Mode = OperatorModeShadow
+	wrapper.config.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	wrapper.config.Profile.RequireApprovalForSideEffect = false
 	adapter := NewClaudeHookAdapter(wrapper)
 	decision := adapter.Decide(context.Background(), hookInput(t, "purchase", 100))

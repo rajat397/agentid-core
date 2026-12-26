@@ -1099,17 +1099,17 @@ Coverage reports contain harness/tool names and owners: internal operational dat
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P8-R01 | `partial` | Routed MCP paths only; unwired paths uncovered (point file §9; LIMITATIONS F1 scope). |
-| P8-R02 | `target` | No coverage-grade report exists (point file §9). |
-| P8-R03 | `partial` | The `wrap` child inherits the parent environment by default (HLD §4.14 caveat, point file §9); on broker-lease paths the secret is resolved by the broker. |
-| P8-R04 | `partial` | Production rejects `*DevSigner` (LIMITATIONS F1) and production `mcp` rejects `Mode==shadow` (F3); the full startup-refusal set (writable config, digest pin, credential-name-in-env) is not recorded as shipped. |
-| P8-R05 | `partial` | `doctor` reports wiring (tools/stages/downstreams, credential-env presence by name only) but no coverage-grade report (point file §9; LIMITATIONS "Doctor MVP"). |
-| P8-R06 | `partial` | Shadow is a forward-with-verdict trial; S2-01 unapproved consequential is blocked even in shadow; shadow forwards denied non-S2-01 actions once; shadow is not production-safe (LIMITATIONS F3). Bounding shadow to custody-covered reversible classes is design (C1), not shipped. |
-| P8-R07 | `target` | Config digest pinning at the gate is not recorded. (Pack apply writes a `PACK-DIGEST` stamp - LIMITATIONS "Mandate pack" - which is a pack digest, not the gate config digest.) |
-| P8-R08 | `target` | Child environment scrub is not recorded as shipped (the opposite is: the child inherits the parent env by default). |
-| P8-R09 | `partial` | Wrapper-held static secrets on routed paths; opt-in lease broker and executor paths exist (LIMITATIONS "Broker leases MVP", "Session leases"). |
-| P8-R10 | `target` | Alternate-credential inspection is not recorded. |
-| P8-R11 | `target` | Egress/confinement guidance is design only. |
+| P8-R01 | `partial` | Coverage predicate implemented (custody requires gate-side resolvability evidence; Connector execution counts as custody); configuration-shape classification — host reachability proof is deployment evidence. Canonical: specs/P08-one-path.md §P8.10. |
+| P8-R02 | `partial` | Generated report grades per path (G2 max from code); G3/G4 require well-formed evidence digests from real artifact files (`--egress-evidence-file`), bound into the evidence digest; artifact content semantics remain deployment evidence (D-15). |
+| P8-R03 | `partial` | Name-only env inspection + credential checklist scan (env shape + known credential files); wrap children env-scrubbed. Fd/metadata runtime proof on arbitrary agent processes is deployment inspection. |
+| P8-R04 | `partial` | Startup refusals: group/world-writable or unreadable config, agent-UID-owner-writable config, writable key files, digest pin mismatch, missing hook binary (also call-time), production dev signer/shadow. Gate-binary writability only via listed KeyPaths/hook binary. |
+| P8-R05 | `shipped` | `doctor coverage` generates the report (covered-with-grade or UNCOVERED+owner; read-only excluded), pure JSON, exit 1 on defects incl. load refusals and zero-path reports. |
+| P8-R06 | `partial` | Shadow requires `shadow_expires_at` at construction (NB-E006); pre-Act guard refuses irreversible/unclassified/failed-integrity; trial records active→expired tracked on the wrapper. Custody-less child-forward paths remain shadow-triable (wrap/proxy use) while grading UNCOVERED. |
+| P8-R07 | `partial` | Effective config digest (tools/fleet/profile/attestation/unknown-rule/recertify/break-glass/TTL/URI/trusted flag+key content/auto-register/shadow/hook/lifecycle) pinned by compile, recomputed on reload, stamped as receipt `policy_digest` (Act + denial). Exclusions: PolicyProvider profiles, signer identity. Pin is unsigned same-file tamper-evidence. |
+| P8-R08 | `shipped` | `wrap` children run with scrubbed env (configured + credential-shaped names removed, snapshot-aware); reserved authority fields stripped (P5/P10). |
+| P8-R09 | `shipped` | Gate resolves static credentials server-side and executes downstream calls itself; agent/child never receives the key (wrap scrub enforced). |
+| P8-R10 | `partial` | Alternate-credential checklist (env shape + known files + configured-name absence) grade-fails paths via doctor inspection input; arbitrary host credential hunting remains deployment inspection. |
+| P8-R11 | `partial` | Evidence-file digests bind G3/G4 to real artifacts; reproducible template documents remain (D-15). |
 
 ## P8.11 Open questions
 

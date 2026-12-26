@@ -3855,6 +3855,28 @@ func cmdDoctorCoverageArgs(args []string, stdout, stderr io.Writer) int {
 			}
 			egress = args[i+1]
 			i++
+		case "--egress-evidence-file":
+			if i+1 >= len(args) {
+				return 2
+			}
+			digest, ferr := EvidenceDigestForFile(args[i+1])
+			if ferr != nil {
+				fmt.Fprintf(stderr, "egress evidence file: %v\n", ferr)
+				return 1
+			}
+			egress = digest
+			i++
+		case "--os-evidence-file":
+			if i+1 >= len(args) {
+				return 2
+			}
+			digest, ferr := EvidenceDigestForFile(args[i+1])
+			if ferr != nil {
+				fmt.Fprintf(stderr, "os evidence file: %v\n", ferr)
+				return 1
+			}
+			osConf = digest
+			i++
 		case "--os-evidence":
 			if i+1 >= len(args) {
 				return 2
@@ -3900,8 +3922,10 @@ func cmdDoctorCoverage(path, owner, egressDigest, osDigest string, stdout, stder
 		return 1
 	}
 	_ = wrapper.config
+	homeDir, _ := os.UserHomeDir()
 	evidence := CoverageEvidence{
-		Owner: owner,
+		AlternateFindings: InspectCredentialChecklist(os.Environ(), homeDir, wrapper.credentialEnvNames()),
+		Owner:             owner,
 		// Resolved = credentials present in the gate (doctor) environment.
 		// Alternate-credential inspection targets the AGENT process env,
 		// which a single-process doctor run cannot observe; callers with

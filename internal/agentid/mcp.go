@@ -66,6 +66,9 @@ type MCPWrapperConfig struct {
 	LifecycleDirs          []string
 	ShadowExpiresAt        string
 	HookBinary             string
+	AgentUID               int
+	AgentUIDSet            bool
+	KeyPaths               []string
 	Chain                  []Delegation
 	Profile                Profile
 	RootKeyPEM             []byte
@@ -172,10 +175,34 @@ type MCPWrapperConfig struct {
 }
 
 // MCPWrapper is the policy enforcement point for an MCP tool surface.
+// ShadowTrial is a time-boxed shadow trial record (P8-R06).
+type ShadowTrial struct {
+	ID            string   `json:"id"`
+	MandateDigest string   `json:"mandate_digest,omitempty"`
+	Scope         []string `json:"scope"`
+	EffectClasses []string `json:"effect_classes"`
+	StartsAt      string   `json:"starts_at"`
+	ExpiresAt     string   `json:"expires_at"`
+	Status        string   `json:"status"` // active | expired
+}
+
+// ShadowTrials returns shadow trial records with status evaluated now.
+func (w *MCPWrapper) ShadowTrials() []ShadowTrial {
+	out := make([]ShadowTrial, len(w.shadowTrials))
+	copy(out, w.shadowTrials)
+	for i := range out {
+		if expiry, err := time.Parse(time.RFC3339, out[i].ExpiresAt); err == nil && time.Now().UTC().After(expiry) {
+			out[i].Status = "expired"
+		}
+	}
+	return out
+}
+
 type MCPWrapper struct {
 	config          MCPWrapperConfig
 	configDigest    string
 	configIntegrity bool
+	shadowTrials    []ShadowTrial
 	metrics         *Metrics
 	ledger          *Ledger
 	statusLookup    func(uri string, idx int) (int, error)
@@ -245,6 +272,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	// on writable/unreadable config, pin mismatch, missing hook binary).
 	// An absent pin on a hand-written file config does not refuse startup but
 	// fails the coverage integrity predicate (ConfigPinned=false).
+	if ok, reason := checkConfigIntegrityStartup(config); !ok && !strings.Contains(reason, "no digest pin") {
+		return nil, errors.New(reason)
+	}
 	if config.ConfigPath != "" {
 		writable, err := fileGroupOrWorldWritable(config.ConfigPath)
 		if err != nil {
@@ -276,6 +306,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		if !config.BreakGlassRule.Dual || !config.BreakGlassRule.ReviewRequired {
 			return nil, errors.New("break_glass requires dual control and review_required")
 		}
+	}
+	if config.Mode == OperatorModeShadow && config.ShadowExpiresAt == "" {
+		return nil, errors.New("NB-E006: shadow mode requires shadow_expires_at (time-boxed trial)")
 	}
 	if config.Fleet == "production" {
 		if _, ok := config.Signer.(*DevSigner); ok {
@@ -366,6 +399,23 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		}
 	}
 	wrapper.setToolSnapshot(append([]ToolMapping(nil), config.Tools...))
+	if config.Mode == OperatorModeShadow {
+		scope := make([]string, 0, len(config.Tools))
+		seenEffects := map[string]bool{}
+		var effects []string
+		for _, tool := range config.Tools {
+			scope = append(scope, tool.Name)
+			if tool.Effect != "" && !seenEffects[tool.Effect] {
+				seenEffects[tool.Effect] = true
+				effects = append(effects, tool.Effect)
+			}
+		}
+		wrapper.shadowTrials = append(wrapper.shadowTrials, ShadowTrial{
+			ID:            "shadow-" + effectiveDigest[:min(12, len(effectiveDigest))],
+			MandateDigest: config.MandateDigest, Scope: scope, EffectClasses: effects,
+			StartsAt: time.Now().UTC().Format(timeLayout), ExpiresAt: config.ShadowExpiresAt, Status: "active",
+		})
+	}
 	if config.OTelEndpoint != "" {
 		wrapper.otelExporter = &OTLPExporter{Endpoint: config.OTelEndpoint}
 	}
@@ -476,7 +526,7 @@ func (w *MCPWrapper) shadowActive() bool {
 		return false
 	}
 	if w.config.ShadowExpiresAt == "" {
-		return true
+		return false
 	}
 	expiry, err := time.Parse(time.RFC3339, w.config.ShadowExpiresAt)
 	if err != nil {
@@ -1285,6 +1335,7 @@ type MCPConfigFile struct {
 	// ConfigDigestPin is the P8 effective-config digest pin stamped by compile.
 	ConfigDigestPin string `json:"config_digest_pin,omitempty"`
 	HookBinary      string `json:"hook_binary,omitempty"`
+	AgentUID        *int   `json:"agent_uid,omitempty"`
 	ShadowExpiresAt string `json:"shadow_expires_at,omitempty"`
 	// AllowUnmapped: legacy opt-out — unmapped hook tools allow through.
 	AllowUnmapped bool `json:"allow_unmapped,omitempty"`
@@ -1644,6 +1695,15 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	}
 	if file.StatusFile != "" {
 		config.StatusFile = file.StatusFile
+	}
+	if file.AgentUID != nil {
+		config.AgentUID = *file.AgentUID
+		config.AgentUIDSet = true
+	}
+	for _, kp := range []string{file.SignerKey, file.RootKey, file.HookBinary} {
+		if kp != "" {
+			config.KeyPaths = append(config.KeyPaths, kp)
+		}
 	}
 
 	delegationData, err := os.ReadFile(file.Delegations)

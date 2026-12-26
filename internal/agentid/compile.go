@@ -537,13 +537,22 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	// P8-R07: stamp the effective-config digest pin (NB-E004). The loader
 	// recomputes it from the loaded wrapper config and refuses a mismatch.
 	stampProfile, _ := ProfileFromMap(profileDoc)
+	stampTrustedKeys := map[string]string{}
+	if config.TrustedApproverKeys != "" {
+		stampTrustedKeys, _ = loadStringMapFile(config.TrustedApproverKeys)
+	} else if config.ApproverRegistrySource != "" && mandate.ApproverRegistry != nil {
+		if _, registryKeys, rerr := loadVerifiedApproverRegistry(mandate.ApproverRegistry, config.ApproverRegistrySource); rerr == nil {
+			stampTrustedKeys = registryKeys
+		}
+	}
+	stampRequireTrusted := config.RequireTrustedApprover || len(stampTrustedKeys) > 0
 	stampRecertify, _ := time.ParseDuration(config.RecertifyEvery)
 	stampTTL, _ := time.ParseDuration(config.BundleTTL)
 	config.ConfigDigestPin = EffectiveConfigDigest(MCPWrapperConfig{Profile: stampProfile,
 		Mode: config.Mode, Tools: config.Tools, AllowUnmapped: config.AllowUnmapped,
 		StrictUnmapped: config.StrictUnmapped, Chain: []Delegation{delegation},
-		RequireTrustedApprover: config.RequireTrustedApprover,
-		Fleet:                  config.Fleet, ApproverRegistrySource: config.ApproverRegistrySource,
+		RequireTrustedApprover: stampRequireTrusted, TrustedApproverKeys: stampTrustedKeys,
+		Fleet: config.Fleet, ApproverRegistrySource: config.ApproverRegistrySource,
 		LifecycleDirs:   []string{config.KillSwitchDir, config.BreakGlassDir, config.RecertificationDir},
 		ShadowExpiresAt: config.ShadowExpiresAt, HookBinary: config.HookBinary,
 		AutoRegisterTools: config.AutoRegisterTools, AutoRegisterSystem: config.AutoRegisterSystem,

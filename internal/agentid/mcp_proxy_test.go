@@ -157,6 +157,7 @@ func TestMCPProxyPassesThroughNonToolAndMalformed(t *testing.T) {
 func TestMCPProxyShadowForwardsDeniedCallAndAnnotatesVerdict(t *testing.T) {
 	wrapper := proxyTestWrapper(t, false)
 	wrapper.config.Mode = OperatorModeShadow
+	wrapper.config.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	proxy := NewMCPProxy(wrapper)
 	forward, response := proxy.ProcessClient(context.Background(), proxyCall(t, "5000.00"))
 	if !forward || response != nil {

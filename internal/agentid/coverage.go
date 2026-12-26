@@ -3,9 +3,11 @@ package agentid
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -53,6 +55,7 @@ type CoverageEvidence struct {
 	Owner                    string
 	ResolvedCredentialNames  []string
 	AlternateCredentialNames []string
+	AlternateFindings        []string
 	EgressDigest             string
 	OSConfDigest             string
 	GeneratedAt              string
@@ -102,6 +105,8 @@ type configDigestInput struct {
 	BreakGlassRole       string             `json:"break_glass_role,omitempty"`
 	BundleTTL            string             `json:"bundle_ttl,omitempty"`
 	ProfileURI           string             `json:"profile_uri,omitempty"`
+	RequireTrusted       bool               `json:"require_trusted_approver,omitempty"`
+	TrustedKeysDigest    string             `json:"trusted_keys_digest,omitempty"`
 }
 
 // EffectiveConfigDigest is the gate's effective config digest (P8-R07): a
@@ -160,7 +165,16 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 	if cfg.BundleTTL != 0 {
 		bundleTTL = cfg.BundleTTL.String()
 	}
+	trustedKeysDigest := ""
+	if len(cfg.TrustedApproverKeys) > 0 {
+		if data, err := CanonicalJSON(cfg.TrustedApproverKeys); err == nil {
+			trustedKeysDigest = DigestSHA256(data)
+		} else {
+			trustedKeysDigest = "sha256:trusted-keys-undigestible"
+		}
+	}
 	return configDigestInput{
+		RequireTrusted: cfg.RequireTrustedApprover, TrustedKeysDigest: trustedKeysDigest,
 		MaxAttestationAge: cfg.MaxAttestationAgeSeconds,
 		UnknownEffectRole: unknownRole, UnknownEffectDual: unknownDual,
 		RecertifyEvery: recertify, BreakGlassRole: breakGlassRole,
@@ -182,6 +196,18 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 // checkConfigIntegrity reports whether the gate config is pinned and not
 // group/world-writable (NB-E003/NB-E004 predicate for coverage).
 func checkConfigIntegrity(cfg MCPWrapperConfig) (bool, string) {
+	return checkConfigIntegrityMode(cfg, true)
+}
+
+// checkConfigIntegrityStartup is checkConfigIntegrity without the
+// must-have-pin clause: startup refuses writable/unreadable/key/agent and
+// pin-mismatch, while an absent pin on hand-written configs only fails the
+// coverage predicate.
+func checkConfigIntegrityStartup(cfg MCPWrapperConfig) (bool, string) {
+	return checkConfigIntegrityMode(cfg, false)
+}
+
+func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, string) {
 	if cfg.ConfigPath != "" {
 		writable, err := fileGroupOrWorldWritable(cfg.ConfigPath)
 		if err != nil {
@@ -190,7 +216,7 @@ func checkConfigIntegrity(cfg MCPWrapperConfig) (bool, string) {
 		if writable {
 			return false, "config file is group/world-writable (NB-E003)"
 		}
-		if cfg.ConfigDigestPin == "" {
+		if requirePin && cfg.ConfigDigestPin == "" {
 			return false, "file-deployed gate config has no digest pin (NB-E004)"
 		}
 	}
@@ -202,7 +228,38 @@ func checkConfigIntegrity(cfg MCPWrapperConfig) (bool, string) {
 			return false, err.Error()
 		}
 	}
+	if cfg.AgentUIDSet && cfg.ConfigPath != "" {
+		if ownerWritableBy(cfg.ConfigPath, cfg.AgentUID) {
+			return false, "gate config is writable by the agent OS user (NB-E003)"
+		}
+
+	}
+	for _, keyPath := range cfg.KeyPaths {
+		writable, err := fileGroupOrWorldWritable(keyPath)
+		if err != nil {
+			return false, "gate key file is unreadable (NB-E003): " + err.Error()
+		}
+		if writable {
+			return false, "gate key file is group/world-writable (NB-E003): " + keyPath
+		}
+		if cfg.AgentUIDSet && ownerWritableBy(keyPath, cfg.AgentUID) {
+			return false, "gate key file is writable by the agent OS user (NB-E003): " + keyPath
+		}
+	}
 	return true, ""
+}
+
+// ownerWritableBy reports whether path is owned by uid and owner-writable.
+func ownerWritableBy(path string, uid int) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	return int(stat.Uid) == uid && info.Mode().Perm()&0o200 != 0
 }
 
 // GenerateCoverageReport classifies every configured tool path. Grades are
@@ -237,7 +294,7 @@ func GenerateCoverageReport(cfg MCPWrapperConfig, evidence CoverageEvidence) Cov
 		if tool.CredentialEnv != "" && !evidence.credentialResolved(tool.CredentialEnv) {
 			custody = false
 		}
-		noAlternate := tool.CredentialEnv == "" || !alternate[tool.CredentialEnv]
+		noAlternate := (tool.CredentialEnv == "" || !alternate[tool.CredentialEnv]) && len(evidence.AlternateFindings) == 0
 		gateOnPath := tool.DownstreamURL != "" || tool.Connector != nil
 		var missing []string
 		if !custody {
@@ -450,4 +507,49 @@ func (w *MCPWrapper) CoverageReportForWrapper(evidence CoverageEvidence) Coverag
 		}
 	}
 	return GenerateCoverageReport(cfg, evidence)
+}
+
+// InspectCredentialChecklist scans an agent environment and home directory
+// for alternate credential material: credential-shaped env names that are
+// not the gate's own configured credentials, and known credential files.
+// File contents are never read; findings are names/paths only (P8-R10).
+func InspectCredentialChecklist(env []string, homeDir string, configuredNames []string) []string {
+	configured := map[string]bool{}
+	for _, name := range configuredNames {
+		configured[strings.ToUpper(name)] = true
+	}
+	findings := []string{}
+	for _, entry := range env {
+		name, _, found := strings.Cut(entry, "=")
+		if !found {
+			continue
+		}
+		upper := strings.ToUpper(name)
+		if configured[upper] {
+			continue
+		}
+		if credentialShapedName(name) {
+			findings = append(findings, "env:"+name)
+		}
+	}
+	for _, rel := range []string{".aws/credentials", ".config/gcloud/credentials.db", ".azure/accessTokens.json"} {
+		if homeDir == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(homeDir, rel)); err == nil {
+			findings = append(findings, "file:"+rel)
+		}
+	}
+	sort.Strings(findings)
+	return findings
+}
+
+// EvidenceDigestForFile returns the SHA-256 digest of a deployment evidence
+// artifact file (P8-R11: G3/G4 evidence is a real artifact, not a string).
+func EvidenceDigestForFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return "sha256:" + DigestSHA256(data), nil
 }

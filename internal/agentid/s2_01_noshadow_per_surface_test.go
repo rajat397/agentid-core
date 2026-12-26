@@ -14,15 +14,15 @@ func s2_01MCP(t *testing.T, mode string, downstreamHit *int32) *MCPWrapper {
 	signer, _ := newSigner(t, "s2key")
 	d, _ := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
 		map[string]any{"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}}},
-		"2030-01-01T00:00:00Z", DelegationOptions{Signer: signer, })
+		"2030-01-01T00:00:00Z", DelegationOptions{Signer: signer})
 	prof := ExampleProfile()
 	prof.RequireApprovalForSideEffect = true
 	prof.RequireSignedApprovals = false
 	w, _ := NewMCPWrapper(MCPWrapperConfig{
-		Chain:   []Delegation{d},
+		Chain:      []Delegation{d},
 		RootKeyPEM: mustPub(t, signer),
-		Profile: prof,
-		Mode:    mode,
+		Profile:    prof,
+		Mode:       mode,
 		Tools: []ToolMapping{
 			{Name: "x.do", Action: "x.do", System: "sys", Stage: StageSideEffect,
 				DownstreamURL: "http://127.0.0.1:1/downstream"},
@@ -57,7 +57,7 @@ func TestS2_01_NoShadow_NoDownstream_MCP(t *testing.T) {
 		map[string]any{"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}}},
 		"2030-01-01T00:00:00Z", DelegationOptions{Signer: signer, NoPQ: true})
 	w2, _ := NewMCPWrapper(MCPWrapperConfig{
-		Chain: []Delegation{d}, RootKeyPEM: mustPub(t, signer), Profile: prof, Mode: OperatorModeShadow,
+		Chain: []Delegation{d}, RootKeyPEM: mustPub(t, signer), Profile: prof, Mode: OperatorModeShadow, ShadowExpiresAt: "2999-01-01T00:00:00Z",
 		Tools:  []ToolMapping{{Name: "x.do", Action: "x.do", System: "sys", Stage: StageSideEffect, DownstreamURL: spy.URL}},
 		Signer: signer,
 	})
@@ -100,7 +100,7 @@ func TestS2_01_NoShadow_AllowPlusRequire(t *testing.T) {
 	prof.RequireApprovalForSideEffect = true
 	prof.AllowUnapprovedSideEffect = true // invalid combo
 	w, _ := NewMCPWrapper(MCPWrapperConfig{
-		Chain: []Delegation{d}, RootKeyPEM: mustPub(t, signer), Profile: prof, Mode: OperatorModeShadow,
+		Chain: []Delegation{d}, RootKeyPEM: mustPub(t, signer), Profile: prof, Mode: OperatorModeShadow, ShadowExpiresAt: "2999-01-01T00:00:00Z",
 		Tools:  []ToolMapping{{Name: "x.do", Action: "x.do", System: "sys", Stage: StageSideEffect, DownstreamURL: spy.URL}},
 		Signer: signer,
 	})

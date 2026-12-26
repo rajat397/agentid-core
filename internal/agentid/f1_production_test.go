@@ -68,7 +68,8 @@ func TestF1_ProductionScopedNotExampleProfile(t *testing.T) {
 	}
 
 	// non-production must explicitly opt out; not unaffected by default
-	pnp := ExampleProfile(); pnp.RequireApprovalForSideEffect = false
+	pnp := ExampleProfile()
+	pnp.RequireApprovalForSideEffect = false
 	resp = call(build("dev", pnp))
 	t.Logf("dev resp=%+v hit=%d", resp, atomic.LoadInt32(&hit))
 	if atomic.LoadInt32(&hit) < 1 {
@@ -98,10 +99,18 @@ func TestF1_ProductionShadowNoDownstream(t *testing.T) {
 		t.Fatal("production must reject mode shadow")
 	}
 	// non-production shadow still no-downstream for S2-01 unapproved consequential.
-	w, _ := NewMCPWrapper(MCPWrapperConfig{Chain: []Delegation{d}, RootKeyPEM: []byte(pub), Profile: prof, Mode: OperatorModeShadow, Fleet: "dev", Signer: dev, Tools: mapping})
+	w, _ := NewMCPWrapper(MCPWrapperConfig{Chain: []Delegation{d}, RootKeyPEM: []byte(pub), Profile: prof, Mode: OperatorModeShadow, ShadowExpiresAt: "2999-01-01T00:00:00Z", Fleet: "dev", Signer: dev, Tools: mapping})
 	resp := w.HandleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "x.do", "arguments": map[string]any{}}})
-	if resp["error"] == nil { t.Fatalf("shadow no approval must block S2-01: %+v", resp) }
-	if atomic.LoadInt32(&hit) != 0 { t.Fatalf("must not forward, hit=%d", hit) }
+	if resp["error"] == nil {
+		t.Fatalf("shadow no approval must block S2-01: %+v", resp)
+	}
+	if atomic.LoadInt32(&hit) != 0 {
+		t.Fatalf("must not forward, hit=%d", hit)
+	}
 }
 
-func httpGet(url string) { if r, e := http.Get(url); e == nil { r.Body.Close() } }
+func httpGet(url string) {
+	if r, e := http.Get(url); e == nil {
+		r.Body.Close()
+	}
+}

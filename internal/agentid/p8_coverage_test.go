@@ -182,6 +182,7 @@ func TestP8ShadowRefusesIrreversibleClass(t *testing.T) {
 	w, calls, _ := mcpTestWrapper(t, "", nil, nil)
 	cfg := w.config
 	cfg.Mode = OperatorModeShadow
+	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	cfg.Tools[0].Effect = "spend"
 	shadow, err := NewMCPWrapper(cfg)
 	if err != nil {
@@ -246,7 +247,7 @@ func TestP8ExpiredShadowDoesNotForward(t *testing.T) {
 		})
 	}
 	// Live shadow forwards the denied (over-max) result once.
-	call(build(""))
+	call(build("2999-01-01T00:00:00Z"))
 	if atomic.LoadInt64(&hits) != 1 {
 		t.Fatalf("live shadow did not forward once: hits=%d", atomic.LoadInt64(&hits))
 	}
@@ -304,6 +305,7 @@ func TestP8ShadowBlocksChildForwardTool(t *testing.T) {
 	w, calls, _ := mcpTestWrapper(t, "", nil, nil)
 	cfg := w.config
 	cfg.Mode = OperatorModeShadow
+	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	cfg.Tools[0].DownstreamURL = ""
 	cfg.Tools[0].CredentialEnv = ""
 	cfg.Tools[0].Effect = "spend"
@@ -413,6 +415,7 @@ func TestP8ShadowBlocksUnclassifiedEffect(t *testing.T) {
 	w, calls, _ := mcpTestWrapper(t, "", nil, nil)
 	cfg := w.config
 	cfg.Mode = OperatorModeShadow
+	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	cfg.Tools[0].Effect = ""
 	shadow, err := NewMCPWrapper(cfg)
 	if err != nil {
@@ -513,5 +516,147 @@ func TestP8DigestCoversRecertifyBreakGlassTTLAndURI(t *testing.T) {
 	}
 	if got := configDigestInputForConfig(broken).ProfileDigest; got != "sha256:profile-undigestible" {
 		t.Fatalf("undigestible profile marker = %q, want sha256:profile-undigestible", got)
+	}
+}
+
+// P8-B (no-feasible-skip): the trusted-approver flag and trusted key content
+// are inside the effective digest.
+func TestP8DigestCoversTrustedFlagAndKeys(t *testing.T) {
+	base := p8TestConfig()
+	base.Profile = mcpTestProfile()
+	digest := EffectiveConfigDigest(base)
+	trusted := base
+	trusted.RequireTrustedApprover = true
+	if EffectiveConfigDigest(trusted) == digest {
+		t.Fatal("RequireTrustedApprover flip not in digest")
+	}
+	keyed := base
+	keyed.TrustedApproverKeys = map[string]string{"carol": "-----BEGIN PUBLIC KEY-----\nMFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAK++...\n-----END PUBLIC KEY-----"}
+	if EffectiveConfigDigest(keyed) == digest {
+		t.Fatal("trusted key content not in digest")
+	}
+	keyed2 := base
+	keyed2.TrustedApproverKeys = map[string]string{"carol": "-----BEGIN PUBLIC KEY-----\nOTHER\n-----END PUBLIC KEY-----"}
+	if EffectiveConfigDigest(keyed2) == EffectiveConfigDigest(keyed) {
+		t.Fatal("trusted key swap not in digest")
+	}
+}
+
+// P8-B: shadow mode without an expiry is refused at construction (time-box
+// is mandatory, not optional), and a trial record is created.
+func TestP8ShadowRequiresExpiryAndRecordsTrial(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Mode = OperatorModeShadow
+	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
+	cfg.ShadowExpiresAt = ""
+	if _, err := NewMCPWrapper(cfg); err == nil {
+		t.Fatal("shadow without expiry constructed")
+	}
+	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
+	shadow, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trials := shadow.ShadowTrials()
+	if len(trials) != 1 || trials[0].Status != "active" {
+		t.Fatalf("shadow trial not recorded active: %+v", trials)
+	}
+	cfg.ShadowExpiresAt = "2000-01-01T00:00:00Z"
+	expired, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trials = expired.ShadowTrials()
+	if len(trials) != 1 || trials[0].Status != "expired" {
+		t.Fatalf("expired shadow trial status = %+v", trials)
+	}
+}
+
+// P8-B: agent-UID writability and key-file writability are startup refusals.
+func TestP8AgentUIDAndKeyPathWritability(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "mcp.json")
+	keyPath := filepath.Join(dir, "signer.pem")
+	if err := os.WriteFile(cfgPath, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, []byte("key"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	cfg := p8TestConfig()
+	cfg.ConfigPath = cfgPath
+	cfg.KeyPaths = []string{keyPath}
+	cfg.AgentUID = os.Geteuid()
+	cfg.AgentUIDSet = true
+	if _, err := NewMCPWrapper(cfg); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("group/world-writable key path not refused: %v", err)
+	}
+	if err := os.Chmod(keyPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Config owned by agent UID and owner-writable -> refused.
+	if _, err := NewMCPWrapper(cfg); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("agent-owned writable config not refused: %v", err)
+	}
+	if err := os.Chmod(cfgPath, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(keyPath, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewMCPWrapper(cfg); err != nil && strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("read-only agent-owned config refused: %v", err)
+	}
+}
+
+// P8-B: credential checklist scan finds alternate material by env shape and
+// known file paths, without reading file contents.
+func TestP8CredentialChecklistScan(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".aws"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".aws", "credentials"), []byte("secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=/bin", "OTHER_TOKEN=abc", "META_ADS_SECRET=xyz"}
+	findings := InspectCredentialChecklist(env, home, []string{"META_ADS_SECRET"})
+	joined := strings.Join(findings, ",")
+	if !strings.Contains(joined, "OTHER_TOKEN") {
+		t.Fatalf("alternate env credential not found by shape: %v", findings)
+	}
+	if !strings.Contains(joined, ".aws/credentials") {
+		t.Fatalf("known credential file not found: %v", findings)
+	}
+	if strings.Contains(joined, "META_ADS_SECRET") {
+		t.Fatalf("configured gate credential flagged as alternate: %v", findings)
+	}
+}
+
+// P8-B: G3 evidence must come from a real artifact file digest.
+func TestP8EvidenceFileDigest(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "egress-artifact.txt")
+	content := []byte("egress allowlist: broker only\n")
+	if err := os.WriteFile(path, content, 0644); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := EvidenceDigestForFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digest != "sha256:"+DigestSHA256(content) {
+		t.Fatalf("evidence file digest = %s want sha256:%s", digest, DigestSHA256(content))
+	}
+	if _, err := EvidenceDigestForFile(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("missing evidence file accepted")
+	}
+	cfg := p8TestConfig()
+	report := GenerateCoverageReport(cfg, CoverageEvidence{
+		Owner: "ops", ResolvedCredentialNames: []string{"META_ADS_SECRET"}, EgressDigest: digest,
+	})
+	if len(report.Paths) != 1 || report.Paths[0].Grade != "G3" {
+		t.Fatalf("evidence-file digest did not yield G3: %+v", report)
 	}
 }

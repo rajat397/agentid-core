@@ -297,7 +297,10 @@ func TestP5LoaderReadsApproverRegistryRolesAndKeys(t *testing.T) {
 	}
 	dir := compileWithRegistryDigest(t, digest)
 	registryPath := writeRegistryFile(t, doc)
-	patchMCPConfig(t, dir, func(cfg map[string]any) { cfg["approver_registry_source"] = registryPath })
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["approver_registry_source"] = registryPath
+		delete(cfg, "config_digest_pin") // P8: post-compile wiring invalidates the stamp; operator re-pins or recompiles
+	})
 	wrapper, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json"))
 	if err != nil {
 		t.Fatalf("load with approver registry: %v", err)

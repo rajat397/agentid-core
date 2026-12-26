@@ -288,6 +288,7 @@ func TestHookStrictDeniesEvenInShadow(t *testing.T) {
 	// shadow blocks. No shadow_verdict carve-out for unmapped tools.
 	wrapper := hookTestWrapperStrict(t)
 	wrapper.config.Mode = OperatorModeShadow
+	wrapper.config.ShadowExpiresAt = "2999-01-01T00:00:00Z"
 	adapter := NewClaudeHookAdapter(wrapper)
 	decision := adapter.Decide(context.Background(), hookInput(t, "Read", 10))
 	if decision.Allow {
