@@ -816,3 +816,84 @@ func TestP12DenialRetryClearsResidue(t *testing.T) {
 		t.Fatalf("retry receipt alg=%q, want ES256", last.SignatureAlg)
 	}
 }
+
+// P12 §P12.3 wiring: gate replay claims route through
+// MCPWrapperConfig.Consumption (counting store sees gate claims; second
+// identical approved call is replay-denied, downstream hit once).
+func TestP12GateUsesConsumptionStore(t *testing.T) {
+	t.Setenv("P12_GATE_SECRET", "p12-gate-secret")
+	issuer, issuerPub := newSigner(t, "p12_gate_issuer")
+	agentSigner, _ := newSigner(t, "p12_gate_agent")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}},
+		"predicates": []any{map[string]any{
+			"type": "cosign_above", "path": "/attributes/amount", "value": "10",
+			"actions": []any{"x.do"},
+		}},
+	}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{
+			Signer: issuer, NoPQ: true, ActorPublicPEM: subPubBytes(t, agentSigner),
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int64
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	wf := NewApprovalWorkflow()
+	gateSigner, _ := newSigner(t, "p12_gate_signer")
+	counting := &countingConsumptionStore{inner: LedgerConsumptionStore{Ledger: &Ledger{}}}
+	profile := mcpTestProfile()
+	profile.RequireApprovalForSideEffect = true
+	w, err := NewMCPWrapper(MCPWrapperConfig{
+		Tools: []ToolMapping{{
+			Name: "do_x", Action: "x.do", System: "sys",
+			ResourceType: "thing", ResourceIDField: "thing_id",
+			AllowedArgs: []string{"thing_id", "amount", "currency"}, Stage: StageSideEffect,
+			Provenance: ProvenanceTrusted, DownstreamURL: downstream.URL,
+			DownstreamMethod: "POST", CredentialEnv: "P12_GATE_SECRET",
+		}},
+		Chain: []Delegation{delegation}, Profile: profile, RootKeyPEM: issuerPub,
+		Signer: gateSigner, ApprovalWorkflow: wf, Consumption: counting,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(extra map[string]any) map[string]any {
+		args := map[string]any{"thing_id": "t1", "amount": 100, "currency": "USD"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		return w.HandleRPC(context.Background(), map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "do_x", "arguments": args},
+		})
+	}
+	resp := call(nil)
+	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
+	if reqID == "" {
+		t.Fatalf("no approval request: %v", resp)
+	}
+	reviewer, _ := newSigner(t, "p12_gate_reviewer")
+	if _, err := wf.Review(reqID, true, reviewer, ""); err != nil {
+		t.Fatal(err)
+	}
+	first := call(map[string]any{"approval_request_id": reqID})
+	if AsMap(first["error"]) != nil {
+		t.Fatalf("first approved gate call denied: %v", first["error"])
+	}
+	if counting.calls == 0 {
+		t.Fatal("gate closure bypassed configured ConsumptionStore (zero claims)")
+	}
+	second := call(map[string]any{"approval_request_id": reqID})
+	if AsMap(second["error"]) == nil {
+		t.Fatal("replayed approved gate call executed")
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("downstream hits=%d, want exactly 1", hits.Load())
+	}
+}

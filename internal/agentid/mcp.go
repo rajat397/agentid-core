@@ -358,7 +358,8 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		}
 		durableApproval := config.ApprovalStoreDir != "" ||
 			(config.Ledger != nil && config.Ledger.ApprovalStoreDir != "") ||
-			(config.ApprovalWorkflow != nil && config.ApprovalWorkflow.durable != nil)
+			(config.ApprovalWorkflow != nil && config.ApprovalWorkflow.durable != nil) ||
+			isDurableConsumption(config.Consumption)
 		if consequential && !durableApproval {
 			return nil, errors.New("CN-E007: production consequential actions require a durable approval consumption store (approval_store_dir or durable approval workflow)")
 		}
@@ -986,10 +987,10 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		if policy.RequireApprovalForSideEffect && stringField(action, "stage") == StageSideEffect && !policy.AllowUnapprovedSideEffect {
 			if appr := firstApproval(approval, w.config.Approval); appr != nil {
-				if rk := approvalReplayKey(appr); rk != "" && !w.ledger.ConsumeApproval(rk) {
+				if rk := approvalReplayKey(appr); rk != "" && !w.claimReplayKey(rk) {
 					return errors.New("approval replay: already used")
 				}
-				if nk := approvalNonceKey(appr); nk != "" && !w.ledger.ConsumeApproval(nk) {
+				if nk := approvalNonceKey(appr); nk != "" && !w.claimReplayKey(nk) {
 					return errors.New("approval replay: nonce already used")
 				}
 			}
@@ -1480,6 +1481,17 @@ func isDownstreamTimeout(err error) bool {
 	}
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// claimReplayKey routes a gate replay-key claim through the configured
+// ConsumptionStore when set (unified claim authority across entrypoints),
+// else the ledger.
+func (w *MCPWrapper) claimReplayKey(key string) bool {
+	if w.config.Consumption != nil {
+		_, ok, err := w.config.Consumption.Reserve(key, 0)
+		return err == nil && ok
+	}
+	return w.ledger.ConsumeApproval(key)
 }
 
 // appendUnknownResult records a first-class unknown outcome: no budget

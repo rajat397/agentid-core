@@ -6,8 +6,11 @@ import (
 )
 
 // ConsumptionStore is the unified key-consumption contract (P12 §P12.3):
-// Reserve atomically claims a key at most once across all callers; tokens
-// are opaque to callers. Budget reservations keep their amount-aware API
+// Reserve atomically claims a key at most once across all callers. Adapters
+// shipped here are claim==consume stores: the returned token is the key
+// itself and ttl is ignored (keys never expire); two-phase stores would
+// need Commit/Release honoured by callers. Budget reservations keep their
+// amount-aware API
 // (BudgetStore.Reserve/ReserveAction) — this interface covers replay-key
 // consumption (approval keys, nonces), where claim==consume.
 type ConsumptionStore interface {
@@ -60,4 +63,20 @@ func consumeOnce(opts ValidationOptions, key string) bool {
 		return err == nil && ok
 	}
 	return opts.Ledger.ConsumeApproval(key)
+}
+
+// isDurableConsumption reports whether a ConsumptionStore is one of the
+// durable adapters (used by the CN-E007 production gate).
+func isDurableConsumption(store ConsumptionStore) bool {
+	switch s := store.(type) {
+	case LedgerConsumptionStore:
+		return s.Ledger != nil && s.Ledger.ApprovalStoreDir != ""
+	case *LedgerConsumptionStore:
+		return s != nil && s.Ledger != nil && s.Ledger.ApprovalStoreDir != ""
+	case DurableConsumptionStore:
+		return s.Store != nil
+	case *DurableConsumptionStore:
+		return s != nil && s.Store != nil
+	}
+	return false
 }
