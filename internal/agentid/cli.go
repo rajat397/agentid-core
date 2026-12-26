@@ -2427,6 +2427,16 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 			for _, problem := range hardProblems {
 				fmt.Fprintf(stdout, "FAILED: %s\n", problem)
 			}
+			keyModeEarly := "pinned_keys"
+			if trustedKeysFile == "" && !selfConsistent {
+				keyModeEarly = "unverified_keys_not_pinned"
+			} else if selfConsistent {
+				keyModeEarly = "self_consistency_only"
+			}
+			fmt.Fprintf(stdout, "key_mode=%s\n", keyModeEarly)
+			fmt.Fprintln(stdout, "authority_now=UNKNOWN (not evaluated: invalid bundle)")
+			fmt.Fprintf(stdout, "evidence bundle INVALID (%d receipts, %d delegations, %d anchors, %d status tokens)\n",
+				len(bundle.Receipts), len(bundle.Delegations), len(bundle.Anchors), len(bundle.StatusTokens))
 			return 1
 		}
 		missingKeys := len(keyProblems) > 0

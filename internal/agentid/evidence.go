@@ -723,8 +723,16 @@ func rederiveBundleVerdicts(bundle EvidenceBundle, ledger *Ledger, delegations m
 			return nil, nil, false
 		}
 		var reversed []Delegation
+		visited := map[string]bool{}
 		current := leaf
 		for {
+			if visited[current.ID] {
+				// Cyclic parentage in a crafted bundle: fail closed
+				// instead of spinning (P14-R04 availability).
+				problems = append(problems, fmt.Sprintf("VF-E007 cyclic delegation chain at %s", current.ID))
+				return nil, nil, false
+			}
+			visited[current.ID] = true
 			reversed = append(reversed, current)
 			parentID, _ := current.ParentDelegationID.(string)
 			if parentID == "" {

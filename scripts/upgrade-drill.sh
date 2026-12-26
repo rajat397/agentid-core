@@ -37,7 +37,7 @@ pass "rollback to $OLD verified by digest $OLD_SHA"
 if ! "$WORK/agentid" quickstart --out "$WORK/qq" 2>&1 | grep -q "offline VERIFIED"; then
   fail "quickstart verify after rollback"
 fi
-"$WORK/agentid" evidence verify --self-consistent --file "$WORK/qq/quickstart-bundle.json" | grep -q "VERIFIED" || fail "evidence verify after rollback"
+"$WORK/agentid" evidence verify --self-consistent --file "$WORK/qq/quickstart-bundle.json" | grep -q "evidence bundle VERIFIED (" || fail "evidence verify after rollback"
 pass "evidence verifies after rollback"
 
 echo "UPGRADE DRILL PASSED"

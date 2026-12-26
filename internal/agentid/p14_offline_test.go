@@ -237,3 +237,116 @@ func TestP14LoaderBounds(t *testing.T) {
 	}
 	var _ = atomic.Int64{}
 }
+
+// P14-R04: cyclic delegation parentage in a crafted bundle fails closed
+// promptly (no hang) with a VF-E007 problem.
+func TestP14CyclicDelegationChainFailsClosed(t *testing.T) {
+	issuer, _ := newSigner(t, "p14_cycle_issuer")
+	agentSigner, _ := newSigner(t, "p14_cycle_agent")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "ad.credit.purchase", "system": "meta-ads"}},
+	}
+	// A parented to B, B parented to A (both signed by issuer).
+	a, b := Delegation{}, Delegation{}
+	makeDeleg := func(id string, parent *Delegation) Delegation {
+		signingKey := issuer
+		if parent != nil {
+			signingKey = agentSigner
+		}
+		d, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+			constraints, "2030-01-01T00:00:00Z", DelegationOptions{
+				Signer: signingKey, NoPQ: true, ActorPublicPEM: subPubBytes(t, agentSigner), Parent: parent,
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = id
+		return d
+	}
+	a = makeDeleg("a", nil)
+	b = makeDeleg("b", &a)
+	// Forge the cycle: point A's parent at B (signature will not verify the
+	// mutated body, but chainFor must terminate before any of that matters).
+	a.ParentDelegationID = b.ID
+	signer, _ := newSigner(t, "p14_cycle_signer")
+	ledger := &Ledger{}
+	profile := ExampleProfile()
+	profile.RequireApprovalForSideEffect = false
+	// Synthetic allowed intent bound to the cyclic leaf delegation.
+	synthetic := p12SinkReceipt(t, signer, "ad.credit.purchase", stringsRepeatedZero, true)
+	synthetic.DelegationID = a.ID
+	synthetic.Decision["result"] = "allowed"
+	synthetic.Decision["outcome"] = "valid"
+	synthetic.Resource["system"] = "meta-ads"
+	synthetic.Resource["stage"] = StageSideEffect
+	synthetic.Resource["nonce"] = "cycle-1"
+	synthetic.Resource["type"] = "ad_credit_account"
+	synthetic.Resource["id"] = "acme"
+	synthetic.Resource["attributes"] = map[string]any{
+		"amount":   map[string]any{"kind": "decimal", "unit": "USD-minor", "value": "10000"},
+		"currency": "USD",
+	}
+	if digest, ok := envelopeDigestFromReceipt(synthetic); ok {
+		synthetic.Decision["envelope_digest"] = digest
+	} else {
+		t.Fatal("synthetic envelope does not recompute")
+	}
+	sig, err := signer.Sign(synthetic.Body())
+	if err != nil {
+		t.Fatal(err)
+	}
+	synthetic.Signature = &sig
+	synthetic.Signatures = nil
+	synthetic.ID = ""
+	h, err := synthetic.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	synthetic.ID = "rcp_" + h
+	if err := ledger.Append(synthetic); err != nil {
+		t.Fatal(err)
+	}
+	now := int(time.Now().Unix())
+	statusSigner, _ := newSigner(t, "p14_cycle_status")
+	tok := mustStatusToken(t, statusSigner, []int{StatusValid, StatusValid}, now, 1)
+	extraKeys := bundleKeysWith(issuer, signer, statusSigner)
+	bundle, err := BuildEvidenceBundle("audit", ledger, []Delegation{a, b}, profile, nil, []string{tok}, extraKeys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan []string, 1)
+	go func() { done <- VerifyEvidenceBundle(bundle) }()
+	select {
+	case problems := <-done:
+		found := false
+		for _, p := range problems {
+			if strings.Contains(p, "VF-E007") && strings.Contains(p, "cyclic") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("cyclic bundle problems lack VF-E007 cycle: %v", problems)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("verifier hung on cyclic delegation chain")
+	}
+}
+
+// P14-R09 classifier pinning: producer strings classify as intended.
+func TestP14ClassifyVerifyProblems(t *testing.T) {
+	hard, keyMissing := classifyVerifyProblems([]string{
+		"receipt[0] signature invalid or kid unknown",
+		"delegation[0] primary signature invalid",
+		"receipt[0] signature not verified: no public keys supplied",
+		"delegation[1] signer key missing (kid k1)",
+		"status_token[0]: unknown status signing key",
+		"receipt[2] additional signature[0] not verified: key unknown",
+		"bundle manifest digest mismatch",
+	})
+	if len(hard) != 3 {
+		t.Fatalf("hard=%v want 3 (tamper/manifest stay hard)", hard)
+	}
+	if len(keyMissing) != 4 {
+		t.Fatalf("keyMissing=%v want 4", keyMissing)
+	}
+}
