@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -257,9 +258,9 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 		return false, "gate binary is world/agent-writable (NB-E003): " + exe
 	}
 	for _, keyPath := range cfg.ExecutablePaths {
-		// Executables: world-writable or agent-owner-writable only (group
-		// writability is common for shared tooling binaries and is the
-		// operator's group policy, not an automatic agent writability).
+		// Executables: world-writable, agent-group-writable, or
+		// agent-owner-writable is refused (group membership resolved when
+		// agent_uid is configured).
 		info, err := os.Stat(keyPath)
 		if err != nil {
 			return false, "gate executable is unreadable (NB-E003): " + err.Error()
@@ -297,8 +298,10 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 			// prove agent writability (shared deploy groups); refuse only
 			// world-writable dirs here and let the agent-owner check below
 			// catch agent-owned ones.
-			if info, serr := os.Stat(keyPath); serr == nil && info.IsDir() && info.Mode().Perm()&0o002 == 0 {
-				// fall through to agent-owner check only
+			if info, serr := os.Stat(keyPath); serr == nil && info.IsDir() && info.Mode().Perm()&0o002 == 0 &&
+				!(cfg.AgentUIDSet && groupWritableByAgent(keyPath, cfg.AgentUID)) {
+				// fall through to agent-owner check only (group-writable dirs
+				// are refused when the agent is in the owning group)
 			} else {
 				return false, "gate key file is group/world-writable (NB-E003): " + keyPath
 			}
@@ -718,4 +721,106 @@ func groupWritableByAgent(path string, uid int) bool {
 		}
 	}
 	return false
+}
+
+// ShadowTrialReport is the exported, persisted shadow-trial record set
+// (P8 §P8.4: expired -> concluded, report written).
+type ShadowTrialReport struct {
+	GeneratedAt string        `json:"generated_at"`
+	Trials      []ShadowTrial `json:"trials"`
+	Digest      string        `json:"digest"`
+}
+
+// ExportShadowTrialReport renders the wrapper's trial history as a
+// digest-bound JSON report (concluded/expired records included).
+func (w *MCPWrapper) ExportShadowTrialReport() ([]byte, error) {
+	report := ShadowTrialReport{
+		GeneratedAt: time.Now().UTC().Format(timeLayout),
+		Trials:      w.ShadowTrials(),
+	}
+	if report.Trials == nil {
+		report.Trials = []ShadowTrial{}
+	}
+	data, err := CanonicalJSON(report)
+	if err != nil {
+		return nil, err
+	}
+	report.Digest = DigestSHA256(data)
+	return CanonicalJSON(report)
+}
+
+// WriteShadowTrialReport persists the exported trial report to path
+// (creating parent directories), returning the report digest.
+func (w *MCPWrapper) WriteShadowTrialReport(path string) (string, error) {
+	data, err := w.ExportShadowTrialReport()
+	if err != nil {
+		return "", err
+	}
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return "", err
+		}
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0644); err != nil {
+		return "", err
+	}
+	var report ShadowTrialReport
+	if err := DecodeJSONInto(data, &report); err != nil {
+		return "", err
+	}
+	return report.Digest, nil
+}
+
+// EgressEvidence is the G3 evidence artifact shape (docs/reference/coverage-evidence.md).
+type EgressEvidence struct {
+	Kind                   string   `json:"kind"`
+	BrokerOnly             bool     `json:"broker_only"`
+	AllowsDirectDownstream bool     `json:"allows_direct_downstream"`
+	DirectPaths            []string `json:"direct_paths,omitempty"`
+}
+
+// ValidateEgressEvidenceContent semantically validates a G3 evidence
+// artifact: it must declare broker-only reachability with no direct
+// downstream path. Digest-only claims are rejected here.
+func ValidateEgressEvidenceContent(content []byte) error {
+	var ev EgressEvidence
+	if err := DecodeJSONInto(content, &ev); err != nil {
+		return fmt.Errorf("egress evidence is not valid JSON: %w", err)
+	}
+	if ev.Kind != "egress-allowlist" {
+		return fmt.Errorf("egress evidence kind = %q, want egress-allowlist", ev.Kind)
+	}
+	if !ev.BrokerOnly {
+		return errors.New("egress evidence does not declare broker_only reachability")
+	}
+	if ev.AllowsDirectDownstream || len(ev.DirectPaths) > 0 {
+		return errors.New("egress evidence permits a direct downstream path (G3 requires broker-only routing)")
+	}
+	return nil
+}
+
+// OSConfEvidence is the G4 evidence artifact shape.
+type OSConfEvidence struct {
+	Kind              string `json:"kind"`
+	SeparateUser      bool   `json:"separate_user"`
+	NetworkRestricted bool   `json:"network_restricted"`
+}
+
+// ValidateOSConfEvidenceContent semantically validates a G4 evidence
+// artifact: separate OS user and restricted network must both hold.
+func ValidateOSConfEvidenceContent(content []byte) error {
+	var ev OSConfEvidence
+	if err := DecodeJSONInto(content, &ev); err != nil {
+		return fmt.Errorf("os confinement evidence is not valid JSON: %w", err)
+	}
+	if ev.Kind != "os-confinement" {
+		return fmt.Errorf("os confinement evidence kind = %q, want os-confinement", ev.Kind)
+	}
+	if !ev.SeparateUser {
+		return errors.New("os confinement evidence does not declare a separate OS user")
+	}
+	if !ev.NetworkRestricted {
+		return errors.New("os confinement evidence does not declare restricted network access")
+	}
+	return nil
 }

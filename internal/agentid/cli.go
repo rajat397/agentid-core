@@ -1129,23 +1129,31 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			if i+1 >= len(args) {
 				return 2
 			}
-			digest, ferr := EvidenceDigestForFile(args[i+1])
-			if ferr != nil {
-				fmt.Fprintf(stderr, "egress evidence file: %v\n", ferr)
+			content, rerr := os.ReadFile(args[i+1])
+			if rerr != nil {
+				fmt.Fprintf(stderr, "egress evidence file: %v\n", rerr)
 				return 1
 			}
-			coverageEgress = digest
+			if verr := ValidateEgressEvidenceContent(content); verr != nil {
+				fmt.Fprintf(stderr, "egress evidence invalid: %v\n", verr)
+				return 1
+			}
+			coverageEgress = "sha256:" + DigestSHA256(content)
 			i++
 		case "--os-evidence-file":
 			if i+1 >= len(args) {
 				return 2
 			}
-			digest, ferr := EvidenceDigestForFile(args[i+1])
-			if ferr != nil {
-				fmt.Fprintf(stderr, "os evidence file: %v\n", ferr)
+			content, rerr := os.ReadFile(args[i+1])
+			if rerr != nil {
+				fmt.Fprintf(stderr, "os evidence file: %v\n", rerr)
 				return 1
 			}
-			coverageOS = digest
+			if verr := ValidateOSConfEvidenceContent(content); verr != nil {
+				fmt.Fprintf(stderr, "os evidence invalid: %v\n", verr)
+				return 1
+			}
+			coverageOS = "sha256:" + DigestSHA256(content)
 			i++
 		case "--owner":
 			if i+1 >= len(args) {
@@ -3908,23 +3916,31 @@ func cmdDoctorCoverageArgs(args []string, stdout, stderr io.Writer) int {
 			if i+1 >= len(args) {
 				return 2
 			}
-			digest, ferr := EvidenceDigestForFile(args[i+1])
-			if ferr != nil {
-				fmt.Fprintf(stderr, "egress evidence file: %v\n", ferr)
+			content, rerr := os.ReadFile(args[i+1])
+			if rerr != nil {
+				fmt.Fprintf(stderr, "egress evidence file: %v\n", rerr)
 				return 1
 			}
-			egress = digest
+			if verr := ValidateEgressEvidenceContent(content); verr != nil {
+				fmt.Fprintf(stderr, "egress evidence invalid: %v\n", verr)
+				return 1
+			}
+			egress = "sha256:" + DigestSHA256(content)
 			i++
 		case "--os-evidence-file":
 			if i+1 >= len(args) {
 				return 2
 			}
-			digest, ferr := EvidenceDigestForFile(args[i+1])
-			if ferr != nil {
-				fmt.Fprintf(stderr, "os evidence file: %v\n", ferr)
+			content, rerr := os.ReadFile(args[i+1])
+			if rerr != nil {
+				fmt.Fprintf(stderr, "os evidence file: %v\n", rerr)
 				return 1
 			}
-			osConf = digest
+			if verr := ValidateOSConfEvidenceContent(content); verr != nil {
+				fmt.Fprintf(stderr, "os evidence invalid: %v\n", verr)
+				return 1
+			}
+			osConf = "sha256:" + DigestSHA256(content)
 			i++
 		default:
 			fmt.Fprintln(stderr, "usage: agentid doctor coverage --config <mcp.json> [--owner NAME] [--egress-evidence-file FILE] [--os-evidence-file FILE]")

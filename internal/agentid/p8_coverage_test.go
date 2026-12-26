@@ -1172,3 +1172,101 @@ func TestP8GateBinaryGroupWritableFlagged(t *testing.T) {
 		t.Fatal("0775 binary flagged for unrelated UID")
 	}
 }
+
+// P8-B round-5 findings 1-3: shadow trial report export/persistence,
+// evidence semantic validation, group-writability isolation, loader
+// group-dir refusal.
+func TestP8ShadowTrialReportExport(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Mode = OperatorModeShadow
+	cfg.ShadowExpiresAt = "2000-01-01T00:00:00Z"
+	shadow, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "nested", "shadow-report.json")
+	digest, err := shadow.WriteShadowTrialReport(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report ShadowTrialReport
+	if err := DecodeJSONInto(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Digest != digest || len(report.Trials) != 1 || report.Trials[0].Status != "expired" {
+		t.Fatalf("trial report wrong: %+v digest=%s", report, digest)
+	}
+}
+
+func TestP8EvidenceSemanticValidation(t *testing.T) {
+	valid := []byte(`{"kind":"egress-allowlist","broker_only":true,"allows_direct_downstream":false}`)
+	if err := ValidateEgressEvidenceContent(valid); err != nil {
+		t.Fatalf("valid egress evidence rejected: %v", err)
+	}
+	direct := []byte(`{"kind":"egress-allowlist","broker_only":true,"allows_direct_downstream":true}`)
+	if err := ValidateEgressEvidenceContent(direct); err == nil {
+		t.Fatal("direct-downstream egress evidence accepted")
+	}
+	paths := []byte(`{"kind":"egress-allowlist","broker_only":true,"direct_paths":["https://api.example.com"]}`)
+	if err := ValidateEgressEvidenceContent(paths); err == nil {
+		t.Fatal("egress evidence with direct_paths accepted")
+	}
+	if err := ValidateOSConfEvidenceContent([]byte(`{"kind":"os-confinement","separate_user":true,"network_restricted":true}`)); err != nil {
+		t.Fatalf("valid os evidence rejected: %v", err)
+	}
+	if err := ValidateOSConfEvidenceContent([]byte(`{"kind":"os-confinement","separate_user":true}`)); err == nil {
+		t.Fatal("os evidence without network restriction accepted")
+	}
+	// Doctor rejects a direct-downstream artifact end to end.
+	dir := compileBundleDir(t)
+	bad := filepath.Join(t.TempDir(), "egress.json")
+	if err := os.WriteFile(bad, direct, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr strings.Builder
+	code := cmdDoctorCoverageArgs([]string{"--config", filepath.Join(dir, "mcp.json"), "--egress-evidence-file", bad}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "direct downstream") {
+		t.Fatalf("doctor accepted direct-downstream evidence: code=%d stderr=%s", code, stderr.String())
+	}
+}
+
+func TestP8GroupWritableByAgentIsolation(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "agentid")
+	if err := os.WriteFile(exe, []byte("bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if groupWritableByAgent(exe, os.Geteuid()) {
+		t.Fatal("0755 file flagged group-writable")
+	}
+	if err := os.Chmod(exe, 0775); err != nil {
+		t.Fatal(err)
+	}
+	if !groupWritableByAgent(exe, os.Geteuid()) {
+		t.Fatal("0775 file owned by agent group not flagged")
+	}
+	if groupWritableByAgent(exe, os.Geteuid()+4242) {
+		t.Fatal("0775 file flagged for unrelated UID")
+	}
+}
+
+func TestP8LoaderRefusesGroupWritableBrokerDir(t *testing.T) {
+	dir := compileBundleDir(t)
+	brokerDir := t.TempDir()
+	if err := os.Chmod(brokerDir, 0775); err != nil {
+		t.Fatal(err)
+	}
+	uid := os.Geteuid()
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["broker_dir"] = brokerDir
+		cfg["agent_uid"] = uid
+		delete(cfg, "config_digest_pin")
+	})
+	if _, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("group-writable broker_dir (agent in group) not refused: %v", err)
+	}
+}
