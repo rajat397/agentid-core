@@ -242,8 +242,8 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	}
 	if opts.ConfigDigest != "" {
 		decision["policy_digest"] = opts.ConfigDigest
-		decision["verdict"] = result.Verdict.ToMap()
 	}
+	decision["verdict"] = result.Verdict.ToMap()
 	if result.Outcome == "valid" {
 		decision["result"] = "allowed"
 	}

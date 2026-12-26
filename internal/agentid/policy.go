@@ -30,6 +30,7 @@ func EvaluatePolicySet(chain []Delegation, action map[string]any, profiles []Pro
 		result.Verdict = verdictFromResult(result, opts.ConfigDigest, chainHeadDigest(chain))
 		return result, nil
 	}
+	setDigest, _ := PolicySetDigest(profiles)
 	decisions := make([]Decision, 0, len(profiles))
 	for _, profile := range profiles {
 		if profile.Combining != CombiningDenyOverrides {
@@ -49,6 +50,6 @@ func EvaluatePolicySet(chain []Delegation, action map[string]any, profiles []Pro
 	}
 	result.ReasonCode = deriveReasonCode(result)
 	result.Explanation = explainDecision(result, result.ReasonCode)
-	result.Verdict = verdictFromResult(result, opts.ConfigDigest, chainHeadDigest(chain))
+	result.Verdict = verdictFromResult(result, setDigest, chainHeadDigest(chain))
 	return result, nil
 }

@@ -73,12 +73,12 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 	}
 	result.ReasonCode = deriveReasonCode(result)
 	result.Explanation = explainDecision(result, result.ReasonCode)
-	result.Verdict = verdictFromResult(result, opts.ConfigDigest, chainHeadDigest(chain))
 	attempts := reservedKeyAttempts(action, opts.ReservedKeyAttempts, chain, opts)
 	if len(attempts) > 0 && !hasReservedKeyObligation(result.Obligations) {
 		result.Obligations = CanonicalObligations(append(append([]any{}, result.Obligations...),
 			reservedKeyObligation(attempts)))
 	}
+	result.Verdict = verdictFromResult(result, opts.ConfigDigest, chainHeadDigest(chain))
 	return result
 }
 

@@ -774,3 +774,45 @@ func TestP12DenialTransientSignerFailureReceiptsUnsigned(t *testing.T) {
 		t.Fatalf("unsigned denial alg = %q, want cleared", last.SignatureAlg)
 	}
 }
+
+// P12-R09 denial retry: signed conflict retries append-only and lands a
+// clean signed receipt (no stale signer_unavailable residue).
+func TestP12DenialRetryClearsResidue(t *testing.T) {
+	sinkDir := t.TempDir()
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	signer := w.config.Signer.(*DevSigner)
+	other := &Ledger{SinkDir: sinkDir}
+	blocker := p12SinkReceipt(t, signer, "blocker", stringsRepeatedZero, true)
+	if err := other.Append(blocker); err != nil {
+		t.Fatal(err)
+	}
+	cfg := w.config
+	cfg.Ledger = &Ledger{SinkDir: sinkDir}
+	w2, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another writer advances the sink after construction: denial prev is stale.
+	blocker2 := p12SinkReceipt(t, signer, "blocker2", p12HeadHash(t, blocker), true)
+	if err := other.Append(blocker2); err != nil {
+		t.Fatal(err)
+	}
+	resp := w2.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "no_such_tool", "arguments": map[string]any{}},
+	})
+	errResp := AsMap(resp["error"])
+	if errResp == nil || stringField(AsMap(errResp["data"]), "receipt_id") == "" {
+		t.Fatalf("denial after conflict unreceipted: %v", resp)
+	}
+	last := w2.ledger.Receipts[len(w2.ledger.Receipts)-1]
+	if last.Signature == nil {
+		t.Fatal("denial retry receipt unsigned")
+	}
+	if _, present := last.Decision["signer_unavailable"]; present {
+		t.Fatalf("stale signer_unavailable on signed retry receipt: %v", last.Decision)
+	}
+	if last.SignatureAlg != "ES256" {
+		t.Fatalf("retry receipt alg=%q, want ES256", last.SignatureAlg)
+	}
+}

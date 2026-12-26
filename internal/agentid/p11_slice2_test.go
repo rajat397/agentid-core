@@ -416,8 +416,11 @@ func TestP11StructuredVerdictOnReceipts(t *testing.T) {
 				stringField(last.Decision, "outcome"), stringField(last.Decision, "reason_code"))
 		}
 		evidence := AsMap(verdict["evidence"])
-		if stringField(evidence, "chain_head") == "" {
-			t.Fatal("verdict evidence chain_head empty")
+		if got, want := stringField(evidence, "chain_head"), chainHeadDigest(w.config.Chain); got != want {
+			t.Fatalf("chain_head=%q recomputed=%q", got, want)
+		}
+		if got := stringField(evidence, "policy_digest"); got == "" || got != stringField(last.Decision, "policy_digest") {
+			t.Fatalf("evidence policy_digest=%q decision policy_digest=%q", got, stringField(last.Decision, "policy_digest"))
 		}
 		// predicate_results_digest recomputes from receipt constraints.
 		data, err := CanonicalJSON(last.Decision["constraints_evaluated"])
@@ -457,5 +460,48 @@ func TestP11StructuredVerdictOnReceipts(t *testing.T) {
 	hverdict := AsMap(hlast.Decision["verdict"])
 	if hverdict == nil || stringField(hverdict, "decision") != "deny" {
 		t.Fatalf("hook denial verdict wrong: %v", hlast.Decision)
+	}
+}
+
+// P11 §P11.3 freshness: direct Act without ConfigDigest still stamps the
+// structured verdict; obligation downgrade renders deny (not stale allow).
+func TestP11VerdictDirectActAndDowngrade(t *testing.T) {
+	chain, rootPub, _ := buildChain(t, 1, nil)
+	action := testAction()
+	signer, _ := newSigner(t, "p11_verdict_signer")
+	receipt, result, err := Act(&Ledger{}, chain, action, ExampleProfile(), rootPub, ActOptions{
+		Signer: signer, At: time.Now().UTC().Format(timeLayout),
+		ExtraObligations: []any{map[string]any{"type": "mystery_kind", "status": "required"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != "indeterminate" {
+		t.Fatalf("downgrade outcome = %q", result.Outcome)
+	}
+	verdict := AsMap(receipt.Decision["verdict"])
+	if verdict == nil {
+		t.Fatal("direct Act receipt missing verdict (no ConfigDigest)")
+	}
+	if stringField(verdict, "decision") != "deny" {
+		t.Fatalf("downgraded verdict.decision=%q, want deny (stale allow?)", stringField(verdict, "decision"))
+	}
+}
+
+// P11 §P11.3: Validate verdict obligations include reserved-key obligation
+// appended after initial rendering (render order).
+func TestP11VerdictIncludesReservedObligation(t *testing.T) {
+	chain, rootPub, _ := buildChain(t, 1, nil)
+	action := testAction()
+	action["principal"] = map[string]any{"type": "human", "id": "mallory"}
+	result := Validate(chain, action, ExampleProfile(), rootPub, ValidationOptions{})
+	found := false
+	for _, raw := range result.Verdict.Obligations {
+		if stringField(AsMap(raw), "type") == "reserved_key_ignored" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("verdict obligations missing reserved_key_ignored: %v (all obligations: %v)", result.Verdict.Obligations, result.Obligations)
 	}
 }
