@@ -59,7 +59,10 @@ func deriveReasonCode(result ValidationResult) ReasonCode {
 		return ReasonAllowed
 	case "indeterminate":
 		switch {
-		case strings.Contains(reason, "replay"):
+		case strings.Contains(reason, "status unavailable") || strings.Contains(reason, "at-e009"):
+			return ReasonDeniedPolicyUnavailable
+		case strings.Contains(reason, "replay") || strings.Contains(reason, "already used") ||
+			strings.Contains(reason, "at-e005") || strings.Contains(reason, "nonce"):
 			return ReasonReplayRejected
 		case strings.Contains(reason, "approval expired") || strings.Contains(reason, "expired approval"):
 			return ReasonApprovalExpired
@@ -72,7 +75,19 @@ func deriveReasonCode(result ValidationResult) ReasonCode {
 		}
 	default: // invalid and anything else: fail closed
 		switch {
-		case strings.Contains(reason, "replay"):
+		case strings.Contains(reason, "recert"):
+			return ReasonApprovalRequired
+		case strings.Contains(reason, "kill switch"):
+			return ReasonDeniedRevoked
+		case strings.Contains(reason, "hook binary") || strings.Contains(reason, "NB-E005") || strings.Contains(reason, "credential unavailable"):
+			return ReasonDeniedPolicyUnavailable
+		case strings.Contains(reason, "requires approval"):
+			return ReasonApprovalRequired
+		case strings.Contains(reason, "approval") && strings.Contains(reason, "expired"):
+			return ReasonApprovalExpired
+		case strings.Contains(reason, "approval") && (strings.Contains(reason, "mismatch") || strings.Contains(reason, "does not bind") || strings.Contains(reason, "no expiry")):
+			return ReasonApprovalMismatch
+		case strings.Contains(reason, "replay") || strings.Contains(reason, "nonce"):
 			return ReasonReplayRejected
 		case (strings.Contains(reason, "stage") && strings.Contains(reason, "ceiling")) ||
 			strings.Contains(reason, "not in profile allowlist"):
@@ -83,7 +98,9 @@ func deriveReasonCode(result ValidationResult) ReasonCode {
 			return ReasonDeniedUnknownTool
 		case strings.Contains(reason, "policy unavailable") || strings.Contains(reason, "bundle"):
 			return ReasonDeniedPolicyUnavailable
-		case strings.Contains(reason, "budget"):
+		case strings.Contains(reason, "implied") || strings.Contains(reason, "id-e006"):
+			return ReasonDeniedExplicit
+		case strings.Contains(reason, "exceeds the max bound") || strings.Contains(reason, "budget") || strings.Contains(reason, "at-e004"):
 			return ReasonBudgetExceeded
 		case strings.Contains(reason, "drift"):
 			return ReasonDriftBlocked
@@ -131,7 +148,10 @@ func explainDecision(result ValidationResult, code ReasonCode) string {
 		}
 	}
 	if len(failing) == 0 {
-		return fmt.Sprintf("outcome=%s reason=%s: all evaluated constraints satisfied (%d evaluated)", result.Outcome, code, len(result.ConstraintsEvaluated))
+		if result.Outcome == "valid" {
+			return fmt.Sprintf("outcome=%s reason=%s: all evaluated constraints satisfied (%d evaluated)", result.Outcome, code, len(result.ConstraintsEvaluated))
+		}
+		return fmt.Sprintf("outcome=%s reason=%s: %s", result.Outcome, code, result.Reason)
 	}
 	return fmt.Sprintf("outcome=%s reason=%s: failing constraints: %s", result.Outcome, code, strings.Join(failing, ", "))
 }

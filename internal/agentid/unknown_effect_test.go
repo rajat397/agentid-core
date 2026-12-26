@@ -105,7 +105,7 @@ func TestUnknownEffectWithRuleRequiresApprovalNotAllow(t *testing.T) {
 		t.Fatalf("unknown effect with a rule was allowed: %v", response)
 	}
 	errObject := AsMap(response["error"])
-	if errObject == nil || !strings.Contains(stringField(errObject, "message"), "approval required") {
+	if errObject == nil || !strings.Contains(stringField(errObject, "message"), "blocked: approval_required") {
 		t.Fatalf("unknown effect with a rule did not route to approval: %v", response)
 	}
 	requestID := stringField(AsMap(errObject["data"]), "approval_request_id")
@@ -149,8 +149,12 @@ func TestApprovedUnknownEffectStillDeniedForExecution(t *testing.T) {
 	if response["result"] != nil {
 		t.Fatalf("approved unknown-effect request returned a result: %v", response)
 	}
-	if !strings.Contains(stringField(errObject, "message"), "does not grant") {
-		t.Fatalf("denial does not explain that approval is not a grant: %v", response)
+	if !strings.Contains(stringField(errObject, "message"), "approval_required") {
+		t.Fatalf("denial not coarse approval_required: %v", response)
+	}
+	lastReceipt := wrapper.ledger.Receipts[len(wrapper.ledger.Receipts)-1]
+	if !strings.Contains(stringField(lastReceipt.Decision, "reason"), "does not grant") {
+		t.Fatalf("receipt does not explain approval is not a grant: %v", lastReceipt.Decision)
 	}
 	if atomic.LoadInt64(calls) != 0 {
 		t.Fatal("approved unknown-effect request reached downstream")

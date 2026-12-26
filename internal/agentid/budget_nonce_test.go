@@ -297,8 +297,8 @@ func TestMCPBudgetNonceReplayChargesOnce(t *testing.T) {
 	if stringField(AsMap(errObject["data"]), "receipt_id") == "" {
 		t.Fatal("the replay denial carries no receipt id")
 	}
-	if !strings.Contains(stringField(errObject, "message"), ChainErrIndeterminate) {
-		t.Fatalf("replay denial = %q, want %s", stringField(errObject, "message"), ChainErrIndeterminate)
+	if !strings.Contains(stringField(errObject, "message"), "replay_rejected") {
+		t.Fatalf("replay denial = %q, want replay_rejected coarse code", stringField(errObject, "message"))
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("downstream calls = %d, want 1", calls.Load())

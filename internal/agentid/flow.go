@@ -63,7 +63,10 @@ type ActOptions struct {
 func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	profile Profile, publicPEM []byte, opts ActOptions) (*Receipt, ValidationResult, error) {
 	if err := NormalizeSensitivity(action); err != nil {
-		return nil, ValidationResult{Outcome: "invalid", Reason: err.Error()}, nil
+		early := ValidationResult{Outcome: "invalid", Reason: err.Error()}
+		early.ReasonCode = deriveReasonCode(early)
+		early.Explanation = explainDecision(early, early.ReasonCode)
+		return nil, early, nil
 	}
 	validationOpts := ValidationOptions{
 		Ledger: ledger, Approval: opts.Approval, At: opts.At,
@@ -103,7 +106,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	// P11 §P11.3: unknown obligation kinds (incl. caller-attached extras)
 	// render indeterminate => deny.
 	for _, raw := range result.Obligations {
-		if kind := stringField(AsMap(raw), "type"); kind != "" && !registeredObligationKind(kind) {
+		if kind := stringField(AsMap(raw), "type"); !registeredObligationKind(kind) {
 			result.Outcome = "indeterminate"
 			result.Reason = "unknown obligation kind " + kind
 			result.ReasonCode = deriveReasonCode(result)
@@ -157,12 +160,18 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		if bindErr != "" {
 			result.Outcome = "invalid"
 			result.Reason = bindErr
+			result.ReasonCode = deriveReasonCode(result)
+			result.Explanation = explainDecision(result, result.ReasonCode)
 		} else if len(bindings) > 0 {
 			if err := opts.AttestationBind(bindings); err != nil {
 				result.Outcome = "invalid"
 				result.Reason = err.Error()
 			} else {
 				reservedBindings = bindings
+			}
+			if result.Outcome == "invalid" {
+				result.ReasonCode = deriveReasonCode(result)
+				result.Explanation = explainDecision(result, result.ReasonCode)
 			}
 		}
 	}
@@ -206,6 +215,10 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	if err != nil {
 		releaseReserved()
 		return nil, ValidationResult{}, err
+	}
+	if result.ReasonCode == "" {
+		result.ReasonCode = deriveReasonCode(result)
+		result.Explanation = explainDecision(result, result.ReasonCode)
 	}
 	decision := map[string]any{
 		"result":                "denied",

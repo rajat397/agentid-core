@@ -331,7 +331,7 @@ func TestConcurrentCallsSeeOneConfigurationDuringReload(t *testing.T) {
 				}
 				resp := callTool(t, w, "lookup_ticket", map[string]any{"ticket_id": "T1"})
 				msg := errorMessage(resp)
-				if msg != "" && !strings.Contains(msg, "unknown tool") {
+				if msg != "" && !strings.Contains(msg, "unknown tool") && !strings.Contains(msg, "denied_unknown_tool") {
 					t.Errorf("torn configuration: %q (A allows, B says unknown tool)", msg)
 					return
 				}

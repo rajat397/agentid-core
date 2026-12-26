@@ -69,6 +69,8 @@ func (r ApprovalRequest) ToMap() map[string]any {
 // ApprovalWorkflow is the caller-owned review queue for obligations the PEP
 // already enforces. It never relaxes policy; it only issues signed evidence.
 type ApprovalWorkflow struct {
+	// NowFunc, when set, is the injected clock for expiry decisions.
+	NowFunc  func() time.Time
 	mu       sync.Mutex
 	requests map[string]*ApprovalRequest
 	durable  *DurableApprovalStore
@@ -170,7 +172,7 @@ func (w *ApprovalWorkflow) findPendingLocked(action, system, obligation, delegat
 		// An expired (or malformed-expiry) pending request never collapses a
 		// fresh one back to it.
 		expiry, err := structuralExpiry(request.ExpiresAt)
-		if err != nil || dateTimeNow().After(expiry) {
+		if err != nil || w.now().After(expiry) {
 			continue
 		}
 		return request
@@ -221,7 +223,7 @@ func (w *ApprovalWorkflow) createRequest(action, system, delegationID, envelopeD
 		return cloneApprovalRequest(existing), false, nil
 	}
 	w.counter++
-	now := dateTimeNow()
+	now := w.now()
 	id := fmt.Sprintf("apr_req_%08d", w.counter)
 	request := &ApprovalRequest{
 		ID: id, Action: action, System: system, DelegationID: delegationID,
@@ -382,7 +384,7 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 	if expiryErr != nil {
 		return nil, fmt.Errorf("approval request expiry: %w", expiryErr)
 	}
-	if dateTimeNow().After(expiry) {
+	if w.now().After(expiry) {
 		return nil, errors.New("approval request expired")
 	}
 	// P5-R01/R04/R06: when a verified assertion (OIDC or channel) is present,
@@ -514,4 +516,12 @@ func (w *ApprovalWorkflow) Reject(id string, notes string) (*ApprovalRequest, er
 		}
 	}
 	return cloneApprovalRequest(request), nil
+}
+
+// now returns the workflow clock (injected or real).
+func (w *ApprovalWorkflow) now() time.Time {
+	if w.NowFunc != nil {
+		return w.NowFunc()
+	}
+	return dateTimeNow()
 }

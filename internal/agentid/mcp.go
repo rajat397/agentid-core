@@ -210,7 +210,7 @@ func (w *MCPWrapper) ShadowTrials() []ShadowTrial {
 		if out[i].Status != "active" {
 			continue // concluded records are terminal, never rewritten to expired
 		}
-		if expiry, err := time.Parse(time.RFC3339, out[i].ExpiresAt); err == nil && time.Now().UTC().After(expiry) {
+		if expiry, err := time.Parse(time.RFC3339, out[i].ExpiresAt); err == nil && w.now().UTC().After(expiry) {
 			out[i].Status = "expired"
 		}
 	}
@@ -457,8 +457,8 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		// consequential calls fail closed (AT-E009) until a fresh token is
 		// delivered by pull or /status/push, which keeps restart/push
 		// recovery possible.
-		version, digest, lookup, err := statusLookupFromToken(config.StatusToken, config.StatusKeys,
-			config.Profile.MaxStatusAge, config.Profile.MaxClockSkew)
+		version, digest, lookup, err := statusLookupFromTokenAt(config.StatusToken, config.StatusKeys,
+			config.Profile.MaxStatusAge, config.Profile.MaxClockSkew, wrapper.now)
 		if err != nil {
 			wrapper.metrics.RecordVerificationFailure()
 		} else {
@@ -516,6 +516,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	wrapper.config.SessionScope = config.SessionScope
 	if config.SessionScope != "" {
 		wrapper.configDigest = EffectiveConfigDigest(wrapper.config)
+	}
+	if config.ApprovalWorkflow != nil && config.ApprovalWorkflow.NowFunc == nil && config.Now != nil {
+		config.ApprovalWorkflow.NowFunc = config.Now
 	}
 	if config.Broker != nil && config.Broker.StatusCheck == nil {
 		// The broker is an authority path too (lease issue/resolve): route its
@@ -710,12 +713,12 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	}
 	mapping, ok := w.tool(name)
 	if !ok {
-		return rpcError(id, -32601, "unknown tool: "+name,
+		return rpcError(id, -32601, "blocked: denied_unknown_tool",
 			w.appendDenialReceipt(name, "", "unknown tool: "+name, denialObligations...))
 	}
 	if implied := ImpliedActsForKey(arguments); implied != "" {
 		msg := fmt.Sprintf("ID-E006: implied acts-for key %q is not authority; use a signed delegation link", implied)
-		return rpcError(id, -32000, "blocked: "+msg,
+		return rpcError(id, -32000, coarseBlockMessage(msg),
 			w.appendDenialReceipt(mapping.Action, mapping.System, msg, denialObligations...))
 	}
 	action, err := w.actionFrom(mapping, arguments)
@@ -724,11 +727,11 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			w.appendDenialReceipt(mapping.Action, mapping.System, "invalid arguments: "+err.Error(), denialObligations...))
 	}
 	if w.config.BundleTTL > 0 && !w.config.BundleIssuedAt.IsZero() {
-		age := time.Since(w.config.BundleIssuedAt)
+		age := w.now().Sub(w.config.BundleIssuedAt)
 		if w.metrics != nil {
 			w.metrics.SetBundleAge(age.Seconds())
 		}
-		if bundleExpired(time.Now(), w.config.BundleIssuedAt, w.config.BundleTTL) {
+		if bundleExpired(w.now(), w.config.BundleIssuedAt, w.config.BundleTTL) {
 			msg := "bundle stale beyond TTL"
 			return rpcError(id, -32000, msg,
 				w.appendDenialReceipt(mapping.Action, mapping.System, msg, denialObligations...))
@@ -749,7 +752,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				rec.Scope, rec.ActivatedBy.Subject, rec.ActivatedAt.Format(time.RFC3339), rec.ReceiptID)
 		}
 		if msg != "" {
-			return rpcError(id, -32000, "blocked: "+msg,
+			return rpcError(id, -32000, coarseBlockMessage(msg),
 				w.appendDenialReceipt(mapping.Action, mapping.System, msg, denialObligations...))
 		}
 	}
@@ -813,7 +816,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				reason = bgErr.Error() + "; " + reason
 			}
 			msg := "blocked: " + reason
-			response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg, denialObligations...))
+			response := rpcError(id, -32000, coarseBlockMessage(reason), w.appendDenialReceipt(mapping.Action, mapping.System, msg, denialObligations...))
 			data := AsMap(AsMap(response["error"])["data"])
 			data["obligation"] = "recertification"
 			if w.config.ApprovalWorkflow != nil {
@@ -851,13 +854,13 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	if w.config.HookBinary != "" {
 		if err := checkHookBinaryPresent(w.config.HookBinary); err != nil {
 			msg := "blocked: " + err.Error()
-			return rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+			return rpcError(id, -32000, coarseBlockMessage(err.Error()), w.appendDenialReceipt(mapping.Action, mapping.System, msg))
 		}
 	}
 	if w.shadowActive() {
 		if blocks, why := w.shadowGuardBlocks(mapping, action); blocks {
 			msg := "blocked: " + why
-			return rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+			return rpcError(id, -32000, coarseBlockMessage(why), w.appendDenialReceipt(mapping.Action, mapping.System, msg))
 		}
 	}
 	var receipt *Receipt
@@ -1022,7 +1025,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		if aerr := w.appendDownstreamResult(receipt, "not_executed", "budget_reservation_failed", false, false); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 		}
-		return rpcError(id, -32000, "blocked: "+budgetErr.Error(), receipt.ID)
+		return rpcError(id, -32000, coarseBlockMessage(budgetErr.Error()), receipt.ID)
 	}
 	// Write-ahead: the durable in-flight transition happens before the
 	// downstream call, so a crash after the effect can never look untouched
@@ -1033,7 +1036,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			if aerr := w.appendDownstreamResult(receipt, "not_executed", "budget_reservation_failed", false, false); aerr != nil {
 				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 			}
-			return rpcError(id, -32000, "blocked: "+err.Error(), receipt.ID)
+			return rpcError(id, -32000, coarseBlockMessage(err.Error()), receipt.ID)
 		}
 	}
 	// The heartbeat extends the reservation while the downstream runs, so a
@@ -1197,7 +1200,7 @@ func (w *MCPWrapper) gateUnknownEffect(id any, mapping ToolMapping, action, argu
 	}
 	reason := fmt.Sprintf("effect class %q is not known to %s", effect, mandateSchemaV1)
 	if w.config.UnknownEffectRule == nil {
-		return rpcError(id, -32000, "blocked: "+reason+"; the mandate has no unknown_effect_rule",
+		return rpcError(id, -32000, coarseBlockMessage(reason),
 			w.appendDenialReceipt(mapping.Action, mapping.System, reason, obligations...)), true
 	}
 	if requestID := stringField(arguments, "approval_request_id"); requestID != "" {
@@ -1208,12 +1211,12 @@ func (w *MCPWrapper) gateUnknownEffect(id any, mapping ToolMapping, action, argu
 			}
 		}
 		msg := fmt.Sprintf("blocked: %s; approval request %s is %s and an approval does not grant an unknown effect class", reason, requestID, status)
-		response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg, obligations...))
+		response := rpcError(id, -32000, "blocked: approval_required", w.appendDenialReceipt(mapping.Action, mapping.System, msg, obligations...))
 		AsMap(AsMap(response["error"])["data"])["approval_request_id"] = requestID
 		return response, true
 	}
 	msg := "approval required: " + reason
-	response := rpcError(id, -32000, msg, w.appendDenialReceipt(mapping.Action, mapping.System, msg, obligations...))
+	response := rpcError(id, -32000, "blocked: approval_required", w.appendDenialReceipt(mapping.Action, mapping.System, msg, obligations...))
 	data := AsMap(AsMap(response["error"])["data"])
 	data["obligation"] = "unknown_effect_class"
 	if w.config.ApprovalWorkflow != nil {
@@ -1385,6 +1388,13 @@ type downstreamRejectedError struct{ StatusCode int }
 
 func (e *downstreamRejectedError) Error() string {
 	return fmt.Sprintf("downstream HTTP %d", e.StatusCode)
+}
+
+// coarseBlockMessage renders an agent-facing denial as code only (P11-R11);
+// full reasons stay receipt-side.
+func coarseBlockMessage(reason string) string {
+	code := deriveReasonCode(ValidationResult{Outcome: "invalid", Reason: reason})
+	return "blocked: " + string(code)
 }
 
 func rpcError(id any, code int, message, receiptID string) map[string]any {
@@ -2319,7 +2329,7 @@ func (w *MCPWrapper) refreshStatusLocked(token string, keys map[string]string, m
 	w.mu.RLock()
 	skew := w.config.Profile.MaxClockSkew
 	w.mu.RUnlock()
-	version, digest, lookup, err := statusLookupFromToken(token, keys, maxAge, skew)
+	version, digest, lookup, err := statusLookupFromTokenAt(token, keys, maxAge, skew, w.now)
 	if err != nil {
 		return 0, "", err
 	}
@@ -2394,7 +2404,7 @@ func (w *MCPWrapper) recertificationDue() bool {
 			last = latest.DecidedAt
 		}
 	}
-	return RecertDue(w.config.MandateIssuedAt, last, w.config.RecertifyEvery, time.Now().UTC())
+	return RecertDue(w.config.MandateIssuedAt, last, w.config.RecertifyEvery, w.now().UTC())
 }
 
 // recertificationSatisfied reports an approved workflow re-approval bound to
@@ -2475,12 +2485,12 @@ func attBindingKey(digest, nonce string) string { return digest + "\x00" + nonce
 
 func (w *MCPWrapper) evictExpiredAttestationsLocked() {
 	for k, binding := range w.attested {
-		if !binding.expiresAt.IsZero() && !binding.expiresAt.After(time.Now()) {
+		if !binding.expiresAt.IsZero() && !binding.expiresAt.After(w.now()) {
 			delete(w.attested, k)
 		}
 	}
 	for k, binding := range w.attPending {
-		if !binding.expiresAt.IsZero() && !binding.expiresAt.After(time.Now()) {
+		if !binding.expiresAt.IsZero() && !binding.expiresAt.After(w.now()) {
 			delete(w.attPending, k)
 		}
 	}
@@ -2953,7 +2963,7 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 	if method != "" && !ambiguous {
 		out["downstream_method"] = method
 	}
-	out["completed_at"] = time.Now().UTC().Format(timeLayout)
+	out["completed_at"] = w.now().UTC().Format(timeLayout)
 	if len(downstreamRefs) > 0 {
 		out["downstream_ref"] = downstreamRefs[0]
 	} else {
@@ -3017,7 +3027,10 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 	if fleet == "" {
 		fleet = "marketing"
 	}
-	decision := map[string]any{"result": "denied", "outcome": "invalid", "reason": reason}
+	denialResult := ValidationResult{Outcome: "invalid", Reason: reason}
+	denialResult.ReasonCode = deriveReasonCode(denialResult)
+	denialResult.Explanation = explainDecision(denialResult, denialResult.ReasonCode)
+	decision := map[string]any{"result": "denied", "outcome": "invalid", "reason": reason, "reason_code": string(denialResult.ReasonCode), "explanation": denialResult.Explanation}
 	if w.configDigest != "" {
 		decision["policy_digest"] = w.configDigest
 	}
@@ -3025,7 +3038,7 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 		decision["obligations"] = obligations
 	}
 	receipt := &Receipt{
-		IssuedAt:     time.Now().UTC().Format(timeLayout),
+		IssuedAt:     w.now().UTC().Format(timeLayout),
 		Fleet:        fleet,
 		Actor:        map[string]any{"spiffe_id": stringField(leaf.Actor, "spiffe_id"), "agent_id": stringField(leaf.Actor, "id"), "credential_kid": leaf.Signature.Kid},
 		DelegationID: leaf.ID,

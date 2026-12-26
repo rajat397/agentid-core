@@ -297,7 +297,12 @@ func CheckStatusLive(token string, idx int, publicKeys map[string]string,
 // checkStatusLiveSkew is CheckStatusLive with the gate's declared clock skew.
 func checkStatusLiveSkew(token string, idx int, publicKeys map[string]string,
 	maxStatusAge, skew int) (int, error) {
-	payload, err := verifyStatusToken(token, publicKeys, int(time.Now().Unix()), maxStatusAge, skew)
+	return checkStatusLiveSkewAt(token, idx, publicKeys, maxStatusAge, skew, time.Now)
+}
+
+func checkStatusLiveSkewAt(token string, idx int, publicKeys map[string]string,
+	maxStatusAge, skew int, nowFn func() time.Time) (int, error) {
+	payload, err := verifyStatusToken(token, publicKeys, int(nowFn().Unix()), maxStatusAge, skew)
 	if err != nil {
 		return 0, err
 	}
@@ -311,7 +316,12 @@ func checkStatusLiveSkew(token string, idx int, publicKeys map[string]string,
 // verifyStatusTokenLiveSkew verifies wall-clock freshness with declared skew.
 func verifyStatusTokenLiveSkew(token string, publicKeys map[string]string,
 	maxStatusAge, skew int) (map[string]any, error) {
-	return verifyStatusToken(token, publicKeys, int(time.Now().Unix()), maxStatusAge, skew)
+	return verifyStatusTokenLiveSkewAt(token, publicKeys, maxStatusAge, skew, time.Now)
+}
+
+func verifyStatusTokenLiveSkewAt(token string, publicKeys map[string]string,
+	maxStatusAge, skew int, nowFn func() time.Time) (map[string]any, error) {
+	return verifyStatusToken(token, publicKeys, int(nowFn().Unix()), maxStatusAge, skew)
 }
 
 // statusLookupFromToken is the one live-status contract used by every live
@@ -321,10 +331,15 @@ func verifyStatusTokenLiveSkew(token string, publicKeys map[string]string,
 // per-index lookup bound to the token's subject URI.
 func statusLookupFromToken(token string, keys map[string]string,
 	maxAge, skew int) (uint64, string, func(uri string, idx int) (int, error), error) {
+	return statusLookupFromTokenAt(token, keys, maxAge, skew, time.Now)
+}
+
+func statusLookupFromTokenAt(token string, keys map[string]string,
+	maxAge, skew int, nowFn func() time.Time) (uint64, string, func(uri string, idx int) (int, error), error) {
 	if len(keys) == 0 {
 		return 0, "", nil, errors.New("status token supplied without signing keys")
 	}
-	payload, err := verifyStatusTokenLiveSkew(token, keys, maxAge, skew)
+	payload, err := verifyStatusTokenLiveSkewAt(token, keys, maxAge, skew, nowFn)
 	if err != nil {
 		return 0, "", nil, err
 	}
@@ -343,7 +358,7 @@ func statusLookupFromToken(token string, keys map[string]string,
 		if uri != tokenURI {
 			return 0, fmt.Errorf("status list URI %q does not match configured status token %q", uri, tokenURI)
 		}
-		return checkStatusLiveSkew(token, idx, keys, maxAge, skew)
+		return checkStatusLiveSkewAt(token, idx, keys, maxAge, skew, nowFn)
 	}
 	return version, digest, lookup, nil
 }

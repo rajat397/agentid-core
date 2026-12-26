@@ -65,7 +65,7 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 	result := validateInner(chain, action, profile, publicPEM, opts)
 	// P11 §P11.3: unknown obligation kinds are indeterminate => deny.
 	for _, raw := range result.Obligations {
-		if kind := stringField(AsMap(raw), "type"); kind != "" && !registeredObligationKind(kind) {
+		if kind := stringField(AsMap(raw), "type"); !registeredObligationKind(kind) {
 			result.Outcome = "indeterminate"
 			result.Reason = "unknown obligation kind " + kind
 			break
@@ -1426,6 +1426,7 @@ var registeredObligationKinds = map[string]bool{
 	"cosign_above": true, "cosign_untrusted": true,
 	"reserved_key_ignored": true, "status_unavailable_read": true,
 	"agent_version_drift": true, "break_glass": true,
+	"require_approval_for_side_effect": true,
 }
 
 func registeredObligationKind(kind string) bool { return registeredObligationKinds[kind] }

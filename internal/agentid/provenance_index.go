@@ -113,6 +113,9 @@ func requiredProvenance(docs provenanceArtifacts) []string {
 			for j := range AsSlice(constraints["budgets"]) {
 				required = append(required, artifactPointer("delegations.jsonl", base+"/constraints/budgets/"+strconv.Itoa(j)))
 			}
+			if constraints["stage"] != nil {
+				required = append(required, artifactPointer("delegations.jsonl", base+"/constraints/stage"))
+			}
 			if record["expires_at"] != nil {
 				required = append(required, artifactPointer("delegations.jsonl", base+"/expires_at"))
 			}
@@ -258,6 +261,9 @@ func buildProvenance(m *Mandate, constraints map[string]any, predicateSources, b
 			return nil, fmt.Errorf("provenance: emitted budget %d has no mandate source (MD-E008)", i)
 		}
 		index[artifactPointer("delegations.jsonl", "/0/constraints/budgets/"+strconv.Itoa(i))] = source
+	}
+	if m.StageCeiling != "" {
+		index[artifactPointer("delegations.jsonl", "/0/constraints/stage")] = "/stage_ceiling"
 	}
 	index[artifactPointer("delegations.jsonl", "/0/expires_at")] = "/expires_at"
 	for i := range m.RequireApproval {

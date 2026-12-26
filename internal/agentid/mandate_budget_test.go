@@ -327,8 +327,8 @@ func TestCompiledAncestorCapDeniesNextReservation(t *testing.T) {
 	}
 	resp := buy(1900)
 	message := stringField(AsMap(resp["error"]), "message")
-	if !strings.Contains(message, ChainErrBudget) || !strings.Contains(message, "would exceed its cap") {
-		t.Fatalf("second call = %+v, want the store's %s over-cap denial", resp, ChainErrBudget)
+	if !strings.Contains(message, "budget_exceeded") {
+		t.Fatalf("second call = %+v, want the store budget_exceeded denial", resp)
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("denied call reached downstream: calls = %d", calls.Load())
@@ -366,8 +366,8 @@ func TestCompiledThreeHopBudgetCannotSpendSixThousand(t *testing.T) {
 			won++
 			continue
 		}
-		if message := stringField(AsMap(resp["error"]), "message"); !strings.Contains(message, ChainErrBudget) {
-			t.Fatalf("hop %d = %+v, want %s", hop, resp, ChainErrBudget)
+		if message := stringField(AsMap(resp["error"]), "message"); !strings.Contains(message, "budget_exceeded") {
+			t.Fatalf("hop %d = %+v, want budget_exceeded", hop, resp)
 		}
 	}
 	if won != 1 {

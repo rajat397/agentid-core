@@ -417,7 +417,7 @@ func TestP8HookBinaryRemovedMidRunDenies(t *testing.T) {
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{"account": "a1", "amount": 100, "currency": "USD"}},
 	})
-	if AsMap(resp["error"]) == nil || !strings.Contains(stringField(AsMap(resp["error"]), "message"), "NB-E005") {
+	if AsMap(resp["error"]) == nil || !strings.Contains(stringField(AsMap(resp["error"]), "message"), "denied_policy_unavailable") {
 		t.Fatalf("missing hook binary not denied at call time: %v", resp)
 	}
 	if atomic.LoadInt64(calls) != 0 {
@@ -441,7 +441,7 @@ func TestP8ShadowBlocksUnclassifiedEffect(t *testing.T) {
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{"account": "a1", "amount": 100, "currency": "USD"}},
 	})
-	if AsMap(resp["error"]) == nil || !strings.Contains(stringField(AsMap(resp["error"]), "message"), "unclassified") {
+	if AsMap(resp["error"]) == nil || !strings.Contains(stringField(AsMap(resp["error"]), "message"), "denied_indeterminate") {
 		t.Fatalf("unclassified shadow tool not blocked: %v", resp)
 	}
 	if atomic.LoadInt64(calls) != 0 {

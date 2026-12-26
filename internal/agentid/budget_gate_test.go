@@ -93,8 +93,8 @@ func TestMCPBudgetBlocksSecondCallAtAncestorCap(t *testing.T) {
 	// left at every ancestor.
 	second := callRPC(wrapper, 2, map[string]any{"amount": 1900, "currency": "USD"})
 	errObject := AsMap(second["error"])
-	if errObject == nil || !strings.Contains(stringField(errObject, "message"), ChainErrBudget) {
-		t.Fatalf("second call = %+v, want an %s denial", second, ChainErrBudget)
+	if errObject == nil || !strings.Contains(stringField(errObject, "message"), "budget_exceeded") {
+		t.Fatalf("second call = %+v, want a budget_exceeded denial", second)
 	}
 	if stringField(AsMap(errObject["data"]), "receipt_id") == "" {
 		t.Fatal("budget denial carries no receipt id")
@@ -186,7 +186,7 @@ func TestMCPBudgetDeniesUncappedSpend(t *testing.T) {
 
 	response := callRPC(wrapper, 1, map[string]any{"amount": 10, "currency": "USD"})
 	errObject := AsMap(response["error"])
-	if errObject == nil || !strings.Contains(stringField(errObject, "message"), ChainErrBudget) {
+	if errObject == nil || !strings.Contains(stringField(errObject, "message"), "budget_exceeded") {
 		t.Fatalf("uncapped spend = %+v, want an %s denial", response, ChainErrBudget)
 	}
 	if calls.Load() != 0 {
