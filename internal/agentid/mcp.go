@@ -472,18 +472,38 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			wrapper.statusSize = info.Size()
 		}
 	}
-	if config.Broker != nil {
-		if config.SessionScope == "" {
-			// Direct construction: session-scoped tools present means the
-			// embedder intends session scope; otherwise fail closed per_call.
-			// (File configs are normalized at load instead — see loader.)
-			config.SessionScope = "per_call"
-			for _, tool := range config.Tools {
-				if tool.SessionScoped {
-					config.SessionScope = "session"
-					break
-				}
+	// Scope normalization + tool-policy validation at construction (mirrors
+	// the loader; applies with or without a broker configured).
+	if config.SessionScope == "" {
+		config.SessionScope = "per_call"
+		for _, tool := range config.Tools {
+			if tool.SessionScoped {
+				config.SessionScope = "session"
+				break
 			}
+		}
+	}
+	switch config.SessionScope {
+	case "per_call", "session", "task":
+	default:
+		return nil, fmt.Errorf("session_scope must be per_call, session, or task, got %q", config.SessionScope)
+	}
+	for _, tool := range config.Tools {
+		if tool.FallbackPolicy == "static_key" {
+			if tool.Connector != nil {
+				return nil, fmt.Errorf("tools[%s]: fallback_policy static_key is not supported on connector tools", tool.Name)
+			}
+			if tool.StaticCredentialEnv == "" || tool.StaticCredentialEnv == tool.CredentialEnv {
+				return nil, fmt.Errorf("tools[%s]: fallback_policy static_key requires a distinct static_credential_env", tool.Name)
+			}
+		}
+		if config.SessionScope == "per_call" && tool.SessionScoped {
+			return nil, fmt.Errorf("tools[%s] is session_scoped but session_scope is per_call", tool.Name)
+		}
+	}
+	if config.Broker != nil {
+		if err := config.Broker.LoadError(); err != nil {
+			return nil, fmt.Errorf("broker lease store corrupt: %w", err)
 		}
 		config.Broker.SessionScope = config.SessionScope
 		wrapper.config.SessionScope = config.SessionScope
@@ -1076,19 +1096,15 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	if err != nil {
 		var rejected *downstreamRejectedError
 		if errors.As(err, &rejected) && mapping.FallbackPolicy == "static_key" {
-			fallbackAttempted = true
 			staticSecret := ""
 			staticEnv := mapping.StaticCredentialEnv
-			if staticEnv == "" {
-				staticEnv = mapping.CredentialEnv
-			}
 			if w.config.Broker != nil {
 				staticSecret, _ = w.config.Broker.StaticSecret(staticEnv)
 			} else {
 				staticSecret = os.Getenv(staticEnv)
 			}
 			if staticSecret != "" && staticSecret != credential {
-				fallbackAttempted = true
+				fallbackAttempted = true // an actual retry is about to happen
 				if retryBody, retryErr := w.callDownstream(ctx, mapping, action, staticSecret); retryErr == nil {
 					responseBody = retryBody
 					usedCredential = staticSecret
@@ -1665,7 +1681,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		return nil, errors.New("mode must be enforce or shadow")
 	}
 	for i, tool := range file.Tools {
-		if tool.FallbackPolicy == "static_key" && tool.StaticCredentialEnv == "" {
+		if tool.FallbackPolicy == "static_key" && (tool.StaticCredentialEnv == "" || tool.StaticCredentialEnv == tool.CredentialEnv) {
 			return nil, fmt.Errorf("tools[%d] (%s): fallback_policy static_key requires static_credential_env (distinct slot)", i, tool.Name)
 		}
 		if tool.FallbackPolicy != "" && tool.FallbackPolicy != "deny" && tool.FallbackPolicy != "static_key" {

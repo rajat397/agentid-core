@@ -138,7 +138,31 @@ func (b *LeaseBroker) persistLocked() error {
 	if err := os.MkdirAll(b.Dir, 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(b.leasesPath(), data, 0o600)
+	// Atomic publish: temp file in the same dir, fsync, rename.
+	tmpPath := b.leasesPath() + ".tmp"
+	tmpFile, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := tmpFile.Write(data); err != nil {
+		tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, b.leasesPath()); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 // LoadError returns the sticky persistence load error, if any (corrupt or
@@ -439,10 +463,14 @@ func (b *LeaseBroker) Revoke(leaseID string) (bool, error) {
 	if !ok || rec.lease.Revoked {
 		return false, nil
 	}
+	prevRevokedAt := rec.lease.RevokedAt
 	rec.lease.Revoked = true
 	now := b.now()
 	rec.lease.RevokedAt = &now
 	if err := b.persistLocked(); err != nil {
+		// Roll back: a failed revocation must stay retryable, not sticky.
+		rec.lease.Revoked = false
+		rec.lease.RevokedAt = prevRevokedAt
 		return false, err
 	}
 	return true, nil

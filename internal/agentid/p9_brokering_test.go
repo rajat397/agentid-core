@@ -558,25 +558,27 @@ func TestP9ConnectorRefreshTokenRedacted(t *testing.T) {
 }
 
 func TestP9FallbackFailureEvidence(t *testing.T) {
-	t.Setenv("P9_FALLBACK_STATIC", "static-secret")
+	var attempts int64
 	downstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized) // always reject
+		atomic.AddInt64(&attempts, 1)
+		w.WriteHeader(http.StatusUnauthorized) // always reject both credentials
 	})
-	calls := 0
-	provider := func(string) (string, error) {
-		calls++
-		if calls == 1 {
-			return "scoped-secret", nil
+	provider := func(env string) (string, error) {
+		if env == "P9_STATIC_SLOT" {
+			return "static-secret", nil
 		}
-		return "static-secret", nil
+		return "scoped-secret", nil
 	}
 	w, _, _ := p9BrokerWrapper(t, provider, downstream, func(cfg *MCPWrapperConfig) {
 		cfg.Tools[0].FallbackPolicy = "static_key"
-		cfg.Tools[0].CredentialEnv = "P9_FALLBACK_STATIC"
+		cfg.Tools[0].StaticCredentialEnv = "P9_STATIC_SLOT"
 	})
 	resp := p9Call(w, 10)
 	if AsMap(resp["error"]) == nil {
 		t.Fatal("always-reject downstream call succeeded")
+	}
+	if atomic.LoadInt64(&attempts) != 2 {
+		t.Fatalf("attempts=%d want 2 (lease try + declared static retry)", atomic.LoadInt64(&attempts))
 	}
 	last := w.ledger.Receipts[len(w.ledger.Receipts)-1]
 	if fb := stringField(last.Outcome, "fallback"); fb != "static_key_failed" {
@@ -641,5 +643,100 @@ func TestP9DigestCoversFallbackAndDownstreamTTL(t *testing.T) {
 	flipped2.Tools[0].DownstreamMaxTTLSeconds = 3600
 	if EffectiveConfigDigest(flipped2) == digest {
 		t.Fatal("downstream_max_ttl flip not in digest")
+	}
+}
+
+// P9 round-2 findings 1/2/4/5: corrupt lease store refuses startup without
+// clobbering the file; revoke persist failure is retryable (rolled back);
+// distinct-slot enforcement and construction scope validation.
+func TestP9CorruptLeaseStoreRefusesStartup(t *testing.T) {
+	dir := t.TempDir()
+	corrupt := []byte("{not json")
+	if err := os.WriteFile(filepath.Join(dir, "leases.json"), corrupt, 0600); err != nil {
+		t.Fatal(err)
+	}
+	broker := NewLeaseBrokerWithDir(dir, func(string) (string, error) { return "v", nil })
+	if broker.LoadError() == nil {
+		t.Fatal("corrupt leases.json produced no LoadError")
+	}
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Broker = broker
+	if _, err := NewMCPWrapper(cfg); err == nil {
+		t.Fatal("wrapper started with corrupt lease store")
+	}
+	after, err := os.ReadFile(filepath.Join(dir, "leases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(corrupt) {
+		t.Fatalf("corrupt leases.json was overwritten: %s", after)
+	}
+}
+
+func TestP9RevokePersistFailureRollsBack(t *testing.T) {
+	dir := t.TempDir()
+	broker := NewLeaseBrokerWithDir(dir, func(string) (string, error) { return "v", nil })
+	lease, err := broker.Issue("sys", "x.do", "CRED", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Make leases.json unwritable by replacing the dir with a file-blocked path:
+	// remove dir contents and chmod dir read-only.
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0700)
+	if _, err := broker.Revoke(lease.ID); err == nil {
+		t.Fatal("revoke with unwritable store succeeded")
+	}
+	// Rolled back: lease still resolves; retry after fixing perms persists.
+	if _, err := broker.SecretForBinding(lease.ID, lease.Action, LeaseBinding{Kind: "legacy", Value: lease.Action}); err != nil {
+		t.Fatalf("failed revoke should roll back, secret should still resolve: %v", err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	revoked, err := broker.Revoke(lease.ID)
+	if err != nil || !revoked {
+		t.Fatalf("retry revoke = %v,%v want true,nil", revoked, err)
+	}
+	if _, err := broker.SecretForBinding(lease.ID, lease.Action, LeaseBinding{Kind: "legacy", Value: lease.Action}); err == nil {
+		t.Fatal("revoked lease still resolves after successful retry")
+	}
+}
+
+func TestP9ConstructionScopeAndStaticSlotValidation(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	// Unknown scope refused at construction.
+	cfg := w.config
+	cfg.SessionScope = "bogus"
+	if _, err := NewMCPWrapper(cfg); err == nil {
+		t.Fatal("bogus session_scope accepted at construction")
+	}
+	// per_call + session-scoped tool refused at construction.
+	cfg2 := w.config
+	cfg2.SessionScope = "per_call"
+	cfg2.Tools = append([]ToolMapping{}, cfg2.Tools...)
+	cfg2.Tools[0].SessionScoped = true
+	if _, err := NewMCPWrapper(cfg2); err == nil {
+		t.Fatal("per_call + session_scoped tool accepted at construction")
+	}
+	// Identical static slot refused at construction.
+	cfg3 := w.config
+	cfg3.Tools = append([]ToolMapping{}, cfg3.Tools...)
+	cfg3.Tools[0].FallbackPolicy = "static_key"
+	cfg3.Tools[0].StaticCredentialEnv = cfg3.Tools[0].CredentialEnv
+	if _, err := NewMCPWrapper(cfg3); err == nil {
+		t.Fatal("static_key with identical slot accepted at construction")
+	}
+	// Connector tool with static fallback refused at construction.
+	cfg4 := w.config
+	cfg4.Tools = append([]ToolMapping{}, cfg4.Tools...)
+	cfg4.Tools[0].Connector = &failingResolveConnector{}
+	cfg4.Tools[0].FallbackPolicy = "static_key"
+	cfg4.Tools[0].StaticCredentialEnv = "OTHER"
+	if _, err := NewMCPWrapper(cfg4); err == nil {
+		t.Fatal("static_key fallback on connector tool accepted at construction")
 	}
 }
