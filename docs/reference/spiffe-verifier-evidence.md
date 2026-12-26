@@ -1,6 +1,6 @@
 # SPIFFE ID verifier evidence
 
-**Status:** third production-ready standards slice, 2026-11-30.
+**Status:** third implemented standards slice (partial stack — see LIMITATIONS), 2026-11-30.
 **Scope:** public `agentid-core` SPIFFE ID syntax, trust-domain allowlist and actor/attestation binding verification only. No SPIRE attestation, SVID issuance, rotation or certificate-chain verification.
 
 ## Normative source

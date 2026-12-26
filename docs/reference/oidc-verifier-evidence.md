@@ -1,6 +1,6 @@
 # OIDC ID-token verifier evidence
 
-**Status:** second production-ready standards slice, 2026-11-30.
+**Status:** second implemented standards slice (partial stack — see LIMITATIONS), 2026-11-30.
 **Scope:** public `agentid-core` ID-token verification only. No IdP, login UX, discovery, JWKS fetch, client registration, or consent UI.
 
 ## Normative source

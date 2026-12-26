@@ -2,6 +2,8 @@
 
 # P21. Claims never exceed proof
 
+**Rev 2026-12-26 (P21-A):** shipped: claims gate green repo-wide (anchored patterns kill recertification/trusted-by false positives; ideal-state meta-discussion allowlisted; homoglyph folding + zero-width stripping with temp-repo falsifier; PASS output carries the vocabulary-not-proof caveat); doctor hard-fail listing complements the gate; claim records table + conformance artifact (`conformance-p21.md`) with per-requirement statuses; R8/R9 documented as delegated/process rules with parity-test recognition. Remaining: per-claim inventory is curated (not mechanically enumerated), implied-endorsement/logo review stays human, bare-number gate is review-only.
+
 **Rev 2026-12-22 (round 3):** R02 and R04 are relabeled `partial`: the claims gate is green for `docs/ideal-state/` but reports FAIL on pre-existing content outside it, so the green claim is now scoped in both rows (pass-3 P2-7).
 
 **Impact:** supporting. **Invariants touched:** I7.

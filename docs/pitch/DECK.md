@@ -23,7 +23,7 @@ Speaker note: one sentence - we are the authority broker for AI agents.
 
 ## Slide 2 - Company purpose (one line)
 
-**agentid makes every consequential agent action provably authorised, or blocks
+**agentid makes every routed consequential agent action provably authorised, or blocks
 it before it executes.**
 
 The "consequential" test: the agent touched money, production, non-public data,

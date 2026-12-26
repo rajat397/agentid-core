@@ -1,6 +1,6 @@
 # SCIM 2.0 lifecycle verifier evidence
 
-**Status:** fourth production-ready standards slice, 2026-11-30.
+**Status:** fourth implemented standards slice (partial stack — see LIMITATIONS), 2026-11-30.
 **Scope:** public `agentid-core` SCIM User/PATCH lifecycle payload verification only. No live SCIM client, webhook receiver, control-plane sync, registry, or status mutation.
 
 ## Normative sources

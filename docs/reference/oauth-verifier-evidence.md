@@ -1,6 +1,6 @@
 # OAuth 2.1 / RFC 8693 verifier evidence
 
-**Status:** first production-ready standards slice, 2026-11-30.
+**Status:** first implemented standards slice (partial stack — see LIMITATIONS), 2026-11-30.
 **Scope:** public `agentid-core` verifier/wire slice only. No authorization server, token endpoint, IdP, JWKS discovery, DPoP, mTLS or `at+jwt` issuer.
 
 ## Normative sources

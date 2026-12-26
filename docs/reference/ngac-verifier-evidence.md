@@ -1,6 +1,6 @@
 # NGAC-style policy graph verifier evidence
 
-**Status:** fifth production-ready standards slice, 2026-11-30.
+**Status:** fifth implemented standards slice (partial stack — see LIMITATIONS), 2026-11-30.
 **Scope:** public `agentid-core` NGAC-style policy graph verification only. This is **not ANSI/INCITS 499-2013 conformance**. Obligations, EPP/PIP/RAP, process nodes, administrative rights and multi-policy-class nuance are deferred.
 
 ## Basis

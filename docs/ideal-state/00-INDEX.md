@@ -100,6 +100,12 @@ The spec is ready to implement against. All pass-3 residuals are closed; disposi
 | P20 | Interoperability is the point | `points/P20-interoperability.md` | designed | 2026-12-22 |
 | P21 | Claims never exceed proof | `points/P21-claim-discipline.md` | designed | 2026-12-22 |
 
+## Public claims home
+
+- Claims register: `docs/reference/claims-register.md` (enforced by
+  `scripts/check-claims.sh`); conformance claims:
+  `docs/reference/conformance-p20.md`, `docs/reference/conformance-p21.md`.
+
 ## Two rules for this folder
 
 - **One point per step.** Depth comes from opening one file fully, not from loading all 21 shallowly.

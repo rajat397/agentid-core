@@ -12,3 +12,4 @@ go vet ./...
 go test ./... -count=1 -timeout 300s
 if [ -d optional/spire ]; then (cd optional/spire && go build ./... && go test ./... -count=1 -timeout 120s); fi
 bash scripts/check-limitations.sh
+bash scripts/check-claims.sh

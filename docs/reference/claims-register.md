@@ -16,6 +16,30 @@ allowlists with a recorded rationale. A hit outside those fails the build.
 | R5 | No invented social proof | `trusted by <name>` (any case), `customer logos`, `testimonials` | explicit `Not claimed` / `must not be fabricated` lists; test assertions that the strings are absent (logo images without these strings need reviewer judgment) |
 | R6 | No security-outcome guarantees | `guarantee`, `guarantees`, `guaranteed`, `guaranteeing` | `no <X> guarantee` honesty phrasing |
 | R7 | No SLSA level claims | `SLSA [Build] Level/L 1-3` | none yet (preventive; provenance commands use the `slsaprovenance` predicate type, not a level claim) |
+| R8 | LIMITATIONS honesty strings (delegated) | missing required honesty phrases / banned completions in `docs/LIMITATIONS.md` | n/a — enforced by `scripts/check-limitations.sh`, invoked by the gate | 
+| R9 | Limitations-update process present | `scripts/require-limitations-update.sh` absent | presence check only (enforcement lives in pre-commit/commit-check wiring) |
+
+R1 pattern is word-boundary anchored (`\bcertif…`) so legitimate
+`recertification` never trips it. R5 `trusted by` is boundary-anchored
+(`untrusted by default` is honest context). R2 honest contexts include
+descriptive standards mentions (`expects … evidence`, `without claiming`,
+`no endorsement`, `mapped claim by claim`). `docs/ideal-state/**` is
+allowlisted for all rules: those are normative design texts that quote
+banned vocabulary to forbid it (meta-discussion, labeled today/target).
+Matching folds Unicode hyphens (U+2010–U+2015) to ASCII and strips
+zero-width/format characters before scanning (homoglyph resistance).
+
+## Claim records (current public surface)
+
+| Claim (short form) | Label | Check |
+|---|---|---|
+| "Every routed consequential agent action provably authorised, or blocked before it executes" (`docs/pitch/DECK.md`, `deck.html`) | today (routed paths only) | `docs/LIMITATIONS.md` routed/wrapped scoping; gate behavior tests |
+| "Offline-verifiable evidence bundles" (README/docs) | today | `TestP14*`, `TestEvidenceBundleVerifiesOffline` |
+| "No exactly-once downstream claim" (LIMITATIONS) | today | `check-limitations.sh` + `TestP12NoExactlyOnceDownstreamClaims` |
+| "Not certified / no customer claims" (PRODUCT.md, README) | today | R1/R2/R5 gate + `soc2_readiness_test.go` / `iso_gap_test.go` pins |
+| Conformance claim `agentid-conformance/P20/v1-core` | partial (see artifact) | `docs/reference/conformance-p20.md` + `TestP20ReceiptVectors` digest pin |
+| Conformance claim `agentid-conformance/P21/v1-core` | partial (see artifact) | `docs/reference/conformance-p21.md` + this register's gate |
+| Benchmark p50/p95 (playground) | today (dated, denominated) | `playground/src/ux-regressions.test.ts` pins (n=200, warm-ups, machine, date) |
 
 ## File allowlists (with rationale)
 
