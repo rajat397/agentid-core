@@ -199,6 +199,11 @@ Every negative control is run against a deliberately mutated implementation (e.g
 
 ## P1.10 Today vs target
 
+> **Superseded (2026-12-26):** this table is the 2026-12-22 design-time
+> assessment. Implementation status is canonical in
+> `docs/ideal-state/IMPLEMENTATION.md` (tracker + slice logs); rows below
+> are retained as the historical baseline.
+
 | Requirement | Today | Source / gap |
 |---|---|---|
 | P1-R01 | `partial` | v1 required fields, strict decoding, version chain, the policy/installability split and the typed duration/data-class checks are enforced at compile (P1-A..P1-W: `compile --draft` emits a marked non-installable preview and the gate refuses it; LIMITATIONS P1-U/P1-W); the full v1 field set is not yet consumed end to end (opaque tool schemas, authored mandate lists). |

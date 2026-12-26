@@ -77,10 +77,10 @@ Vectors contain synthetic data only. Published bundles in examples use demo keys
 | Requirement | Today | Source / gap |
 |---|---|---|
 | P20-R01 | `partial` | Apache-2.0 verifier ships; internal formats are versioned (`schema_version`), but the open published format with vectors is target (Go-only, no second-language verifier - LIMITATIONS). |
-| P20-R02 | `partial` | `testdata/vectors` exist internally (LIMITATIONS S2-04 mentions regen); language-neutral published vectors are target. |
-| P20-R03 | `target` | The companion agent-identity standards matrix exists, but it is outside this repo's today ledger (LIMITATIONS/HLD §9), so no today label is claimed; core-repo conformance documentation refresh is target. |
+| P20-R02 | `partial` | Published receipt vectors ship as pure data (`testdata/p20-receipt-vectors.json`, digest-pinned); no second-language consumer yet (admitted). |
+| P20-R03 | `partial` | Standards matrix now lives in-repo (`docs/reference/standards-matrix.md` §7 behind-section + conformance docs) with honest statuses; cross-repo consistency remains review-checked. |
 | P20-R04 | `shipped` | Offline verification requires no hosted service (LIMITATIONS S2-12/S2-13; MANIFESTO's I6). |
-| P20-R05 | `target` | No public conformance claims with vectors exist. |
+| P20-R05 | `partial` | Conformance claim artifact exists (`docs/reference/conformance-p20.md`) naming spec version + vector digest + named tests; no certification implied. |
 | P20-R06 | `partial` | Versioned schemas exist; v1/v2 verifier separate handling is partial (LIMITATIONS "Chosen migration"). |
 | P20-R07 | `partial` | CLI-first product; the principle is not mechanically enforced. |
 | P20-R08 | `partial` | Statuses are honest in the matrix; cross-repo consistency is partial. |

@@ -6,7 +6,7 @@
 **Fast loop:** see `RUNBOOK.md` (tiered verification, review packets, crash checkpoints).
 **Deferred backlog:** every future-module / deferred item is tracked in `DEFERRED.md`; do not re-defer without adding a row there.
 
-Status values: `not started` · `in progress` · `done` (all MUSTs implemented and tested) · `blocked`.
+Status values: `not started` · `in progress` · `partial` (named MUSTs shipped, named MUSTs remain) · `done` (all MUSTs implemented and tested) · `blocked`.
 
 ## Points
 
@@ -23,9 +23,9 @@ Status values: `not started` · `in progress` · `done` (all MUSTs implemented a
 | P9 | Credentials are brokered just in time | partial | P9-A | - ; R01/R02/R03/R05/R06/R07/R08/R09/R10 shipped, R04/R11 partial; OAuth exchange (D-17) + sender-constrained leases (D-18) tracked |
 | P10 | The envelope is canonical and the executed action is the decided action | partial | P10-A | - ; R01/R02/R03/R05/R06/R07/R08/R09/R10/R11 shipped, R04 partial (direct-Act callers + wrap child-forward execution outside gate derivation) |
 | P11 | Decisions are total, deterministic, and explained | in progress | P11-A | - ; R01/R02/R05/R07/R08/R10/R11 shipped, R03/R04/R06/R09 partial (runtime explicit-deny verdict, bounded-read exception surface remain; structured Verdict landed as receipt fields) |
-| P12 | Concurrency, replay and crashes are safe | partial | P12-A | - ; R04/R05/R06 shipped, R01/R02/R03/R07/R08/R09/R10 partial (unified consumption for replay keys; multi-process HA + IntentRecord typing remain) |
+| P12 | Concurrency, replay and crashes are safe | partial | P12-A | - ; R04/R05 shipped, R06 partial (claims-scan shipped; at-most-once proof scoped to replay-key consumption), R01/R02/R03/R07/R08/R09/R10 partial (unified consumption for replay keys; multi-process HA + IntentRecord typing remain) |
 | P13 | The receipt is the decision record | partial | P13-A | - ; R03/R05/R06/R08/R09 shipped, R01/R02/R04/R07/R10/R11/R12 partial (seq field, approval fields on denials, published vectors beyond receipts remain) |
-| P14 | Anyone can verify offline, and re-derive the verdict | partial | P14-A | - ; R03/R06/R07 shipped, R01/R02/R04/R05/R08/R09/R10 partial (full CheckReport struct, HTTP missing-key equivalence remain) |
+| P14 | Anyone can verify offline, and re-derive the verdict | partial | P14-A | - ; R01/R03/R05/R06/R07 shipped, R02/R04/R08/R09/R10 partial (full CheckReport struct, HTTP missing-key equivalence remain) |
 | P15 | Evidence has a lifecycle | partial | P15-A | - ; R02/R06/R07 shipped, R01/R03/R04/R05/R08/R09 partial (retention executor customer-side; spool alerting/drain remain) |
 | P16 | Tools are discovered and classified, not hand-mapped | in progress | P16-A | R02/R03/R04/R05/R07 shipped; R01/R06/R08/R09 partial (see spec Rev) |
 | P17 | Activation reaches a real denied receipt fast | partial | P17-A | - ; R01/R02/R06/R07 shipped, R03/R04/R05/R08 partial (diff-confirm-apply command; enforce-gating; named-machine metric figure) |

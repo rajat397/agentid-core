@@ -131,6 +131,11 @@ Constraint values can include amounts, system names and data-class labels. Recei
 
 ## P2.10 Today vs target
 
+> **Superseded (2026-12-26):** this table is the 2026-12-22 design-time
+> assessment. Implementation status is canonical in
+> `docs/ideal-state/IMPLEMENTATION.md` (tracker + slice logs); rows below
+> are retained as the historical baseline.
+
 | Requirement | Today | Source / gap |
 |---|---|---|
 | P2-R01 | `partial` | Attenuation is tested for creation, audience, stage and pack projection (point file §9; LIMITATIONS "Mandate pack" projections checked to narrow). Full-dimension lattice is not proven. |

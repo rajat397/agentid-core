@@ -86,7 +86,7 @@ Spans carry receipt ids and reason codes, not payloads. Metrics MUST NOT contain
 | P18-R04 | `target` | HA is target (point file §9). |
 | P18-R05 | `partial` | `schema_version` migration is chosen but not implemented (LIMITATIONS "Chosen migration"); verifier handles versions partially. |
 | P18-R06 | `partial` | Broker-down behavior is fail-closed by construction on wrapped paths; queueing is target. |
-| P18-R07 | `partial` | OTel emission is async best-effort and failures never affect decisions (LIMITATIONS "OTel emission") - this one is essentially honored; broader metrics outage behavior is not tested. |
+| P18-R07 | `shipped` | OTel emission is async best-effort (2s client timeout in goroutine, errors dropped); metrics-outage decision invariance falsified (`TestP18MetricsOutageDoesNotChangeDecisions`). |
 | P18-R08 | `partial` | Request-size caps (1MiB MCP/verify/gateway, 64KiB hook/status-push), downstream timeouts (config + client), HTTP header/idle server timeouts on all gate servers, and concurrency shedding (R03) ship. Remaining: per-source rate limiting beyond the concurrency bound; slowloris during body read on plain handlers bounded by Go server defaults only. |
 | P18-R09 | `target` | Error budget policy is design. |
 | P18-R10 | `partial` | Opt-in OTel OTLP spans ship; span schema is DEVELOPMENT status (LIMITATIONS "OTel emission"). |

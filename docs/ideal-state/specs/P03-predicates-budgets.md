@@ -115,6 +115,11 @@ Attribute values can be sensitive (amounts, identifiers, resource names). Receip
 
 ## P3.10 Today vs target
 
+> **Superseded (2026-12-26):** this table is the 2026-12-22 design-time
+> assessment. Implementation status is canonical in
+> `docs/ideal-state/IMPLEMENTATION.md` (tracker + slice logs); rows below
+> are retained as the historical baseline.
+
 | Requirement | Today | Source / gap |
 |---|---|---|
 | P3-R01 | `shipped` | Typed predicates (`eq, in, max, min, window, sum_max, cosign_above`) ship in the decision core (point file §9; LIMITATIONS "Mandate compiler MVP"). |
