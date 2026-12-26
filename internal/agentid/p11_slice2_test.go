@@ -324,3 +324,47 @@ func TestP11DenialReceiptsVerifyExternally(t *testing.T) {
 		t.Fatal("unsigned signer-absent receipt verified externally")
 	}
 }
+
+// P11-R10 remainder: shadow result receipts carry mode/verdict/trial
+// authority in signed fields; enforce receipts do not.
+func TestP11ShadowReceiptSignedFields(t *testing.T) {
+	wrapper, _ := shadowTestWrapper(t)
+	resp := wrapper.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
+			"account": "a1", "amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) != nil {
+		t.Fatalf("shadow allow call denied: %v", resp["error"])
+	}
+	last := wrapper.ledger.Receipts[len(wrapper.ledger.Receipts)-1]
+	if stringField(last.Decision, "mode") != "shadow" {
+		t.Fatalf("shadow receipt mode = %q", stringField(last.Decision, "mode"))
+	}
+	if stringField(last.Decision, "shadow_verdict") != "allow" {
+		t.Fatalf("shadow verdict = %q, want allow", stringField(last.Decision, "shadow_verdict"))
+	}
+	if !strings.Contains(stringField(last.Decision, "trial_authority"), "operator_shadow_config") {
+		t.Fatalf("shadow trial_authority missing: %v", last.Decision)
+	}
+	if problems := wrapper.ledger.VerifyChain(wrapper.config.Signer.PublicKeys()); len(problems) != 0 {
+		// Dev PQ leg from Act may add the known additional-signature
+		// problem only; anything else is a break.
+		for _, problem := range problems {
+			if !strings.Contains(problem, "additional signature") {
+				t.Fatalf("shadow chain broken: %v", problems)
+			}
+		}
+	}
+
+	enforce, _, _ := mcpTestWrapper(t, "", nil, nil)
+	enforce.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
+			"account": "a1", "amount": 100, "currency": "USD"}},
+	})
+	elast := enforce.ledger.Receipts[len(enforce.ledger.Receipts)-1]
+	if _, present := elast.Decision["mode"]; present {
+		t.Fatalf("enforce receipt carries shadow mode: %v", elast.Decision)
+	}
+}

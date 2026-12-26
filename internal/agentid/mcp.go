@@ -3087,6 +3087,18 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 		dec[k] = v
 	}
 	delete(dec, "trace_id") // result receipt: no separate OTel span binding; not reconciled as mismatch
+	if w.shadowActive() {
+		// P11-R10: shadow receipts record the advisory verdict and the
+		// trial authority that permitted the forward, inside the signed
+		// receipt (not only the RPC annotation).
+		verdict := "deny"
+		if stringField(prev.Decision, "outcome") == "valid" {
+			verdict = "allow"
+		}
+		dec["mode"] = "shadow"
+		dec["shadow_verdict"] = verdict
+		dec["trial_authority"] = "operator_shadow_config expires=" + w.config.ShadowExpiresAt + " config_digest=" + w.configDigest
+	}
 	r.Decision = dec
 	if w.config.Signer != nil {
 		sig, err := w.config.Signer.Sign(r.Body())
@@ -3258,31 +3270,9 @@ func (w *MCPWrapper) RecoverOrphanedIntents() (int, error) {
 			resulted[id] = true
 		}
 	}
-	// Legacy fallback (pre-stamp receipts): match result receipts to the
-	// oldest unmatched intent with the same envelope digest, in chain
-	// order — never positional PrevHash alone.
-	unmatchedByDigest := map[string][]string{}
-	for i := range snapshot {
-		if stringField(snapshot[i].Outcome, "status") == "allowed_pending" {
-			unmatchedByDigest[stringField(snapshot[i].Decision, "envelope_digest")] = append(unmatchedByDigest[stringField(snapshot[i].Decision, "envelope_digest")], snapshot[i].ID)
-		}
-	}
-	for i := range snapshot {
-		if stringField(snapshot[i].Outcome, "intent_receipt_id") != "" {
-			continue
-		}
-		if _, hasStatus := snapshot[i].Outcome["downstream_status"]; !hasStatus {
-			continue
-		}
-		digest := stringField(snapshot[i].Decision, "envelope_digest")
-		queue := unmatchedByDigest[digest]
-		if len(queue) == 0 {
-			continue
-		}
-		matched := queue[0]
-		unmatchedByDigest[digest] = queue[1:]
-		resulted[matched] = true
-	}
+	// Legacy unstamped results do not suppress recovery (no positional or
+	// FIFO matching: same-digest unstamped pairs can mis-pair). Their
+	// intents recover by budget evidence like any other orphan.
 	recovered := 0
 	for i := range snapshot {
 		intent := snapshot[i]

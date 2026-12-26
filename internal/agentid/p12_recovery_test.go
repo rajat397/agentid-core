@@ -628,3 +628,36 @@ func TestP12ConnectorTimeoutUnknown(t *testing.T) {
 		t.Fatalf("connector timeout outcome = %q, want unknown", stringField(last.Outcome, "status"))
 	}
 }
+
+// P12-R04 legacy: an unstamped (pre-intent-keying) result receipt does not
+// suppress evidence-based recovery of its intent.
+func TestP12LegacyUnstampedResultDoesNotSuppressRecovery(t *testing.T) {
+	w, _, rootPub := mcpTestWrapper(t, "", nil, nil)
+	action := map[string]any{
+		"action": "ad.credit.purchase", "system": "meta-ads", "stage": StageSideEffect,
+		"account": "a1", "amount": 100, "currency": "USD", "nonce": "legacy-nonce",
+	}
+	intent, result, err := Act(w.ledger, w.config.Chain, action, w.config.Profile, rootPub, ActOptions{
+		Signer: w.config.Signer, At: time.Now().UTC().Format(timeLayout),
+	})
+	if err != nil || result.Outcome != "valid" {
+		t.Fatalf("intent Act = %v %+v", err, result)
+	}
+	if err := w.appendDownstreamResult(intent, "succeeded", "ok", true, false); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a pre-stamp receipt: remove the intent linkage.
+	last := w.ledger.Receipts[len(w.ledger.Receipts)-1]
+	delete(last.Outcome, "intent_receipt_id")
+	recovered, err := w.RecoverOrphanedIntents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered != 1 {
+		t.Fatalf("legacy recovery = %d, want 1 (evidence-based, unstamped result ignored)", recovered)
+	}
+	relast := w.ledger.Receipts[len(w.ledger.Receipts)-1]
+	if stringField(relast.Outcome, "intent_receipt_id") != intent.ID {
+		t.Fatalf("legacy recovery not keyed to intent: %v", relast.Outcome)
+	}
+}
