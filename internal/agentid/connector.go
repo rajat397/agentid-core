@@ -34,6 +34,12 @@ type oauthToken struct {
 // OAuthConnector is a reusable downstream transport adapter. It performs
 // client-credentials exchanges with a broker, caches the token until shortly
 // before expiry, and retries once with a fresh token on a 401.
+// Connector is the downstream transport adapter interface: the gate
+// executes the call itself (executor shape) after policy allow.
+type Connector interface {
+	Call(ctx context.Context, action map[string]any) (string, error)
+}
+
 type OAuthConnector struct {
 	config OAuthConnectorConfig
 	client *http.Client
@@ -135,14 +141,27 @@ func (c *OAuthConnector) token(ctx context.Context) (string, error) {
 	return c.exchange(ctx)
 }
 
+// ResolveCredential resolves (or returns the cached) access token without
+// making the downstream call — lets the gate consume approvals only after
+// credential resolution succeeds (P9-R02).
+func (c *OAuthConnector) ResolveCredential(ctx context.Context) (string, error) {
+	return c.token(ctx)
+}
+
 // Call sends one canonical action envelope to the downstream. The token is
 // refreshed once on a 401; no credential value ever enters the body.
 func (c *OAuthConnector) Call(ctx context.Context, action map[string]any) (string, error) {
-	payload, err := CanonicalJSON(action)
+	token, err := c.token(ctx)
 	if err != nil {
 		return "", err
 	}
-	token, err := c.token(ctx)
+	return c.CallWithCredential(ctx, action, token)
+}
+
+// CallWithCredential sends the envelope with a pre-resolved credential,
+// refreshing once on a 401 via a fresh exchange.
+func (c *OAuthConnector) CallWithCredential(ctx context.Context, action map[string]any, token string) (string, error) {
+	payload, err := CanonicalJSON(action)
 	if err != nil {
 		return "", err
 	}

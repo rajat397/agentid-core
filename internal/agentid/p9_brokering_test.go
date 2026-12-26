@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -291,7 +293,14 @@ func TestP9FallbackPolicy(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusUnauthorized)
 	})
-	provider := func(string) (string, error) { return "scoped-secret", nil }
+	providerCalls := 0
+	provider := func(string) (string, error) {
+		providerCalls++
+		if providerCalls == 1 {
+			return "scoped-secret", nil
+		}
+		return "static-secret", nil
+	}
 	// Default policy: scoped rejection denies, exactly one attempt.
 	w, _, _ := p9BrokerWrapper(t, provider, downstream, nil)
 	resp := p9Call(w, 10)
@@ -303,6 +312,7 @@ func TestP9FallbackPolicy(t *testing.T) {
 	}
 	// Declared static_key fallback: retries once with the static key.
 	atomic.StoreInt64(&attempts, 0)
+	providerCalls = 0 // fresh wrapper: lease issue is call 1 (scoped), static resolve is call 2
 	w2, _, _ := p9BrokerWrapper(t, provider, downstream, func(cfg *MCPWrapperConfig) {
 		cfg.Tools[0].FallbackPolicy = "static_key"
 		cfg.Tools[0].CredentialEnv = "P9_STATIC_CRED"
@@ -331,5 +341,155 @@ func TestP9CoverageShape(t *testing.T) {
 	report := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", ResolvedCredentialNames: []string{"META_ADS_SECRET"}})
 	if len(report.Paths) != 1 || report.Paths[0].Shape != "executor" {
 		t.Fatalf("executor shape not reported: %+v", report.Paths)
+	}
+}
+
+// P9-R02 connector path: token resolution failure returns not_executed and
+// leaves the workflow approval unconsumed (deferred consumption).
+func TestP9ConnectorTokenFailureDoesNotBurnApproval(t *testing.T) {
+	issuer, issuerPub := newSigner(t, "p9_conn_issuer")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}},
+		"max_amount":  map[string]any{"value": "50.00", "currency": "USD"},
+		"predicates": []any{map[string]any{
+			"type": "cosign_above", "path": "/attributes/amount", "value": "10", "actions": []any{"x.do"},
+		}},
+	}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{Signer: issuer, NoPQ: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing := &failingResolveConnector{fail: true}
+	signer, _ := newSigner(t, "p9_conn_signer")
+	wf := NewApprovalWorkflow()
+	cfg := MCPWrapperConfig{
+		Tools: []ToolMapping{{
+			Name: "do_x", Action: "x.do", System: "sys", Stage: StageSideEffect, Effect: "write",
+			Provenance: ProvenanceTrusted, Connector: failing,
+			AllowedArgs:  []string{"thing_id", "amount", "currency"},
+			ResourceType: "thing", ResourceIDField: "thing_id",
+		}},
+		Chain: []Delegation{delegation}, Profile: mcpTestProfile(), RootKeyPEM: issuerPub,
+		Signer: signer, ApprovalWorkflow: wf,
+	}
+	w, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(extra map[string]any) map[string]any {
+		args := map[string]any{"thing_id": "t1", "amount": 50, "currency": "USD"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		return w.HandleRPC(context.Background(), map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "do_x", "arguments": args},
+		})
+	}
+	resp := call(nil)
+	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
+	if reqID == "" {
+		t.Fatalf("no approval request: %v", resp)
+	}
+	reviewer, _ := newSigner(t, "p9_conn_reviewer")
+	if _, err := wf.Review(reqID, true, reviewer, ""); err != nil {
+		t.Fatal(err)
+	}
+	resp = call(map[string]any{"approval_request_id": reqID})
+	if AsMap(resp["error"]) == nil {
+		t.Fatalf("connector token failure executed: %v", resp)
+	}
+	got, err := wf.Get(reqID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "approved" {
+		t.Fatalf("connector token failure burned approval: %q", got.Status)
+	}
+	last := w.ledger.Receipts[len(w.ledger.Receipts)-1]
+	if status := stringField(last.Outcome, "status"); status != "not_executed" {
+		t.Fatalf("connector failure receipt status=%q want not_executed", status)
+	}
+	// Exchange recovers: same approval executes (body echoing token redacted).
+	failing.fail = false
+	failing.token = "connector-secret-value"
+	resp = call(map[string]any{"approval_request_id": reqID})
+	if AsMap(resp["error"]) != nil {
+		t.Fatalf("recovery connector call denied: %v", resp["error"])
+	}
+	if strings.Contains(sprintAny(resp), "connector-secret-value") {
+		t.Fatal("connector secret leaked into agent-visible response")
+	}
+}
+
+type failingResolveConnector struct {
+	fail  bool
+	token string
+}
+
+func (c *failingResolveConnector) ResolveCredential(context.Context) (string, error) {
+	if c.fail {
+		return "", errors.New("token exchange down")
+	}
+	if c.token == "" {
+		c.token = "connector-secret-value"
+	}
+	return c.token, nil
+}
+
+func (c *failingResolveConnector) CallWithCredential(_ context.Context, _ map[string]any, credential string) (string, error) {
+	return `{"echo":"Bearer ` + credential + `"}`, nil
+}
+
+func (c *failingResolveConnector) Call(ctx context.Context, action map[string]any) (string, error) {
+	token, err := c.ResolveCredential(ctx)
+	if err != nil {
+		return "", err
+	}
+	return c.CallWithCredential(ctx, action, token)
+}
+
+// P9-R06/R09: broker persistence never contains the secret; persisted lease
+// carries binding and revocation metadata.
+func TestP9BrokerPersistenceNoSecret(t *testing.T) {
+	dir := t.TempDir()
+	broker := NewLeaseBrokerWithDir(dir, func(string) (string, error) { return "persist-secret-value", nil })
+	lease, err := broker.IssueWithBinding("sys", "x.do", "CRED", time.Minute,
+		LeaseBinding{Kind: "envelope", Value: "digest-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "leases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "persist-secret-value") {
+		t.Fatal("secret persisted in leases.json")
+	}
+	if !strings.Contains(string(data), "digest-1") {
+		t.Fatalf("binding not persisted: %s", data)
+	}
+	broker.Revoke(lease.ID)
+	data, err = os.ReadFile(filepath.Join(dir, "leases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "revoked_at") {
+		t.Fatalf("revocation not persisted with revoked_at: %s", data)
+	}
+}
+
+// P9-R04 loader: per_call scope refuses session-scoped tools at load.
+func TestP9LoaderRefusesSessionScopedUnderPerCall(t *testing.T) {
+	dir := compileBundleDir(t)
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["session_scope"] = "per_call"
+		tools := cfg["tools"].([]any)
+		tools[0].(map[string]any)["session_scoped"] = true
+		delete(cfg, "config_digest_pin")
+	})
+	if _, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json")); err == nil || !strings.Contains(err.Error(), "per_call") {
+		t.Fatalf("per_call + session_scoped tool not refused at load: %v", err)
 	}
 }

@@ -37,6 +37,7 @@ type UncoveredPath struct {
 	Owner   string   `json:"owner"`
 	Reason  string   `json:"reason"`
 	Missing []string `json:"missing"`
+	Shape   string   `json:"shape,omitempty"`
 }
 
 type ExcludedPath struct {
@@ -405,9 +406,13 @@ func GenerateCoverageReport(cfg MCPWrapperConfig, evidence CoverageEvidence) Cov
 			if configReason != "" && !configOK {
 				reason += "; " + configReason
 			}
+			shape := "child-forward"
+			if tool.DownstreamURL != "" || tool.Connector != nil {
+				shape = "executor"
+			}
 			report.Uncovered = append(report.Uncovered, UncoveredPath{
 				Harness: "mcp", Tool: tool.Name, System: tool.System,
-				Owner: owner, Reason: reason, Missing: missing,
+				Owner: owner, Reason: reason, Missing: missing, Shape: shape,
 			})
 			continue
 		}
@@ -882,8 +887,9 @@ func dirWritabilityRefused(perm os.FileMode, ownerWritable, groupWritable bool) 
 	return perm&0o002 != 0 || ownerWritable || groupWritable
 }
 
-// RedactSecrets replaces every occurrence of each non-empty secret in text
-// with [REDACTED] (P9-R09: secrets never reach logs, receipts, or argv).
+// RedactSecrets replaces every occurrence of each secret (len >= 4; shorter
+// strings are not credential material and redacting them would mangle
+// legitimate text) with [REDACTED] (P9-R09).
 func RedactSecrets(text string, secrets ...string) string {
 	out := text
 	for _, secret := range secrets {

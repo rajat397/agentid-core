@@ -56,7 +56,7 @@ type ToolMapping struct {
 	// Connector is an optional real transport adapter. When set, the gate
 	// delegates delivery to it (after the policy decision) instead of the
 	// static bearer call used for local/reference downstreams.
-	Connector *OAuthConnector `json:"-"`
+	Connector Connector `json:"-"`
 }
 
 // MCPWrapperConfig supplies the evidence and policy inputs to the wrapper.
@@ -876,7 +876,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		return nil
 	}
-	deferApprovalConsume := mapping.DownstreamURL != "" && mapping.Connector == nil
+	deferApprovalConsume := (mapping.DownstreamURL != "" && mapping.Connector == nil) || w.connectorResolvable(mapping)
 	if !deferApprovalConsume {
 		if err := consumeApproval(); err != nil {
 			return rpcError(id, -32000, err.Error(), receipt.ID)
@@ -929,7 +929,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		return response
 	}
-	if mapping.DownstreamURL == "" {
+	if mapping.DownstreamURL == "" && mapping.Connector == nil {
 		if aerr := w.appendDownstreamResult(receipt, "not_executed", "no_downstream", false, false); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 		}
@@ -982,13 +982,41 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		return w.config.BudgetStore.Release(reservation.Token, reservation.EnvelopeDigest)
 	}
 	if mapping.Connector != nil {
-		responseBody, err := mapping.Connector.Call(ctx, action)
+		var responseBody string
+		var err error
+		connToken := ""
+		if resolver, ok := any(mapping.Connector).(interface {
+			ResolveCredential(context.Context) (string, error)
+			CallWithCredential(context.Context, map[string]any, string) (string, error)
+		}); ok {
+			connToken, err = resolver.ResolveCredential(ctx)
+			if err != nil {
+				_ = settleBudget(false)
+				if aerr := w.appendDownstreamResult(receipt, "not_executed", "connector_credential_failed", false, false); aerr != nil {
+					return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+				}
+				return rpcError(id, -32000, "downstream credential unavailable", receipt.ID)
+			}
+			if cerr := consumeApproval(); cerr != nil {
+				_ = settleBudget(false)
+				if aerr := w.appendDownstreamResult(receipt, "not_executed", "approval_consume_failed", false, false); aerr != nil {
+					return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+				}
+				return rpcError(id, -32000, cerr.Error(), receipt.ID)
+			}
+			responseBody, err = resolver.CallWithCredential(ctx, action, connToken)
+		} else {
+			responseBody, err = mapping.Connector.Call(ctx, action)
+		}
 		if err != nil {
 			_ = settleBudget(false)
 			if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil {
 				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 			}
 			return rpcError(id, -32000, "downstream call failed", receipt.ID)
+		}
+		if connToken != "" {
+			responseBody = RedactSecrets(responseBody, connToken)
 		}
 		if berr := settleBudget(true); berr != nil {
 			return rpcError(id, -32000, "budget commit failed: "+berr.Error(), receipt.ID)
@@ -1037,6 +1065,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	}
 	responseBody, err := w.callDownstream(ctx, mapping, action, credential)
 	usedCredential := credential
+	fallbackAttempted := false
 	if err != nil {
 		var rejected *downstreamRejectedError
 		if errors.As(err, &rejected) && mapping.FallbackPolicy == "static_key" {
@@ -1047,6 +1076,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 				staticSecret = os.Getenv(mapping.CredentialEnv)
 			}
 			if staticSecret != "" && staticSecret != credential {
+				fallbackAttempted = true
 				if retryBody, retryErr := w.callDownstream(ctx, mapping, action, staticSecret); retryErr == nil {
 					responseBody = retryBody
 					usedCredential = staticSecret
@@ -1058,6 +1088,9 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	}
 	if err != nil {
 		_ = settleBudget(false)
+		if fallbackAttempted {
+			leaseRefs = append(leaseRefs, "fallback:static_key_failed")
+		}
 		if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false, leaseRefs...); aerr != nil {
 			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
 		}
@@ -1625,6 +1658,18 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		if !StageIsValid(tool.Stage) {
 			return nil, fmt.Errorf("tools[%d] (%s): stage must be one of plan, read, write, side_effect", i, tool.Name)
+		}
+	}
+	switch file.SessionScope {
+	case "", "per_call", "session", "task":
+	default:
+		return nil, fmt.Errorf("session_scope must be per_call, session, or task, got %q", file.SessionScope)
+	}
+	if file.SessionScope == "per_call" {
+		for _, tool := range file.Tools {
+			if tool.SessionScoped {
+				return nil, fmt.Errorf("tools[%s] is session_scoped but session_scope is per_call", tool.Name)
+			}
 		}
 	}
 	if file.BreakGlass != nil && strings.TrimSpace(file.BreakGlass.Role) == "" {
@@ -2671,6 +2716,19 @@ func (w *MCPWrapper) HasTool(name string) bool {
 // after downstream; authorization (allowed_pending) != execution; no exactly-once.
 const sessionLeaseTTL = 5 * time.Minute
 
+// connectorResolvable reports whether the mapping's connector can resolve
+// its credential ahead of consumption (enables deferred consumption).
+func (w *MCPWrapper) connectorResolvable(mapping ToolMapping) bool {
+	if mapping.Connector == nil {
+		return false
+	}
+	_, ok := any(mapping.Connector).(interface {
+		ResolveCredential(context.Context) (string, error)
+		CallWithCredential(context.Context, map[string]any, string) (string, error)
+	})
+	return ok
+}
+
 // resolveCredential returns the downstream credential for a call: via a
 // per-call broker lease bound to the envelope digest, a reused session
 // lease bound to the wrapper session id (session-scoped tools), or the
@@ -2690,7 +2748,10 @@ func (w *MCPWrapper) resolveCredential(mapping ToolMapping, action map[string]an
 		}
 	}
 	if mapping.SessionScoped {
-		sessionID := w.sessionIDFor(mapping.System)
+		sessionID, serr := w.sessionIDFor(mapping.System)
+		if serr != nil {
+			return "", "", serr
+		}
 		binding := LeaseBinding{Kind: "session", Value: sessionID}
 		w.sessionsMu.Lock()
 		leaseID := w.sessions[mapping.System]
@@ -2742,22 +2803,22 @@ func (w *MCPWrapper) resolveCredential(mapping ToolMapping, action map[string]an
 
 // sessionIDFor returns the stable wrapper session id for a system,
 // generating it on first use (session-lease binding anchor, P9-R02).
-func (w *MCPWrapper) sessionIDFor(system string) string {
+func (w *MCPWrapper) sessionIDFor(system string) (string, error) {
 	w.sessionsMu.Lock()
 	defer w.sessionsMu.Unlock()
 	if w.sessionIDs == nil {
 		w.sessionIDs = map[string]string{}
 	}
 	if id, ok := w.sessionIDs[system]; ok {
-		return id
+		return id, nil
 	}
 	raw := make([]byte, 16)
 	if _, err := rand.Read(raw); err != nil {
-		return "session-" + system
+		return "", err
 	}
 	id := "session-" + hex.EncodeToString(raw)
 	w.sessionIDs[system] = id
-	return id
+	return id, nil
 }
 
 func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downstreamStatus string, executed bool, mismatch bool, downstreamRefs ...string) error {
