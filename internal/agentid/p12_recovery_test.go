@@ -897,3 +897,118 @@ func TestP12GateUsesConsumptionStore(t *testing.T) {
 		t.Fatalf("downstream hits=%d, want exactly 1", hits.Load())
 	}
 }
+
+// P12 §P12.3: one shared ConsumptionStore across entrypoints — a claim
+// burned through the gate denies the same approval via direct Act.
+func TestP12CrossEntrypointSameStoreReplay(t *testing.T) {
+	t.Setenv("P12_X_SECRET", "p12-x-secret")
+	issuer, issuerPub := newSigner(t, "p12_x_issuer")
+	agentSigner, _ := newSigner(t, "p12_x_agent")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}},
+		"predicates": []any{map[string]any{
+			"type": "cosign_above", "path": "/attributes/amount", "value": "10",
+			"actions": []any{"x.do"},
+		}},
+	}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{
+			Signer: issuer, NoPQ: true, ActorPublicPEM: subPubBytes(t, agentSigner),
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int64
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	wf := NewApprovalWorkflow()
+	gateSigner, _ := newSigner(t, "p12_x_signer")
+	shared := LedgerConsumptionStore{Ledger: &Ledger{}}
+	profile := mcpTestProfile()
+	profile.RequireApprovalForSideEffect = true
+	w, err := NewMCPWrapper(MCPWrapperConfig{
+		Tools: []ToolMapping{{
+			Name: "do_x", Action: "x.do", System: "sys",
+			ResourceType: "thing", ResourceIDField: "thing_id",
+			AllowedArgs: []string{"thing_id", "amount", "currency"}, Stage: StageSideEffect,
+			Provenance: ProvenanceTrusted, DownstreamURL: downstream.URL,
+			DownstreamMethod: "POST", CredentialEnv: "P12_X_SECRET",
+		}},
+		Chain: []Delegation{delegation}, Profile: profile, RootKeyPEM: issuerPub,
+		Signer: gateSigner, ApprovalWorkflow: wf, Consumption: shared,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func() map[string]any {
+		return w.HandleRPC(context.Background(), map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "do_x", "arguments": map[string]any{
+				"thing_id": "t1", "amount": 100, "currency": "USD"}},
+		})
+	}
+	resp := call()
+	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
+	if reqID == "" {
+		t.Fatalf("no approval request: %v", resp)
+	}
+	reviewer, _ := newSigner(t, "p12_x_reviewer")
+	approved, err := wf.Review(reqID, true, reviewer, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Gate executes with approval (burns replay keys in the shared store).
+	args := map[string]any{"thing_id": "t1", "amount": 100, "currency": "USD", "approval_request_id": reqID}
+	gateResp := w.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "do_x", "arguments": args},
+	})
+	if AsMap(gateResp["error"]) != nil {
+		t.Fatalf("gate approved call denied: %v", gateResp["error"])
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("downstream hits=%d want 1", hits.Load())
+	}
+	// Direct Act with the same approval + same store: replay denied closed.
+	// Reconstruct the gate-decided action from the intent receipt so the
+	// envelope digest matches the approval binding exactly.
+	var intent *Receipt
+	for _, r := range w.ledger.Receipts {
+		if stringField(r.Outcome, "status") == "allowed_pending" {
+			intent = r
+		}
+	}
+	if intent == nil {
+		t.Fatal("no intent receipt to reconstruct action from")
+	}
+	res := intent.Resource
+	action := map[string]any{
+		"action": intent.Action, "system": res["system"], "stage": res["stage"],
+		"nonce": res["nonce"], "resource_type": res["type"], "resource_id": res["id"],
+		"actor": res["actor"], "delegation_id": res["delegation_id"],
+		"policy_digest": res["policy_digest"], "tool_schema_digest": res["tool_schema_digest"],
+		"tool_manifest_digest": res["tool_manifest_digest"], "provenance": res["provenance"],
+	}
+	for k, v := range AsMap(res["attributes"]) {
+		action[k] = v
+	}
+	// Recover the nonce the gate action used is unnecessary: the replay
+	// key is id|nonce from the approval; direct Act claims via the same
+	// shared store and must be denied.
+	_, result, err := Act(&Ledger{}, []Delegation{delegation}, action, profile, issuerPub, ActOptions{
+		Signer: gateSigner, Approval: approved.Approval, Consumption: shared,
+		At: time.Now().UTC().Format(timeLayout),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome == "valid" {
+		t.Fatal("cross-entrypoint replay allowed via direct Act (split-brain)")
+	}
+	if result.ReasonCode != ReasonReplayRejected && !strings.Contains(result.Reason, "replay") {
+		t.Fatalf("cross-entrypoint denial reason = %q code=%q, want replay attribution (not envelope mismatch)", result.Reason, result.ReasonCode)
+	}
+}
