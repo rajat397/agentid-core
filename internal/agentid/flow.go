@@ -221,6 +221,11 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 		result.ReasonCode = deriveReasonCode(result)
 		result.Explanation = explainDecision(result, result.ReasonCode)
 	}
+	verdictPolicyDigest := profileDigest
+	if opts.ConfigDigest != "" {
+		verdictPolicyDigest = opts.ConfigDigest
+	}
+	result.Verdict = verdictFromResult(result, verdictPolicyDigest, chainHeadDigest(chain))
 	decision := map[string]any{
 		"result":                "denied",
 		"reason_code":           string(result.ReasonCode),
@@ -237,6 +242,7 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	}
 	if opts.ConfigDigest != "" {
 		decision["policy_digest"] = opts.ConfigDigest
+		decision["verdict"] = result.Verdict.ToMap()
 	}
 	if result.Outcome == "valid" {
 		decision["result"] = "allowed"

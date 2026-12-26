@@ -391,3 +391,71 @@ func TestP11ShadowWouldDenySignedFields(t *testing.T) {
 		t.Fatalf("trial_authority incomplete: %q", authority)
 	}
 }
+
+// P11 §P11.3: receipts carry a structured verdict consistent with the
+// flat reason_code/outcome fields; evidence digests recompute.
+func TestP11StructuredVerdictOnReceipts(t *testing.T) {
+	w, downstream, _ := mcpTestWrapper(t, "", nil, nil)
+	call := func(amount any) map[string]any {
+		return w.HandleRPC(context.Background(), map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
+				"account": "a1", "amount": amount, "currency": "USD"}},
+		})
+	}
+	check := func(wantDecision string) {
+		t.Helper()
+		last := w.ledger.Receipts[len(w.ledger.Receipts)-1]
+		verdict := AsMap(last.Decision["verdict"])
+		if verdict == nil {
+			t.Fatalf("receipt missing structured verdict: %v", last.Decision)
+		}
+		if stringField(verdict, "decision") != wantDecision {
+			t.Fatalf("verdict.decision=%q want %q (outcome=%q code=%q)",
+				stringField(verdict, "decision"), wantDecision,
+				stringField(last.Decision, "outcome"), stringField(last.Decision, "reason_code"))
+		}
+		evidence := AsMap(verdict["evidence"])
+		if stringField(evidence, "chain_head") == "" {
+			t.Fatal("verdict evidence chain_head empty")
+		}
+		// predicate_results_digest recomputes from receipt constraints.
+		data, err := CanonicalJSON(last.Decision["constraints_evaluated"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := stringField(evidence, "predicate_results_digest"); got != DigestSHA256(data) {
+			t.Fatalf("predicate_results_digest=%q recomputed=%q", got, DigestSHA256(data))
+		}
+		if stringField(verdict, "explanation") == "" {
+			t.Fatal("verdict explanation empty")
+		}
+	}
+	call(100)
+	check("allow")
+	if atomic.LoadInt64(downstream) != 1 {
+		t.Fatalf("downstream=%d want 1", atomic.LoadInt64(downstream))
+	}
+	call(600)
+	check("approval_required")
+	call(99999)
+	// Over-cap with approval obligation pending renders approval_required
+	// (never allow); a pure budget denial renders deny — either is
+	// consistent as long as it is not allow.
+	last := w.ledger.Receipts[len(w.ledger.Receipts)-1]
+	if got := stringField(AsMap(last.Decision["verdict"]), "decision"); got == "allow" {
+		t.Fatalf("over-cap verdict=allow: %v", last.Decision)
+	}
+	// Denial receipts (hook strict) carry the structured verdict too.
+	hookWrapper := hookTestWrapperStrict(t)
+	adapter := &ClaudeHookAdapter{wrapper: hookWrapper}
+	decision := adapter.Decide(context.Background(), hookInput(t, "evil_tool", 100))
+	if decision.ReceiptID == "" {
+		t.Fatal("hook denial unreceipted")
+	}
+	hlast := hookWrapper.ledger.Receipts[len(hookWrapper.ledger.Receipts)-1]
+	hverdict := AsMap(hlast.Decision["verdict"])
+	if hverdict == nil || stringField(hverdict, "decision") != "deny" {
+		t.Fatalf("hook denial verdict wrong: %v", hlast.Decision)
+	}
+}

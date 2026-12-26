@@ -168,6 +168,7 @@ type ValidationResult struct {
 	Reason               string
 	ReasonCode           ReasonCode
 	Explanation          string
+	Verdict              Verdict
 	Obligations          []any
 	ConstraintsEvaluated []any
 }

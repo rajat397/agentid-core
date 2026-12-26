@@ -27,6 +27,7 @@ func EvaluatePolicySet(chain []Delegation, action map[string]any, profiles []Pro
 			Reason: "implicit deny: no policy decision"}
 		result.ReasonCode = deriveReasonCode(result)
 		result.Explanation = explainDecision(result, result.ReasonCode)
+		result.Verdict = verdictFromResult(result, opts.ConfigDigest, chainHeadDigest(chain))
 		return result, nil
 	}
 	decisions := make([]Decision, 0, len(profiles))
@@ -48,5 +49,6 @@ func EvaluatePolicySet(chain []Delegation, action map[string]any, profiles []Pro
 	}
 	result.ReasonCode = deriveReasonCode(result)
 	result.Explanation = explainDecision(result, result.ReasonCode)
+	result.Verdict = verdictFromResult(result, opts.ConfigDigest, chainHeadDigest(chain))
 	return result, nil
 }

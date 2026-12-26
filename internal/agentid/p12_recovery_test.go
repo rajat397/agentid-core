@@ -723,3 +723,54 @@ func TestP12ActRetryReenqueuesPQLeg(t *testing.T) {
 		t.Fatalf("queued leg does not name final receipt %s: %s", lastID, entries[0].Name())
 	}
 }
+
+type failOnceSigner struct {
+	inner  Signer
+	fails  int
+	muSync chan struct{}
+}
+
+func (f *failOnceSigner) Sign(payload any) (Signature, error) {
+	if f.fails > 0 {
+		f.fails--
+		return Signature{}, fmt.Errorf("transient signer failure")
+	}
+	return f.inner.Sign(payload)
+}
+func (f *failOnceSigner) SignRaw(data []byte) (string, error) { return f.inner.SignRaw(data) }
+func (f *failOnceSigner) PublicKey(kid string) (string, error) {
+	return f.inner.PublicKey(kid)
+}
+func (f *failOnceSigner) PublicKeys() map[string]string { return f.inner.PublicKeys() }
+func (f *failOnceSigner) Kid() string                   { return f.inner.Kid() }
+
+// P12-R09 denial path: transient signer failure still receipts the denial
+// unsigned with signer_unavailable surfaced (never a signed receipt
+// claiming signer unavailability).
+func TestP12DenialTransientSignerFailureReceiptsUnsigned(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Ledger = &Ledger{}
+	cfg.Signer = &failOnceSigner{inner: w.config.Signer, fails: 1}
+	w2, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := w2.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "no_such_tool", "arguments": map[string]any{}},
+	})
+	if AsMap(resp["error"]) == nil {
+		t.Fatalf("unknown tool not denied: %v", resp)
+	}
+	last := w2.ledger.Receipts[len(w2.ledger.Receipts)-1]
+	if last.Signature != nil {
+		t.Fatal("transient-failure denial unexpectedly signed")
+	}
+	if last.Decision["signer_unavailable"] != true {
+		t.Fatalf("signer_unavailable not surfaced: %v", last.Decision)
+	}
+	if last.SignatureAlg != "" {
+		t.Fatalf("unsigned denial alg = %q, want cleared", last.SignatureAlg)
+	}
+}

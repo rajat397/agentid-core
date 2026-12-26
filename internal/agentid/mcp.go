@@ -3173,6 +3173,14 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 	denialResult.ReasonCode = deriveReasonCode(denialResult)
 	denialResult.Explanation = explainDecision(denialResult, denialResult.ReasonCode)
 	decision := map[string]any{"result": "denied", "outcome": "invalid", "reason": reason, "reason_code": string(denialResult.ReasonCode), "explanation": denialResult.Explanation}
+	denialPolicyDigest := w.configDigest
+	if digest, derr := w.config.Profile.Digest(); derr == nil && digest != "" {
+		decision["profile_digest"] = digest
+		if denialPolicyDigest == "" {
+			denialPolicyDigest = digest
+		}
+	}
+	decision["verdict"] = verdictFromResult(denialResult, denialPolicyDigest, chainHeadDigest(w.config.Chain)).ToMap()
 	if digest, derr := w.config.Profile.Digest(); derr == nil && digest != "" {
 		decision["profile_digest"] = digest
 	}
