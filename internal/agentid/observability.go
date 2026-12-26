@@ -22,6 +22,8 @@ type Metrics struct {
 	adapterHealth        map[string]bool
 	latencySumSeconds    float64
 	latencyCount         int64
+	latencyByOutcome     map[string]*latencyAgg
+	downstreamLatency    latencyAgg
 	approvalCreated      int64
 	approvalDeduplicated int64
 }
@@ -145,6 +147,44 @@ func (m *Metrics) RecordLatency(duration time.Duration) {
 	m.latencyCount++
 }
 
+type latencyAgg struct {
+	sumSeconds float64
+	count      int64
+}
+
+// RecordDecisionLatency records total decision-path latency by outcome
+// (P18-R02: deny path measured separately from allow/downstream time).
+func (m *Metrics) RecordDecisionLatency(outcome string, duration time.Duration) {
+	m.RecordLatency(duration)
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.latencyByOutcome == nil {
+		m.latencyByOutcome = map[string]*latencyAgg{}
+	}
+	agg := m.latencyByOutcome[outcome]
+	if agg == nil {
+		agg = &latencyAgg{}
+		m.latencyByOutcome[outcome] = agg
+	}
+	agg.sumSeconds += duration.Seconds()
+	agg.count++
+}
+
+// RecordDownstreamLatency records downstream execution time separately
+// from decision latency (P18-R02: never merged into the deny number).
+func (m *Metrics) RecordDownstreamLatency(duration time.Duration) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.downstreamLatency.sumSeconds += duration.Seconds()
+	m.downstreamLatency.count++
+}
+
 func (m *Metrics) Render() []byte {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -182,5 +222,17 @@ func (m *Metrics) Render() []byte {
 	fmt.Fprintf(&out, "agentid_approval_requests_total{result=\"deduplicated\"} %d\n", m.approvalDeduplicated)
 	fmt.Fprintf(&out, "agentid_pep_latency_seconds_sum %g\n", m.latencySumSeconds)
 	fmt.Fprintf(&out, "agentid_pep_latency_seconds_count %d\n", m.latencyCount)
+	outcomeNames := make([]string, 0, len(m.latencyByOutcome))
+	for outcome := range m.latencyByOutcome {
+		outcomeNames = append(outcomeNames, outcome)
+	}
+	sort.Strings(outcomeNames)
+	for _, outcome := range outcomeNames {
+		agg := m.latencyByOutcome[outcome]
+		fmt.Fprintf(&out, "agentid_decision_latency_seconds_sum{outcome=%q} %g\n", outcome, agg.sumSeconds)
+		fmt.Fprintf(&out, "agentid_decision_latency_seconds_count{outcome=%q} %d\n", outcome, agg.count)
+	}
+	fmt.Fprintf(&out, "agentid_downstream_latency_seconds_sum %g\n", m.downstreamLatency.sumSeconds)
+	fmt.Fprintf(&out, "agentid_downstream_latency_seconds_count %d\n", m.downstreamLatency.count)
 	return out.Bytes()
 }

@@ -89,6 +89,9 @@ type MCPWrapperConfig struct {
 	// SinkMaxBytes bounds the local receipt spool (RC-E004 fail-closed);
 	// 0 = unbounded.
 	SinkMaxBytes int64
+	// MaxConcurrentCalls bounds in-flight gate calls; excess calls shed
+	// as explicit OP-E002 denials with receipts (P18-R03). 0 = default 128.
+	MaxConcurrentCalls int
 	// RegistrationDir, when set, persists the tool registration
 	// inventory (registrations.json) for the proxy (P16-R08/R09).
 	RegistrationDir string
@@ -263,8 +266,10 @@ type MCPWrapper struct {
 	attFile      string
 	otelExporter *OTLPExporter
 	httpClient   *http.Client
-	mu           sync.RWMutex
-	authToken    string
+	// sem bounds in-flight calls for overload shedding (P18-R03).
+	sem       chan struct{}
+	mu        sync.RWMutex
+	authToken string
 	// approvalAuthTokenOverride is a process-level approval credential (set
 	// via SetApprovalAuthToken, e.g. mcp-serve --approval-auth-token-env);
 	// applyReload preserves it across configuration reloads.
@@ -494,7 +499,8 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	_, integrityReason := checkConfigIntegrity(config)
 	wrapper := &MCPWrapper{config: config, configDigest: effectiveDigest, configIntegrity: integrityReason == "", metrics: config.Metrics, ledger: ledger, attFile: config.AttestationBindingsFile,
 		sessions:   map[string]string{},
-		httpClient: &http.Client{CheckRedirect: SafeRedirect, Timeout: config.DownstreamTimeout}}
+		httpClient: &http.Client{CheckRedirect: SafeRedirect, Timeout: config.DownstreamTimeout},
+		sem:        newCallSemaphore(config.MaxConcurrentCalls)}
 	if config.BudgetStore != nil {
 		if count, err := config.BudgetStore.UnresolvedCount(); err == nil {
 			wrapper.metrics.SetBudgetUnresolved(count)
@@ -731,7 +737,26 @@ func (w *MCPWrapper) shadowGuardBlocks(mapping ToolMapping, action map[string]an
 	return false, ""
 }
 
+// newCallSemaphore builds the overload bound (default 128 in-flight).
+func newCallSemaphore(maxConcurrent int) chan struct{} {
+	if maxConcurrent <= 0 {
+		maxConcurrent = 128
+	}
+	return make(chan struct{}, maxConcurrent)
+}
+
 func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) map[string]any {
+	// P18-R03/OP-E002: overload sheds as an explicit receipted denial,
+	// never as a silent allow or a dropped request.
+	if w.sem != nil {
+		select {
+		case w.sem <- struct{}{}:
+			defer func() { <-w.sem }()
+		default:
+			receiptID := w.appendDenialReceipt("", "", "OP-E002: overloaded; shed explicit denial")
+			return rpcError(request["id"], -32000, "blocked: OP-E002 overloaded; shed explicit denial", receiptID)
+		}
+	}
 	w.reloadMu.RLock()
 	defer w.reloadMu.RUnlock()
 	return w.handleRPC(ctx, request)
@@ -771,7 +796,7 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		if w.metrics != nil {
 			w.metrics.RecordDecision(outcome)
-			w.metrics.RecordLatency(time.Since(started))
+			w.metrics.RecordDecisionLatency(outcome, time.Since(started))
 		}
 		w.mu.RLock()
 		exporter := w.otelExporter
@@ -1181,7 +1206,11 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			return rpcError(id, -32000, "EN-E004: envelope mutated after decision", receipt.ID)
 		}
 		flatForConnector := envForPayload.ToFlatAction()
+		connStarted := time.Now()
 		responseBody, err = mapping.Connector.CallWithCredential(ctx, flatForConnector, connToken)
+		if w.metrics != nil {
+			w.metrics.RecordDownstreamLatency(time.Since(connStarted))
+		}
 		if err != nil {
 			if isDownstreamTimeout(err) {
 				stopHeartbeat()
@@ -1487,7 +1516,11 @@ func (w *MCPWrapper) callDownstream(ctx context.Context, mapping ToolMapping,
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+credential)
+	downstreamStarted := time.Now()
 	response, err := w.httpClient.Do(request)
+	if w.metrics != nil {
+		w.metrics.RecordDownstreamLatency(time.Since(downstreamStarted))
+	}
 	if err != nil {
 		return "", err
 	}
@@ -1587,9 +1620,13 @@ func NewMCPHandler(wrapper *MCPWrapper) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		body, err := io.ReadAll(io.LimitReader(r.Body, (1<<20)+1))
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, rpcError(nil, -32700, "read error", ""))
+			return
+		}
+		if len(body) > 1<<20 {
+			writeJSON(w, http.StatusRequestEntityTooLarge, rpcError(nil, -32000, "request too large", ""))
 			return
 		}
 		value, err := DecodeJSON(body)
@@ -1739,6 +1776,9 @@ type MCPConfigFile struct {
 	EvidenceRetention string `json:"evidence_retention,omitempty"`
 	// SinkMaxBytes bounds the local receipt spool (0 = unbounded).
 	SinkMaxBytes int64 `json:"sink_max_bytes,omitempty"`
+	// DownstreamTimeout (Go duration) bounds downstream HTTP calls;
+	// expiry recovers as unknown (CN-E003).
+	DownstreamTimeout string `json:"downstream_timeout,omitempty"`
 	// ApprovalReviewerKey, when set, loads the reviewer signer (PEM
 	// private key) used by the approval HTTP review endpoint.
 	ApprovalReviewerKey string `json:"approval_reviewer_key,omitempty"`
@@ -1979,6 +2019,13 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		mandateIssuedAt = parsed
 	}
 	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, SinkMaxBytes: file.SinkMaxBytes}
+	if file.DownstreamTimeout != "" {
+		parsed, perr := time.ParseDuration(file.DownstreamTimeout)
+		if perr != nil {
+			return nil, fmt.Errorf("downstream_timeout must be a Go duration: %w", perr)
+		}
+		config.DownstreamTimeout = parsed
+	}
 	var lifecycleTrustedKeys map[string]string
 	if file.LifecycleTrustedKeys != "" {
 		lifecycleTrustedKeys, err = LoadLifecycleTrustedKeys(file.LifecycleTrustedKeys)

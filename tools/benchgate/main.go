@@ -267,6 +267,7 @@ func main() {
 	concurrency := flag.Int("concurrency", 1, "parallel in-flight requests per suite scenario (suite mode)")
 	mcpMode := flag.Bool("mcp", false, "suite mode against agentid mcp-serve (JSON-RPC over HTTP) instead of hook-serve")
 	mcpToken := flag.String("token", "", "bearer token for mcp-serve (with -mcp; default env MCP_TOKEN)")
+	maxDenyP95Ms := flag.Float64("max-deny-p95-ms", 25, "deny-path p95 budget in ms; exit 1 when exceeded (P18-R02)")
 	flag.Parse()
 	if *n <= 0 || *warmup < 0 {
 		fmt.Fprintln(os.Stderr, "benchgate: --n must be > 0 and --warmup >= 0")
@@ -358,6 +359,10 @@ func main() {
 	}
 	if !allDeny {
 		fmt.Fprintln(os.Stderr, "benchgate: NOT all responses were deny-with-receipt")
+		os.Exit(1)
+	}
+	if s.P95Ms > *maxDenyP95Ms {
+		fmt.Fprintf(os.Stderr, "benchgate: deny p95 %.2fms exceeds budget %.2fms\n", s.P95Ms, *maxDenyP95Ms)
 		os.Exit(1)
 	}
 }

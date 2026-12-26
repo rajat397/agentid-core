@@ -2645,7 +2645,19 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "mounting /receipts/verify, /v1/keys and /metrics on %s (caller-owned infrastructure)\n", addr)
 	metrics := NewMetrics()
-	return serveError(http.ListenAndServe(addr, NewVerificationHandler(bundle.SignerKeys, metrics)))
+	return serveError(gateHTTPServer(addr, NewVerificationHandler(bundle.SignerKeys, metrics)).ListenAndServe())
+}
+
+// gateHTTPServer builds a bounded HTTP server (P18-R08 slowloris
+// resistance): header read and idle timeouts always set; no overall
+// ReadTimeout/WriteTimeout so long-lived SSE streams are unaffected.
+func gateHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 }
 
 func serveError(err error) int {
@@ -2715,7 +2727,7 @@ func cmdMCPServe(args []string, stdout, stderr io.Writer) int {
 	approvalHandler := ApprovalHandler(wrapper)
 	mux.Handle("/v1/approvals", approvalHandler)
 	mux.Handle("/v1/approvals/", approvalHandler)
-	return serveError(http.ListenAndServe(addr, mux))
+	return serveError(gateHTTPServer(addr, mux).ListenAndServe())
 }
 
 func cmdGateway(args []string, stdout, stderr io.Writer) int {
@@ -2765,7 +2777,7 @@ func cmdGateway(args []string, stdout, stderr io.Writer) int {
 	installReloadSignal(wrapper, stderr)
 	gateway := NewMCPStreamableHTTPGateway(wrapper, downstream)
 	fmt.Fprintf(stdout, "streamable-HTTP gateway on %s (authenticated; credentials held by wrapper; SIGHUP reloads the configuration)\n", addr)
-	return serveError(http.ListenAndServe(addr, gateway))
+	return serveError(gateHTTPServer(addr, gateway).ListenAndServe())
 }
 
 func cmdMockAds(args []string, stdout, stderr io.Writer) int {
@@ -2790,7 +2802,7 @@ func cmdMockAds(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	fmt.Fprintf(stdout, "mock meta-ads mounted on %s\n", addr)
-	return serveError(http.ListenAndServe(addr, MockMetaAdsHandler(credential)))
+	return serveError(gateHTTPServer(addr, MockMetaAdsHandler(credential)).ListenAndServe())
 }
 
 func cmdOTelDemo(args []string, stdout, stderr io.Writer) int {
@@ -3931,7 +3943,7 @@ func cmdHookServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "agentid pre-tool decisions on %s/v1/pre-tool\n", addr)
-	return serveError(http.ListenAndServe(addr, HTTPHookHandler(NewClaudeHookAdapter(wrapper))))
+	return serveError(gateHTTPServer(addr, HTTPHookHandler(NewClaudeHookAdapter(wrapper))).ListenAndServe())
 }
 
 // evidenceVerifyExitCode: 0 fully verified, 3 primary verified but PQ leg

@@ -2,6 +2,8 @@
 
 # P18. Operations are bounded and fail closed
 
+**Rev 2026-12-26 (P18-A):** shipped: outcome-split decision latency + separate downstream latency metrics (deny number never merged with downstream time); overload shedding (MaxConcurrentCalls semaphore, OP-E002 explicit receipted denials, default 128); HTTP server header/idle timeouts on all gate servers + `downstream_timeout` file config + plain-MCP handler oversize 413; benchgate deny p95 budget assertion (--max-deny-p95-ms default 25); two-replica shared-store exactly-once falsifier; mixed supported-version sink falsifier. Remaining: error-budget promotion pause (R09 SHOULD), metrics histogram buckets (sum/count shipped), broker queueing (deny shipped), CI benchgate step.
+
 **Impact:** supporting. **Invariants touched:** I7, I1.
 
 ## P18.1 Scope and conformance target
