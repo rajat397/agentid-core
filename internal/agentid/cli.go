@@ -2371,6 +2371,8 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 		path := ""
 		requireAnchors := false
 		trustedKeysFile := ""
+		historical := false
+		selfConsistent := false
 		for i := 1; i < len(args); i++ {
 			if args[i] == "--file" && i+1 < len(args) {
 				i++
@@ -2378,6 +2380,12 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 			}
 			if args[i] == "--require-anchors" {
 				requireAnchors = true
+			}
+			if args[i] == "--historical" {
+				historical = true
+			}
+			if args[i] == "--self-consistent" {
+				selfConsistent = true
 			}
 			if args[i] == "--keys" && i+1 < len(args) {
 				i++
@@ -2412,12 +2420,30 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 		if requireAnchors && len(bundle.Anchors) == 0 {
 			problems = append(problems, "no anchors; --require-anchors")
 		}
-		if len(problems) > 0 {
-			for _, problem := range problems {
+		// P14-R09/VF-E001: problems consisting solely of missing signer
+		// keys are not_checked -> UNVERIFIED (exit 2), never INVALID.
+		hardProblems, keyProblems := classifyVerifyProblems(problems)
+		if len(hardProblems) > 0 {
+			for _, problem := range hardProblems {
 				fmt.Fprintf(stdout, "FAILED: %s\n", problem)
 			}
 			return 1
 		}
+		missingKeys := len(keyProblems) > 0
+		for _, problem := range keyProblems {
+			fmt.Fprintf(stdout, "not_checked signer_keys: %s\n", problem)
+		}
+		// P14-R05: bundle-supplied keys are never trusted by default; the
+		// caller must pin keys (--keys) or explicitly request
+		// self-consistency-only mode (--self-consistent).
+		untrustedKeys := trustedKeysFile == "" && !selfConsistent
+		keyMode := "pinned_keys"
+		if selfConsistent {
+			keyMode = "self_consistency_only"
+		} else if untrustedKeys {
+			keyMode = "unverified_keys_not_pinned"
+		}
+		fmt.Fprintf(stdout, "key_mode=%s\n", keyMode)
 		receipts := make([]Receipt, 0, len(bundle.Receipts))
 		for _, raw := range bundle.Receipts {
 			receipts = append(receipts, ReceiptFromMap(AsMap(raw)))
@@ -2452,27 +2478,42 @@ func cmdEvidence(args []string, stdout, stderr io.Writer) int {
 				statusAgeDowngrade = true
 			}
 		}
+		// P14-R06/R07: authority_now reported explicitly; stale/revoked/
+		// unverifiable status refuses the authority-now claim (UNVERIFIED,
+		// exit 2) unless --historical, which keeps the historical verdict
+		// but still labels authority_now=VALID_AT_DECISION_TIME/UNKNOWN.
+		authorityNow := "CURRENT"
+		switch {
+		case anyRevoked || anyUnverifiable:
+			authorityNow = "UNKNOWN"
+		case statusAgeDowngrade:
+			authorityNow = "VALID_AT_DECISION_TIME"
+		}
+		fmt.Fprintf(stdout, "authority_now=%s\n", authorityNow)
+		unverified := untrustedKeys || missingKeys || (statusAgeDowngrade && !historical)
+		if untrustedKeys {
+			fmt.Fprintln(stdout, "not_checked signer_keys: no trusted keys supplied (pin with --keys or pass --self-consistent)")
+		}
 		verdict := "VERIFIED"
 		switch {
-		case anyRevoked:
-			// P4-C (F9): a referenced revocation is its own verdict, never the
-			// stale VALID_AT_DECISION_TIME label.
-			verdict = "REVOKED"
-		case anyUnverifiable:
-			verdict = "UNVERIFIABLE"
-		case statusAgeDowngrade:
-			verdict = "VALID_AT_DECISION_TIME"
+		case unverified:
+			if anyRevoked {
+				verdict = "UNVERIFIED (referenced status revoked now; historical record intact)"
+			} else if anyUnverifiable {
+				verdict = "UNVERIFIED (status unverifiable)"
+			} else if statusAgeDowngrade {
+				verdict = "UNVERIFIED (status past max-age; authority-now claim refused)"
+			} else if missingKeys {
+				verdict = "UNVERIFIED (signer key missing; not_checked)"
+			} else {
+				verdict = "UNVERIFIED (signer keys not pinned)"
+			}
 		case pqPending > 0:
-			// Both legs reported distinctly; a declared pending PQ leg is
-			// never presented as plain valid (design §4.1/D3).
 			verdict = "VERIFIED_PRIMARY_PQ_PENDING"
 		}
 		fmt.Fprintf(stdout, "evidence bundle %s (%d receipts, %d delegations, %d anchors, %d status tokens; pq legs: %d complete, %d pending)\n",
 			verdict, len(bundle.Receipts), len(bundle.Delegations), len(bundle.Anchors), len(bundle.StatusTokens), pqComplete, pqPending)
-		if statusAgeDowngrade {
-			return 3
-		}
-		return evidenceVerifyExitCode(false, pqPending)
+		return evidenceVerifyExitCode(false, pqPending, unverified)
 	default:
 		fmt.Fprintf(stderr, "unknown evidence command %q\n", args[0])
 		return 2
@@ -3797,9 +3838,14 @@ func cmdHookServe(args []string, stdout, stderr io.Writer) int {
 
 // evidenceVerifyExitCode: 0 fully verified, 3 primary verified but PQ leg
 // pending (never success for automation), 1 any failure.
-func evidenceVerifyExitCode(hasFailure bool, pqPending int) int {
+// evidenceVerifyExitCode implements P14-R07 precedence:
+// INVALID(1) > UNVERIFIED(2) > VERIFIED_PRIMARY_PQ_PENDING(3) > VERIFIED(0).
+func evidenceVerifyExitCode(hasFailure bool, pqPending int, unverified bool) int {
 	if hasFailure {
 		return 1
+	}
+	if unverified {
+		return 2
 	}
 	if pqPending > 0 {
 		return 3
@@ -4177,4 +4223,20 @@ func cmdExplain(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, string(out))
 	return 0
+}
+
+// classifyVerifyProblems splits verification problems into hard failures
+// (INVALID) and missing-key problems (not_checked -> UNVERIFIED, P14-R09).
+func classifyVerifyProblems(problems []string) (hard, keyMissing []string) {
+	for _, problem := range problems {
+		lower := strings.ToLower(problem)
+		if strings.Contains(lower, "no public keys supplied") || strings.Contains(lower, "kid not published") ||
+			strings.Contains(lower, "signer key missing") || strings.Contains(lower, "unknown status signing key") ||
+			(strings.Contains(lower, "key unknown") && !strings.Contains(lower, "signature invalid or kid unknown")) {
+			keyMissing = append(keyMissing, problem)
+			continue
+		}
+		hard = append(hard, problem)
+	}
+	return hard, keyMissing
 }

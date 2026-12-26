@@ -611,7 +611,8 @@ func TestP4BOfflineStatusAgeReport(t *testing.T) {
 }
 
 // P4-B (P4-R08 CLI): evidence verify prints status age/max-age; past max-age
-// prints VALID_AT_DECISION_TIME (never plain VERIFIED) and exits 3.
+// prints VALID_AT_DECISION_TIME (never plain VERIFIED), exits 2 by default
+// and 0 with --historical (authority_now label retained).
 func TestP4BEvidenceVerifyPrintsStatusAge(t *testing.T) {
 	demo, err := buildDemoLedger()
 	if err != nil {
@@ -631,7 +632,7 @@ func TestP4BEvidenceVerifyPrintsStatusAge(t *testing.T) {
 	if err := WriteBundle(path, bundle); err != nil {
 		t.Fatal(err)
 	}
-	stdout, _, code := runCLI(t, "evidence", "verify", "--file", path)
+	stdout, _, code := runCLI(t, "evidence", "verify", "--self-consistent", "--file", path)
 	if !strings.Contains(stdout, "VALID_AT_DECISION_TIME") {
 		t.Fatalf("past-max-age verify did not print VALID_AT_DECISION_TIME: %s", stdout)
 	}
@@ -641,8 +642,19 @@ func TestP4BEvidenceVerifyPrintsStatusAge(t *testing.T) {
 	if strings.Contains(stdout, "evidence bundle VERIFIED (") {
 		t.Fatalf("past-max-age bundle printed plain VERIFIED: %s", stdout)
 	}
-	if code != 3 {
-		t.Fatalf("exit = %d want 3 (valid at decision time, not current)", code)
+	if code != 2 {
+		t.Fatalf("exit = %d want 2 (UNVERIFIED: authority-now claim refused by default)", code)
+	}
+	if !strings.Contains(stdout, "authority_now=VALID_AT_DECISION_TIME") {
+		t.Fatalf("authority_now label missing: %s", stdout)
+	}
+	// With --historical the historical verdict may succeed, still labeled.
+	stdoutH, _, codeH := runCLI(t, "evidence", "verify", "--self-consistent", "--historical", "--file", path)
+	if codeH != 0 {
+		t.Fatalf("--historical exit = %d want 0: %s", codeH, stdoutH)
+	}
+	if !strings.Contains(stdoutH, "authority_now=VALID_AT_DECISION_TIME") {
+		t.Fatalf("--historical lost authority_now label: %s", stdoutH)
 	}
 	// Fresh token: current, plain verdict, exit 0 path unchanged.
 	freshTok := mustStatusToken(t, demo.signer, []int{StatusValid, StatusValid}, int(now.Unix()), 1)
@@ -654,7 +666,7 @@ func TestP4BEvidenceVerifyPrintsStatusAge(t *testing.T) {
 	if err := WriteBundle(path2, bundle2); err != nil {
 		t.Fatal(err)
 	}
-	stdout2, _, code2 := runCLI(t, "evidence", "verify", "--file", path2)
+	stdout2, _, code2 := runCLI(t, "evidence", "verify", "--self-consistent", "--file", path2)
 	if code2 != 0 || !strings.Contains(stdout2, "status_age=") {
 		t.Fatalf("fresh verify exit=%d out=%s", code2, stdout2)
 	}

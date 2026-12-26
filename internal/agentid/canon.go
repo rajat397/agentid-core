@@ -247,7 +247,16 @@ func DecodeJSON(data []byte) (any, error) {
 // decodeJSONValue reads one value token by token. Objects are built here, not
 // by the stdlib map decoder, so a repeated key is an error instead of a
 // last-wins overwrite at any nesting depth.
+const maxJSONDepth = 512
+
 func decodeJSONValue(decoder *json.Decoder) (any, error) {
+	return decodeJSONValueDepth(decoder, 0)
+}
+
+func decodeJSONValueDepth(decoder *json.Decoder, depth int) (any, error) {
+	if depth > maxJSONDepth {
+		return nil, fmt.Errorf("PR-E004: JSON nesting exceeds depth %d", maxJSONDepth)
+	}
 	token, err := decoder.Token()
 	if err != nil {
 		return nil, err
@@ -272,7 +281,7 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 			if _, duplicate := object[key]; duplicate {
 				return nil, fmt.Errorf("PR-E002: duplicate object key %q", key)
 			}
-			value, err := decodeJSONValue(decoder)
+			value, err := decodeJSONValueDepth(decoder, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -287,7 +296,7 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 		// CanonicalJSON, never become null.
 		list := []any{}
 		for decoder.More() {
-			value, err := decodeJSONValue(decoder)
+			value, err := decodeJSONValueDepth(decoder, depth+1)
 			if err != nil {
 				return nil, err
 			}

@@ -2,6 +2,8 @@
 
 # P14. Anyone can verify offline, and re-derive the verdict
 
+**Rev 2026-12-26 (P14-A):** shipped: exit precedence 1>2>3>0 with `--historical` (authority_now labeled, exit 0 only with flag); key-trust modes (pinned / self-consistency explicit / default UNVERIFIED with not_checked signer_keys); missing-key problems classify to UNVERIFIED not INVALID; bundle verdict re-derivation (VF-E007: envelope recompute + shared Validate core, authority-escalation diffs only); loader bounds (32MiB bundle, 256MiB sink, JSON depth 512, kid filename sanitization); zero-network recording-server falsifier. Remaining: full CheckReport struct for bundle path (checked/not_checked lists beyond CLI lines), unknown bundle-version explicit-unsupported verdict shaping, HTTP exit-code equivalence.
+
 **Rev 2026-12-22:** UNVERIFIED gets exit code 2 (never 0); `VALID_AT_DECISION_TIME` is a required report field and "refused" is defined as refusing the authority-now claim only (adversarial review findings 8, 9).
 
 **Rev 2026-12-22 (round 3):** R07 now makes the verdict and the exit code agree for `VALID_AT_DECISION_TIME`: without `--historical` the reported verdict is UNVERIFIED (exit 2), never VERIFIED; with it, exit 0 while the report still labels the authority as historical (pass-3 P3-13).
@@ -105,14 +107,14 @@ The verifier runs entirely on the auditor's machine. The bundle is minimized to 
 |---|---|---|
 | P14-R01 | `shipped` | Offline bundles + CLI/HTTP verifier; no network in verification by construction (point file §9; LIMITATIONS S2-12/S2-13). Tests asserting zero requests are the evidence to check. |
 | P14-R02 | `partial` | Check-report discipline is designed; `not_checked` handling is partial (`agentid_mismatch` no mismatch observed is not full reconciliation - LIMITATIONS). |
-| P14-R03 | `target` | Verdict re-derivation (V3) is not shipped (open question 10 in 90-CLOSING: inputs for stateful predicates). |
+| P14-R03 | `shipped` | Bundle verification re-derives each allowed intent verdict with the gate's Validate core + envelope recompute (VF-E007); stateful-class diffs (approval/budget/sum) excluded by design, conservative diffs not failures. |
 | P14-R04 | `partial` | Strict parsers and bounded input exist in places (`VerifyEvidenceBundle`, 1 MiB bounds on template/control-plane fetch); full bundle hardening is not evidenced. |
 | P14-R05 | `shipped` | `VerifyEvidenceBundleTrustedKeys` + `--keys` ship (LIMITATIONS S2-13). |
-| P14-R06 | `partial` | Time policy partial: `MaxClockSkew` not fully checked; status-age reporting is target (LIMITATION S2-18). |
-| P14-R07 | `partial` | Exit codes 0/1/3 ship; `evidence verify` exits 3 on pending PQ (LIMITATION "PQ pending verdict"). Exit 2 for UNVERIFIED and the `--historical` distinction are target. |
+| P14-R06 | `shipped` | authority_now reported (CURRENT/VALID_AT_DECISION_TIME/UNKNOWN); past max-age refuses authority-now claim (UNVERIFIED exit 2 default, VERIFIED label-retained with --historical); revoked/unverifiable -> UNKNOWN. |
+| P14-R07 | `shipped` | Precedence 1>2>3>0 implemented and falsified (helper table + CLI stale/historical/missing-key/tampered cases); exit 3 reserved for VERIFIED_PRIMARY_PQ_PENDING. |
 | P14-R08 | `partial` | Unknown version handling is not uniformly recorded; `VerifyEvidenceBundle rejects missing id` ships (S2-04). |
-| P14-R09 | `partial` | Missing-key behavior is not fully recorded as UNVERIFIED across paths. |
-| P14-R10 | `target` | Shared sans-IO core is proposed (A6), not shipped. |
+| P14-R09 | `partial` | CLI bundle path: missing-key problems classify to not_checked + UNVERIFIED exit 2 (falsified); HTTP receipt path still folds missing keys into invalid verdict (documented residual). |
+| P14-R10 | `partial` | Bundle re-derivation shares the gate Validate core (falsified by VF-E007 tamper case); HTTP receipt verifier remains check-based (no re-derivation) — documented divergence. |
 
 ## P14.11 Open questions
 

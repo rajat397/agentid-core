@@ -201,7 +201,7 @@ func TestCLICommands(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "wrote") {
 		t.Fatalf("evidence export failed: %d %s", code, out)
 	}
-	out, _, code = runCLI(t, "evidence", "verify", "--file", bundlePath)
+	out, _, code = runCLI(t, "evidence", "verify", "--self-consistent", "--file", bundlePath)
 	if code != 0 || !strings.Contains(out, "VERIFIED") {
 		t.Fatalf("evidence verify failed: %d %s", code, out)
 	}

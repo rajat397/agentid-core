@@ -36,7 +36,7 @@ BUNDLE="$(echo "${QS_OUT}" | sed -n 's/^bundle: //p' | head -1)"
 pass "quickstart enforces and verifies offline"
 
 # Gate 4: the exported evidence bundle verifies with the standalone command.
-"${BIN}" evidence verify --file "${BUNDLE}" || fail "evidence verify"
+"${BIN}" evidence verify --self-consistent --file "${BUNDLE}" || fail "evidence verify"
 pass "evidence bundle verifies"
 
 # Gate 5: classical + PQ signatures verify on a real crosstest artifact.

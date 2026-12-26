@@ -294,8 +294,11 @@ func (l *Ledger) appendToSink(receipt *Receipt) error {
 // LoadLedgerFromSinkDir reloads receipts written by a sink into a fresh
 // ledger with chain validation (Append enforces prev_hash + full ids).
 // The returned ledger keeps the same SinkDir so appends continue the chain.
+// maxSinkBytes bounds untrusted sink reads (P14-R04).
+const maxSinkBytes = 256 << 20
+
 func LoadLedgerFromSinkDir(dir string) (*Ledger, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "receipts.jsonl"))
+	data, err := readBoundedFile(filepath.Join(dir, "receipts.jsonl"), maxSinkBytes)
 	if err != nil {
 		return nil, err
 	}

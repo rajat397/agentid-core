@@ -183,7 +183,7 @@ func TestEvidenceVerifyReportsPQBothLegs(t *testing.T) {
 	if _, _, code := runCLI(t, "evidence", "export", "--demo", "--out", bundlePath); code != 0 {
 		t.Fatalf("export exit %d", code)
 	}
-	stdout, errOut, code := runCLI(t, "evidence", "verify", "--file", bundlePath)
+	stdout, errOut, code := runCLI(t, "evidence", "verify", "--self-consistent", "--file", bundlePath)
 	if code != 0 {
 		t.Fatalf("verify exit %d stdout=%s stderr=%s", code, stdout, errOut)
 	}

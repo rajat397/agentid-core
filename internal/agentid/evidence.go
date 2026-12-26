@@ -77,8 +77,27 @@ func EvidenceBundleFromMap(raw map[string]any) (EvidenceBundle, error) {
 	}, nil
 }
 
+// maxBundleBytes bounds untrusted bundle reads (P14-R04).
+const maxBundleBytes = 32 << 20
+
+func readBoundedFile(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("file %s exceeds size bound %d bytes", path, maxBytes)
+	}
+	return data, nil
+}
+
 func VerifyEvidenceBundleFile(path string) (bool, []string) {
-	data, err := os.ReadFile(path)
+	data, err := readBoundedFile(path, maxBundleBytes)
 	if err != nil {
 		return false, []string{err.Error()}
 	}
@@ -218,13 +237,18 @@ func VerifyEvidenceBundle(bundle EvidenceBundle) []string {
 			continue
 		}
 		delegations[delegation.ID] = delegation
-		if !VerifySignature(delegation.Signature.Alg,
+		if bundle.SignerKeys[delegation.Signature.Kid] == "" {
+			problems = append(problems, fmt.Sprintf("delegation[%d] signer key missing (kid %s)", i, delegation.Signature.Kid))
+		} else if !VerifySignature(delegation.Signature.Alg,
 			bundle.SignerKeys[delegation.Signature.Kid],
 			delegation.UnsignedBody(), delegation.Signature.Value) {
 			problems = append(problems, fmt.Sprintf("delegation[%d] primary signature invalid", i))
 		}
 		for j, signature := range delegation.Signatures {
-			if !VerifySignature(signature.Alg, bundle.SignerKeys[signature.Kid],
+			if bundle.SignerKeys[signature.Kid] == "" {
+				problems = append(problems, fmt.Sprintf(
+					"delegation[%d] additional signature[%d] signer key missing (kid %s)", i, j, signature.Kid))
+			} else if !VerifySignature(signature.Alg, bundle.SignerKeys[signature.Kid],
 				delegation.UnsignedBody(), signature.Value) {
 				problems = append(problems, fmt.Sprintf(
 					"delegation[%d] additional signature[%d] invalid", i, j))
@@ -256,6 +280,7 @@ func VerifyEvidenceBundle(bundle EvidenceBundle) []string {
 		}
 	}
 	problems = append(problems, ledger.VerifyChain(bundle.SignerKeys)...)
+	problems = append(problems, rederiveBundleVerdicts(bundle, ledger, delegations, profile)...)
 
 	for i, anchor := range bundle.Anchors {
 		problems = append(problems, prefixProblems(
@@ -496,7 +521,7 @@ func WriteBundle(path string, bundle EvidenceBundle) error {
 
 // LoadEvidenceBundle reads a bundle from disk.
 func LoadEvidenceBundle(path string) (EvidenceBundle, error) {
-	data, err := os.ReadFile(path)
+	data, err := readBoundedFile(path, maxBundleBytes)
 	if err != nil {
 		return EvidenceBundle{}, err
 	}
@@ -636,6 +661,9 @@ func ExportAuditBundle(dir string) error {
 		return err
 	}
 	for kid, material := range bundle.SignerKeys {
+		if !validKeyID(kid) {
+			return fmt.Errorf("signer key id %q is not a safe filename", kid)
+		}
 		if len(material) > 1000 || strings.Contains(material, "BEGIN PUBLIC KEY") {
 			if err := os.WriteFile(filepath.Join(dir, "signer-keys", kid+".pub"), []byte(material), 0o644); err != nil {
 				return err
@@ -646,7 +674,8 @@ func ExportAuditBundle(dir string) error {
 
 Offline verification (no network, no agentid service):
 
-    agentid evidence verify --file evidence-bundle.json
+    agentid evidence verify --self-consistent --file evidence-bundle.json
+    (or pin trusted keys: agentid evidence verify --keys trusted-keys.json --file evidence-bundle.json)
 
 The bundle contains receipts, delegation, profile, signer public keys and
 status tokens. signer-keys/ holds public material only (0644). Never
@@ -677,4 +706,93 @@ func VerifyEvidenceBundleTrustedKeys(bundle EvidenceBundle, trustedKeys map[stri
 	// strict no-self-crafted: replace bundle keys with trusted
 	bundle.SignerKeys = trusted
 	return VerifyEvidenceBundle(bundle)
+}
+
+// rederiveBundleVerdicts re-derives each intent verdict from the bundled
+// delegations+profile with the gate's own Validate core (P14-R03/R10:
+// sans-IO shared core). Only authority-escalation diffs fail verification
+// (recorded allow, re-derived deny for non-stateful reasons): conservative
+// diffs and stateful-predicate divergences (approval consumption, budget
+// windows, sum_max state) are not proof of forgery and are left to the
+// operator-facing simulate report.
+func rederiveBundleVerdicts(bundle EvidenceBundle, ledger *Ledger, delegations map[string]Delegation, profile Profile) []string {
+	var problems []string
+	chainFor := func(leafID string) ([]Delegation, []byte, bool) {
+		leaf, ok := delegations[leafID]
+		if !ok {
+			return nil, nil, false
+		}
+		var reversed []Delegation
+		current := leaf
+		for {
+			reversed = append(reversed, current)
+			parentID, _ := current.ParentDelegationID.(string)
+			if parentID == "" {
+				break
+			}
+			parent, ok := delegations[parentID]
+			if !ok {
+				return nil, nil, false
+			}
+			current = parent
+		}
+		chain := make([]Delegation, 0, len(reversed))
+		for i := len(reversed) - 1; i >= 0; i-- {
+			chain = append(chain, reversed[i])
+		}
+		root := chain[0]
+		rootPEM := bundle.SignerKeys[root.Signature.Kid]
+		if rootPEM == "" {
+			return nil, nil, false
+		}
+		return chain, []byte(rootPEM), true
+	}
+	for _, receipt := range ledger.Receipts {
+		if _, isResult := receipt.Outcome["downstream_status"]; isResult {
+			continue
+		}
+		// Integrity first: retained-evidence envelope digest must recompute.
+		// (actionFromReceipt is integrity-gated and fails exactly on
+		// tampered evidence, so detect that here as VF-E007.)
+		if recomputed, ok := envelopeDigestFromReceipt(receipt); ok && recomputed != stringField(receipt.Decision, "envelope_digest") {
+			problems = append(problems, fmt.Sprintf("VF-E007 receipt[%s] recorded envelope does not recompute (evidence tampered)", receipt.ID))
+			continue
+		}
+		if stringField(receipt.Decision, "result") != "allowed" {
+			continue
+		}
+		action, ok := actionFromReceipt(*receipt)
+		if !ok {
+			continue
+		}
+		chain, rootPEM, ok := chainFor(receipt.DelegationID)
+		if !ok {
+			continue
+		}
+		result := Validate(chain, action, profile, rootPEM, ValidationOptions{At: receipt.IssuedAt})
+		if result.Outcome == "valid" {
+			continue
+		}
+		reason := strings.ToLower(result.Reason)
+		if strings.Contains(reason, "approval") || strings.Contains(reason, "budget") || strings.Contains(reason, "sum") {
+			continue // stateful classes: simulate-only divergence, not forgery proof
+		}
+		problems = append(problems, fmt.Sprintf("VF-E007 receipt[%s] recorded allowed but re-derives deny: %s", receipt.ID, result.Reason))
+	}
+	return problems
+}
+
+// validKeyID reports whether kid is safe to use as a filename component
+// (no separators, no traversal) for key export (P14-R04).
+func validKeyID(kid string) bool {
+	if kid == "" || strings.HasPrefix(kid, ".") || strings.Contains(kid, "..") {
+		return false
+	}
+	for _, r := range kid {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }

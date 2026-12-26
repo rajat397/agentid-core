@@ -110,12 +110,12 @@ func TestP4CEvidenceVerifyRevokedVerdict(t *testing.T) {
 	if err := WriteBundle(path, bundle); err != nil {
 		t.Fatal(err)
 	}
-	stdout, _, code := runCLI(t, "evidence", "verify", "--file", path)
-	if code == 0 {
-		t.Fatalf("revoked bundle exited 0: %s", stdout)
+	stdout, _, code := runCLI(t, "evidence", "verify", "--self-consistent", "--file", path)
+	if code != 2 {
+		t.Fatalf("revoked bundle exit=%d want 2 (UNVERIFIED, authority-now refused): %s", code, stdout)
 	}
-	if !strings.Contains(stdout, "evidence bundle REVOKED (") {
-		t.Fatalf("revoked bundle lacks distinct REVOKED verdict: %s", stdout)
+	if !strings.Contains(stdout, "UNVERIFIED") || !strings.Contains(stdout, "authority_now=UNKNOWN") {
+		t.Fatalf("revoked bundle lacks UNVERIFIED/UNKNOWN authority reporting: %s", stdout)
 	}
 	if strings.Contains(stdout, "evidence bundle VERIFIED (") {
 		t.Fatalf("revoked bundle printed VERIFIED: %s", stdout)
