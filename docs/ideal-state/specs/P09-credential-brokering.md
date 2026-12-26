@@ -99,7 +99,7 @@ Secrets are never written to evidence. Receipts carry lease id/digest. Provider 
 | Requirement | Today | Source / gap |
 |---|---|---|
 | P9-R01 | `shipped` | Broker/gate holds credentials; executor path never exposes them; wrap scrub + response redaction falsified (compromised-agent env inspection finds nothing on brokered paths). |
-| P9-R02 | `shipped` | Deny issues no lease and opens no connection (falsified); per-call leases bind the envelope digest, session leases bind the session id (Q-E007); lease failure after allow leaves the approval unconsumed and budget released (`not_executed`). |
+| P9-R02 | `shipped` | Deny issues no lease and opens no connection (falsified); per-call leases bind the envelope digest, session leases bind the session id (Q-E007; the deprecated legacy-bound Issue/SecretFor API resolves by scope check only and is excluded from this claim — the gate never uses it); lease failure after allow leaves the approval unconsumed and budget released (`not_executed`). |
 | P9-R03 | `shipped` | Exact-match scope checks (no prefix tricks); binding mismatch denies Q-E007. |
 | P9-R04 | `partial` | TTL clamps to min(requested, mandate session-scope cap, broker MaxTTL, per-tool downstream max). Limits: downstream max TTL is operator-declared per tool; mandate scope caps are coded classes (per_call 1m/session 5m/task 1h), not per-mandate durations. |
 | P9-R05 | `shipped` | Static-key custody via broker/gate execution or injection-at-call-time; docs state broker-side enforcement only (`docs/reference/coverage-evidence.md`, this spec). |

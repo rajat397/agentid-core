@@ -118,6 +118,11 @@ func (b *LeaseBroker) leasesPath() string { return b.Dir + "/leases.json" }
 // returned: lease issuance and revocation must not report success when
 // their evidence record was not persisted (P9-R06/R10).
 func (b *LeaseBroker) persistLocked() error {
+	if b.loadErr != nil {
+		// Never overwrite a corrupt store: refuse to persist over evidence
+		// we could not load (revocations would be silently dropped).
+		return b.loadErr
+	}
 	if b.Dir == "" {
 		return nil
 	}
@@ -139,7 +144,9 @@ func (b *LeaseBroker) persistLocked() error {
 		return err
 	}
 	// Atomic publish: temp file in the same dir, fsync, rename.
-	tmpPath := b.leasesPath() + ".tmp"
+	var randBytes [4]byte
+	_, _ = rand.Read(randBytes[:])
+	tmpPath := fmt.Sprintf("%s.tmp-%d-%x", b.leasesPath(), os.Getpid(), randBytes)
 	tmpFile, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
@@ -271,6 +278,9 @@ func (b *LeaseBroker) issueLocked(system, action string, actions []string, crede
 }
 
 func (b *LeaseBroker) issueBoundLocked(system, action string, actions []string, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
+	if b.loadErr != nil {
+		return Lease{}, b.loadErr
+	}
 	if binding.Kind == "" || binding.Value == "" {
 		return Lease{}, errors.New("lease binding required (envelope digest or session id)")
 	}
@@ -481,16 +491,35 @@ func (b *LeaseBroker) Revoke(leaseID string) (bool, error) {
 func (b *LeaseBroker) RevokeSystem(system string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	prevSystemRevoked := b.revoked[system]
+	prevSystemRevokedAt := b.revokedAt[system]
+	type leaseSnapshot struct {
+		rec       *leaseRecord
+		revoked   bool
+		revokedAt *time.Time
+	}
+	var changed []leaseSnapshot
 	b.revoked[system] = true
 	b.revokedAt[system] = true
 	now := b.now()
 	for _, rec := range b.leases {
 		if rec.lease.System == system && !rec.lease.Revoked {
+			changed = append(changed, leaseSnapshot{rec: rec, revoked: rec.lease.Revoked, revokedAt: rec.lease.RevokedAt})
 			rec.lease.Revoked = true
 			rec.lease.RevokedAt = &now
 		}
 	}
-	return b.persistLocked()
+	if err := b.persistLocked(); err != nil {
+		// Roll back: a failed system revocation must stay retryable.
+		b.revoked[system] = prevSystemRevoked
+		b.revokedAt[system] = prevSystemRevokedAt
+		for _, snap := range changed {
+			snap.rec.lease.Revoked = snap.revoked
+			snap.rec.lease.RevokedAt = snap.revokedAt
+		}
+		return err
+	}
+	return nil
 }
 
 // Leases returns snapshots of all leases ever issued (test/ops surface).
