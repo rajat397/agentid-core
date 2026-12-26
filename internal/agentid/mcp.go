@@ -346,9 +346,18 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			return nil, errors.New("break_glass requires dual control and review_required")
 		}
 	}
-	for _, tool := range config.Tools {
-		if tool.Effect != "" && !validEffectClass(tool.Effect) {
-			return nil, fmt.Errorf("TL-E002: tool %q effect class %q not in closed set (read|write|spend|deploy|delete|export|privilege)", tool.Name, tool.Effect)
+	config.Tools = append([]ToolMapping{}, config.Tools...)
+	for i := range config.Tools {
+		if config.Tools[i].Effect == "" {
+			// Fail-closed default (P16 §P16.3): empty effect registers as
+			// write, unless the operator-declared stage is read.
+			if config.Tools[i].Stage == StageRead {
+				config.Tools[i].Effect = "read"
+			} else {
+				config.Tools[i].Effect = "write"
+			}
+		} else if !validEffectClass(config.Tools[i].Effect) {
+			return nil, fmt.Errorf("TL-E002: tool %q effect class %q not in closed set (read|write|spend|deploy|delete|export|privilege)", config.Tools[i].Name, config.Tools[i].Effect)
 		}
 	}
 	if config.Mode == OperatorModeShadow && config.ShadowExpiresAt == "" {

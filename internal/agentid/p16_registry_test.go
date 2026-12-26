@@ -178,3 +178,82 @@ func TestP16MandateEffectSelectorsValidated(t *testing.T) {
 		t.Fatalf("deny selector compile code=%d err=%s, want closed-set refusal", code, errOut)
 	}
 }
+
+// P16-R06 persistence: drift state survives a store reload; stable
+// re-registration then reclassifies.
+func TestP16DriftSurvivesReload(t *testing.T) {
+	dir := t.TempDir()
+	store := NewRegistrationStore(dir)
+	base := ToolRegistration{
+		HarnessID: "wrap", Server: "srv", ToolName: "lookup",
+		SchemaDigest: "sha256:aaa", Effect: "write", Stage: StageSideEffect,
+		Source: "auto", Provenance: ProvenanceUntrusted,
+		DiscoveredAt: time.Now().UTC().Format(timeLayout),
+	}
+	if err := store.Apply(base, nil); err != nil {
+		t.Fatal(err)
+	}
+	drifted := base
+	drifted.SchemaDigest = "sha256:bbb"
+	if err := store.Apply(drifted, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !store.IsDrifted("wrap", "srv", "lookup") {
+		t.Fatal("not drifted before reload")
+	}
+	reloaded := NewRegistrationStore(dir)
+	if !reloaded.IsDrifted("wrap", "srv", "lookup") {
+		t.Fatal("drift did not survive reload (restart silently unblocks)")
+	}
+	if err := reloaded.Apply(drifted, nil); err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.IsDrifted("wrap", "srv", "lookup") || len(reloaded.Active()) != 1 {
+		t.Fatal("stable sighting after reload did not reclassify")
+	}
+	// Drifted-then-removed: tombstone record carries the tool fields.
+	store2 := NewRegistrationStore("")
+	if err := store2.Apply(base, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store2.Apply(drifted, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store2.Tombstone("wrap", "srv", "lookup", time.Now().UTC().Format(timeLayout)); err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range store2.Inventory() {
+		if record.TombstonedAt != "" && (record.ToolName == "" || record.SchemaDigest == "") {
+			t.Fatalf("blank tombstone record synthesized: %+v", record)
+		}
+	}
+}
+
+// P16-R02: empty effect fills fail-closed write at construction; unsigned
+// records cannot claim trusted provenance.
+func TestP16EmptyEffectFillsWriteAndProvenanceForced(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Tools = append([]ToolMapping{}, w.config.Tools...)
+	cfg.Tools[0].Effect = ""
+	w2, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w2.config.Tools[0].Effect; got != "write" {
+		t.Fatalf("empty effect filled as %q, want fail-closed write", got)
+	}
+	store := NewRegistrationStore("")
+	rec := ToolRegistration{
+		HarnessID: "wrap", Server: "srv", ToolName: "claimed_trusted",
+		SchemaDigest: "sha256:aaa", Effect: "read", Stage: StageRead,
+		Source: "auto", Provenance: ProvenanceTrusted,
+	}
+	if err := store.Apply(rec, nil); err != nil {
+		t.Fatal(err)
+	}
+	active := store.Active()
+	if len(active) != 1 || active[0].Provenance != ProvenanceUntrusted {
+		t.Fatalf("unsigned record provenance = %+v, want forced untrusted", active)
+	}
+}

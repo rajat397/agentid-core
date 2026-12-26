@@ -70,7 +70,7 @@ func configCheckFixture(t *testing.T, mutate func(map[string]any)) string {
 		"tools": []any{map[string]any{
 			"name": "buy_ads", "action": "ad.credit.purchase", "system": "meta-ads",
 			"resource_type": "ad_credit_account", "stage": "side_effect",
-			"provenance": "trusted", "credential_env": "META_ADS_TOKEN",
+			"provenance": "trusted", "credential_env": "META_ADS_TOKEN", "effect": "spend",
 			"allowed_args":      []any{"amount", "currency"},
 			"downstream_url":    "https://example.invalid/tools/purchase",
 			"downstream_method": "POST",

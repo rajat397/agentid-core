@@ -53,6 +53,7 @@ type RegistrationStore struct {
 	drifted   map[string]string // key -> drifted schema digest
 	active    map[string]ToolRegistration
 	byKeyList map[string][]int
+	loadErr   error
 }
 
 // NewRegistrationStore creates a store; when dir is non-empty it loads
@@ -65,15 +66,26 @@ func NewRegistrationStore(dir string) *RegistrationStore {
 	}
 	if dir != "" {
 		store.path = filepath.Join(dir, "registrations.json")
-		if data, err := readBoundedFile(store.path, maxBundleBytes); err == nil {
-			if value, derr := DecodeJSON(data); derr == nil {
-				for _, raw := range AsSlice(value) {
-					var rec ToolRegistration
-					if err := decodeRegistration(AsMap(raw), &rec); err == nil {
-						store.appendLocked(rec)
-					}
-				}
+		data, err := readBoundedFile(store.path, maxBundleBytes)
+		switch {
+		case err == nil:
+			value, derr := DecodeJSON(data)
+			if derr != nil {
+				store.loadErr = derr
+				break
 			}
+			for _, raw := range AsSlice(value) {
+				var rec ToolRegistration
+				if derr := decodeRegistration(AsMap(raw), &rec); derr != nil {
+					store.loadErr = derr
+					break
+				}
+				store.applyStateLocked(rec)
+			}
+		case os.IsNotExist(err):
+			// fresh store
+		default:
+			store.loadErr = err
 		}
 	}
 	return store
@@ -101,17 +113,36 @@ func decodeRegistration(m map[string]any, rec *ToolRegistration) error {
 	return nil
 }
 
-func (s *RegistrationStore) appendLocked(rec ToolRegistration) {
+// applyStateLocked folds one record into active/drifted state. Used by
+// Apply (post-validation) and by load replay, so drift survives restart.
+func (s *RegistrationStore) applyStateLocked(rec ToolRegistration) {
 	s.records = append(s.records, rec)
 	idx := len(s.records) - 1
 	s.byKeyList[rec.key()] = append(s.byKeyList[rec.key()], idx)
-	if rec.TombstonedAt == "" {
-		if _, drifted := s.drifted[rec.key()]; !drifted {
-			s.active[rec.key()] = rec
-		}
-	} else {
-		delete(s.active, rec.key())
+	key := rec.key()
+	if rec.TombstonedAt != "" {
+		delete(s.active, key)
+		delete(s.drifted, key)
+		return
 	}
+	if current, ok := s.active[key]; ok {
+		if current.SchemaDigest == rec.SchemaDigest {
+			return // idempotent
+		}
+		s.drifted[key] = rec.SchemaDigest
+		delete(s.active, key)
+		return
+	}
+	if digest, drifted := s.drifted[key]; drifted {
+		if digest == rec.SchemaDigest {
+			delete(s.drifted, key)
+			s.active[key] = rec
+		} else {
+			s.drifted[key] = rec.SchemaDigest
+		}
+		return
+	}
+	s.active[key] = rec
 }
 
 // Apply registers (or re-registers) a tool. A schema-digest change against
@@ -120,6 +151,9 @@ func (s *RegistrationStore) appendLocked(rec ToolRegistration) {
 // verify against trustedKeys (TL-E004); unsigned auto records apply with
 // untrusted provenance only.
 func (s *RegistrationStore) Apply(rec ToolRegistration, trustedKeys map[string]string) error {
+	if s.loadErr != nil {
+		return fmt.Errorf("registration store load failed (fail-closed): %w", s.loadErr)
+	}
 	if rec.Effect != "" && !validEffectClass(rec.Effect) {
 		return fmt.Errorf("TL-E002: effect class %q not in closed set", rec.Effect)
 	}
@@ -132,6 +166,9 @@ func (s *RegistrationStore) Apply(rec ToolRegistration, trustedKeys map[string]s
 			return fmt.Errorf("TL-E004: registration signature invalid or untrusted key")
 		}
 		rec.Provenance = ProvenanceTrusted
+	} else {
+		// Unsigned records can never claim trusted provenance.
+		rec.Provenance = ProvenanceUntrusted
 	}
 	if rec.DiscoveredAt == "" {
 		rec.DiscoveredAt = time.Now().UTC().Format(timeLayout)
@@ -139,30 +176,10 @@ func (s *RegistrationStore) Apply(rec ToolRegistration, trustedKeys map[string]s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := rec.key()
-	if current, ok := s.active[key]; ok && current.SchemaDigest != rec.SchemaDigest {
-		if _, already := s.drifted[key]; !already {
-			s.drifted[key] = rec.SchemaDigest
-			delete(s.active, key)
-			s.appendLocked(rec) // drift-marker record retained in inventory
-			return s.persistLocked()
-		}
-	}
-	if _, drifted := s.drifted[key]; drifted {
-		if s.drifted[key] == rec.SchemaDigest {
-			// Second sighting at the new digest: reclassified active.
-			delete(s.drifted, key)
-			s.appendLocked(rec)
-			return s.persistLocked()
-		}
-		// Still drifting at a third digest: stay blocked, update marker.
-		s.drifted[key] = rec.SchemaDigest
-		s.appendLocked(rec)
-		return s.persistLocked()
-	}
 	if current, ok := s.active[key]; ok && current.SchemaDigest == rec.SchemaDigest {
-		return nil // idempotent re-registration at same digest
+		return nil // idempotent re-registration at same digest (no append)
 	}
-	s.appendLocked(rec)
+	s.applyStateLocked(rec)
 	return s.persistLocked()
 }
 
@@ -172,17 +189,21 @@ func (s *RegistrationStore) Tombstone(harnessID, server, toolName, at string) er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := harnessID + "|" + server + "|" + toolName
-	current, ok := s.active[key]
-	if !ok {
-		if _, drifted := s.drifted[key]; !drifted {
-			return nil // already gone; idempotent
-		}
-		delete(s.drifted, key)
+	var current ToolRegistration
+	found := false
+	if active, ok := s.active[key]; ok {
+		current, found = active, true
+	} else if idxs := s.byKeyList[key]; len(idxs) > 0 {
+		current, found = s.records[idxs[len(idxs)-1]], true
+	}
+	if !found {
+		return nil // already gone; idempotent
 	}
 	current.TombstonedAt = at
 	s.records = append(s.records, current)
 	s.byKeyList[key] = append(s.byKeyList[key], len(s.records)-1)
 	delete(s.active, key)
+	delete(s.drifted, key)
 	return s.persistLocked()
 }
 
@@ -239,10 +260,29 @@ func (s *RegistrationStore) persistLocked() error {
 		return err
 	}
 	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		return err
+	}
+	if dirFile, derr := os.Open(filepath.Dir(s.path)); derr == nil {
+		_ = dirFile.Sync()
+		_ = dirFile.Close()
+	}
+	return nil
 }
 
 var _ = strings.Contains

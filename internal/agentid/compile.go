@@ -756,6 +756,13 @@ func canonicalTools(tools []ToolMapping) ([]ToolMapping, error) {
 		if !StageIsValid(tools[i].Stage) {
 			return nil, fmt.Errorf("tools: tool %q stage must be one of plan, read, write, side_effect", tools[i].Name)
 		}
+		if tools[i].Effect == "" {
+			if tools[i].Stage == StageRead {
+				tools[i].Effect = "read" // operator-declared read stage (P16 §P16.3)
+			} else {
+				tools[i].Effect = "write" // fail-closed default (P16 §P16.3)
+			}
+		}
 		if tools[i].Effect != "" && !validEffectClass(tools[i].Effect) {
 			return nil, fmt.Errorf("tools: tool %q effect class %q not in closed set (read|write|spend|deploy|delete|export|privilege)", tools[i].Name, tools[i].Effect)
 		}
