@@ -116,6 +116,11 @@ func MintTombstone(ledger *Ledger, signer Signer, tb Tombstone, hold *HoldManife
 	} else if expectedSubject != "" && tb.SubjectRef != expectedSubject {
 		return nil, fmt.Errorf("EV-E003: tombstone subject_ref %q does not match target principal_ref digest %q", tb.SubjectRef, expectedSubject)
 	}
+	if hold != nil && expectedSubject == "" {
+		// Legacy target predating principal_ref stamping: coverage cannot
+		// be derived, so a presented hold refuses fail-closed.
+		return nil, fmt.Errorf("EV-E003: erasure refused: target receipt has no principal_ref to check hold coverage against")
+	}
 	if hold != nil {
 		if err := VerifyHoldManifest(*hold, holdKeys); err != nil {
 			return nil, fmt.Errorf("EV-E003: erasure refused under unverified hold manifest: %w", err)

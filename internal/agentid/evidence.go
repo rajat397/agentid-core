@@ -329,6 +329,31 @@ func VerifyEvidenceBundle(bundle EvidenceBundle) []string {
 						problems = append(problems, fmt.Sprintf("receipt[%d] EV-E004 field %q redacted beyond tombstone scope", i, key))
 					}
 				}
+				for key, value := range receipt.Resource {
+					if key == "attributes" || key == "principal_ref" {
+						continue
+					}
+					if value == "REDACTED" && !listed[key] {
+						problems = append(problems, fmt.Sprintf("receipt[%d] EV-E004 top-level field %q redacted beyond tombstone scope", i, key))
+					}
+				}
+				for _, raw := range AsSlice(receipt.Decision["constraints_evaluated"]) {
+					entry := AsMap(raw)
+					if entry["observed"] != "REDACTED" {
+						continue
+					}
+					path := stringField(entry, "path")
+					inScope := false
+					for field := range listed {
+						if strings.HasSuffix(path, "/"+field) {
+							inScope = true
+							break
+						}
+					}
+					if !inScope {
+						problems = append(problems, fmt.Sprintf("receipt[%d] EV-E004 evaluated %q redacted beyond tombstone scope", i, path))
+					}
+				}
 				for _, raw := range AsSlice(receipt.Decision["constraints_evaluated"]) {
 					entry := AsMap(raw)
 					path := stringField(entry, "path")

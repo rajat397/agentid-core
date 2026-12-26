@@ -433,3 +433,32 @@ func TestP15ConstructorRetentionRefusal(t *testing.T) {
 		t.Fatalf("constructor short-retention = %v, want shorter refusal", err)
 	}
 }
+
+// P15-R03 legacy: a target without principal_ref cannot prove hold
+// non-coverage, so a presented hold refuses fail-closed.
+func TestP15LegacyTargetHoldRefuses(t *testing.T) {
+	signer, _ := newSigner(t, "p15_legacy_signer")
+	ledger := &Ledger{}
+	legacy := p12SinkReceipt(t, signer, "x.do", stringsRepeatedZero, true)
+	legacy.Decision["result"] = "allowed"
+	if err := ledger.Append(legacy); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	hold := HoldManifest{Matter: "m", Custodian: "legal", SubjectRef: PseudonymousID("someone")}
+	sig, err := signer.Sign(hold.holdBody())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold.SignedBy = []Signature{sig}
+	tb := Tombstone{ReceiptID: legacy.ID, SubjectRef: PseudonymousID("someone-else"),
+		RedactedFields: []string{"system"}, Reason: "r", ExecutedBy: "p"}
+	if _, err := MintTombstone(ledger, signer, tb, &hold, signer.PublicKeys(), now); err == nil || !strings.Contains(err.Error(), "EV-E003") {
+		t.Fatalf("legacy-target erasure under hold = %v, want EV-E003 refusal", err)
+	}
+	// Without a presented hold, legacy erasure proceeds (subject recorded).
+	tb.SubjectRef = PseudonymousID("someone-else")
+	if _, err := MintTombstone(ledger, signer, tb, nil, nil, now); err != nil {
+		t.Fatalf("legacy erasure without hold refused: %v", err)
+	}
+}
