@@ -97,6 +97,10 @@ type Envelope struct {
 	ToolSchemaDigest   string
 	ToolManifestDigest string
 	PolicyDigest       string
+	// Flat-reconstruction-only fields (never in the digested ToMap):
+	// preserved so ToFlatAction reproduces the decided action shape.
+	ExternalRef       any
+	ApprovalRequestID any
 }
 
 // BuildEnvelope projects a flat action request into the canonical envelope.
@@ -119,6 +123,9 @@ func BuildEnvelope(request map[string]any) (Envelope, error) {
 		}
 	}
 	stage, _ := request["stage"].(string)
+	if err := validateOperatorFieldTypes(request); err != nil {
+		return Envelope{}, err
+	}
 	if err := synthesizeMoney(attributes); err != nil {
 		return Envelope{}, err
 	}
@@ -133,12 +140,14 @@ func BuildEnvelope(request map[string]any) (Envelope, error) {
 		},
 		Attributes:         attributes,
 		Nonce:              cloneAnyValue(request["nonce"]),
-		Actor:              stringValue(request["actor"]),
+		Actor:              actorIDValue(request["actor"]),
 		DelegationID:       stringValue(request["delegation_id"]),
 		Provenance:         stringListValue(request["provenance"]),
 		ToolSchemaDigest:   stringValue(request["tool_schema_digest"]),
 		ToolManifestDigest: stringValue(request["tool_manifest_digest"]),
 		PolicyDigest:       stringValue(request["policy_digest"]),
+		ExternalRef:        cloneAnyValue(request["external_ref"]),
+		ApprovalRequestID:  cloneAnyValue(request["approval_request_id"]),
 	}, nil
 }
 
@@ -298,8 +307,14 @@ func ParseEnvelope(m map[string]any) (Envelope, error) {
 	}
 	resource := AsMap(m["resource"])
 	rawAttrs := AsMap(m["attributes"])
+	if err := validateOperatorFieldTypes(m); err != nil {
+		return Envelope{}, err
+	}
 	attributes := make(map[string]any, len(rawAttrs))
 	for k, v := range rawAttrs {
+		if reservedAuthorityKeys[k] {
+			continue // canonical attributes never carry authority fields
+		}
 		attributes[k] = cloneAnyValue(v)
 	}
 	if err := synthesizeMoney(attributes); err != nil {
@@ -312,12 +327,14 @@ func ParseEnvelope(m map[string]any) (Envelope, error) {
 		Resource:           map[string]any{"type": resource["type"], "id": resource["id"]},
 		Attributes:         attributes,
 		Nonce:              cloneAnyValue(m["nonce"]),
-		Actor:              stringValue(m["actor"]),
+		Actor:              actorIDValue(m["actor"]),
 		DelegationID:       stringValue(m["delegation_id"]),
 		Provenance:         stringListValue(m["provenance"]),
 		ToolSchemaDigest:   stringValue(m["tool_schema_digest"]),
 		ToolManifestDigest: stringValue(m["tool_manifest_digest"]),
 		PolicyDigest:       stringValue(m["policy_digest"]),
+		ExternalRef:        cloneAnyValue(m["external_ref"]),
+		ApprovalRequestID:  cloneAnyValue(m["approval_request_id"]),
 	}, nil
 }
 
@@ -361,6 +378,12 @@ func (e Envelope) ToFlatAction() map[string]any {
 	if e.PolicyDigest != "" {
 		out["policy_digest"] = e.PolicyDigest
 	}
+	if e.ExternalRef != nil {
+		out["external_ref"] = cloneAnyValue(e.ExternalRef)
+	}
+	if e.ApprovalRequestID != nil {
+		out["approval_request_id"] = cloneAnyValue(e.ApprovalRequestID)
+	}
 	for key, value := range e.Attributes {
 		out[key] = cloneAnyValue(desynthesizeMoneyAttribute(key, value))
 	}
@@ -385,22 +408,31 @@ func desynthesizeMoneyAttribute(key string, value any) any {
 	if err != nil {
 		return value
 	}
-	return json.Number(formatMajorUnits(minor))
+	currency := strings.TrimSuffix(unit, "-minor")
+	decimals, derr := unitDecimals(currency)
+	if derr != nil {
+		return value // unknown scale: leave tagged form untouched (no silent corruption)
+	}
+	return json.Number(formatMajorUnits(minor, decimals))
 }
 
-func formatMajorUnits(minor int64) string {
+func formatMajorUnits(minor int64, decimals int) string {
 	sign := ""
 	if minor < 0 {
 		sign = "-"
 		minor = -minor
 	}
-	whole := minor / 100
-	frac := minor % 100
+	scale := int64(1)
+	for i := 0; i < decimals; i++ {
+		scale *= 10
+	}
+	whole := minor / scale
+	frac := minor % scale
 	if frac == 0 {
 		return sign + strconv.FormatInt(whole, 10)
 	}
 	fracStr := strconv.FormatInt(frac, 10)
-	if frac < 10 {
+	for len(fracStr) < decimals {
 		fracStr = "0" + fracStr
 	}
 	return sign + strconv.FormatInt(whole, 10) + "." + strings.TrimRight(fracStr, "0")
@@ -425,4 +457,52 @@ func CanonicalJSONorEmpty(v any) string {
 		return ""
 	}
 	return string(b)
+}
+
+// validateOperatorFieldTypes rejects non-string operator fields and
+// non-string provenance elements (EN-E001) instead of coercing them —
+// coercion would let 123 and "123" collide in the digest (P10-R01/R10).
+func validateOperatorFieldTypes(m map[string]any) error {
+	for _, key := range []string{"delegation_id", "policy_digest", "tool_schema_digest", "tool_manifest_digest"} {
+		if v, present := m[key]; present && v != nil {
+			if _, ok := v.(string); !ok {
+				return fmt.Errorf("EN-E001: envelope field %q must be a string", key)
+			}
+		}
+	}
+	// actor may be a bare id string or an AgentRef map with a string id.
+	if v, present := m["actor"]; present && v != nil {
+		switch actor := v.(type) {
+		case string:
+		case map[string]any:
+			if _, ok := actor["id"].(string); !ok {
+				return errors.New("EN-E001: envelope actor map must carry a string id")
+			}
+		default:
+			return errors.New("EN-E001: envelope field \"actor\" must be a string or AgentRef map")
+		}
+	}
+	switch prov := m["provenance"].(type) {
+	case nil, string, []string:
+	case []any:
+		for _, item := range prov {
+			if _, ok := item.(string); !ok {
+				return errors.New("EN-E001: provenance elements must be strings")
+			}
+		}
+	default:
+		return errors.New("EN-E001: provenance must be a string or array of strings")
+	}
+	return nil
+}
+
+// actorIDValue extracts the actor id from a string or AgentRef map.
+func actorIDValue(v any) string {
+	switch actor := v.(type) {
+	case string:
+		return actor
+	case map[string]any:
+		return stringValue(actor["id"])
+	}
+	return ""
 }

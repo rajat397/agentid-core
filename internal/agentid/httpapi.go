@@ -137,6 +137,10 @@ func VerifyReceiptExternal(receipt Receipt, keys map[string]string) verifyRespon
 	envelopeDigest := stringField(decision, "envelope_digest")
 	if recomputed, ok := envelopeDigestFromReceipt(&receipt); ok {
 		add("envelope_digest", recomputed == envelopeDigest, "receipt envelope digest recomputes from retained envelope")
+	} else if len(AsMap(receipt.Resource["attributes"])) > 0 {
+		// Retained envelope present but not recomputable: fail closed
+		// instead of falling back to a length check (P10-R11).
+		add("envelope_digest", false, "retained envelope does not recompute")
 	} else {
 		add("envelope_digest", len(envelopeDigest) == 64, "receipt must name the action envelope digest")
 	}

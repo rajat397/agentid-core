@@ -63,7 +63,7 @@ var errAttestationReplay = fmt.Errorf("WA-E004: attestation replayed under a dif
 func Validate(chain []Delegation, action map[string]any, profile Profile,
 	publicPEM []byte, opts ValidationOptions) ValidationResult {
 	result := validateInner(chain, action, profile, publicPEM, opts)
-	attempts := reservedKeyAttempts(action, opts.ReservedKeyAttempts)
+	attempts := reservedKeyAttempts(action, opts.ReservedKeyAttempts, chain, opts)
 	if len(attempts) > 0 && !hasReservedKeyObligation(result.Obligations) {
 		result.Obligations = CanonicalObligations(append(append([]any{}, result.Obligations...),
 			reservedKeyObligation(attempts)))
@@ -71,20 +71,49 @@ func Validate(chain []Delegation, action map[string]any, profile Profile,
 	return result
 }
 
-func reservedKeyAttempts(action map[string]any, extra []string) []string {
-	attempts := append([]string{}, extra...)
-	// Scan the single normative reserved-key list (P10-R02 derivation from
-	// reservedAuthorityKeys), sorted for deterministic obligation order.
-	reservedKeys := make([]string, 0, len(reservedAuthorityKeys))
-	for key := range reservedAuthorityKeys {
-		reservedKeys = append(reservedKeys, key)
-	}
-	sort.Strings(reservedKeys)
-	for _, key := range reservedKeys {
-		if _, present := action[key]; present {
-			attempts = append(attempts, key)
+// reservedKeyAttempts reports agent-supplied authority-field attempts.
+// The gate stamps operator fields (actor/delegation/policy) legitimately,
+// so the Validate-side scan flags only values the caller could not have
+// been entitled to set: never-stamped identity keys (principal/approver/
+// caps/resource always), and mismatched actor/delegation/policy_digest
+// versus the session/operator values. The gate additionally scans raw
+// agent arguments against the full list (opts.ReservedKeyAttempts).
+func reservedKeyAttempts(action map[string]any, extra []string, chain []Delegation, opts ValidationOptions) []string {
+	seen := map[string]bool{}
+	attempts := []string{}
+	add := func(k string) {
+		if !seen[k] {
+			seen[k] = true
+			attempts = append(attempts, k)
 		}
 	}
+	for _, k := range extra {
+		add(k)
+	}
+	for _, key := range []string{"principal", "approver", "caps", "resource"} {
+		if _, present := action[key]; present {
+			add(key)
+		}
+	}
+	if len(chain) > 0 {
+		leaf := chain[len(chain)-1]
+		if id := stringField(leaf.Actor, "id"); id != "" {
+			if v, present := action["actor"]; present && stringValue(v) != id {
+				add("actor")
+			}
+		}
+		if leaf.ID != "" {
+			if v, present := action["delegation_id"]; present && stringValue(v) != leaf.ID {
+				add("delegation_id")
+			}
+		}
+	}
+	if v, present := action["policy_digest"]; present {
+		if opts.ConfigDigest == "" || stringValue(v) != opts.ConfigDigest {
+			add("policy_digest")
+		}
+	}
+	sort.Strings(attempts)
 	return attempts
 }
 
@@ -1293,7 +1322,7 @@ func reservedKeyObligation(keys []string) map[string]any {
 	}
 	sort.Strings(out)
 	return map[string]any{
-		"type": "reserved_key_ignored", "code": "ID-E001", "keys": out, "status": "ignored",
+		"type": "reserved_key_ignored", "code": "ID-E001", "spec_code": "EN-E002", "keys": out, "status": "ignored",
 	}
 }
 

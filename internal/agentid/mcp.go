@@ -897,6 +897,14 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	// Approval consumption: for broker-leased HTTP tools it is deferred
 	// until after credential resolution succeeds, so a lease failure after
 	// an allow releases the consumption instead of burning it (P9-R02).
+	// P10-R06: verify the executing envelope digest BEFORE any approval
+	// consumption or downstream effect, on every execution path.
+	if err := verifyExecutingEnvelope(action, receipt); err != nil {
+		if aerr := w.appendDownstreamResult(receipt, "not_executed", "envelope_mutated", false, false, "error_code:EN-E004"); aerr != nil {
+			return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+		}
+		return rpcError(id, -32000, "EN-E004: envelope mutated after decision", receipt.ID)
+	}
 	consumeApproval := func() error {
 		if result.Outcome != "valid" || approvalRequestID == "" || w.config.ApprovalWorkflow == nil {
 			return nil
@@ -968,15 +976,6 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			}
 		}
 		return response
-	}
-	// P10-R06: re-verify the executing envelope digest before any effect.
-	if result.Outcome == "valid" {
-		if err := verifyExecutingEnvelope(action, receipt); err != nil {
-			if aerr := w.appendDownstreamResult(receipt, "not_executed", "envelope_mutated", false, false, "error_code:EN-E004"); aerr != nil {
-				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
-			}
-			return rpcError(id, -32000, "EN-E004: envelope mutated after decision", receipt.ID)
-		}
 	}
 	if mapping.DownstreamURL == "" && mapping.Connector == nil {
 		if aerr := w.appendDownstreamResult(receipt, "not_executed", "no_downstream", false, false); aerr != nil {

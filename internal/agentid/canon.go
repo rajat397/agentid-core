@@ -49,13 +49,12 @@ func writeCanonical(buf *bytes.Buffer, value any) error {
 		}
 		writeCanonicalString(buf, v)
 	case json.Number:
-		if _, err := strconv.ParseInt(v.String(), 10, 64); err == nil {
-			buf.WriteString(v.String())
-			break
+		// All spellings normalize through a bounded rational (-0 -> 0,
+		// 0500 -> 500, 1e3 -> 1000): exponent/digit bounds prevent
+		// agent-triggered big-int allocation attacks (EN-E001).
+		if err := validateNumberBound(v.String()); err != nil {
+			return err
 		}
-		// Exponent/fraction spellings of integral values converge to the
-		// integer canonical form (1e3 == 1000, P10-R09); non-integral
-		// rationals remain rejected (typed int-only canonical numbers).
 		rat, ok := new(big.Rat).SetString(v.String())
 		if !ok || !rat.IsInt() {
 			return fmt.Errorf("floating point values are not allowed in signed artifacts: %s", v)
@@ -103,6 +102,9 @@ func writeCanonical(buf *bytes.Buffer, value any) error {
 				key := iter.Key()
 				if key.Kind() != reflect.String {
 					return errors.New("canonical JSON map keys must be strings")
+				}
+				if err := validateCanonicalString(key.String()); err != nil {
+					return err
 				}
 				keys = append(keys, key.String())
 			}
@@ -367,7 +369,7 @@ func validateCanonicalString(s string) error {
 		return errors.New("EN-E001: invalid UTF-8 in canonical string")
 	}
 	for _, r := range s {
-		if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) {
+		if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) || unicode.Is(unicode.Mc, r) {
 			return errors.New("EN-E001: combining mark in canonical string (precomposed form required)")
 		}
 	}
@@ -431,6 +433,32 @@ func validateRawJSONUnicode(data []byte) error {
 			return errors.New("EN-E001: invalid UTF-8 in JSON string")
 		}
 		i += size
+	}
+	return nil
+}
+
+// validateNumberBound rejects number spellings whose magnitude/digit count
+// could force huge allocations in rational normalization (EN-E001).
+func validateNumberBound(s string) error {
+	if len(s) > 64 {
+		return errors.New("EN-E001: canonical number exceeds length bound")
+	}
+	mantissa := s
+	if idx := strings.IndexAny(s, "eE"); idx >= 0 {
+		mantissa = s[:idx]
+		exp, err := strconv.Atoi(s[idx+1:])
+		if err != nil || exp > 1000 || exp < -1000 {
+			return errors.New("EN-E001: canonical number exponent out of bound")
+		}
+	}
+	digits := 0
+	for _, r := range mantissa {
+		if r >= '0' && r <= '9' {
+			digits++
+		}
+	}
+	if digits > 38 {
+		return errors.New("EN-E001: canonical number exceeds digit bound")
 	}
 	return nil
 }

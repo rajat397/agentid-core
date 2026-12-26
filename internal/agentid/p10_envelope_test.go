@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 // P10-R03/R09: envelope carries operator-pinned fields, structural keys are
@@ -220,5 +221,101 @@ func TestP10ProxyWirePinBlocksDrift(t *testing.T) {
 	}
 	if !strings.Contains(string(response), "EN-E003") {
 		t.Fatalf("drift denial missing EN-E003: %s", response)
+	}
+}
+
+// P10 round-1 findings: clean gate calls carry no false reserved attempts;
+// map keys are validated like values; oversized exponents are rejected
+// without big-int allocation; EN-E002 is emitted on the obligation.
+func TestP10CleanCallNoFalseReservedObligation(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	resp := w.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
+			"account": "a1", "amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) != nil {
+		t.Fatalf("clean call denied: %v", resp["error"])
+	}
+	for _, receipt := range w.ledger.Receipts {
+		raw, _ := CanonicalJSON(receipt.Decision["obligations"])
+		if strings.Contains(string(raw), "reserved_key_ignored") {
+			t.Fatalf("clean call flagged reserved attempts: %s", raw)
+		}
+	}
+}
+
+func TestP10MapKeyAndExponentValidation(t *testing.T) {
+	if _, err := CanonicalJSON(map[string]any{"\xff": 1}); err == nil {
+		t.Fatal("invalid-UTF8 map key accepted")
+	}
+	if _, err := CanonicalJSON(map[string]any{"é": 1}); err == nil {
+		t.Fatal("combining-mark map key accepted")
+	}
+	// Oversized exponent must be rejected by bound, not by allocating.
+	done := make(chan error, 1)
+	go func() {
+		_, err := CanonicalJSON(mustDecode(t, []byte(`{"n":1e999999999}`)))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "EN-E001") {
+			t.Fatalf("oversized exponent err=%v, want EN-E001 bound rejection", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("oversized exponent canonicalization hung (unbounded Rat)")
+	}
+	// -0 converges to 0; leading zeros converge.
+	a, _ := CanonicalJSON(mustDecode(t, []byte(`{"n":-0}`)))
+	b, _ := CanonicalJSON(mustDecode(t, []byte(`{"n":0}`)))
+	if string(a) != string(b) {
+		t.Fatalf("-0 vs 0 differ: %s vs %s", a, b)
+	}
+}
+
+func TestP10ReservedObligationCarriesEN002(t *testing.T) {
+	chain, rootPub, _ := buildChain(t, 1, nil)
+	action := testAction()
+	action["principal"] = map[string]any{"kind": "human", "subject": "attacker"}
+	result := Validate(chain, action, ExampleProfile(), rootPub, ValidationOptions{})
+	raw, _ := CanonicalJSON(result.Obligations)
+	if !strings.Contains(string(raw), `"spec_code":"EN-E002"`) {
+		t.Fatalf("EN-E002 spec_code missing on reserved obligation: %s", raw)
+	}
+}
+
+// P10-R09 property falsifier: generated envelopes round-trip identically.
+func TestP10EnvelopeRoundTripProperty(t *testing.T) {
+	cases := []map[string]any{
+		{"action": "a.b", "system": "s", "amount": 5, "currency": "EUR", "flag": true, "tags": []any{"x", "y"}},
+		{"action": "a.c", "system": "s2", "resource_type": "t", "resource_id": "9", "count": 42, "ratio_note": "n/a"},
+		{"action": "a.d", "system": "s3", "stage": "read", "nonce": "n0", "nested": map[string]any{"k": "v"}},
+	}
+	for i, req := range cases {
+		env, err := BuildEnvelope(req)
+		if err != nil {
+			t.Fatalf("case %d build: %v", i, err)
+		}
+		parsed, err := ParseEnvelope(env.ToMap())
+		if err != nil {
+			t.Fatalf("case %d parse: %v", i, err)
+		}
+		first, _ := CanonicalJSON(env.ToMap())
+		second, _ := CanonicalJSON(parsed.ToMap())
+		if string(first) != string(second) {
+			t.Fatalf("case %d not idempotent:\n%s\nvs\n%s", i, first, second)
+		}
+		d1, err := EnvelopeDigest(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d2, err := EnvelopeDigest(parsed.ToFlatAction())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d1 != d2 {
+			t.Fatalf("case %d flat round-trip digest mismatch", i)
+		}
 	}
 }
