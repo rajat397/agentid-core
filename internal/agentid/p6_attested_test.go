@@ -103,7 +103,7 @@ func TestP6ProductionRejectsDevAttestorAtStartup(t *testing.T) {
 		func(b []byte) ([]byte, error) { v, err := devSigner.SignRaw(b); return []byte(v), err })
 	config := MCPWrapperConfig{
 		Chain: []Delegation{delegation}, Profile: mcpTestProfile(), RootKeyPEM: pub,
-		Signer: externalSigner, Fleet: "production",
+		Signer: externalSigner, Fleet: "production", ApprovalStoreDir: t.TempDir(),
 		Tools: []ToolMapping{{Name: "x", Action: "support.ticket.resolve", System: "zendesk",
 			ResourceType: "ticket", Stage: StageSideEffect}},
 	}
@@ -338,7 +338,7 @@ func TestP6ProductionRequiresTrustAllowlistAtStartup(t *testing.T) {
 
 	config := MCPWrapperConfig{
 		Chain: chain, Profile: mcpTestProfile(), RootKeyPEM: pub, Signer: external,
-		Fleet: "production",
+		Fleet: "production", ApprovalStoreDir: t.TempDir(), // satisfy CN-E007; targets WA-E003
 		Tools: []ToolMapping{{Name: "x", Action: "support.ticket.resolve", System: "zendesk",
 			ResourceType: "ticket", Stage: StageSideEffect}},
 	}

@@ -799,3 +799,17 @@ func exactInt64(value any) (int64, error) {
 		return 0, fmt.Errorf("not an integer: %T", value)
 	}
 }
+
+// ReservationByEnvelope returns the latest reservation state for an envelope
+// digest (recovery evidence for orphaned intents, P12-R04).
+func (s *BudgetStore) ReservationByEnvelope(digest string) (string, bool) {
+	if s == nil || s.db == nil || digest == "" {
+		return "", false
+	}
+	var state string
+	err := s.db.QueryRow(`SELECT state FROM budget_reservation WHERE envelope_digest = ? ORDER BY rowid DESC LIMIT 1`, digest).Scan(&state)
+	if err != nil {
+		return "", false
+	}
+	return state, true
+}

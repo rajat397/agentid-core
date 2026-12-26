@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -75,7 +76,13 @@ type MCPWrapperConfig struct {
 	ShadowReportPath       string
 	// Now, when set, is the injected decision clock (P11-R01 determinism);
 	// nil means the real clock.
-	Now               func() time.Time
+	Now func() time.Time
+	// DownstreamTimeout bounds one downstream HTTP call; expiry classifies
+	// as unknown (P12-R05/CN-E003), never failed-with-release.
+	DownstreamTimeout time.Duration
+	// ApprovalStoreDir persists durable approval-consumption markers;
+	// production consequential paths require it or a durable workflow (P12-R08).
+	ApprovalStoreDir  string
 	SessionScope      string
 	HookBinary        string
 	AgentUID          int
@@ -335,6 +342,24 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			return nil, fmt.Errorf("NB-E006: shadow_expires_at is not RFC3339: %w", err)
 		}
 	}
+	// P12-R08/CN-E007: production consequential actions require durable
+	// approval consumption; an in-memory ledger alone silently loses
+	// replay protection across restarts.
+	if config.Fleet == "production" {
+		consequential := false
+		for _, tool := range config.Tools {
+			if tool.Stage == StageSideEffect {
+				consequential = true
+				break
+			}
+		}
+		durableApproval := config.ApprovalStoreDir != "" ||
+			(config.Ledger != nil && config.Ledger.ApprovalStoreDir != "") ||
+			(config.ApprovalWorkflow != nil && config.ApprovalWorkflow.durable != nil)
+		if consequential && !durableApproval {
+			return nil, errors.New("CN-E007: production consequential actions require a durable approval consumption store (approval_store_dir or durable approval workflow)")
+		}
+	}
 	if config.Fleet == "production" {
 		if _, ok := config.Signer.(*DevSigner); ok {
 			return nil, errors.New("dev keys not allowed in production: use ExternalSigner or RotatingSigner via key rotation")
@@ -399,6 +424,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	if ledger == nil {
 		ledger = &Ledger{}
 	}
+	if ledger.ApprovalStoreDir == "" && config.ApprovalStoreDir != "" {
+		ledger.ApprovalStoreDir = config.ApprovalStoreDir
+	}
 	if config.BudgetStore != nil {
 		if err := config.BudgetStore.RegisterChainCaps(config.Chain); err != nil {
 			return nil, fmt.Errorf("budget store: %w", err)
@@ -417,7 +445,7 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	_, integrityReason := checkConfigIntegrity(config)
 	wrapper := &MCPWrapper{config: config, configDigest: effectiveDigest, configIntegrity: integrityReason == "", metrics: config.Metrics, ledger: ledger, attFile: config.AttestationBindingsFile,
 		sessions:   map[string]string{},
-		httpClient: &http.Client{CheckRedirect: SafeRedirect}}
+		httpClient: &http.Client{CheckRedirect: SafeRedirect, Timeout: config.DownstreamTimeout}}
 	if config.BudgetStore != nil {
 		if count, err := config.BudgetStore.UnresolvedCount(); err == nil {
 			wrapper.metrics.SetBudgetUnresolved(count)
@@ -542,6 +570,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 	}
 	if err := wrapper.loadAttestationBindings(); err != nil {
 		return nil, err
+	}
+	if _, err := wrapper.RecoverOrphanedIntents(); err != nil {
+		return nil, fmt.Errorf("intent recovery: %w", err)
 	}
 	if wf := config.ApprovalWorkflow; wf != nil {
 		if wf.Metrics == nil {
@@ -1102,6 +1133,12 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		flatForConnector := envForPayload.ToFlatAction()
 		responseBody, err = mapping.Connector.CallWithCredential(ctx, flatForConnector, connToken)
 		if err != nil {
+			if isDownstreamTimeout(err) {
+				if aerr := w.appendUnknownResult(receipt); aerr != nil {
+					return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+				}
+				return rpcError(id, -32000, "CN-E003: downstream outcome unknown", receipt.ID)
+			}
 			_ = settleBudget(false)
 			if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil {
 				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
@@ -1181,6 +1218,12 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 	}
 	if err != nil {
+		if isDownstreamTimeout(err) {
+			if aerr := w.appendUnknownResult(receipt, leaseRefs...); aerr != nil {
+				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+			}
+			return rpcError(id, -32000, "CN-E003: downstream outcome unknown", receipt.ID)
+		}
 		_ = settleBudget(false)
 		if fallbackAttempted {
 			leaseRefs = append(leaseRefs, "fallback:static_key_failed")
@@ -1420,6 +1463,26 @@ func (e *downstreamRejectedError) Error() string {
 
 // coarseBlockMessage renders an agent-facing denial as code only (P11-R11);
 // full reasons stay receipt-side.
+// isDownstreamTimeout classifies deadline-exceeded downstream errors as
+// unknown-outcome (CN-E003): the effect may have happened.
+func isDownstreamTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// appendUnknownResult records a first-class unknown outcome: no budget
+// release (the hold stays for reconciliation), never succeeded.
+func (w *MCPWrapper) appendUnknownResult(receipt *Receipt, refs ...string) error {
+	allRefs := append([]string{"error_code:CN-E003"}, refs...)
+	return w.appendDownstreamResult(receipt, "unknown", "timeout_unknown", true, false, allRefs...)
+}
+
 func coarseBlockMessage(reason string) string {
 	code := deriveReasonCode(ValidationResult{Outcome: "invalid", Reason: reason})
 	return "blocked: " + string(code)
@@ -3172,4 +3235,50 @@ func verifyExecutingEnvelope(action map[string]any, receipt *Receipt) error {
 		return errors.New("EN-E004: envelope digest mismatch at execution")
 	}
 	return nil
+}
+
+// RecoverOrphanedIntents appends result receipts for allowed_pending
+// intents that never got one (crash between consume/execute/append).
+// Budget evidence decides: in_flight/committed/unresolved holds recover
+// as unknown (CN-E005); anything else proves execution never started and
+// recovers as not_executed (CN-E004). Idempotent: recovered intents have
+// result receipts and are skipped on later runs.
+func (w *MCPWrapper) RecoverOrphanedIntents() (int, error) {
+	w.mu.Lock()
+	snapshot := append([]*Receipt{}, w.ledger.Receipts...)
+	w.mu.Unlock()
+	resulted := map[string]bool{}
+	for i := range snapshot {
+		if snapshot[i].PrevHash != "" && snapshot[i].PrevHash != stringsRepeatedZero {
+			resulted[snapshot[i].PrevHash] = true
+		}
+	}
+	recovered := 0
+	for i := range snapshot {
+		intent := snapshot[i]
+		if stringField(intent.Outcome, "status") != "allowed_pending" {
+			continue
+		}
+		hash, err := intent.Hash()
+		if err != nil {
+			return recovered, err
+		}
+		if resulted[hash] {
+			continue
+		}
+		status, downstreamStatus, code := "not_executed", "recovered_not_executed", "error_code:CN-E004"
+		if w.config.BudgetStore != nil {
+			if state, found := w.config.BudgetStore.ReservationByEnvelope(stringField(intent.Decision, "envelope_digest")); found {
+				switch state {
+				case "in_flight", "committed", "unresolved":
+					status, downstreamStatus, code = "unknown", "recovered_unknown", "error_code:CN-E005"
+				}
+			}
+		}
+		if err := w.appendDownstreamResult(intent, status, downstreamStatus, status == "unknown", false, code); err != nil {
+			return recovered, err
+		}
+		recovered++
+	}
+	return recovered, nil
 }

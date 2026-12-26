@@ -34,7 +34,7 @@ func TestF1_ProductionScopedNotExampleProfile(t *testing.T) {
 	build := func(fleet string, prof Profile) *MCPWrapper {
 		w, err := NewMCPWrapper(MCPWrapperConfig{
 			Chain: []Delegation{d}, RootKeyPEM: []byte(pub), Profile: prof, Mode: OperatorModeEnforce,
-			Fleet: fleet, Signer: signerFor(fleet),
+			Fleet: fleet, Signer: signerFor(fleet), ApprovalStoreDir: t.TempDir(),
 			Tools: []ToolMapping{{Name: "x.do", Action: "x.do", System: "sys", Stage: StageSideEffect, DownstreamURL: spy.URL, CredentialEnv: "F1_CRED"}},
 		})
 		if err != nil {

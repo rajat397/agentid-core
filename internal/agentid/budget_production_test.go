@@ -32,6 +32,7 @@ func productionGate(t *testing.T, constraints map[string]any, tools []ToolMappin
 	return NewMCPWrapper(MCPWrapperConfig{
 		Chain: []Delegation{d}, RootKeyPEM: pub, Profile: ExampleProfile(),
 		Mode: OperatorModeEnforce, Fleet: "production", Signer: ext, Tools: tools,
+		ApprovalStoreDir: t.TempDir(), // satisfy CN-E007; these tests target the budget rule
 	})
 }
 
@@ -87,7 +88,7 @@ func TestProductionSpendCapableGateWithoutStoreFailsClosedAtLoad(t *testing.T) {
 		w, err := NewMCPWrapper(MCPWrapperConfig{
 			Chain: []Delegation{d}, RootKeyPEM: pub, Profile: mcpTestProfile(),
 			Mode: OperatorModeEnforce, Fleet: "production", Signer: ext, Tools: spendTool,
-			BudgetStore: store,
+			BudgetStore: store, ApprovalStoreDir: t.TempDir(),
 		})
 		if err != nil {
 			t.Fatalf("production spend gate with a durable store must load: %v", err)
@@ -170,7 +171,7 @@ func TestProductionSpendWithoutStoreDeniedAtReserve(t *testing.T) {
 	}
 	w, err := NewMCPWrapper(MCPWrapperConfig{
 		Chain: []Delegation{d}, RootKeyPEM: pub, Profile: mcpTestProfile(),
-		Mode: OperatorModeEnforce, Fleet: "production", Signer: ext,
+		Mode: OperatorModeEnforce, Fleet: "production", Signer: ext, ApprovalStoreDir: t.TempDir(),
 		Tools: []ToolMapping{{Name: "purchase", Action: "ad.credit.purchase", System: "meta-ads",
 			AllowedArgs: []string{"currency"}, Stage: StageSideEffect,
 			Provenance: ProvenanceTrusted, DownstreamURL: spy.URL, CredentialEnv: "PROD_SPEND_CRED"}},

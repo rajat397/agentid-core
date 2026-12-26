@@ -74,7 +74,8 @@ c127f94bcb4882db57c17c04f565a976e33ad0aae43674b753289e9da2cd3b8b  docs/reference
 
 ## Shipped behavior
 
-- Shadow allow/deny trials execute downstream exactly once and return
+- Shadow allow/deny trials forward to the child (in-process, once per
+  trial; no exactly-once downstream claim cross-system) and return
   `agentid_shadow: {verdict, receipt_id}` under `_meta`.
 - Proxy forwards only trials with an attached gate verdict; all other errors
   (drift, missing credential, downstream failure, unknown tool, malformed

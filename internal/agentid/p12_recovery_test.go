@@ -1,0 +1,535 @@
+package agentid
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// P12-R05/CN-E003: downstream timeout is a first-class unknown outcome and
+// the budget hold is NOT released (reconciliation owns it).
+func TestP12DownstreamTimeoutUnknownNoRelease(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * time.Second)
+		_, _ = w.Write([]byte(`{"late":true}`))
+	}))
+	defer slow.Close()
+	store := openTestBudgetStore(t)
+	wrapper := budgetWrapper(t, store, slow.URL, [][]any{
+		{budgetEntry("org", 100000), budgetEntry("org/team", 100000)},
+		{budgetEntry("org", 100000), budgetEntry("org/team", 100000), budgetEntry("org/team/agent", 100000)},
+	})
+	wrapper.httpClient.Timeout = 100 * time.Millisecond
+	availBefore, _, err := store.Available("org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := wrapper.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
+			"amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) == nil {
+		t.Fatalf("timed-out call succeeded: %v", resp)
+	}
+	last := wrapper.ledger.Receipts[len(wrapper.ledger.Receipts)-1]
+	if stringField(last.Outcome, "status") != "unknown" {
+		t.Fatalf("timeout outcome = %q, want unknown (receipt %+v)", stringField(last.Outcome, "status"), last.Outcome)
+	}
+	availAfter, _, err := store.Available("org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if availAfter >= availBefore {
+		t.Fatalf("budget hold released on timeout: available %d -> %d (want still held)", availBefore, availAfter)
+	}
+}
+
+// P12-R04: orphaned allowed_pending intent with no execution evidence
+// recovers as not_executed; recovery is idempotent.
+func TestP12OrphanRecoveryNotExecuted(t *testing.T) {
+	w, downstream, rootPub := mcpTestWrapper(t, "", nil, nil)
+	_ = downstream
+	action := map[string]any{
+		"action": "ad.credit.purchase", "system": "meta-ads", "stage": StageSideEffect,
+		"account": "a1", "amount": 100, "currency": "USD", "nonce": "orphan-nonce-1",
+	}
+	receipt, result, err := Act(w.ledger, w.config.Chain, action, w.config.Profile, rootPub, ActOptions{
+		Signer: w.config.Signer, At: time.Now().UTC().Format(timeLayout),
+	})
+	if err != nil || result.Outcome != "valid" {
+		t.Fatalf("intent Act = %v %+v", err, result)
+	}
+	if stringField(receipt.Outcome, "status") != "allowed_pending" {
+		t.Fatalf("intent status = %q", stringField(receipt.Outcome, "status"))
+	}
+	before := len(w.ledger.Receipts)
+	recovered, err := w.RecoverOrphanedIntents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered != 1 || len(w.ledger.Receipts) != before+1 {
+		t.Fatalf("recovered=%d receipts %d->%d", recovered, before, len(w.ledger.Receipts))
+	}
+	last := w.ledger.Receipts[len(w.ledger.Receipts)-1]
+	if stringField(last.Outcome, "status") != "not_executed" {
+		t.Fatalf("orphan recovery status = %q, want not_executed", stringField(last.Outcome, "status"))
+	}
+	again, err := w.RecoverOrphanedIntents()
+	if err != nil || again != 0 {
+		t.Fatalf("recovery not idempotent: again=%d err=%v", again, err)
+	}
+}
+
+// P12-R04/CN-E005: orphaned intent with an in-flight budget hold recovers
+// as unknown, never succeeded.
+func TestP12OrphanRecoveryUnknownWhenInFlight(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	store := openTestBudgetStore(t)
+	wrapper := budgetWrapper(t, store, server.URL, [][]any{
+		{budgetEntry("org", 100000), budgetEntry("org/team", 100000)},
+		{budgetEntry("org", 100000), budgetEntry("org/team", 100000), budgetEntry("org/team/agent", 100000)},
+	})
+	action := map[string]any{
+		"action": "ad.credit.purchase", "system": "meta-ads", "stage": StageSideEffect,
+		"amount": 100, "currency": "USD", "nonce": "orphan-nonce-2",
+		"budget_key": "org/team/agent/session",
+	}
+	receipt, result, err := Act(wrapper.ledger, wrapper.config.Chain, action, wrapper.config.Profile, wrapper.config.RootKeyPEM, ActOptions{
+		Signer: wrapper.config.Signer, At: time.Now().UTC().Format(timeLayout),
+	})
+	if err != nil || result.Outcome != "valid" {
+		t.Fatalf("intent Act = %v %+v", err, result)
+	}
+	digest := stringField(receipt.Decision, "envelope_digest")
+	reservation, err := store.ReserveAction("org/team/agent/session", 100, digest, "orphan-nonce-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkInFlight(reservation.Token, digest); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := wrapper.RecoverOrphanedIntents()
+	if err != nil || recovered != 1 {
+		t.Fatalf("recovered=%d err=%v", recovered, err)
+	}
+	last := wrapper.ledger.Receipts[len(wrapper.ledger.Receipts)-1]
+	if stringField(last.Outcome, "status") != "unknown" {
+		t.Fatalf("in-flight orphan recovery status = %q, want unknown", stringField(last.Outcome, "status"))
+	}
+}
+
+// P12-R08/CN-E007: production consequential load without a durable
+// approval consumption store is refused; with one it loads.
+func TestP12ProductionApprovalStoreRefusal(t *testing.T) {
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Fleet = "production"
+	if _, err := NewMCPWrapper(cfg); err == nil || !strings.Contains(err.Error(), "CN-E007") {
+		t.Fatalf("production without durable approval store loaded: %v", err)
+	}
+	cfg.ApprovalStoreDir = t.TempDir()
+	// Fresh ledger so the durable dir is the only store. The CN-E007 gate
+	// passes; loading then stops at the dev-key production refusal, which
+	// proves the durable-store gate specifically is satisfied.
+	cfg.Ledger = &Ledger{}
+	if _, err := NewMCPWrapper(cfg); err == nil || strings.Contains(err.Error(), "CN-E007") {
+		t.Fatalf("production with durable approval store: err=%v, want dev-key refusal (CN-E007 passed)", err)
+	}
+}
+
+// P12-R02: N parallel gate calls with one approval reach downstream at
+// most once (exactly once on the successful path).
+func TestP12ParallelSameApprovalExactlyOnce(t *testing.T) {
+	t.Setenv("P12_PAR_SECRET", "p12-par-secret")
+	issuer, issuerPub := newSigner(t, "p12_par_issuer")
+	agentSigner, _ := newSigner(t, "p12_par_agent")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}},
+		"predicates": []any{map[string]any{
+			"type": "cosign_above", "path": "/attributes/amount", "value": "10",
+			"actions": []any{"x.do"},
+		}},
+	}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{
+			Signer: issuer, NoPQ: true, ActorPublicPEM: subPubBytes(t, agentSigner),
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int64
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	wf := NewApprovalWorkflow()
+	gateSigner, _ := newSigner(t, "p12_par_signer")
+	w, err := NewMCPWrapper(MCPWrapperConfig{
+		Tools: []ToolMapping{{
+			Name: "do_x", Action: "x.do", System: "sys",
+			ResourceType: "thing", ResourceIDField: "thing_id",
+			AllowedArgs: []string{"thing_id", "amount", "currency"}, Stage: StageSideEffect,
+			Provenance: ProvenanceTrusted, DownstreamURL: downstream.URL,
+			DownstreamMethod: "POST", CredentialEnv: "P12_PAR_SECRET",
+		}},
+		Chain: []Delegation{delegation}, Profile: mcpTestProfile(), RootKeyPEM: issuerPub,
+		Signer: gateSigner, ApprovalWorkflow: wf,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(extra map[string]any) map[string]any {
+		args := map[string]any{"thing_id": "t1", "amount": 100, "currency": "USD"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		return w.HandleRPC(context.Background(), map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "do_x", "arguments": args},
+		})
+	}
+	resp := call(nil)
+	reqID := stringField(AsMap(AsMap(resp["error"])["data"]), "approval_request_id")
+	if reqID == "" {
+		t.Fatalf("no approval request created: %v", resp)
+	}
+	reviewer, _ := newSigner(t, "p12_par_reviewer")
+	if _, err := wf.Review(reqID, true, reviewer, ""); err != nil {
+		t.Fatal(err)
+	}
+	results := make([]bool, 16)
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Add(1)
+		go func(slot int) {
+			defer wg.Done()
+			r := call(map[string]any{"approval_request_id": reqID})
+			results[slot] = AsMap(r["error"]) == nil
+		}(i)
+	}
+	wg.Wait()
+	successes := 0
+	for _, ok := range results {
+		if ok {
+			successes++
+		}
+	}
+	if successes != 1 || hits.Load() != 1 {
+		t.Fatalf("parallel same-approval gate successes=%d downstream=%d, want exactly 1/1", successes, hits.Load())
+	}
+}
+
+// P12-R06: no documentation claims exactly-once downstream execution
+// without an explicit negation on the same line.
+func TestP12NoExactlyOnceDownstreamClaims(t *testing.T) {
+	violations := scanExactlyOnceClaims(t)
+	if len(violations) != 0 {
+		t.Fatalf("unqualified exactly-once claims:\n%s", strings.Join(violations, "\n"))
+	}
+}
+
+// scanExactlyOnceClaims returns doc lines claiming exactly-once downstream
+// execution without an explicit negation on the same line (P12-R06).
+func scanExactlyOnceClaims(t *testing.T) []string {
+	t.Helper()
+	var violations []string
+	roots := []string{"..", "../.."}
+	for _, root := range roots {
+		docsDir := filepath.Join(root, "docs")
+		if _, err := os.ReadDir(docsDir); err != nil {
+			continue
+		}
+		var walk func(dir string)
+		walk = func(dir string) {
+			items, err := os.ReadDir(dir)
+			if err != nil {
+				return
+			}
+			for _, item := range items {
+				path := filepath.Join(dir, item.Name())
+				if item.IsDir() {
+					walk(path)
+					continue
+				}
+				if !strings.HasSuffix(item.Name(), ".md") {
+					continue
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					continue
+				}
+				lines := strings.Split(string(data), "\n")
+				for lineNo, line := range lines {
+					lower := strings.ToLower(line)
+					if !strings.Contains(lower, "exactly-once") && !strings.Contains(lower, "exactly once") {
+						continue
+					}
+					window := lower
+					if lineNo > 0 {
+						window += "\n" + strings.ToLower(lines[lineNo-1])
+					}
+					if lineNo+1 < len(lines) {
+						window += "\n" + strings.ToLower(lines[lineNo+1])
+					}
+					negated := false
+					for _, tok := range []string{"not ", "no exactly", "no `exactly", "not\n", "remains p12", "cannot", "can't", "never", "unproven", "impossible", "fails", "rejected", "must not", "not claimed", "not claimable", "idempotency over"} {
+						if strings.Contains(window, tok) {
+							negated = true
+							break
+						}
+					}
+					if negated {
+						continue
+					}
+					violations = append(violations, filepath.Join(path, itoaForLine(lineNo+1))+": "+line)
+				}
+			}
+		}
+		walk(docsDir)
+		if readme, err := os.ReadFile(filepath.Join(root, "README.md")); err == nil {
+			for lineNo, line := range strings.Split(string(readme), "\n") {
+				lower := strings.ToLower(line)
+				if !strings.Contains(lower, "exactly-once") && !strings.Contains(lower, "exactly once") {
+					continue
+				}
+				if strings.Contains(lower, "not ") || strings.Contains(lower, "no ") || strings.Contains(lower, "never") {
+					continue
+				}
+				violations = append(violations, filepath.Join(root, "README.md")+":"+itoaForLine(lineNo+1)+": "+line)
+			}
+		}
+		if len(violations) > 0 {
+			break
+		}
+	}
+	return violations
+}
+
+func itoaForLine(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	digits := ""
+	for n > 0 {
+		digits = string(rune('0'+n%10)) + digits
+		n /= 10
+	}
+	return digits
+}
+
+// P12-R10: kill -9 between execute and result-append recovers as unknown
+// (never succeeded) after restart on the same durable dirs.
+func TestP12Kill9CrashRecovery(t *testing.T) {
+	if mode := os.Getenv("P12_CHILD_MODE"); mode != "" {
+		p12ChildMain(mode)
+		return
+	}
+	if testing.Short() {
+		t.Skip("kill-9 subprocess matrix skipped in -short mode")
+	}
+	dir := t.TempDir()
+	childEnv := func(mode string) []string {
+		return append(os.Environ(), "P12_CHILD_MODE="+mode, "P12_CHILD_DIR="+dir)
+	}
+	crash := exec.Command(os.Args[0], "-test.run=^TestP12Kill9CrashRecovery$", "-test.timeout=120s")
+	crash.Env = childEnv("crash")
+	if err := crash.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "downstream-entered")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = crash.Process.Kill()
+			t.Fatalf("child never reached downstream; dir contents: %v", dirEntries(t, dir))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := crash.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := crash.Wait(); err == nil {
+		t.Fatal("killed child exited cleanly")
+	}
+	recoverCmd := exec.Command(os.Args[0], "-test.run=^TestP12Kill9CrashRecovery$", "-test.timeout=120s")
+	recoverCmd.Env = childEnv("recover")
+	out, err := recoverCmd.Output()
+	if err != nil {
+		t.Fatalf("recover child failed: %v (%s)", err, out)
+	}
+	if !strings.Contains(string(out), "P12RECOVERED unknown") {
+		t.Fatalf("recovery outcome = %s, want unknown", out)
+	}
+	// Chain verifies end to end after recovery.
+	ledger, err := LoadLedgerFromSinkDir(filepath.Join(dir, "sink"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signerPEM, err := os.ReadFile(filepath.Join(dir, "signer.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubPEM, err := os.ReadFile(filepath.Join(dir, "signer.pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := NewDevSigner(signerPEM, pubPEM, "p12_child_signer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems := ledger.VerifyChain(signer.PublicKeys())
+	// The dev PQ leg is a per-process random key (pq.go DefaultPQSigner):
+	// the child's additional signature cannot verify in this process by
+	// design. Every other chain check must pass.
+	for _, problem := range problems {
+		if !strings.Contains(problem, "additional signature") {
+			t.Fatalf("chain broken after kill-9 recovery: %v", problems)
+		}
+	}
+	last := ledger.Receipts[len(ledger.Receipts)-1]
+	if stringField(last.Outcome, "status") != "unknown" {
+		t.Fatalf("final outcome = %q, want unknown (never succeeded)", stringField(last.Outcome, "status"))
+	}
+}
+
+func dirEntries(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// p12ChildMain runs inside the test binary subprocess (P12_CHILD_MODE set).
+func p12ChildMain(mode string) {
+	dir := os.Getenv("P12_CHILD_DIR")
+	fail := func(err error) {
+		fmt.Println("P12CHILDERROR:", err.Error())
+		os.Exit(3)
+	}
+	signerPath := filepath.Join(dir, "signer.pem")
+	pubPath := filepath.Join(dir, "signer.pub")
+	issuerPubPath := filepath.Join(dir, "issuer.pub")
+	var signer *DevSigner
+	var issuerPub []byte
+	if _, err := os.Stat(signerPath); os.IsNotExist(err) {
+		generated, pub, gerr := GenerateKeyPair()
+		if gerr != nil {
+			fail(gerr)
+		}
+		_, ipub, gerr := GenerateKeyPair()
+		if gerr != nil {
+			fail(gerr)
+		}
+		issuerPub = ipub
+		s, gerr := NewDevSigner(generated, pub, "p12_child_signer")
+		if gerr != nil {
+			fail(gerr)
+		}
+		signer = s
+		if err := os.WriteFile(signerPath, generated, 0600); err != nil {
+			fail(err)
+		}
+		if err := os.WriteFile(pubPath, pub, 0600); err != nil {
+			fail(err)
+		}
+		if err := os.WriteFile(issuerPubPath, ipub, 0600); err != nil {
+			fail(err)
+		}
+		// Delegate signing needs the issuer private key: regenerate properly below.
+		_ = signer
+	}
+	// Deterministic key reconstruction: the delegation issuer is the signer itself.
+	signerPEM, err := os.ReadFile(signerPath)
+	if err != nil {
+		fail(err)
+	}
+	pubPEM, err := os.ReadFile(pubPath)
+	if err != nil {
+		fail(err)
+	}
+	signer, err = NewDevSigner(signerPEM, pubPEM, "p12_child_signer")
+	if err != nil {
+		fail(err)
+	}
+	issuerPub = pubPEM
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "ad.credit.purchase", "system": "meta-ads"}},
+		"budgets": []any{
+			budgetEntry("org", 100000), budgetEntry("org/team", 100000), budgetEntry("org/team/agent", 100000),
+		},
+	}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "usr"}, "spender-agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{Signer: signer, NoPQ: true})
+	if err != nil {
+		fail(err)
+	}
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mode == "crash" {
+			_ = os.WriteFile(filepath.Join(dir, "downstream-entered"), []byte("x"), 0600)
+			select {} // block forever; parent SIGKILLs us here
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	os.Setenv("P12_CHILD_CREDENTIAL", "p12-child-secret")
+	store, err := OpenBudgetStore(filepath.Join(dir, "budget"))
+	if err != nil {
+		fail(err)
+	}
+	defer store.Close()
+	var ledger *Ledger
+	if mode == "recover" {
+		ledger, err = LoadLedgerFromSinkDir(filepath.Join(dir, "sink"))
+		if err != nil {
+			fail(err)
+		}
+	} else {
+		ledger = &Ledger{SinkDir: filepath.Join(dir, "sink")}
+	}
+	wrapper, err := NewMCPWrapper(MCPWrapperConfig{
+		Tools: []ToolMapping{{
+			Name: "purchase_ad_credit", Action: "ad.credit.purchase", System: "meta-ads",
+			AllowedArgs: []string{"amount", "currency"}, Stage: StageSideEffect,
+			Provenance: ProvenanceTrusted, BudgetKey: "org/team/agent/session",
+			DownstreamURL: downstream.URL, CredentialEnv: "P12_CHILD_CREDENTIAL",
+		}},
+		Chain: []Delegation{delegation}, Profile: mcpTestProfile(), RootKeyPEM: issuerPub,
+		Signer: signer, BudgetStore: store, Ledger: ledger,
+	})
+	if err != nil {
+		fail(err)
+	}
+	if mode == "recover" {
+		last := ledger.Receipts[len(ledger.Receipts)-1]
+		fmt.Println("P12RECOVERED", stringField(last.Outcome, "status"))
+		os.Exit(0)
+	}
+	wrapper.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase_ad_credit", "arguments": map[string]any{
+			"amount": 100, "currency": "USD"}},
+	})
+	os.Exit(0)
+}

@@ -22,6 +22,7 @@ func TestDevKeysFailClosedInProduction(t *testing.T) {
 	_, err = NewMCPWrapper(MCPWrapperConfig{
 		Tools: []ToolMapping{{Name: "t", Action: "test.action", System: "test", ResourceType: "r", AllowedArgs: []string{}, Stage: "side_effect", Provenance: "trusted"}},
 		Chain: []Delegation{delegation}, Profile: ExampleProfile(), RootKeyPEM: pub, Signer: devSigner, Fleet: "production",
+		ApprovalStoreDir: t.TempDir(), // satisfy CN-E007; this test targets the dev-key rule
 	})
 	if err == nil || !containsStr(err.Error(), "dev keys not allowed") {
 		t.Fatalf("dev keys in production should fail closed, got %v", err)
@@ -52,7 +53,7 @@ func TestDevKeysFailClosedInProduction(t *testing.T) {
 	// because it is not a bare *DevSigner (it is *RotatingSigner).
 	_, err = NewMCPWrapper(MCPWrapperConfig{
 		Tools: []ToolMapping{{Name: "t", Action: "test.action", System: "test", ResourceType: "r", AllowedArgs: []string{}, Stage: "side_effect", Provenance: "trusted"}},
-		Chain: []Delegation{delegation}, Profile: ExampleProfile(), RootKeyPEM: pub, Signer: rotating, Fleet: "production",
+		Chain: []Delegation{delegation}, Profile: ExampleProfile(), RootKeyPEM: pub, Signer: rotating, Fleet: "production", ApprovalStoreDir: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatalf("RotatingSigner in production should pass, got %v", err)
@@ -61,7 +62,7 @@ func TestDevKeysFailClosedInProduction(t *testing.T) {
 	ext := NewExternalSigner("ext_kid", string(pub), func(b []byte) ([]byte, error) { return []byte("sig"), nil })
 	_, err = NewMCPWrapper(MCPWrapperConfig{
 		Tools: []ToolMapping{{Name: "t", Action: "test.action", System: "test", ResourceType: "r", AllowedArgs: []string{}, Stage: "side_effect", Provenance: "trusted"}},
-		Chain: []Delegation{delegation}, Profile: ExampleProfile(), RootKeyPEM: pub, Signer: ext, Fleet: "production",
+		Chain: []Delegation{delegation}, Profile: ExampleProfile(), RootKeyPEM: pub, Signer: ext, Fleet: "production", ApprovalStoreDir: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatalf("ExternalSigner in production should pass, got %v", err)
