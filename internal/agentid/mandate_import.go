@@ -568,6 +568,9 @@ func hasAmountArg(tool ToolMapping) bool {
 // same decimal it came from. A value that is not exactly representable at that
 // scale is refused rather than rounded (rounding up would widen the cap).
 func legacyCapEntry(key, value string) (Cap, error) {
+	if err := validateNumberBound(value); err != nil {
+		return Cap{}, fmt.Errorf("cap %q value %q is not a decimal", key, value)
+	}
 	amount, ok := new(big.Rat).SetString(value)
 	if !ok {
 		return Cap{}, fmt.Errorf("cap %q value %q is not a decimal", key, value)
@@ -584,6 +587,9 @@ func legacyCapEntry(key, value string) (Cap, error) {
 }
 
 func decimalLess(a, b string) bool {
+	if validateNumberBound(a) != nil || validateNumberBound(b) != nil {
+		return a < b
+	}
 	left, okLeft := new(big.Rat).SetString(a)
 	right, okRight := new(big.Rat).SetString(b)
 	if !okLeft || !okRight {

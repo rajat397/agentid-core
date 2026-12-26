@@ -271,6 +271,9 @@ func mandateCapBounds(m *Mandate) map[string]capBound {
 // capBoundFromString parses a decimal amount exactly; float parsing would lose
 // a cent at the boundary.
 func capBoundFromString(amount, unit string) capBound {
+	if validateNumberBound(strings.TrimSpace(amount)) != nil {
+		return capBound{unit: unit}
+	}
 	r, ok := new(big.Rat).SetString(strings.TrimSpace(amount))
 	if !ok {
 		return capBound{unit: unit}
