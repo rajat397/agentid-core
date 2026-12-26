@@ -2,7 +2,7 @@
 
 # P18. Operations are bounded and fail closed
 
-**Rev 2026-12-26 (P18-A):** shipped: outcome-split decision latency + separate downstream latency metrics (deny number never merged with downstream time); overload shedding (MaxConcurrentCalls semaphore, OP-E002 explicit receipted denials, default 128); HTTP server header/idle timeouts on all gate servers + `downstream_timeout` file config + plain-MCP handler oversize 413; benchgate deny p95 budget assertion (--max-deny-p95-ms default 25); two-replica shared-store exactly-once falsifier; mixed supported-version sink falsifier. Remaining: error-budget promotion pause (R09 SHOULD), metrics histogram buckets (sum/count shipped), broker queueing (deny shipped), CI benchgate step.
+**Rev 2026-12-26 (P18-A):** shipped: outcome-split decision latency + separate downstream latency metrics (deny number never merged with downstream time); overload shedding (MaxConcurrentCalls semaphore, OP-E002 explicit receipted denials, default 128); HTTP server header/idle timeouts on all gate servers + `downstream_timeout` file config + plain-MCP handler oversize 413; benchgate deny p95 budget assertion in default deny mode (--max-deny-p95-ms default 25; suite modes report only); two-replica shared-store exactly-once falsifier; mixed supported-version sink falsifier. Remaining: error-budget promotion pause (R09 SHOULD), metrics histogram buckets (sum/count shipped), broker queueing (deny shipped), CI benchgate step.
 
 **Impact:** supporting. **Invariants touched:** I7, I1.
 
@@ -82,12 +82,12 @@ Spans carry receipt ids and reason codes, not payloads. Metrics MUST NOT contain
 |---|---|---|
 | P18-R01 | `partial` | Fail-closed on policy unavailable ships (LIMITATIONS F1 scope; control-plane client MaxAge). |
 | P18-R02 | `partial` | Local deny path measured p95 8.4 ms (n=200, 10 warm-ups excluded, nearest-rank, loopback, AMD Ryzen 3 3250U laptop, 2026-12-12; artifact `intent-work/agentid-page-revamp/benchmark-2026-12-12/`); the allow-path budget is TBD-with-owner (90-CLOSING open q8). Not a production-signer benchmark. |
-| P18-R03 | `target` | Load-shedding with explicit denials is not recorded. |
+| P18-R03 | `shipped` | MaxConcurrentCalls semaphore in handleRPC sheds overload as explicit receipted OP-E002 denials at every entrypoint (MCP/hook/proxy falsified at capacity 1); default 128. |
 | P18-R04 | `target` | HA is target (point file §9). |
 | P18-R05 | `partial` | `schema_version` migration is chosen but not implemented (LIMITATIONS "Chosen migration"); verifier handles versions partially. |
 | P18-R06 | `partial` | Broker-down behavior is fail-closed by construction on wrapped paths; queueing is target. |
 | P18-R07 | `partial` | OTel emission is async best-effort and failures never affect decisions (LIMITATIONS "OTel emission") - this one is essentially honored; broader metrics outage behavior is not tested. |
-| P18-R08 | `partial` | Some bounds exist (1 MiB fetch bounds, timeouts in fetch/TSA/signer-command); DoS model is an open question. |
+| P18-R08 | `partial` | Request-size caps (1MiB MCP/verify/gateway, 64KiB hook/status-push), downstream timeouts (config + client), HTTP header/idle server timeouts on all gate servers, and concurrency shedding (R03) ship. Remaining: per-source rate limiting beyond the concurrency bound; slowloris during body read on plain handlers bounded by Go server defaults only. |
 | P18-R09 | `target` | Error budget policy is design. |
 | P18-R10 | `partial` | Opt-in OTel OTLP spans ship; span schema is DEVELOPMENT status (LIMITATIONS "OTel emission"). |
 

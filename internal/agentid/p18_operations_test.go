@@ -282,3 +282,57 @@ func TestP18MixedVersionSinkLoads(t *testing.T) {
 		t.Fatalf("v99 not refused: %v", problems)
 	}
 }
+
+// P18-R03: hook entrypoint sheds under overload too (semaphore lives in
+// handleRPC, shared by HandleRPC/Decide/ProcessClient dispatch).
+func TestP18HookEntryPointSheds(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.MaxConcurrentCalls = 1
+	cfg.Tools = append([]ToolMapping{}, w.config.Tools...)
+	cfg.Tools[0].DownstreamURL = downstream.URL
+	cfg.Ledger = &Ledger{}
+	w2, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := &ClaudeHookAdapter{wrapper: w2}
+	hookCall := func() HookDecision {
+		return adapter.Decide(context.Background(), hookInput(t, "purchase_ad_credit", 100))
+	}
+	done := make(chan HookDecision, 1)
+	go func() { done <- hookCall() }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("first hook call never reached downstream")
+	}
+	before := len(w2.ledger.Receipts)
+	shed := hookCall()
+	if shed.Allow || !strings.Contains(shed.Reason, "OP-E002") {
+		t.Fatalf("hook overload not shed OP-E002: %+v", shed)
+	}
+	if len(w2.ledger.Receipts) != before+1 {
+		t.Fatalf("hook shed denial not receipted: before=%d after=%d", before, len(w2.ledger.Receipts))
+	}
+	close(release)
+	first := <-done
+	if !first.Allow {
+		t.Fatalf("admitted hook call denied: %+v", first)
+	}
+	// File-config plumbing: max_concurrent_calls reaches the semaphore.
+	if cap(w2.sem) != 1 {
+		t.Fatalf("semaphore cap=%d want 1", cap(w2.sem))
+	}
+}

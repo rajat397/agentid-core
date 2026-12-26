@@ -746,20 +746,18 @@ func newCallSemaphore(maxConcurrent int) chan struct{} {
 }
 
 func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) map[string]any {
-	// P18-R03/OP-E002: overload sheds as an explicit receipted denial,
-	// never as a silent allow or a dropped request.
-	if w.sem != nil {
-		select {
-		case w.sem <- struct{}{}:
-			defer func() { <-w.sem }()
-		default:
-			receiptID := w.appendDenialReceipt("", "", "OP-E002: overloaded; shed explicit denial")
-			return rpcError(request["id"], -32000, "blocked: OP-E002 overloaded; shed explicit denial", receiptID)
-		}
-	}
 	w.reloadMu.RLock()
 	defer w.reloadMu.RUnlock()
 	return w.handleRPC(ctx, request)
+}
+
+// shedOverload records and returns the explicit overload denial (OP-E002).
+func (w *MCPWrapper) shedOverload(request map[string]any) map[string]any {
+	if w.metrics != nil {
+		w.metrics.RecordDecision("shed")
+	}
+	receiptID := w.appendDenialReceipt("", "", "OP-E002: overloaded; shed explicit denial")
+	return rpcError(request["id"], -32000, "blocked: OP-E002 overloaded; shed explicit denial", receiptID)
 }
 
 // handleRPC is the unlocked decision path. Callers must hold reloadMu for
@@ -767,6 +765,17 @@ func (w *MCPWrapper) HandleRPC(ctx context.Context, request map[string]any) map[
 // their own config reads and call this instead of re-entering HandleRPC,
 // because a recursive read lock can deadlock behind a waiting writer).
 func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (response map[string]any) {
+	// P18-R03/OP-E002: overload sheds as an explicit receipted denial at
+	// every entrypoint (HandleRPC, hook Decide, proxy ProcessClient all
+	// funnel here — acquiring in HandleRPC alone would bypass hook/proxy).
+	if w.sem != nil {
+		select {
+		case w.sem <- struct{}{}:
+			defer func() { <-w.sem }()
+		default:
+			return w.shedOverload(request)
+		}
+	}
 	started := time.Now()
 	// Async PQ drain (D3): best-effort after the call settles; the queue is
 	// durable, so a failure here only delays the PQ leg, never loses it.
@@ -1776,6 +1785,8 @@ type MCPConfigFile struct {
 	EvidenceRetention string `json:"evidence_retention,omitempty"`
 	// SinkMaxBytes bounds the local receipt spool (0 = unbounded).
 	SinkMaxBytes int64 `json:"sink_max_bytes,omitempty"`
+	// MaxConcurrentCalls bounds in-flight gate calls (0 = default 128).
+	MaxConcurrentCalls int `json:"max_concurrent_calls,omitempty"`
 	// DownstreamTimeout (Go duration) bounds downstream HTTP calls;
 	// expiry recovers as unknown (CN-E003).
 	DownstreamTimeout string `json:"downstream_timeout,omitempty"`
@@ -2018,7 +2029,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, SinkMaxBytes: file.SinkMaxBytes}
+	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, SinkMaxBytes: file.SinkMaxBytes, MaxConcurrentCalls: file.MaxConcurrentCalls}
 	if file.DownstreamTimeout != "" {
 		parsed, perr := time.ParseDuration(file.DownstreamTimeout)
 		if perr != nil {
