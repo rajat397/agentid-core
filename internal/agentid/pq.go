@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 )
 
@@ -130,7 +131,21 @@ func DefaultPQSigner() (*PQSigner, error) {
 
 // VerifySignature dispatches verification by algorithm. `publicMaterial` is
 // a PEM for ES256 and unpadded base64url FIPS 204 bytes for ML-DSA-65.
+// expectedAlgForMaterial pins the algorithm per key material shape
+// (P19-R07/BR-E004): PEM public keys are ES256; raw base64url FIPS-204
+// material is ML-DSA-65. A signature presented under any other algorithm
+// for the same kid is rejected before verification.
+func expectedAlgForMaterial(material string) string {
+	if strings.Contains(material, "BEGIN PUBLIC KEY") || strings.Contains(material, "BEGIN RSA PUBLIC KEY") || strings.Contains(material, "BEGIN EC PUBLIC KEY") {
+		return "ES256"
+	}
+	return AlgMLDSA65
+}
+
 func VerifySignature(alg, publicMaterial string, payload any, value string) bool {
+	if alg != expectedAlgForMaterial(publicMaterial) {
+		return false
+	}
 	key, err := parseSignaturePublicKey(alg, publicMaterial)
 	if err != nil {
 		return false
@@ -139,6 +154,9 @@ func VerifySignature(alg, publicMaterial string, payload any, value string) bool
 }
 
 func VerifySignatureRaw(alg, publicMaterial string, data []byte, value string) bool {
+	if alg != expectedAlgForMaterial(publicMaterial) {
+		return false
+	}
 	key, err := parseSignaturePublicKey(alg, publicMaterial)
 	if err != nil {
 		return false

@@ -49,14 +49,14 @@ func TestDevKeysFailClosedInProduction(t *testing.T) {
 	rotSigner, _ := NewDevSigner(rotPriv, rotPub, "rot_prod")
 	_ = rotating
 	_ = rotSigner
-	// Use the rotating signer itself as wrapper signer — should pass in production
-	// because it is not a bare *DevSigner (it is *RotatingSigner).
+	// RotatingSigner over locally generated dev keys must ALSO refuse in
+	// production (P19-R01 adversarial vector: wrapping does not relabel).
 	_, err = NewMCPWrapper(MCPWrapperConfig{
 		Tools: []ToolMapping{{Name: "t", Action: "test.action", System: "test", ResourceType: "r", AllowedArgs: []string{}, Stage: "side_effect", Provenance: "trusted"}},
 		Chain: []Delegation{delegation}, Profile: ExampleProfile(), RootKeyPEM: pub, Signer: rotating, Fleet: "production", ApprovalStoreDir: t.TempDir(),
 	})
-	if err != nil {
-		t.Fatalf("RotatingSigner in production should pass, got %v", err)
+	if err == nil || !containsStr(err.Error(), "BR-E001") {
+		t.Fatalf("wrapped dev RotatingSigner in production should refuse BR-E001, got %v", err)
 	}
 	// ExternalSigner (KMS) must be allowed in production.
 	ext := NewExternalSigner("ext_kid", string(pub), func(b []byte) ([]byte, error) { return []byte("sig"), nil })

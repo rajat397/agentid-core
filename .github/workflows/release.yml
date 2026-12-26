@@ -54,7 +54,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          assets=(dist/release/agentid_* dist/release/SHA256SUMS dist/release/SHA256SUMS.sigstore.json dist/release/agentid.rb dist/release/install.sh)
+          assets=(dist/release/agentid_* dist/release/SHA256SUMS dist/release/SHA256SUMS.sigstore.json dist/release/sbom.json dist/release/agentid.rb dist/release/install.sh)
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           else

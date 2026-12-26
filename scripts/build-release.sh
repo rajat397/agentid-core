@@ -28,6 +28,10 @@ for target in "${targets[@]}"; do
     -o "$out/$name" ./cmd/agentid
 done
 
+# SBOM from the linux binary's embedded build info (P19-R04); covered by
+# the signed SHA256SUMS manifest below.
+"$out/agentid_${version}_linux_amd64" sbom > "$out/sbom.json"
+
 # The convenience installer is published with the release so the
 # documented one-liner works. Like any bootstrap installer it is trust on
 # first use; the signed binaries + cosign-verified SHA256SUMS are the
@@ -36,7 +40,7 @@ cp scripts/install.sh "$out/install.sh"
 
 (
   cd "$out"
-  sha256sum agentid_* > SHA256SUMS
+  sha256sum agentid_* sbom.json > SHA256SUMS
 )
 
 echo "wrote $out/SHA256SUMS"

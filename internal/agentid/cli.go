@@ -40,6 +40,14 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "version":
 		fmt.Fprintf(stdout, "agentid %s (go)\n", BuildVersion)
 		return 0
+	case "sbom":
+		data, err := SBOMJSON()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintln(stdout, string(data))
+		return 0
 	case "profile":
 		return cmdProfile(stdout)
 	case "demo":

@@ -2,6 +2,8 @@
 
 # P19. The broker is the most privileged component
 
+**Rev 2026-12-26 (P19-A):** shipped: alg-per-kid pinning at every verifier (BR-E004: PEM->ES256, raw FIPS-204->ML-DSA-65 enforced inside VerifySignature); wrapped-dev production refusals (BR-E001: RotatingSigner over DevSigners + explicitly-passed DefaultPQSigner); loader BR-E002 refusal when approval reviewer PEM coexists with KMS/command signer custody; executable M1/M2/M3 mutant suite with positive controls (leak scanner catches planted credential + mint refuses it; VF-E007 tamper detection; untombstoned redaction fails); threat-model sections T11-T15 (compromised approver/broker, collusion, downgrade, prompt injection in approval context); release SBOM generated from build info into the signed SHA256SUMS set and published as an asset. Remaining: ExternalSigner closure provenance (uninspectable by construction), approver-PEM exclusivity is loader-only, per-customer keys (R09 SHOULD), binary signing beyond checksum blob.
+
 **Rev 2026-12-22:** R01 cross-references the canonical P6-R01 rule; R06 relabeled `target` (its threat-model source is outside the today ledger) (adversarial review findings 7, 15, 21).
 
 **Rev 2026-12-22 (round 3):** §4 scopes the retired-key overlap to online checks and keeps past receipts verifiable offline against pinned published keys (pass-3 P2-3).
@@ -84,12 +86,12 @@ Broker logs redact secrets; evidence holds references. Mutant M3 (right to be fo
 | Requirement | Today | Source / gap |
 |---|---|---|
 | P19-R01 | `shipped` | Production rejects `*DevSigner` (LIMITATIONS F1) and dev attestors at startup (`WA-E005`, P6-R01 implemented in P6-A). |
-| P19-R02 | `partial` | KMS custody ships (AWS/GCP KMS, PKCS#11 helper via `signer_command`) (LIMITATIONS 2026-12-13 bullets); `ExternalSigner` is not proven KMS/HSM, and no full key-custody proof is recorded. |
+| P19-R02 | `partial` | KMS/command custody ships with loader mutual exclusion extended to the approver reviewer PEM (BR-E002 refusal when co-configured with KMS/command custody). Remaining: ExternalSigner closure provenance is uninspectable by construction; no process-memory scan proof. |
 | P19-R03 | `partial` | Lease TTL bounds blast radius (1m/5m leases); offline evidence verification ships; a full compromise-containment exercise is not recorded. |
 | P19-R04 | `shipped` | v0.4.0 release SHA256SUMS cosign Verified OK; the workflow emits SBOM/provenance (LIMITATIONS v0.4.0 release). |
-| P19-R05 | `target` | The three mutants are specified in the agent-identity threat model; no executed mutant evidence is recorded in agentid-core's limitations ledger (point file §9). |
-| P19-R06 | `target` | A threat model exists in agent-identity, but that source is outside this repo's today ledger (LIMITATIONS/HLD §9), so no today label is claimed; coverage of all listed threats is partial by design. |
-| P19-R07 | `partial` | Algorithm labels are checked (`VerifyReceiptExternal` checks `signature_alg` - LIMITATIONS S2-04); fixed-per-kid is not fully enforced. |
+| P19-R05 | `partial` | Executable M1/M2/M3 mutant tests with positive controls (planted-credential detection, VF-E007 tamper, untombstoned-redaction failure) pass in the standard suite. Remaining: CI gate wiring for a dedicated mutant job and enforcement-deployment blocking policy (BR-E005) are process controls. |
+| P19-R06 | `partial` | Threat model now covers compromised approver (T11), compromised broker (T12), collusion (T13), downgrade (T14), prompt injection in approval context (T15) alongside T1-T10, each mapped to implemented controls with residuals stated. |
+| P19-R07 | `partial` | Alg pinned per key material inside VerifySignature (PEM->ES256, raw->ML-DSA-65; BR-E004 mismatch rejected on every verifier path using it). Remaining: kid->alg registry with monotonic versions (kid is fingerprint-derived for file signers; command signer kid is operator-declared). |
 | P19-R08 | `partial` | Provider ladder and least-privilege design exist; enforcement is not proven. |
 | P19-R09 | `target` | Per-customer key separation is an open question. |
 | P19-R10 | `partial` | Redaction exists; a full evidence payload scan is not recorded. |

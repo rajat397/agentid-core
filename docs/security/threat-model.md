@@ -502,6 +502,87 @@ A per-tenet mapping to SP 800-207 appears in [`../reference/standards-matrix.md`
 | S5 | What is the safe behavior when the PDP is unreachable and the action is write-type? | Fail-closed blocks operations; fail-open defeats the control | Fail-closed, with a customer-configurable break-glass path that is loudly logged |
 | S6 | How do we detect an agent that has been silently subverted but still within constraints? | The hardest problem in agent security | Behavioral anomaly detection on receipt patterns; pilot data to train |
 
+
+---
+
+## 8. Compromised-actor threats (P19-R06 coverage)
+
+### T11 — Compromised approver
+
+A single approver's key or channel is compromised: forged approvals must
+not authorize consequential actions alone.
+
+- **Mitigations:** dual control requires two distinct approver keys/roles
+  for dual-gated actions (`validator.go` dual path; regression-tested in
+  P7 dual tests); approvals bind the exact envelope digest + mandate head
+  (AP-E001), so a forged approval cannot be transplanted to another
+  action; approval assertions are signed and verified against pinned
+  approver keys (trusted-approver registry).
+- **Residual:** a compromised approver *colluding with the agent* (see
+  collusion below) can still approve actions within the mandate; the
+  mandate ceiling is the bound.
+
+### T12 — Compromised broker/gate
+
+The gate process or its signing key is compromised: forged receipts,
+lease extension, and credential theft become possible for live operations.
+
+- **Mitigations:** blast radius is bounded by live-lease TTLs (1m/5m/1h
+  clamps) and per-call consumption; revocation (`Revoke`/`RevokeSystem`)
+  stops new authority immediately and is re-checked on every resolve;
+  past evidence remains verifiable offline against pinned published keys
+  independent of the compromised online key (P19-R03); production refuses
+  dev/ephemeral PQ signers (BR-E001); KMS custody keeps private key
+  material out of the process (BR-E002 loader exclusivity).
+- **Residual:** a compromised broker can mint *new* false receipts until
+  containment (key rotation + lease revocation); anchored/exported
+  history cannot be rewritten without detection (hash chain + anchors).
+
+### T13 — Collusion (agent + approver, or approver + broker)
+
+Two principals collude to authorize an action neither could authorize
+alone.
+
+- **Mitigations:** dual control enforces distinct keys *and* distinct
+  authenticated subjects/roles (`validator.go` dual co-approval checks,
+  P7); approvals are envelope-bound (AP-E001) so collusion cannot widen
+  scope beyond the mandate the approver saw; every consumed approval
+  leaves a signed receipt (audit reconstruction, M2).
+- **Residual:** collusion *within* the mandate the approver reviewed is
+  indistinguishable from legitimate approval; the bound is mandate scope
+  + receipt auditability, stated honestly rather than eliminated.
+
+### T14 — Downgrade attacks
+
+A weaker algorithm, older schema, or unclassified effect is substituted
+to gain authority a stronger configuration would deny.
+
+- **Mitigations:** algorithm is pinned per key material (BR-E004:
+  PEM→ES256, raw FIPS-204→ML-DSA-65 enforced at verification); unknown
+  schema versions are explicit verification failures (P13-R08/P14);
+  unclassified effects fail closed to `write` at registration and never
+  reach `read` from untrusted annotations (P16-R04); pending PQ legs
+  never verify as plain valid (P13-R04).
+- **Residual:** alg *labels* inside signed receipts are covered by the
+  body signature; a signer-side alg confusion is a signer implementation
+  bug, bounded by verifier-side pinning.
+
+### T15 — Prompt injection inside the approval context
+
+Agent-influenced text (reason strings, tool output, resource names) is
+smuggled into the human approval surface to mislead the approver —
+distinct from T1 (injection into the agent's own action selection).
+
+- **Mitigations:** approver-facing reason text is sanitized (control
+  stripping, length bound, mrkdwn escaping, `[untrusted reason]` label —
+  P7); the approval decision binds the exact envelope digest, so the
+  approver approves the machine-checked action, and the displayed
+  context derives from the envelope (not agent prose); channel display
+  marks agent-influenced fields untrusted.
+- **Residual:** a persuaded human approver is a human-factor risk; dual
+  control + envelope binding bound, but do not eliminate, social
+  engineering of approvers.
+
 ---
 
 *Next: [`../reference/standards-matrix.md`](../reference/standards-matrix.md) · [`../reference/verification-api.md`](../reference/verification-api.md)*

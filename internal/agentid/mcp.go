@@ -412,8 +412,13 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		}
 	}
 	if config.Fleet == "production" {
-		if _, ok := config.Signer.(*DevSigner); ok {
-			return nil, errors.New("dev keys not allowed in production: use ExternalSigner or RotatingSigner via key rotation")
+		if signerIsDev(config.Signer) {
+			return nil, errors.New("BR-E001: dev keys not allowed in production (including wrapped in RotatingSigner): use ExternalSigner or RotatingSigner via key rotation")
+		}
+		if config.PQSigner != nil {
+			if def, derr := DefaultPQSigner(); derr == nil && def != nil && config.PQSigner == def {
+				return nil, errors.New("BR-E001: default dev PQ signer not allowed in production: supply a custody PQSigner")
+			}
 		}
 		// P6-R01: production refuses dev attestations at startup.
 		for _, hop := range config.Chain {
@@ -2117,6 +2122,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	if file.ApprovalReviewerKey != "" && (file.SignerKMSProvider != "" || file.SignerCommand != "") {
+		return nil, fmt.Errorf("BR-E002: approval_reviewer_key (private PEM loaded into the broker process) conflicts with KMS/command signer custody: no private key material may enter the process under KMS/HSM custody (P19-R02)")
 	}
 	if file.ApprovalReviewerKey != "" {
 		keyData, err := os.ReadFile(file.ApprovalReviewerKey)

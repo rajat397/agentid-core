@@ -122,6 +122,22 @@ func (s *ExternalSigner) PublicKeys() map[string]string { return map[string]stri
 // RotatingSigner signs with the current key and verifies retired keys during overlap.
 type RotatingSigner struct{ signers []Signer }
 
+// signerIsDev reports whether s is or wraps a development signer
+// (P19-R01 adversarial: dev key inside a RotatingSigner still counts).
+func signerIsDev(s Signer) bool {
+	switch v := s.(type) {
+	case *DevSigner:
+		return true
+	case *RotatingSigner:
+		for _, inner := range v.signers {
+			if signerIsDev(inner) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // NewRotatingSigner takes the current signer first, then retired signers.
 func NewRotatingSigner(signers []Signer) (*RotatingSigner, error) {
 	if len(signers) == 0 {
