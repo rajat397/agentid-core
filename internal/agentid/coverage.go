@@ -247,6 +247,21 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 		}
 
 	}
+	for _, keyPath := range cfg.ExecutablePaths {
+		// Executables: world-writable or agent-owner-writable only (group
+		// writability is common for shared tooling binaries and is the
+		// operator's group policy, not an automatic agent writability).
+		info, err := os.Stat(keyPath)
+		if err != nil {
+			return false, "gate executable is unreadable (NB-E003): " + err.Error()
+		}
+		if info.Mode().Perm()&0o002 != 0 {
+			return false, "gate executable is world-writable (NB-E003): " + keyPath
+		}
+		if cfg.AgentUIDSet && ownerWritableBy(keyPath, cfg.AgentUID) {
+			return false, "gate executable is writable by the agent OS user (NB-E003): " + keyPath
+		}
+	}
 	for _, keyPath := range append(append([]string{}, cfg.IntegrityKeyPaths...), cfg.KeyPaths...) {
 		writable, err := fileGroupOrWorldWritable(keyPath)
 		if err != nil {
