@@ -147,3 +147,23 @@ TDD: `internal/agentid/s2_04_remaining_test.go` RED→GREEN; `go test ./... -cou
 ## Whole-design program completion (2026-12-26)
 
 P1-P21 ideal-state program complete at its partial labels: final adversarial sweep PASS (docs-consistency pass c91b91a, state recorded 16aa6dd). Remaining partials/deferrals are enumerated in IMPLEMENTATION.md tracker + DEFERRED.md; continue only on operator direction.
+
+## Saved next-step options (2026-12-26, operator-directed pause)
+
+Ranked by leverage; pick up when directed. Release v0.5.0 already
+published (tag + workflow run 52016992281 success).
+
+1. **Second-language verifier** — small independent verifier consuming
+   `testdata/p20-receipt-vectors.json`; proves interop honestly.
+2. **Residual polish bundle** — HTTP missing-key UNVERIFIED equivalence,
+   full CheckReport struct, structured IntentRecord/started_at.
+3. **HA completion** — SQLite ledger wiring + concurrent two-replica
+   verdict falsifier (multi-host CAS remains D4-deferred).
+4. **Broker depth (P9)** — OAuth exchange (D-17), sender-constrained
+   leases (D-18), atomic workflow+ledger consumption (D-19).
+5. **P1 tail** — full v1 field consumption end-to-end + provenance
+   re-derivation gate.
+6. **Design-first (need operator choices)** — per-customer key
+   separation (P19-R09), error-budget promotion pause (P18-R09).
+7. **Deployment-evidence items** — P8 G3/G4 production evidence;
+   cannot be manufactured in-repo (needs a real deployment).
