@@ -7,8 +7,10 @@ import (
 	"os"
 )
 
-// statUIDGID is unavailable off Unix: ownership checks fail closed
-// (callers treat ok=false conservatively).
+// statUIDGID is unavailable off Unix: ownership/writability checks
+// degrade open (ok=false reads as "not writable by agent", so NB-E003
+// writability refusals do not fire) — honest limitation, not fail-closed.
+// Sink locking below IS fail-closed.
 func statUIDGID(info os.FileInfo) (int, int, bool) {
 	return 0, 0, false
 }
