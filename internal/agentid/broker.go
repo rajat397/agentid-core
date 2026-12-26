@@ -169,6 +169,16 @@ func (b *LeaseBroker) persistLocked() error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
+	// Fsync the directory so the rename itself is durable: without it a
+	// crash can lose the publish (and resurrect a just-revoked lease).
+	if dirHandle, err := os.Open(b.Dir); err != nil {
+		return err
+	} else if err := dirHandle.Sync(); err != nil {
+		dirHandle.Close()
+		return err
+	} else {
+		dirHandle.Close()
+	}
 	return nil
 }
 

@@ -740,3 +740,46 @@ func TestP9ConstructionScopeAndStaticSlotValidation(t *testing.T) {
 		t.Fatal("static_key fallback on connector tool accepted at construction")
 	}
 }
+
+// P9 round-4 findings 3/4: loader distinct-slot refusal and RevokeSystem
+// rollback/retry falsifiers.
+func TestP9LoaderRefusesIdenticalStaticSlot(t *testing.T) {
+	dir := compileBundleDir(t)
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		tools := cfg["tools"].([]any)
+		tool := tools[0].(map[string]any)
+		tool["fallback_policy"] = "static_key"
+		tool["static_credential_env"] = tool["credential_env"]
+	})
+	if _, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json")); err == nil || !strings.Contains(err.Error(), "distinct slot") {
+		t.Fatalf("identical static slot not refused at load: %v", err)
+	}
+}
+
+func TestP9RevokeSystemRollbackRetry(t *testing.T) {
+	dir := t.TempDir()
+	broker := NewLeaseBrokerWithDir(dir, func(string) (string, error) { return "v", nil })
+	lease, err := broker.Issue("sys", "x.do", "CRED", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0700)
+	if err := broker.RevokeSystem("sys"); err == nil {
+		t.Fatal("RevokeSystem with unwritable store succeeded")
+	}
+	if _, err := broker.SecretForBinding(lease.ID, lease.Action, LeaseBinding{Kind: "legacy", Value: lease.Action}); err != nil {
+		t.Fatalf("rolled-back RevokeSystem should leave lease resolvable: %v", err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := broker.RevokeSystem("sys"); err != nil {
+		t.Fatalf("retry RevokeSystem failed: %v", err)
+	}
+	if _, err := broker.SecretForBinding(lease.ID, lease.Action, LeaseBinding{Kind: "legacy", Value: lease.Action}); err == nil {
+		t.Fatal("lease still resolves after successful RevokeSystem retry")
+	}
+}
