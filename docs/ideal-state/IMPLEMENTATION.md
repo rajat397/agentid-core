@@ -810,13 +810,13 @@ Rule for these slices: a failing test first, the smallest complete implementatio
 
 ### P9-A - credential brokering: bound leases, TTL clamps, ordered consumption, fallback policy, redaction (2026-12-26)
 
-- **Spec:** P9-R01..R10 shipped; R04/R11 partial (see §P9.10).
+- **Spec:** P9-R01/R02/R03/R05/R06/R07/R08/R09/R10 shipped; R04/R11 partial (see §P9.10).
 - **RED:** `p9_brokering_test.go` failed to build before implementation (LeaseBinding, IssueWithBinding, SecretForBinding, FallbackPolicy undefined), then behaviorally (approval burned by lease failure in the pre-fix ordering shape).
 - **Implemented:**
   - **Canonical Lease:** BindingKind/BindingValue (envelope digest | session id), IssuedAt, TTLSeconds, RevokedAt, Scopes; JSON-tagged persistence (never secrets). `IssueWithBinding`/`IssueSessionWithBinding`/`SecretForBinding` (Q-E007 on mismatch); `per_call` session scope refuses session leases.
   - **TTL clamp:** broker SessionScope caps (per_call 1m/session 5m/task 1h) + broker MaxTTL + per-tool `downstream_max_ttl_seconds`; mandate `session_scope` stamped by compile and wired to the broker at load.
-  - **Ordering (R02/R07):** HTTP path resolves the lease BEFORE consuming the workflow approval/replay keys; lease/provider failure -> `not_executed` receipt, budget released, approval untouched (falsified end-to-end incl. retry recovery). connector token resolution now precedes consumption (split mandatory) (single-use first).
-  - **Fallback (R08):** per-tool `fallback_policy` (deny default; `static_key` declared retry once via env-held static key, recorded as `fallback:static_key`); 401/403 typed rejection error; loader validates enum.
+  - **Ordering (R02/R07):** HTTP path resolves the lease BEFORE consuming the workflow approval/replay keys; lease/provider failure -> `not_executed` receipt, budget released, approval untouched (falsified end-to-end incl. retry recovery). connector token resolution precedes consumption (mandatory split interface; failures -> not_executed).
+  - **Fallback (R08):** per-tool `fallback_policy` (deny default; `static_key` declared retry once via the distinct `static_credential_env` slot resolved through the provider ladder, recorded as `fallback:static_key` (failures: `static_key_failed`)); 401/403 typed rejection error; loader validates enum.
   - **Redaction + evidence (R06/R09):** downstream bodies redacted of resolved credentials before returning to the agent; downstream receipts carry `lease_id` (+ fallback); broker persistence never contains secrets (falsifier scans receipts + agent response).
   - **Executor shape (R11):** coverage `PathCoverage.Shape` (executor vs child-forward).
 - **Tests:** new `internal/agentid/p9_brokering_test.go` (7 tests). Two existing test fixtures updated in P8-B style where noted.

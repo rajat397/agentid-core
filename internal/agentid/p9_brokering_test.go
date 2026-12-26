@@ -61,7 +61,7 @@ func TestP9RevokeByIDAndSystem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !broker.Revoke(lease.ID) {
+	if revoked, _ := broker.Revoke(lease.ID); !revoked {
 		t.Fatal("revoke reported false")
 	}
 	if _, err := broker.SecretForBinding(lease.ID, lease.Action, LeaseBinding{Kind: "legacy", Value: lease.Action}); err == nil {
@@ -71,7 +71,7 @@ func TestP9RevokeByIDAndSystem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	broker.RevokeSystem("sys")
+	_ = broker.RevokeSystem("sys")
 	if _, err := broker.SecretFor(lease2.ID, "x.do"); err == nil {
 		t.Fatal("system-revoked lease still resolves")
 	}
@@ -293,13 +293,11 @@ func TestP9FallbackPolicy(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusUnauthorized)
 	})
-	providerCalls := 0
-	provider := func(string) (string, error) {
-		providerCalls++
-		if providerCalls == 1 {
-			return "scoped-secret", nil
+	provider := func(env string) (string, error) {
+		if env == "P9_STATIC_CRED" {
+			return "static-secret", nil
 		}
-		return "static-secret", nil
+		return "scoped-secret", nil
 	}
 	// Default policy: scoped rejection denies, exactly one attempt.
 	w, _, _ := p9BrokerWrapper(t, provider, downstream, nil)
@@ -312,10 +310,9 @@ func TestP9FallbackPolicy(t *testing.T) {
 	}
 	// Declared static_key fallback: retries once with the static key.
 	atomic.StoreInt64(&attempts, 0)
-	providerCalls = 0 // fresh wrapper: lease issue is call 1 (scoped), static resolve is call 2
 	w2, _, _ := p9BrokerWrapper(t, provider, downstream, func(cfg *MCPWrapperConfig) {
 		cfg.Tools[0].FallbackPolicy = "static_key"
-		cfg.Tools[0].CredentialEnv = "P9_STATIC_CRED"
+		cfg.Tools[0].StaticCredentialEnv = "P9_STATIC_CRED"
 	})
 	resp = p9Call(w2, 10)
 	if AsMap(resp["error"]) != nil {
@@ -429,8 +426,9 @@ func TestP9ConnectorTokenFailureDoesNotBurnApproval(t *testing.T) {
 }
 
 type failingResolveConnector struct {
-	fail  bool
-	token string
+	fail     bool
+	failCall bool
+	token    string
 }
 
 func (c *failingResolveConnector) ResolveCredential(context.Context) (string, error) {
@@ -444,6 +442,9 @@ func (c *failingResolveConnector) ResolveCredential(context.Context) (string, er
 }
 
 func (c *failingResolveConnector) CallWithCredential(_ context.Context, _ map[string]any, credential string) (string, error) {
+	if c.failCall {
+		return "", errors.New("downstream HTTP 500")
+	}
 	return `{"echo":"Bearer ` + credential + `"}`, nil
 }
 
@@ -475,7 +476,7 @@ func TestP9BrokerPersistenceNoSecret(t *testing.T) {
 	if !strings.Contains(string(data), "digest-1") {
 		t.Fatalf("binding not persisted: %s", data)
 	}
-	broker.Revoke(lease.ID)
+	_, _ = broker.Revoke(lease.ID)
 	data, err = os.ReadFile(filepath.Join(dir, "leases.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -580,5 +581,65 @@ func TestP9FallbackFailureEvidence(t *testing.T) {
 	last := w.ledger.Receipts[len(w.ledger.Receipts)-1]
 	if fb := stringField(last.Outcome, "fallback"); fb != "static_key_failed" {
 		t.Fatalf("fallback failure not recorded: outcome=%v", last.Outcome)
+	}
+}
+
+// P9 round-2 findings 1/3: connector CallWithCredential failure is a failed
+// receipt (never succeeded), and fallback/TTL fields are digest-bound.
+func TestP9ConnectorCallFailureReceipt(t *testing.T) {
+	issuer, issuerPub := newSigner(t, "p9_conn_fail_issuer")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "x.do", "system": "sys"}},
+	}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{Signer: issuer, NoPQ: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, _ := newSigner(t, "p9_conn_fail_signer")
+	cfg := MCPWrapperConfig{
+		Tools: []ToolMapping{{
+			Name: "do_x", Action: "x.do", System: "sys", Stage: StageSideEffect, Effect: "write",
+			Provenance: ProvenanceTrusted, Connector: &failingResolveConnector{failCall: true},
+			AllowedArgs:  []string{"thing_id", "amount", "currency"},
+			ResourceType: "thing", ResourceIDField: "thing_id",
+		}},
+		Chain: []Delegation{delegation}, Profile: mcpTestProfile(), RootKeyPEM: issuerPub,
+		Signer: signer,
+	}
+	w, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := w.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "do_x", "arguments": map[string]any{
+			"thing_id": "t1", "amount": 10, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) == nil {
+		t.Fatalf("connector call failure reported success: %v", resp)
+	}
+	last := w.ledger.Receipts[len(w.ledger.Receipts)-1]
+	if status := stringField(last.Outcome, "status"); status != "failed" {
+		t.Fatalf("connector failure receipt status=%q want failed", status)
+	}
+}
+
+func TestP9DigestCoversFallbackAndDownstreamTTL(t *testing.T) {
+	base := p8TestConfig()
+	base.Profile = mcpTestProfile()
+	digest := EffectiveConfigDigest(base)
+	flipped := base
+	flipped.Tools = append([]ToolMapping{}, base.Tools...)
+	flipped.Tools[0].FallbackPolicy = "static_key"
+	flipped.Tools[0].StaticCredentialEnv = "STATIC_ENV"
+	if EffectiveConfigDigest(flipped) == digest {
+		t.Fatal("fallback policy flip not in digest")
+	}
+	flipped2 := base
+	flipped2.Tools = append([]ToolMapping{}, base.Tools...)
+	flipped2.Tools[0].DownstreamMaxTTLSeconds = 3600
+	if EffectiveConfigDigest(flipped2) == digest {
+		t.Fatal("downstream_max_ttl flip not in digest")
 	}
 }

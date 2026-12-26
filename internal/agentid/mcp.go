@@ -50,6 +50,7 @@ type ToolMapping struct {
 	// (P9-R08): "" or "deny" never broadens; "static_key" retries once with
 	// the broker-held static credential and records the fallback.
 	FallbackPolicy          string `json:"fallback_policy,omitempty"`
+	StaticCredentialEnv     string `json:"static_credential_env,omitempty"`
 	DownstreamMaxTTLSeconds int    `json:"downstream_max_ttl_seconds,omitempty"`
 	ToolSchema              any    `json:"tool_schema,omitempty"`
 	ToolSchemaDigest        string `json:"tool_schema_digest,omitempty"`
@@ -1014,6 +1015,13 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			return rpcError(id, -32000, cerr.Error(), receipt.ID)
 		}
 		responseBody, err = mapping.Connector.CallWithCredential(ctx, action, connToken)
+		if err != nil {
+			_ = settleBudget(false)
+			if aerr := w.appendDownstreamResult(receipt, "failed", "downstream_call_failed", false, false); aerr != nil {
+				return rpcError(id, -32000, "append downstream result failed: "+aerr.Error(), receipt.ID)
+			}
+			return rpcError(id, -32000, "downstream call failed", receipt.ID)
+		}
 		if connToken != "" {
 			responseBody = RedactSecrets(responseBody, connToken)
 		}
@@ -1070,10 +1078,14 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		if errors.As(err, &rejected) && mapping.FallbackPolicy == "static_key" {
 			fallbackAttempted = true
 			staticSecret := ""
+			staticEnv := mapping.StaticCredentialEnv
+			if staticEnv == "" {
+				staticEnv = mapping.CredentialEnv
+			}
 			if w.config.Broker != nil {
-				staticSecret, _ = w.config.Broker.StaticSecret(mapping.CredentialEnv)
+				staticSecret, _ = w.config.Broker.StaticSecret(staticEnv)
 			} else {
-				staticSecret = os.Getenv(mapping.CredentialEnv)
+				staticSecret = os.Getenv(staticEnv)
 			}
 			if staticSecret != "" && staticSecret != credential {
 				fallbackAttempted = true
@@ -1653,6 +1665,9 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		return nil, errors.New("mode must be enforce or shadow")
 	}
 	for i, tool := range file.Tools {
+		if tool.FallbackPolicy == "static_key" && tool.StaticCredentialEnv == "" {
+			return nil, fmt.Errorf("tools[%d] (%s): fallback_policy static_key requires static_credential_env (distinct slot)", i, tool.Name)
+		}
 		if tool.FallbackPolicy != "" && tool.FallbackPolicy != "deny" && tool.FallbackPolicy != "static_key" {
 			return nil, fmt.Errorf("tools[%d] (%s): fallback_policy must be empty, deny, or static_key", i, tool.Name)
 		}

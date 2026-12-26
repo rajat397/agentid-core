@@ -30,7 +30,8 @@ type LeaseBroker struct {
 	MaxTTL time.Duration
 	// Dir, when set, persists lease *metadata* (never secrets) to
 	// <Dir>/leases.json so leases survive restart (§4.4 session leases).
-	Dir string
+	Dir     string
+	loadErr error
 	// StatusCheck, when set, is the uniform live-status contract consulted
 	// before every lease issue/resolve. An error fails closed.
 	StatusCheck func() error
@@ -114,10 +115,11 @@ func NewLeaseBrokerWithDir(dir string, provider SecretProvider) *LeaseBroker {
 func (b *LeaseBroker) leasesPath() string { return b.Dir + "/leases.json" }
 
 // persistLocked rewrites the metadata file. Caller holds mu. Errors are
-// non-fatal to the in-memory broker (best-effort mirroring).
-func (b *LeaseBroker) persistLocked() {
+// returned: lease issuance and revocation must not report success when
+// their evidence record was not persisted (P9-R06/R10).
+func (b *LeaseBroker) persistLocked() error {
 	if b.Dir == "" {
-		return
+		return nil
 	}
 	doc := struct {
 		Leases  []persistedLease `json:"leases"`
@@ -131,13 +133,17 @@ func (b *LeaseBroker) persistLocked() {
 	}
 	data, err := json.Marshal(doc)
 	if err != nil {
-		return
+		return err
 	}
 	if err := os.MkdirAll(b.Dir, 0o700); err != nil {
-		return
+		return err
 	}
-	_ = os.WriteFile(b.leasesPath(), data, 0o600)
+	return os.WriteFile(b.leasesPath(), data, 0o600)
 }
+
+// LoadError returns the sticky persistence load error, if any (corrupt or
+// unreadable leases.json at startup). NewMCPWrapper refuses to start then.
+func (b *LeaseBroker) LoadError() error { return b.loadErr }
 
 func (b *LeaseBroker) loadPersisted() {
 	if b.Dir == "" {
@@ -145,6 +151,9 @@ func (b *LeaseBroker) loadPersisted() {
 	}
 	data, err := os.ReadFile(b.leasesPath())
 	if err != nil {
+		if !os.IsNotExist(err) {
+			b.loadErr = err
+		}
 		return
 	}
 	var doc struct {
@@ -152,13 +161,16 @@ func (b *LeaseBroker) loadPersisted() {
 		Revoked []string         `json:"revoked_systems"`
 	}
 	if err := DecodeJSONInto(data, &doc); err != nil {
+		b.loadErr = err
 		return
 	}
 	for _, pl := range doc.Leases {
 		// Structural expiry at load (P4-R01): a persisted lease that cannot
 		// name its expiry is not admitted, rather than merely expiring at use.
-		// Unbound or scope-less persisted records are not admitted (P9 §P9.4).
-		if pl.BindingKind == "" || pl.BindingValue == "" || (pl.Action == "" && len(pl.Actions) == 0) {
+		// Unbound, scope-less, or identity-less persisted records are not
+		// admitted (P9 §P9.4): binding, scope, id/system/issued/ttl required.
+		if pl.BindingKind == "" || pl.BindingValue == "" || (pl.Action == "" && len(pl.Actions) == 0) ||
+			pl.ID == "" || pl.System == "" || pl.IssuedAt.IsZero() || pl.TTLSeconds <= 0 {
 			continue
 		}
 		if pl.ExpiresAt.IsZero() {
@@ -276,7 +288,10 @@ func (b *LeaseBroker) issueBoundLocked(system, action string, actions []string, 
 		IssuedAt: now, TTLSeconds: ttlSecondsMin1(ttl), ExpiresAt: now.Add(ttl),
 	}
 	b.leases[id] = &leaseRecord{lease: lease, secret: secret, credentialEnv: credentialEnv, secretResolved: true}
-	b.persistLocked()
+	if err := b.persistLocked(); err != nil {
+		delete(b.leases, id)
+		return Lease{}, err
+	}
 	return lease, nil
 }
 
@@ -415,24 +430,27 @@ func (b *LeaseBroker) StaticSecret(credentialEnv string) (string, error) {
 	return b.provider(credentialEnv)
 }
 
-// Revoke kills one lease. Reports whether a live lease was revoked.
-func (b *LeaseBroker) Revoke(leaseID string) bool {
+// Revoke kills one lease. Reports whether a live lease was revoked; a
+// persistence failure is returned as an error (revocation not durable).
+func (b *LeaseBroker) Revoke(leaseID string) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	rec, ok := b.leases[leaseID]
 	if !ok || rec.lease.Revoked {
-		return false
+		return false, nil
 	}
 	rec.lease.Revoked = true
 	now := b.now()
 	rec.lease.RevokedAt = &now
-	b.persistLocked()
-	return true
+	if err := b.persistLocked(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // RevokeSystem blocks new issues and invalidates outstanding leases for
 // a system (kill switch; §4.9 failure semantics).
-func (b *LeaseBroker) RevokeSystem(system string) {
+func (b *LeaseBroker) RevokeSystem(system string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.revoked[system] = true
@@ -444,7 +462,7 @@ func (b *LeaseBroker) RevokeSystem(system string) {
 			rec.lease.RevokedAt = &now
 		}
 	}
-	b.persistLocked()
+	return b.persistLocked()
 }
 
 // Leases returns snapshots of all leases ever issued (test/ops surface).

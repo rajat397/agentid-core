@@ -73,21 +73,24 @@ type CoverageEvidence struct {
 }
 
 type configDigestTool struct {
-	Name            string   `json:"name"`
-	Action          string   `json:"action"`
-	System          string   `json:"system"`
-	Stage           string   `json:"stage"`
-	Effect          string   `json:"effect,omitempty"`
-	Provenance      string   `json:"provenance,omitempty"`
-	SensitivityTier string   `json:"sensitivity_tier,omitempty"`
-	BudgetKey       string   `json:"budget_key,omitempty"`
-	ResourceType    string   `json:"resource_type,omitempty"`
-	ResourceIDField string   `json:"resource_id_field,omitempty"`
-	DownstreamURL   string   `json:"downstream_url,omitempty"`
-	DownstreamMeth  string   `json:"downstream_method,omitempty"`
-	CredentialEnv   string   `json:"credential_env,omitempty"`
-	SessionScoped   bool     `json:"session_scoped,omitempty"`
-	AllowedArgs     []string `json:"allowed_args,omitempty"`
+	Name             string   `json:"name"`
+	Action           string   `json:"action"`
+	System           string   `json:"system"`
+	Stage            string   `json:"stage"`
+	Effect           string   `json:"effect,omitempty"`
+	Provenance       string   `json:"provenance,omitempty"`
+	SensitivityTier  string   `json:"sensitivity_tier,omitempty"`
+	BudgetKey        string   `json:"budget_key,omitempty"`
+	ResourceType     string   `json:"resource_type,omitempty"`
+	ResourceIDField  string   `json:"resource_id_field,omitempty"`
+	DownstreamURL    string   `json:"downstream_url,omitempty"`
+	DownstreamMeth   string   `json:"downstream_method,omitempty"`
+	CredentialEnv    string   `json:"credential_env,omitempty"`
+	SessionScoped    bool     `json:"session_scoped,omitempty"`
+	FallbackPolicy   string   `json:"fallback_policy,omitempty"`
+	StaticCredEnv    string   `json:"static_credential_env,omitempty"`
+	DownstreamMaxTTL int      `json:"downstream_max_ttl_seconds,omitempty"`
+	AllowedArgs      []string `json:"allowed_args,omitempty"`
 }
 
 type configDigestInput struct {
@@ -153,6 +156,7 @@ func configDigestInputForConfig(cfg MCPWrapperConfig) configDigestInput {
 			BudgetKey: tool.BudgetKey, ResourceType: tool.ResourceType, ResourceIDField: tool.ResourceIDField,
 			DownstreamURL: tool.DownstreamURL, DownstreamMeth: tool.DownstreamMethod,
 			CredentialEnv: tool.CredentialEnv, SessionScoped: tool.SessionScoped, AllowedArgs: args,
+			FallbackPolicy: tool.FallbackPolicy, StaticCredEnv: tool.StaticCredentialEnv, DownstreamMaxTTL: tool.DownstreamMaxTTLSeconds,
 		})
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
