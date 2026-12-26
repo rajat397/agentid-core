@@ -776,7 +776,12 @@ func writeShadowReportTo(path string, trials []ShadowTrial) (string, error) {
 			return "", err
 		}
 	}
-	if err := os.WriteFile(path, append(data, '\n'), 0644); err != nil {
+	tmpPath := path + ".tmp"
+	if err := os.WriteFile(tmpPath, append(data, '\n'), 0644); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
 		return "", err
 	}
 	return report.Digest, nil

@@ -428,11 +428,9 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			MandateDigest: config.MandateDigest, Scope: scope, EffectClasses: effects,
 			StartsAt: time.Now().UTC().Format(timeLayout), ExpiresAt: config.ShadowExpiresAt, Status: "active",
 		})
-		if config.ShadowReportPath != "" {
-			if _, err := wrapper.WriteShadowTrialReport(config.ShadowReportPath); err != nil {
-				return nil, fmt.Errorf("write shadow trial report: %w", err)
-			}
-		}
+		// No report write at construction: candidate construction during a
+		// reload must not clobber the persisted history before apply gates
+		// pass. Reports persist on reload-apply and via `agentid shadow report`.
 	}
 	if config.OTelEndpoint != "" {
 		wrapper.otelExporter = &OTLPExporter{Endpoint: config.OTelEndpoint}
@@ -1729,7 +1727,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		file.TrustedApproverKeys, file.TrustedApproverRoles, file.ApprovalReviewerKey,
 		file.AttestorKeysFile, file.LifecycleTrustedKeys, file.StatusKeys,
 		file.SignerCommandPublic, file.ApproverRegistrySource, file.AttestationBindingsFile,
-		file.ApprovalOIDCJWKSFile, file.BrokerSecretDir, file.Bundle, file.StatusFile,
+		file.ApprovalOIDCJWKSFile, file.BrokerSecretDir, file.Bundle, file.StatusFile, file.ShadowReportPath,
 		file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir,
 		file.Delegations, file.Profile, file.ApprovalDir, file.BrokerDir,
 		file.BudgetStoreDir, file.EvidenceDir, file.PQQueueDir}

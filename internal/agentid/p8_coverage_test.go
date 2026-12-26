@@ -1307,8 +1307,10 @@ func TestP8ShadowReportAutoPersistAndCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(reportPath); err != nil {
-		t.Fatalf("construction did not persist trial report: %v", err)
+	// Construction must NOT write: a reload candidate that is later refused
+	// would otherwise clobber persisted history (round-7 finding 2).
+	if _, err := os.Stat(reportPath); !os.IsNotExist(err) {
+		t.Fatalf("construction unexpectedly persisted trial report (err=%v)", err)
 	}
 	// Reload to enforce: concluded report is rewritten and retained.
 	enforceCfg := shadow.config
@@ -1341,5 +1343,116 @@ func TestP8ShadowReportAutoPersistAndCLI(t *testing.T) {
 	}
 	if DigestSHA256(canonical) != report.Digest {
 		t.Fatal("shadow trial report digest does not verify by recomputation")
+	}
+}
+
+// P8-B round-7 findings 1-4: reload atomicity (write failure refuses with
+// serving state untouched), CLI shadow report falsifier, ancestor
+// negative/positive falsifiers.
+func TestP8ShadowReloadAtomicityAndCLI(t *testing.T) {
+	// Unwritable report path: reload must refuse and leave trials untouched.
+	w, _, _ := mcpTestWrapper(t, "", nil, nil)
+	cfg := w.config
+	cfg.Mode = OperatorModeShadow
+	cfg.ShadowExpiresAt = "2999-01-01T00:00:00Z"
+	shadow, err := NewMCPWrapper(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg2 := shadow.config
+	cfg2.ShadowReportPath = filepath.Join(t.TempDir(), "nope", "report.json")
+	// Parent is a regular file -> MkdirAll fails -> write fails.
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg2.ShadowReportPath = filepath.Join(blocker, "report.json")
+	candidate, err := NewMCPWrapper(cfg2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeTrials := shadow.ShadowTrials()
+	beforeConfig := shadow.config
+	if err := shadow.applyReload(candidate); err == nil {
+		t.Fatal("reload with unwritable shadow report path succeeded")
+	}
+	afterTrials := shadow.ShadowTrials()
+	if len(afterTrials) != len(beforeTrials) || afterTrials[0].Status != beforeTrials[0].Status {
+		t.Fatalf("refused reload mutated trial history: before=%+v after=%+v", beforeTrials, afterTrials)
+	}
+	if shadow.config.ShadowReportPath != beforeConfig.ShadowReportPath {
+		t.Fatal("refused reload mutated serving config")
+	}
+	// Retry with a good path must not duplicate the candidate trial.
+	goodPath := filepath.Join(t.TempDir(), "report.json")
+	cfg2.ShadowReportPath = goodPath
+	candidate2, err := NewMCPWrapper(cfg2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shadow.applyReload(candidate2); err != nil {
+		t.Fatal(err)
+	}
+	trials := shadow.ShadowTrials()
+	if len(trials) != 2 || trials[0].Status != "concluded" || trials[1].Status != "active" {
+		t.Fatalf("trials after retry = %+v, want prior concluded + good candidate active (failed candidate not appended)", trials)
+	}
+}
+
+func TestP8ShadowReportCLI(t *testing.T) {
+	dir := compileBundleDir(t)
+	out := filepath.Join(t.TempDir(), "report.json")
+	var stdout, stderr strings.Builder
+	code := cmdShadow([]string{"report", "--config", filepath.Join(dir, "mcp.json"), "--out", out}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("shadow report CLI exit=%d stderr=%s", code, stderr.String())
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report ShadowTrialReport
+	if err := DecodeJSONInto(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Digest == "" || !strings.Contains(stdout.String(), report.Digest) {
+		t.Fatalf("CLI output missing report digest: stdout=%s report=%+v", stdout.String(), report)
+	}
+	if code := cmdShadow([]string{"report", "--config", filepath.Join(dir, "mcp.json")}, &stdout, &stderr); code == 0 {
+		t.Fatal("shadow report CLI without --out succeeded")
+	}
+}
+
+func TestP8AncestorWritabilityFalsifiers(t *testing.T) {
+	// Non-existent broker_secret_dir under a group-writable (0775) ancestor
+	// owned by the agent's group -> NB-E003 at load.
+	dir := compileBundleDir(t)
+	base := t.TempDir()
+	if err := os.Chmod(base, 0775); err != nil {
+		t.Fatal(err)
+	}
+	brokerPath := filepath.Join(base, "secrets")
+	uid := os.Geteuid()
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["broker_secret_dir"] = brokerPath
+		cfg["agent_uid"] = uid
+		delete(cfg, "config_digest_pin")
+	})
+	if _, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("non-existent path under group-writable ancestor not refused: %v", err)
+	}
+	// Control: 0750 ancestor + unrelated agent UID -> loads (integrity ok).
+	dir2 := compileBundleDir(t)
+	base2 := t.TempDir()
+	if err := os.Chmod(base2, 0750); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir2, func(cfg map[string]any) {
+		cfg["broker_secret_dir"] = filepath.Join(base2, "secrets")
+		cfg["agent_uid"] = uid + 4242
+		delete(cfg, "config_digest_pin")
+	})
+	if _, err := LoadMCPWrapper(filepath.Join(dir2, "mcp.json")); err != nil {
+		t.Fatalf("non-existent path under safe ancestor refused: %v", err)
 	}
 }

@@ -2555,6 +2555,9 @@ func cmdMCPServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if !writeInitialShadowReport(wrapper, stderr) {
+		return 1
+	}
 	wrapper.SetAuthToken(authToken)
 	if approvalAuthEnv != "" {
 		approvalToken := os.Getenv(approvalAuthEnv)
@@ -2612,6 +2615,9 @@ func cmdGateway(args []string, stdout, stderr io.Writer) int {
 	wrapper, err := LoadMCPWrapper(configPath)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if !writeInitialShadowReport(wrapper, stderr) {
 		return 1
 	}
 	wrapper.SetAuthToken(authToken)
@@ -4077,4 +4083,17 @@ func cmdShadow(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "shadow trial report: %s -> %s\n", outPath, digest)
 	return 0
+}
+
+// writeInitialShadowReport persists the shadow trial report at serve
+// startup when shadow_report_path is configured (fail closed on error).
+func writeInitialShadowReport(wrapper *MCPWrapper, stderr io.Writer) bool {
+	if wrapper.config.ShadowReportPath == "" {
+		return true
+	}
+	if _, err := wrapper.WriteShadowTrialReport(wrapper.config.ShadowReportPath); err != nil {
+		fmt.Fprintf(stderr, "write shadow trial report: %v\n", err)
+		return false
+	}
+	return true
 }

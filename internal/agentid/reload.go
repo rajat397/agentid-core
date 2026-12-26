@@ -174,34 +174,33 @@ func (w *MCPWrapper) applyReload(candidate *MCPWrapper) error {
 	}
 	// Trial history survives reload: prior active trials conclude, then the
 	// candidate's trial (if any) is appended — never silently discarded.
-	for i := range w.shadowTrials {
-		if w.shadowTrials[i].Status != "active" {
+	// All of this happens on a copy first: the persisted report is written
+	// (temp+rename) BEFORE any serving state commits, so a write failure
+	// refuses the reload with serving config and history untouched.
+	mergedTrials := make([]ShadowTrial, len(w.shadowTrials))
+	copy(mergedTrials, w.shadowTrials)
+	for i := range mergedTrials {
+		if mergedTrials[i].Status != "active" {
 			continue
 		}
 		// A trial whose expiry already passed is expired, not concluded.
-		if expiry, err := time.Parse(time.RFC3339, w.shadowTrials[i].ExpiresAt); err == nil && time.Now().UTC().After(expiry) {
-			w.shadowTrials[i].Status = "expired"
+		if expiry, err := time.Parse(time.RFC3339, mergedTrials[i].ExpiresAt); err == nil && time.Now().UTC().After(expiry) {
+			mergedTrials[i].Status = "expired"
 		} else {
-			w.shadowTrials[i].Status = "concluded"
+			mergedTrials[i].Status = "concluded"
 		}
 	}
-	w.shadowTrials = append(w.shadowTrials, candidate.shadowTrials...)
-	if candidate.config.ShadowReportPath != "" {
-		merged := make([]ShadowTrial, len(w.shadowTrials))
-		copy(merged, w.shadowTrials)
-		for i := range merged {
-			if merged[i].Status == "active" {
-				if expiry, err := time.Parse(time.RFC3339, merged[i].ExpiresAt); err == nil && time.Now().UTC().After(expiry) {
-					merged[i].Status = "expired"
-				} else if candidate.config.Mode != OperatorModeShadow {
-					merged[i].Status = "concluded"
-				}
-			}
-		}
-		if _, err := writeShadowReportTo(candidate.config.ShadowReportPath, merged); err != nil {
+	mergedTrials = append(mergedTrials, candidate.shadowTrials...)
+	reportPath := candidate.config.ShadowReportPath
+	if reportPath == "" {
+		reportPath = w.config.ShadowReportPath // serving config fallback
+	}
+	if reportPath != "" && (len(mergedTrials) > 0) {
+		if _, err := writeShadowReportTo(reportPath, mergedTrials); err != nil {
 			return fmt.Errorf("write shadow trial report: %w", err)
 		}
 	}
+	w.shadowTrials = mergedTrials
 	w.config = candidate.config
 	if w.approvalAuthTokenOverride != "" {
 		w.config.ApprovalAuthToken = w.approvalAuthTokenOverride
