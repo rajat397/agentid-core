@@ -1897,6 +1897,11 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if err != nil {
 		return nil, err
 	}
+	if value, derr := DecodeJSON(data); derr == nil {
+		if unknown := unknownConfigKeys(AsMap(value)); len(unknown) > 0 {
+			return nil, fmt.Errorf("AC-E001: unknown config key(s) %s (misspelled keys are refused, never silently ignored)", strings.Join(unknown, ", "))
+		}
+	}
 	var file MCPConfigFile
 	if err := DecodeJSONInto(data, &file); err != nil {
 		return nil, err
@@ -3168,6 +3173,9 @@ func (w *MCPWrapper) appendDownstreamResult(prev *Receipt, status string, downst
 		dec[k] = v
 	}
 	delete(dec, "trace_id") // result receipt: no separate OTel span binding; not reconciled as mismatch
+	if !w.shadowActive() {
+		dec["mode"] = "enforce"
+	}
 	if w.shadowActive() {
 		// P11-R10: shadow receipts record the advisory verdict and the
 		// trial authority that permitted the forward, inside the signed
@@ -3254,6 +3262,11 @@ func (w *MCPWrapper) appendDenialReceipt(actionName, system, reason string, obli
 	denialResult.ReasonCode = deriveReasonCode(denialResult)
 	denialResult.Explanation = explainDecision(denialResult, denialResult.ReasonCode)
 	decision := map[string]any{"result": "denied", "outcome": "invalid", "reason": reason, "reason_code": string(denialResult.ReasonCode), "explanation": denialResult.Explanation, "constraints_evaluated": []any{}}
+	if w.shadowActive() {
+		decision["mode"] = "shadow"
+	} else {
+		decision["mode"] = "enforce"
+	}
 	denialPolicyDigest := w.configDigest
 	if digest, derr := w.config.Profile.Digest(); derr == nil && digest != "" {
 		decision["profile_digest"] = digest

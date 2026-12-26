@@ -18,6 +18,7 @@ func doctorMintedConfig(t *testing.T) string {
 }
 
 func TestDoctorReportsMintedWiring(t *testing.T) {
+	t.Setenv("TRYIT_DOWNSTREAM_TOKEN", "doctor-test-token")
 	configPath := doctorMintedConfig(t)
 	out, errOut, code := runCLI(t, "doctor", "--config", configPath)
 	if code != 0 {
@@ -35,6 +36,7 @@ func TestDoctorReportsMintedWiring(t *testing.T) {
 }
 
 func TestDoctorStrictConfigNoWarning(t *testing.T) {
+	t.Setenv("TRYIT_DOWNSTREAM_TOKEN", "doctor-test-token")
 	configPath := doctorMintedConfig(t)
 	data, err := os.ReadFile(configPath)
 	if err != nil {
@@ -89,10 +91,13 @@ func TestDoctorWarnsMissingCredentialEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _, code := runCLI(t, "doctor", "--config", configPath)
-	if code != 0 {
-		t.Fatalf("doctor exit %d", code)
+	if code != 1 {
+		t.Fatalf("doctor exit %d, want 1 (AC-E003 hard fail): %s", code, out)
 	}
-	if !strings.Contains(out, varName+" (missing)") {
-		t.Fatalf("doctor did not flag missing credential env:\n%s", out)
+	if !strings.Contains(out, "AC-E003") || !strings.Contains(out, varName) {
+		t.Fatalf("doctor did not list AC-E003 missing credential env:\n%s", out)
+	}
+	if strings.Contains(out, "doctor-test-token") {
+		t.Fatalf("doctor leaked a credential value:\n%s", out)
 	}
 }

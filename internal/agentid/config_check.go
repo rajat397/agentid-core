@@ -22,6 +22,11 @@ func CheckMCPConfigFile(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("config invalid: config file: %w", err)
 	}
+	if value, derr := DecodeJSON(data); derr == nil {
+		if unknown := unknownConfigKeys(AsMap(value)); len(unknown) > 0 {
+			return "", fmt.Errorf("AC-E001: unknown config key(s) %s (misspelled keys are refused, never silently ignored)", strings.Join(unknown, ", "))
+		}
+	}
 	var file MCPConfigFile
 	if err := DecodeJSONInto(data, &file); err != nil {
 		return "", fmt.Errorf("config invalid: config file: invalid JSON: %w", err)

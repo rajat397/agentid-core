@@ -364,8 +364,8 @@ func TestP11ShadowReceiptSignedFields(t *testing.T) {
 			"account": "a1", "amount": 100, "currency": "USD"}},
 	})
 	elast := enforce.ledger.Receipts[len(enforce.ledger.Receipts)-1]
-	if _, present := elast.Decision["mode"]; present {
-		t.Fatalf("enforce receipt carries shadow mode: %v", elast.Decision)
+	if got := stringField(elast.Decision, "mode"); got != "enforce" {
+		t.Fatalf("enforce receipt mode=%q want enforce (mode visible in receipt, P17-R04)", got)
 	}
 }
 

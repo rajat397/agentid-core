@@ -1300,13 +1300,55 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: agentid doctor [--config] <mcp.json>")
 		return 2
 	}
-	if _, err := CheckMCPConfigFile(path); err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
-		return 1
+	// P17-R07: doctor hard-fails listing EVERY failure (bad keys AC-E001,
+	// no delegation AC-E002, missing downstream credential AC-E003),
+	// names only — never values.
+	var failures []string
+	unknownKeys := []string{}
+	if data, rerr := readBoundedFile(path, maxBundleBytes); rerr == nil {
+		if value, derr := DecodeJSON(data); derr == nil {
+			unknownKeys = unknownConfigKeys(AsMap(value))
+		}
+	}
+	for _, key := range unknownKeys {
+		failures = append(failures, "AC-E001: unknown config key "+key)
+	}
+	if _, err := CheckMCPConfigFile(path); err != nil && len(unknownKeys) == 0 {
+		failures = append(failures, "AC-E001: "+err.Error())
 	}
 	wrapper, err := LoadMCPWrapper(path)
 	if err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
+		if len(unknownKeys) == 0 {
+			failures = append(failures, "AC-E001: "+err.Error())
+		}
+		// Multi-failure listing continues from the raw document even
+		// when the wrapper cannot load (credential envs by name only).
+		if data, rerr := readBoundedFile(path, maxBundleBytes); rerr == nil {
+			if value, derr := DecodeJSON(data); derr == nil {
+				for i, raw := range AsSlice(AsMap(value)["tools"]) {
+					tool := AsMap(raw)
+					if envName := stringField(tool, "credential_env"); envName != "" && os.Getenv(envName) == "" {
+						failures = append(failures, fmt.Sprintf("AC-E003: credential env %s (missing) for tool %s", envName, stringField(tool, "name")))
+						_ = i
+					}
+				}
+			}
+		}
+	} else {
+		if len(wrapper.config.Chain) == 0 {
+			failures = append(failures, "AC-E002: no delegation in chain")
+		}
+		for _, tool := range wrapper.config.Tools {
+			if tool.CredentialEnv != "" && os.Getenv(tool.CredentialEnv) == "" {
+				failures = append(failures, fmt.Sprintf("AC-E003: credential env %s (missing) for tool %s", tool.CredentialEnv, tool.Name))
+			}
+		}
+	}
+	if len(failures) > 0 {
+		fmt.Fprintln(stdout, "doctor: FAIL")
+		for _, failure := range failures {
+			fmt.Fprintf(stdout, "%s\n", failure)
+		}
 		return 1
 	}
 	cfg := wrapper.config
@@ -2087,6 +2129,10 @@ func cmdQuickstart(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "first receipt: %s\n", result.FirstReceipt)
+	fmt.Fprintf(stdout, "first denied receipt: %s\n", result.DeniedReceipt)
+	record := result.ActivationRecord
+	fmt.Fprintf(stdout, "activation: method=%s environment=%s time_to_first_denied=%s denied_receipt=%s\n",
+		record.Method, record.Environment, record.ElapsedToFirstDenied.Truncate(time.Millisecond), record.FirstDeniedReceiptID)
 	fmt.Fprintf(stdout, "blocked calls: %d\n", result.BlockedCalls)
 	fmt.Fprintf(stdout, "downstream executed: %d call(s)\n", result.DownstreamCallsAllowed)
 	fmt.Fprintf(stdout, "bundle: %s\n", result.BundlePath)

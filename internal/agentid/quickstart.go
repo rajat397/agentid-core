@@ -24,6 +24,11 @@ type QuickstartResult struct {
 	DownstreamCallsDenied  int32
 	DownstreamCallsAllowed int32
 	Elapsed                time.Duration
+	// ElapsedToFirstDenied is the time from start to the first denied
+	// receipt (the published activation metric, P17-R05).
+	ElapsedToFirstDenied time.Duration
+	// ActivationRecord is the publishable metric record (P17-R05).
+	ActivationRecord ActivationRecord
 }
 
 func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
@@ -165,6 +170,7 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 	}
 
 	denied := call(1, 4500)
+	elapsedToDenied := time.Since(started)
 	blockedCalls := int32(0)
 	if AsMap(denied["error"]) != nil {
 		blockedCalls = 1
@@ -204,7 +210,7 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 	}
 
 	return &QuickstartResult{
-		FirstReceipt:           allowedReceipt,
+		FirstReceipt:           deniedReceipt,
 		DeniedReceipt:          deniedReceipt,
 		BundlePath:             bundlePath,
 		Verified:               verified,
@@ -212,6 +218,13 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 		DownstreamCallsDenied:  deniedCalls.Load(),
 		DownstreamCallsAllowed: allowedCalls.Load(),
 		Elapsed:                time.Since(started),
+		ElapsedToFirstDenied:   elapsedToDenied,
+		ActivationRecord: ActivationRecord{
+			StartTime: started.Format(timeLayout), EndTime: time.Now().UTC().Format(timeLayout),
+			FirstDeniedReceiptID: deniedReceipt, ElapsedToFirstDenied: elapsedToDenied,
+			Environment: "in-process quickstart (loopback httptest downstream)",
+			Method:      "agentid quickstart",
+		},
 	}, nil
 }
 
@@ -221,4 +234,15 @@ func mustDecodeJSON(data []byte) any {
 		return map[string]any{"error": err.Error()}
 	}
 	return value
+}
+
+// ActivationRecord is the published time-to-first-denied-receipt metric
+// record (P17-R05): machine/method context travels with the number.
+type ActivationRecord struct {
+	StartTime            string        `json:"start_time"`
+	EndTime              string        `json:"end_time"`
+	Environment          string        `json:"environment"`
+	Method               string        `json:"method"`
+	FirstDeniedReceiptID string        `json:"first_denied_receipt_id"`
+	ElapsedToFirstDenied time.Duration `json:"elapsed_to_first_denied"`
 }

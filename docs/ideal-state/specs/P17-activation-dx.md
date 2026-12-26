@@ -2,6 +2,8 @@
 
 # P17. Activation reaches a real denied receipt fast
 
+**Rev 2026-12-26 (P17-A):** shipped: unknown/misspelled config keys refused at load and listed by doctor (AC-E001, incl. per-tool keys); doctor hard-fails listing ALL failures (bad keys AC-E001, no delegation AC-E002, missing downstream credential AC-E003 by env name) even when the wrapper cannot load; mode stamped on every result/denial receipt (shadow signed fields + enforce explicit); quickstart prints first denied receipt id and a structured activation record (method/environment/time-to-first-denied; chronologically-first receipt is the denied one). Remaining: enforce-after-shadow gating (mode is operator-declared config, visibility via receipt+doctor), migration diff-confirm-apply command (imports stay draft-only; source-preservation falsified), published metric on a named machine (record shape ships; numbers are environment-local).
+
 **Rev 2026-12-22:** R06 cross-references the canonical P6-R01 rule and is labeled `partial`; R07 is `partial` (doctor reports and warns, no recorded non-zero exit) (adversarial review findings 7, 14, 21).
 
 **Impact:** supporting. **Invariants touched:** I7.
@@ -77,13 +79,13 @@ Mitigated: insecure defaults (dev keys labeled and rejected in production), copi
 
 | Requirement | Today | Source / gap |
 |---|---|---|
-| P17-R01 | `partial` | Accountless local activation exists via `mint-dev`, `config check`, `doctor`, `wrap`, `hook-serve` (LIMITATIONS). A one-command quickstart is target. |
-| P17-R02 | `partial` | `doctor` reports wiring and warns; misspelled keys are silently ignored by the permissive parser (LIMITATIONS "Hook mapped-or-deny": accepted debt) with doctor as the mitigation. |
+| P17-R01 | `shipped` | One-command `agentid quickstart` reaches a denied receipt accountlessly (loopback only) and prints its id; mint-dev path remains for manual sequences. |
+| P17-R02 | `shipped` | Unknown/misspelled keys (top-level and per-tool) refused at load AC-E001 and listed by doctor effective-policy output; strict duplicate-key parsing retained. |
 | P17-R03 | `partial` | Import matrix writes dry-run drafts and keeps them on conflict (LIMITATIONS "Harness import matrix"); full diff-and-confirm apply for every descriptor is target. |
-| P17-R04 | `partial` | Shadow exists (LIMITATIONS F3); the bounded-shadow rule is design (C1). |
-| P17-R05 | `target` | The metric is not published (point file §9). |
+| P17-R04 | `partial` | Bounded shadow + signed mode/verdict/trial_authority on shadow receipts; enforce receipts now stamp mode=enforce. Remaining: no hard gate forcing shadow-before-enforce (mode is explicit operator config; doctor shows it). |
+| P17-R05 | `partial` | ActivationRecord (start/end/env/method/first-denied id/elapsed-to-denied) measured per quickstart run and printed; publishing a named-machine figure remains a release artifact. |
 | P17-R06 | `shipped` | Production rejects `*DevSigner` (LIMITATIONS F1) and dev attestors at startup (`WA-E005`, canonical P6-R01 implemented in P6-A); production also requires an allowlisted production attestation method. |
-| P17-R07 | `partial` | `doctor` validates config and reports credential-env presence by name only, with warnings (LIMITATIONS "Doctor MVP"); a recorded non-zero exit on each of the three failures is target. |
+| P17-R07 | `shipped` | Doctor hard-fails (exit 1) listing every failure with AC codes: bad/unknown keys, no delegation, missing downstream credential (env names only, never values); multi-failure listing falsified. |
 | P17-R08 | `partial` | Per-harness setup is process-local (roadmap C6/C8) (point file §9). |
 
 ## P17.11 Open questions
