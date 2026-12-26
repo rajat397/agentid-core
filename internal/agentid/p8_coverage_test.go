@@ -1020,3 +1020,84 @@ func TestP8KeyPathsDigestBinding(t *testing.T) {
 		t.Fatalf("key_paths patch with pin retained not refused (NB-E004): %v", err)
 	}
 }
+
+// P8-B round-4 finding 1: loader-level writability for the newly wired
+// broker_secret_dir and delegations paths, and digest binding for
+// broker_secret_dir/status_file patches.
+func TestP8LoaderWritabilityNewPaths(t *testing.T) {
+	// Broker secret dir world-writable -> NB-E003 at load.
+	dir := compileBundleDir(t)
+	secretDir := t.TempDir()
+	if err := os.Chmod(secretDir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir, func(cfg map[string]any) {
+		cfg["broker_secret_dir"] = secretDir
+		delete(cfg, "config_digest_pin")
+	})
+	if _, err := LoadMCPWrapper(filepath.Join(dir, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("world-writable broker_secret_dir not refused at load: %v", err)
+	}
+	// Delegations file group-writable -> NB-E003 at load.
+	dir2 := compileBundleDir(t)
+	delegationsPath := filepath.Join(dir2, "delegations.jsonl")
+	if err := os.Chmod(delegationsPath, 0664); err != nil {
+		t.Fatal(err)
+	}
+	patchMCPConfig(t, dir2, func(cfg map[string]any) { delete(cfg, "config_digest_pin") })
+	if _, err := LoadMCPWrapper(filepath.Join(dir2, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E003") {
+		t.Fatalf("group-writable delegations file not refused at load: %v", err)
+	}
+}
+
+// P8-B round-4 finding 1/3: patching broker_secret_dir or status_file with
+// the pin retained breaks NB-E004; compile flags stamp them round-trip.
+func TestP8BrokerStatusDigestBindingAndCompileFlags(t *testing.T) {
+	secretDir := t.TempDir()
+	statusFile := filepath.Join(t.TempDir(), "status.jwt")
+	if err := os.WriteFile(statusFile, []byte("tok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mandatePath, toolsPath := compileFixtures(t, "http://127.0.0.1:19998/")
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath,
+		"--broker-secret-dir", secretDir, "--status-file", statusFile, "--out", out); code != 0 {
+		t.Fatalf("compile broker/status exit %d stderr=%s", code, errOut)
+	}
+	if _, err := LoadMCPWrapper(filepath.Join(out, "mcp.json")); err != nil {
+		t.Fatalf("compiled broker/status config refused (stamp mismatch): %v", err)
+	}
+	patchMCPConfig(t, out, func(cfg map[string]any) {
+		cfg["broker_secret_dir"] = filepath.Join(t.TempDir(), "other")
+	})
+	if _, err := LoadMCPWrapper(filepath.Join(out, "mcp.json")); err == nil || !strings.Contains(err.Error(), "NB-E004") {
+		t.Fatalf("broker_secret_dir patch with pin retained not refused (NB-E004): %v", err)
+	}
+}
+
+// P8-B round-4 finding 2: gate-binary writability helper falsifier.
+func TestP8GateBinaryWritableHelper(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "agentid")
+	if err := os.WriteFile(exe, []byte("bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if gateBinaryWritable(exe, false, 0) {
+		t.Fatal("0755 non-agent-owned binary flagged writable")
+	}
+	if err := os.Chmod(exe, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if !gateBinaryWritable(exe, false, 0) {
+		t.Fatal("0777 binary not flagged world-writable")
+	}
+	if err := os.Chmod(exe, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if !gateBinaryWritable(exe, true, os.Geteuid()) {
+		t.Fatal("agent-owned 0755 binary not flagged for agent UID")
+	}
+	if gateBinaryWritable(exe, true, os.Geteuid()+1) {
+		t.Fatal("other-UID-owned 0755 binary flagged for unrelated agent UID")
+	}
+}

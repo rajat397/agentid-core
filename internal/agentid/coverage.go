@@ -251,12 +251,8 @@ func checkConfigIntegrityMode(cfg MCPWrapperConfig, requirePin bool) (bool, stri
 		}
 
 	}
-	if exe, err := os.Executable(); err == nil {
-		if info, err := os.Stat(exe); err == nil && info.Mode().Perm()&0o002 != 0 {
-			return false, "gate binary is world-writable (NB-E003): " + exe
-		} else if err == nil && cfg.AgentUIDSet && ownerWritableBy(exe, cfg.AgentUID) {
-			return false, "gate binary is writable by the agent OS user (NB-E003): " + exe
-		}
+	if exe, err := os.Executable(); err == nil && gateBinaryWritable(exe, cfg.AgentUIDSet, cfg.AgentUID) {
+		return false, "gate binary is world/agent-writable (NB-E003): " + exe
 	}
 	for _, keyPath := range cfg.ExecutablePaths {
 		// Executables: world-writable or agent-owner-writable only (group
@@ -670,4 +666,20 @@ func existingAncestor(path string) string {
 			return path
 		}
 	}
+}
+
+// gateBinaryWritable reports whether the gate binary at path is
+// world-writable or writable by the agent OS user (when AgentUID is set).
+// Extracted for falsifier testing (the live test binary must not be
+// chmodded). Single-UID dev deployments (agent == operator UID) will
+// refuse: run the gate under a distinct OS user, as in production.
+func gateBinaryWritable(path string, agentUIDSet bool, agentUID int) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	if info.Mode().Perm()&0o002 != 0 {
+		return true
+	}
+	return agentUIDSet && ownerWritableBy(path, agentUID)
 }

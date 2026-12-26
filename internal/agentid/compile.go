@@ -552,6 +552,16 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 			config.ApproverRegistrySource = abs
 		}
 	}
+	if opts.BrokerSecretDir != "" {
+		if abs, err := filepath.Abs(opts.BrokerSecretDir); err == nil {
+			config.BrokerSecretDir = abs
+		}
+	}
+	if opts.StatusFilePath != "" {
+		if abs, err := filepath.Abs(opts.StatusFilePath); err == nil {
+			config.StatusFile = abs
+		}
+	}
 	for _, kp := range opts.KeyPaths {
 		if abs, err := filepath.Abs(kp); err == nil {
 			config.KeyPaths = append(config.KeyPaths, abs)
@@ -603,6 +613,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 		MaxAttestationAgeSeconds: config.MaxAttestationAgeSeconds,
 		RecertifyEvery:           stampRecertify, BreakGlassRule: config.BreakGlass,
 		BundleTTL: stampTTL, KeyPaths: config.KeyPaths,
+		BrokerSecretDir: config.BrokerSecretDir, StatusFile: config.StatusFile, BundlePath: config.Bundle,
 	})
 	configData, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
