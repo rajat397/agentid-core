@@ -1319,17 +1319,26 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	wrapper, err := LoadMCPWrapper(path)
 	if err != nil {
 		if len(unknownKeys) == 0 {
-			failures = append(failures, "AC-E001: "+err.Error())
+			failures = append(failures, "load failed: "+err.Error())
 		}
 		// Multi-failure listing continues from the raw document even
 		// when the wrapper cannot load (credential envs by name only).
 		if data, rerr := readBoundedFile(path, maxBundleBytes); rerr == nil {
 			if value, derr := DecodeJSON(data); derr == nil {
-				for i, raw := range AsSlice(AsMap(value)["tools"]) {
+				doc := AsMap(value)
+				if stringField(doc, "delegations") == "" {
+					failures = append(failures, "AC-E002: no delegation configured (delegations path empty)")
+				}
+				for _, raw := range AsSlice(doc["tools"]) {
 					tool := AsMap(raw)
+					// AC-E003 scopes to tools that actually resolve a gate
+					// credential (downstream HTTP tools); child-forward
+					// tools never resolve it in-gate.
+					if stringField(tool, "downstream_url") == "" {
+						continue
+					}
 					if envName := stringField(tool, "credential_env"); envName != "" && os.Getenv(envName) == "" {
 						failures = append(failures, fmt.Sprintf("AC-E003: credential env %s (missing) for tool %s", envName, stringField(tool, "name")))
-						_ = i
 					}
 				}
 			}
@@ -1339,6 +1348,9 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			failures = append(failures, "AC-E002: no delegation in chain")
 		}
 		for _, tool := range wrapper.config.Tools {
+			if tool.DownstreamURL == "" && tool.Connector == nil {
+				continue // child-forward: gate never resolves this credential
+			}
 			if tool.CredentialEnv != "" && os.Getenv(tool.CredentialEnv) == "" {
 				failures = append(failures, fmt.Sprintf("AC-E003: credential env %s (missing) for tool %s", tool.CredentialEnv, tool.Name))
 			}

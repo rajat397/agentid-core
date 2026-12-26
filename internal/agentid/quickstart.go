@@ -170,6 +170,7 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 	}
 
 	denied := call(1, 4500)
+	deniedAt := time.Now().UTC()
 	elapsedToDenied := time.Since(started)
 	blockedCalls := int32(0)
 	if AsMap(denied["error"]) != nil {
@@ -220,7 +221,7 @@ func RunQuickstart(outDir, credentialEnv string) (*QuickstartResult, error) {
 		Elapsed:                time.Since(started),
 		ElapsedToFirstDenied:   elapsedToDenied,
 		ActivationRecord: ActivationRecord{
-			StartTime: started.Format(timeLayout), EndTime: time.Now().UTC().Format(timeLayout),
+			StartTime: started.Format(timeLayout), EndTime: deniedAt.Format(timeLayout),
 			FirstDeniedReceiptID: deniedReceipt, ElapsedToFirstDenied: elapsedToDenied,
 			Environment: "in-process quickstart (loopback httptest downstream)",
 			Method:      "agentid quickstart",

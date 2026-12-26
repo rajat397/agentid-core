@@ -144,3 +144,59 @@ func TestP17ImportLeavesSourceUnchanged(t *testing.T) {
 		t.Fatalf("import draft missing: %v", err)
 	}
 }
+
+// P17-R07: AC-E002 reachable from the raw document when load fails, and
+// child-forward tools do not trip AC-E003.
+func TestP17DoctorAC002AndChildForwardScoping(t *testing.T) {
+	configPath := doctorMintedConfig(t)
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["delegations"] = ""
+	doc["bogus_key"] = true
+	patched, _ := json.Marshal(doc)
+	if err := os.WriteFile(configPath, patched, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := runCLI(t, "doctor", "--config", configPath)
+	if code != 1 {
+		t.Fatalf("doctor exit=%d want 1: %s", code, out)
+	}
+	if !strings.Contains(out, "AC-E002") {
+		t.Fatalf("doctor did not list AC-E002 from raw doc:\n%s", out)
+	}
+	// Child-forward tool (no downstream_url) with unset credential env:
+	// doctor must NOT hard-fail AC-E003 for it.
+	t.Setenv("TRYIT_DOWNSTREAM_TOKEN", "x")
+	configPath2 := doctorMintedConfig(t)
+	data2, err := os.ReadFile(configPath2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc2 map[string]any
+	if err := json.Unmarshal(data2, &doc2); err != nil {
+		t.Fatal(err)
+	}
+	tools := doc2["tools"].([]any)
+	for _, raw := range tools {
+		tool := raw.(map[string]any)
+		if tool["name"] == "echo_via_child" {
+			tool["credential_env"] = "P17_CHILD_FORWARD_UNSET"
+			delete(tool, "downstream_url")
+		}
+	}
+	patched2, _ := json.Marshal(doc2)
+	if err := os.WriteFile(configPath2, patched2, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Unsetenv("P17_CHILD_FORWARD_UNSET")
+	out2, _, code2 := runCLI(t, "doctor", "--config", configPath2)
+	if code2 != 0 || strings.Contains(out2, "AC-E003") {
+		t.Fatalf("child-forward credential false-failed: exit=%d out=%s", code2, out2)
+	}
+}
