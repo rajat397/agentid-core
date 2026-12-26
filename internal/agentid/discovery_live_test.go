@@ -96,7 +96,7 @@ func TestDoctorDiscoverLiveCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stdout, errOut, code := runCLI(t, "doctor", "--discover-live", "--command", exe, "--server", "fake",
+	stdout, errOut, code := runCLI(t, "doctor", "--discover-live", "--trust-annotations", "--command", exe, "--server", "fake",
 		"--out", outDir, "--", "-test.run=TestMCPHelperProcess", "--")
 	if code != 0 {
 		t.Fatalf("discover-live exit %d stdout=%s stderr=%s", code, stdout, errOut)
@@ -107,7 +107,7 @@ func TestDoctorDiscoverLiveCLI(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outDir, "tools.json")); err != nil {
 		t.Fatalf("tools.json not written: %v", err)
 	}
-	if _, _, code := runCLI(t, "doctor", "--discover-live", "--server", "fake", "--out", outDir); code != 2 {
+	if _, _, code := runCLI(t, "doctor", "--discover-live", "--trust-annotations", "--server", "fake", "--out", outDir); code != 2 {
 		t.Fatalf("missing --command exit=%d want 2", code)
 	}
 }

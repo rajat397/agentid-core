@@ -42,7 +42,7 @@ func unknownEffectWrapper(t *testing.T, effect string, rule *UnknownEffectRule, 
 			Name: "fetch", Action: "net.fetch", System: "egress",
 			ResourceType: "endpoint", ResourceIDField: "url",
 			AllowedArgs: []string{"url"}, Stage: StageRead, Provenance: ProvenanceTrusted,
-			Effect: effect, DownstreamURL: downstream.URL, CredentialEnv: "UNKNOWN_EFFECT_TOKEN",
+			Effect: "write", DownstreamURL: downstream.URL, CredentialEnv: "UNKNOWN_EFFECT_TOKEN", // gate-level unknown effect injected post-construction below
 		}},
 		Chain: []Delegation{delegation}, Profile: mcpTestProfile(),
 		RootKeyPEM: pub, Signer: signer, UnknownEffectRule: rule,
@@ -54,6 +54,12 @@ func unknownEffectWrapper(t *testing.T, effect string, rule *UnknownEffectRule, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Inject the test effect at the gate snapshot post-construction:
+	// constructor/compile now refuse out-of-set effects at load (TL-E002),
+	// so the gate-level unknown-effect path is exercised white-box.
+	tools := wrapper.toolSnapshot()
+	tools[0].Effect = effect
+	wrapper.setToolSnapshot(tools)
 	return wrapper, &calls
 }
 

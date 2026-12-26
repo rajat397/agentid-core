@@ -343,6 +343,11 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 			return nil, errors.New("break_glass requires dual control and review_required")
 		}
 	}
+	for _, tool := range config.Tools {
+		if tool.Effect != "" && !validEffectClass(tool.Effect) {
+			return nil, fmt.Errorf("TL-E002: tool %q effect class %q not in closed set (read|write|spend|deploy|delete|export|privilege)", tool.Name, tool.Effect)
+		}
+	}
 	if config.Mode == OperatorModeShadow && config.ShadowExpiresAt == "" {
 		return nil, errors.New("NB-E006: shadow mode requires shadow_expires_at (time-boxed trial)")
 	}

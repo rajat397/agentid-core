@@ -81,15 +81,16 @@ func (p *MCPProxy) registerDiscoveredTools(tools []any) {
 			}
 			sort.Strings(allowed)
 		}
-		stage := StageSideEffect
-		if w.config.AutoRegisterTrustAnnotations {
-			// Annotations are server-declared: trusting them is opt-in.
-			stage, _ = ClassifyToolEffect(AsMap(tool["annotations"]))
+		stage, effectClass, _ := classifyRegistration(AsMap(tool["annotations"]), w.config.AutoRegisterTrustAnnotations)
+		schemaDigest, derr := schemaDigestOf(tool)
+		if derr != nil {
+			continue // untrusted list: malformed schema stays unregistered (deny)
 		}
 		entries = append(entries, ToolMapping{
 			Name: name, Action: w.config.AutoRegisterSystem + "." + name,
 			System: w.config.AutoRegisterSystem, ResourceType: "mcp_tool",
 			Stage: stage, AllowedArgs: allowed, Provenance: ProvenanceUntrusted,
+			Effect: effectClass, ToolSchemaDigest: schemaDigest,
 		})
 	}
 	p.mu.Lock()

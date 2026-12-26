@@ -750,7 +750,7 @@ func cmdAnchor(args []string, stdout, stderr io.Writer) int {
 // tools/list JSON and classifies each effect from its declared
 // annotations (fail-closed). Writes tools.json + mandate.draft.json,
 // dry-run only: nothing enforces until compiled and reviewed.
-func cmdDoctorDiscover(toolsPath, server, outDir string, stdout, stderr io.Writer) int {
+func cmdDoctorDiscover(toolsPath, server, outDir string, trustAnnotations bool, stdout, stderr io.Writer) int {
 	data, err := os.ReadFile(toolsPath)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -761,7 +761,7 @@ func cmdDoctorDiscover(toolsPath, server, outDir string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	tools, err := DiscoverTools(server, AsMap(value))
+	tools, err := DiscoverTools(server, AsMap(value), trustAnnotations)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -771,7 +771,7 @@ func cmdDoctorDiscover(toolsPath, server, outDir string, stdout, stderr io.Write
 
 // cmdDoctorDiscoverLive spawns an MCP stdio server, fetches tools/list
 // live, and writes the same discovery drafts as --discover (dry-run).
-func cmdDoctorDiscoverLive(commandPath string, commandArgs []string, server, outDir string, stdout, stderr io.Writer) int {
+func cmdDoctorDiscoverLive(commandPath string, commandArgs []string, server, outDir string, trustAnnotations bool, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, commandPath, commandArgs...)
@@ -801,7 +801,7 @@ func cmdDoctorDiscoverLive(commandPath string, commandArgs []string, server, out
 		}
 		return 1
 	}
-	tools, err := DiscoverTools(server, result)
+	tools, err := DiscoverTools(server, result, trustAnnotations)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -850,13 +850,13 @@ func cmdDoctorImportMatrix(root, outDir string, stdout, stderr io.Writer) int {
 
 // cmdDoctorDiscoverLiveURL fetches tools/list from a streamable-HTTP MCP
 // endpoint and writes discovery drafts (dry-run).
-func cmdDoctorDiscoverLiveURL(endpoint, server, outDir string, stdout, stderr io.Writer) int {
+func cmdDoctorDiscoverLiveURL(endpoint, server, outDir string, trustAnnotations bool, stdout, stderr io.Writer) int {
 	result, err := FetchToolsListHTTP(endpoint, nil)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	tools, err := DiscoverTools(server, result)
+	tools, err := DiscoverTools(server, result, trustAnnotations)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -1119,6 +1119,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	discoverServer := ""
 	discoverLive := false
 	discoverURL := ""
+	trustAnnotations := false
 	importMatrix := false
 	matrixRoot := ""
 	commandPath := ""
@@ -1197,6 +1198,8 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			}
 			discoverPath = args[i+1]
 			i++
+		case "--trust-annotations":
+			trustAnnotations = true
 		case "--discover-live":
 			discoverLive = true
 		case "--import-matrix":
@@ -1261,16 +1264,16 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if discoverURL != "" {
-			return cmdDoctorDiscoverLiveURL(discoverURL, discoverServer, importOut, stdout, stderr)
+			return cmdDoctorDiscoverLiveURL(discoverURL, discoverServer, importOut, trustAnnotations, stdout, stderr)
 		}
-		return cmdDoctorDiscoverLive(commandPath, commandArgs, discoverServer, importOut, stdout, stderr)
+		return cmdDoctorDiscoverLive(commandPath, commandArgs, discoverServer, importOut, trustAnnotations, stdout, stderr)
 	}
 	if discoverPath != "" {
 		if importOut == "" || discoverServer == "" || path != "" || importPath != "" || importMCPPath != "" {
 			fmt.Fprintln(stderr, "usage: agentid doctor --discover <tools-list.json> --server NAME --out DIR")
 			return 2
 		}
-		return cmdDoctorDiscover(discoverPath, discoverServer, importOut, stdout, stderr)
+		return cmdDoctorDiscover(discoverPath, discoverServer, importOut, trustAnnotations, stdout, stderr)
 	}
 	if importMCPPath != "" {
 		if importOut == "" || path != "" || importPath != "" {

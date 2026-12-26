@@ -63,7 +63,7 @@ func TestClassifyToolEffect(t *testing.T) {
 }
 
 func TestDiscoverTools(t *testing.T) {
-	tools, err := DiscoverTools("filesystem", toolsListFixture())
+	tools, err := DiscoverTools("filesystem", toolsListFixture(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,31 +96,31 @@ func TestDiscoverTools(t *testing.T) {
 }
 
 func TestDiscoverToolsErrors(t *testing.T) {
-	if _, err := DiscoverTools("", toolsListFixture()); err == nil {
+	if _, err := DiscoverTools("", toolsListFixture(), true); err == nil {
 		t.Fatal("empty server name accepted")
 	}
-	if _, err := DiscoverTools("bad server", toolsListFixture()); err == nil {
+	if _, err := DiscoverTools("bad server", toolsListFixture(), true); err == nil {
 		t.Fatal("unsafe server name accepted")
 	}
-	if _, err := DiscoverTools("s", map[string]any{}); err == nil {
+	if _, err := DiscoverTools("s", map[string]any{}, true); err == nil {
 		t.Fatal("missing tools key accepted")
 	}
-	if _, err := DiscoverTools("s", map[string]any{"tools": []any{}}); err == nil {
+	if _, err := DiscoverTools("s", map[string]any{"tools": []any{}}, true); err == nil {
 		t.Fatal("empty tools list accepted")
 	}
 	if _, err := DiscoverTools("s", map[string]any{"tools": []any{
 		map[string]any{"name": "dup"}, map[string]any{"name": "dup"},
-	}}); err == nil {
+	}}, true); err == nil {
 		t.Fatal("duplicate tool names accepted")
 	}
 	if _, err := DiscoverTools("s", map[string]any{"tools": []any{
 		map[string]any{"name": "bad name!"},
-	}}); err == nil {
+	}}, true); err == nil {
 		t.Fatal("unsafe tool name accepted")
 	}
 	if _, err := DiscoverTools("s", map[string]any{"tools": []any{
 		map[string]any{"name": "ok", "inputSchema": map[string]any{"properties": map[string]any{"bad arg!": map[string]any{}}}},
-	}}); err == nil {
+	}}, true); err == nil {
 		t.Fatal("unsafe argument name accepted")
 	}
 }
@@ -133,7 +133,7 @@ func TestDoctorDiscoverCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	outDir := filepath.Join(dir, "discovered")
-	stdout, errOut, code := runCLI(t, "doctor", "--discover", toolsPath, "--server", "filesystem", "--out", outDir)
+	stdout, errOut, code := runCLI(t, "doctor", "--trust-annotations", "--discover", toolsPath, "--server", "filesystem", "--out", outDir)
 	if code != 0 {
 		t.Fatalf("discover exit %d stdout=%s stderr=%s", code, stdout, errOut)
 	}

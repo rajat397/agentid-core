@@ -29,12 +29,22 @@ func validDiscoveryName(name string) bool {
 	return true
 }
 
-// ClassifyToolEffect maps MCP tool annotations to a pipeline stage:
-// readOnlyHint=true (and not destructive) → read; explicitly mutating but
-// non-destructive → write; everything else → side_effect (the MCP default
-// for an unannotated tool is destructive). idempotentHint never lowers the
-// stage: an idempotent write is still a write.
-func ClassifyToolEffect(annotations map[string]any) (stage, reason string) {
+// validEffectClass reports whether effect is in the closed effect set
+// (P16-R02): read, write, spend, deploy, delete, export, privilege.
+func validEffectClass(effect string) bool {
+	switch effect {
+	case "read", "write", "spend", "deploy", "delete", "export", "privilege":
+		return true
+	}
+	return false
+}
+
+// classifyRegistration derives (stage, effect class) from server
+// annotations under the P16 priority chain. Untrusted annotations never
+// produce a read floor: without trust, only raise-only destructive
+// declarations are honored (effect=delete); everything else fails closed
+// to stage side_effect + effect write (TL-E002; never read).
+func classifyRegistration(annotations map[string]any, trusted bool) (stage, effect, reason string) {
 	boolHint := func(key string) (value bool, present bool, valid bool) {
 		raw, ok := annotations[key]
 		if !ok {
@@ -48,26 +58,45 @@ func ClassifyToolEffect(annotations map[string]any) (stage, reason string) {
 	}
 	readOnly, readPresent, readValid := boolHint("readOnlyHint")
 	destructive, destructivePresent, destructiveValid := boolHint("destructiveHint")
-	if !readValid || !destructiveValid {
-		return StageSideEffect, "malformed annotation (non-boolean hint): fail-closed side effect"
+	_, _, idempotentValid := boolHint("idempotentHint")
+	openWorld, openPresent, openValid := boolHint("openWorldHint")
+	if !readValid || !destructiveValid || !idempotentValid || !openValid {
+		return StageSideEffect, "write", "malformed annotation (non-boolean hint): fail-closed side effect/write"
+	}
+	if readPresent && readOnly && destructivePresent && destructive {
+		return StageSideEffect, "write", "contradictory annotations (readOnlyHint+destructiveHint): destructive wins, never read"
+	}
+	if destructivePresent && destructive {
+		return StageSideEffect, "delete", "declared destructive (destructiveHint)"
+	}
+	if !trusted {
+		return StageSideEffect, "write", "untrusted annotation: fail-closed default (annotation alone never yields read floor)"
 	}
 	switch {
-	case readPresent && readOnly && destructivePresent && destructive:
-		return StageSideEffect, "contradictory annotations (readOnlyHint+destructiveHint): destructive wins"
-	case readPresent && readOnly:
-		return StageRead, "declared read-only (readOnlyHint)"
+	case readPresent && readOnly && !(openPresent && openWorld):
+		return StageRead, "read", "declared read-only (readOnlyHint)"
 	case destructivePresent && !destructive:
-		return StageWrite, "declared mutating, non-destructive (destructiveHint=false)"
+		return StageWrite, "write", "declared mutating, non-destructive (destructiveHint=false)"
 	default:
-		return StageSideEffect, "unannotated or destructive default: fail-closed side effect"
+		return StageSideEffect, "write", "unannotated or open-world default: fail-closed side effect/write"
 	}
+}
+
+// ClassifyToolEffect maps MCP tool annotations to a pipeline stage under
+// trusted-annotation semantics (kept for existing callers/tests):
+// readOnlyHint=true (and not destructive) → read; explicitly mutating but
+// non-destructive → write; everything else → side_effect. idempotentHint
+// never lowers the stage: an idempotent write is still a write.
+func ClassifyToolEffect(annotations map[string]any) (stage, reason string) {
+	st, _, rs := classifyRegistration(annotations, true)
+	return st, rs
 }
 
 // DiscoverTools turns a tools/list response ({"tools":[{name,description,
 // inputSchema,annotations}]}) into tool mappings for one server. Actions
 // are "<server>.<tool>"; allowed arguments are the sorted schema property
 // names (nil when the schema declares none).
-func DiscoverTools(server string, toolsList map[string]any) ([]ToolMapping, error) {
+func DiscoverTools(server string, toolsList map[string]any, trustAnnotations bool) ([]ToolMapping, error) {
 	if server == "" || !validDiscoveryName(server) {
 		return nil, fmt.Errorf("discover: invalid server name %q", server)
 	}
@@ -97,11 +126,39 @@ func DiscoverTools(server string, toolsList map[string]any) ([]ToolMapping, erro
 			}
 			sort.Strings(allowed)
 		}
-		stage, _ := ClassifyToolEffect(AsMap(tool["annotations"]))
+		stage, effect, _ := classifyRegistration(AsMap(tool["annotations"]), trustAnnotations)
+		schemaDigest, derr := schemaDigestOf(tool)
+		if derr != nil {
+			return nil, fmt.Errorf("discover: tool %q: %w", name, derr)
+		}
 		tools = append(tools, ToolMapping{
 			Name: name, Action: server + "." + name, System: server,
 			ResourceType: "mcp_tool", Stage: stage, AllowedArgs: allowed,
+			Effect: effect, ToolSchemaDigest: schemaDigest,
 		})
 	}
 	return tools, nil
+}
+
+// schemaDigestOf computes the registration schema digest (P16-R01):
+// SHA-256 over the canonical inputSchema (SHA-256 of canonical null when
+// absent). A present non-object schema is refused TL-E001.
+func schemaDigestOf(tool map[string]any) (string, error) {
+	raw, present := tool["inputSchema"]
+	if !present || raw == nil {
+		data, err := CanonicalJSON(nil)
+		if err != nil {
+			return "", err
+		}
+		return DigestSHA256(data), nil
+	}
+	schema := AsMap(raw)
+	if len(schema) == 0 {
+		return "", fmt.Errorf("TL-E001: tool schema present but not an object")
+	}
+	data, err := CanonicalJSON(schema)
+	if err != nil {
+		return "", err
+	}
+	return DigestSHA256(data), nil
 }

@@ -756,6 +756,9 @@ func canonicalTools(tools []ToolMapping) ([]ToolMapping, error) {
 		if !StageIsValid(tools[i].Stage) {
 			return nil, fmt.Errorf("tools: tool %q stage must be one of plan, read, write, side_effect", tools[i].Name)
 		}
+		if tools[i].Effect != "" && !validEffectClass(tools[i].Effect) {
+			return nil, fmt.Errorf("tools: tool %q effect class %q not in closed set (read|write|spend|deploy|delete|export|privilege)", tools[i].Name, tools[i].Effect)
+		}
 		args := tools[i].AllowedArgs
 		sort.Strings(args)
 		for j := 1; j < len(args); j++ {

@@ -102,6 +102,9 @@ func checkToolMapping(index int, mapping ToolMapping) error {
 	if mapping.Provenance != ProvenanceTrusted && mapping.Provenance != ProvenanceUntrusted {
 		return fmt.Errorf("config invalid: %s: provenance must be trusted or untrusted", label)
 	}
+	if mapping.Effect != "" && !validEffectClass(mapping.Effect) {
+		return fmt.Errorf("config invalid: %s: effect class %q not in closed set (read|write|spend|deploy|delete|export|privilege)", label, mapping.Effect)
+	}
 	if !envNamePattern.MatchString(mapping.CredentialEnv) {
 		return fmt.Errorf("config invalid: %s: credential_env must be an environment variable name", label)
 	}

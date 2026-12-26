@@ -142,7 +142,7 @@ func TestDoctorDiscoverLiveURLCLI(t *testing.T) {
 	}))
 	defer server.Close()
 	outDir := filepath.Join(t.TempDir(), "live")
-	stdout, errOut, code := runCLI(t, "doctor", "--discover-live", "--url", server.URL, "--server", "remote", "--out", outDir)
+	stdout, errOut, code := runCLI(t, "doctor", "--discover-live", "--trust-annotations", "--url", server.URL, "--server", "remote", "--out", outDir)
 	if code != 0 {
 		t.Fatalf("discover-live url exit %d stdout=%s stderr=%s", code, stdout, errOut)
 	}
