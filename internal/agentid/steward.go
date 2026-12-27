@@ -1,9 +1,12 @@
 package agentid
 
 import (
+	"errors"
 	"sort"
 	"time"
 )
+
+var errStewardDraftMandate = errors.New("steward draft needs a v1 mandate with version >= 1")
 
 // StewardDriftedTool is one tool whose schema digest changed against
 // its active registration: blocked until reclassified + signed off.
@@ -111,4 +114,36 @@ func BuildStewardReport(store *RegistrationStore, tools []ToolMapping, mandate *
 		}
 	}
 	return report
+}
+
+// GenerateStewardDraft builds the unsigned draft pair from the same
+// signals as BuildStewardReport (R1 slice b): the mandate draft is the
+// current mandate at Version+1 chained via PrevVersionHash to the
+// current canonical mandate digest; new tools enter the tools draft
+// staged side_effect / untrusted with their registered effect class.
+// Signing and compiling reuse the existing paths unchanged.
+func GenerateStewardDraft(store *RegistrationStore, tools []ToolMapping, mandate *Mandate, now time.Time) (StewardReport, *Mandate, []ToolMapping, error) {
+	report := BuildStewardReport(store, tools, mandate, now)
+	if mandate == nil || mandate.Version < 1 {
+		return report, nil, nil, errStewardDraftMandate
+	}
+	_, prevHash, err := canonicalMandateDigest(mandate)
+	if err != nil {
+		return report, nil, nil, err
+	}
+	draft := *mandate
+	draft.PrevVersionHash = prevHash
+	draft.Version++
+	toolsDraft := append([]ToolMapping{}, tools...)
+	for _, nt := range report.NewTools {
+		toolsDraft = append(toolsDraft, ToolMapping{
+			Name:       nt.ToolName,
+			Action:     nt.ToolName,
+			System:     nt.Server,
+			Stage:      "side_effect",
+			Effect:     nt.EffectClass,
+			Provenance: "untrusted",
+		})
+	}
+	return report, &draft, toolsDraft, nil
 }

@@ -2857,14 +2857,15 @@ func cmdOTelDemo(args []string, stdout, stderr io.Writer) int {
 // a): registry drift, unmapped new tools, mandate expiry. Report-only:
 // it writes nothing and signs nothing.
 func cmdSteward(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "report" {
-		fmt.Fprintln(stderr, "usage: agentid steward report --registrations DIR [--tools tools.json] [--mandate mandate.json]")
+	if len(args) == 0 || (args[0] != "report" && args[0] != "draft") {
+		fmt.Fprintln(stderr, "usage: agentid steward <report|draft> --registrations DIR [--tools tools.json] [--mandate mandate.json] [--out DIR]")
 		return 2
 	}
+	draftMode := args[0] == "draft"
 	values := map[string]string{}
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
-		case "--registrations", "--tools", "--mandate":
+		case "--registrations", "--tools", "--mandate", "--out":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "steward report: %s requires a value\n", args[i])
 				return 2
@@ -2907,7 +2908,49 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 		mandate = parsed
 	}
 	store := NewRegistrationStore(values["--registrations"])
-	report := BuildStewardReport(store, tools, mandate, time.Now())
+	now := time.Now()
+	if draftMode {
+		outDir := values["--out"]
+		if outDir == "" || values["--mandate"] == "" || values["--tools"] == "" {
+			fmt.Fprintln(stderr, "usage: agentid steward draft --registrations DIR --tools tools.json --mandate mandate.json --out DIR")
+			return 2
+		}
+		if entries, err := os.ReadDir(outDir); err == nil && len(entries) > 0 {
+			fmt.Fprintf(stderr, "steward draft: output dir %q is not empty\n", outDir)
+			return 1
+		}
+		report, mandateDraft, toolsDraft, err := GenerateStewardDraft(store, tools, mandate, now)
+		if err != nil {
+			fmt.Fprintf(stderr, "steward draft: %v\n", err)
+			return 1
+		}
+		if err := os.MkdirAll(outDir, 0o700); err != nil {
+			fmt.Fprintf(stderr, "steward draft: %v\n", err)
+			return 1
+		}
+		writeDraft := func(name string, v any) error {
+			data, err := json.MarshalIndent(v, "", "  ")
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(outDir, name), append(data, '\n'), 0o600)
+		}
+		if err := writeDraft("report.json", report); err != nil {
+			fmt.Fprintf(stderr, "steward draft: %v\n", err)
+			return 1
+		}
+		if err := writeDraft("mandate.draft.json", mandateDraft); err != nil {
+			fmt.Fprintf(stderr, "steward draft: %v\n", err)
+			return 1
+		}
+		if err := writeDraft("tools.draft.json", toolsDraft); err != nil {
+			fmt.Fprintf(stderr, "steward draft: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "steward draft: wrote report.json, mandate.draft.json, tools.draft.json to %s (unsigned)\n", outDir)
+		return 0
+	}
+	report := BuildStewardReport(store, tools, mandate, now)
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		fmt.Fprintf(stderr, "steward report: %v\n", err)

@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,5 +43,90 @@ func TestStewardReportWeeklyChange(t *testing.T) {
 	}
 	if !strings.Contains(report.GeneratedAt, "2026-12-27") {
 		t.Fatalf("GeneratedAt = %q, want injected now", report.GeneratedAt)
+	}
+}
+
+// R1 slice (b): draft generation chains Version/PrevVersionHash and
+// stages new tools side_effect/untrusted — machine-written, unsigned.
+func TestStewardDraftGeneration(t *testing.T) {
+	dir := t.TempDir()
+	regs := `[
+  {"harness_id":"h","server":"s","tool_name":"U","schema_digest":"sha256:ccc","manifest_digest":"m3","effect_class":"write","stage":"side_effect","source":"discovery","provenance":"untrusted","discovered_at":"2026-12-27T00:00:00Z"}
+]`
+	if err := os.WriteFile(filepath.Join(dir, "registrations.json"), []byte(regs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewRegistrationStore(dir)
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	mandate := &Mandate{ExpiresAt: "2027-01-01T00:00:00Z", Version: 3}
+	_, mandateDraft, toolsDraft, err := GenerateStewardDraft(store, []ToolMapping{{Name: "T"}}, mandate, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mandateDraft.Version != 4 {
+		t.Fatalf("draft version = %d, want 4", mandateDraft.Version)
+	}
+	if len(mandateDraft.PrevVersionHash) != 64 {
+		t.Fatalf("draft PrevVersionHash must be bare hex digest (canonicalMandateDigest convention), got %q", mandateDraft.PrevVersionHash)
+	}
+	if strings.HasPrefix(mandateDraft.PrevVersionHash, "sha256:") {
+		t.Fatalf("draft PrevVersionHash = %q", mandateDraft.PrevVersionHash)
+	}
+	found := false
+	for _, tool := range toolsDraft {
+		if tool.Name == "U" {
+			found = true
+			if tool.Stage != "side_effect" || tool.Provenance != "untrusted" {
+				t.Fatalf("new tool draft = %+v, want side_effect/untrusted", tool)
+			}
+			if tool.Effect != "write" {
+				t.Fatalf("new tool effect = %q, want write (registered class)", tool.Effect)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("tools draft missing U: %+v", toolsDraft)
+	}
+	if mandate.Version != 3 {
+		t.Fatal("input mandate mutated")
+	}
+}
+
+// R1 slice (b) falsifier, second half: the machine-written draft pair
+// compiles through the unmodified existing path (signing remains the
+// owner's existing step; compile here proves draft shape validity).
+func TestStewardDraftCompiles(t *testing.T) {
+	dir := t.TempDir()
+	regs := `[
+  {"harness_id":"h","server":"s","tool_name":"U","schema_digest":"sha256:ccc","manifest_digest":"m3","effect_class":"write","stage":"side_effect","source":"discovery","provenance":"untrusted","discovered_at":"2026-12-27T00:00:00Z"}
+]`
+	if err := os.WriteFile(filepath.Join(dir, "registrations.json"), []byte(regs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewRegistrationStore(dir)
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	base := v1MandateStruct(t, nil)
+	_, mandateDraft, toolsDraft, err := GenerateStewardDraft(store, nil, base, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, err := json.Marshal(mandateDraft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	td, err := json.Marshal(toolsDraft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mandatePath := filepath.Join(dir, "mandate.draft.json")
+	toolsPath := filepath.Join(dir, "tools.draft.json")
+	if err := os.WriteFile(mandatePath, md, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolsPath, td, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := CompileMandate(mandatePath, toolsPath, filepath.Join(dir, "out")); err != nil {
+		t.Fatalf("steward draft must compile: %v", err)
 	}
 }
