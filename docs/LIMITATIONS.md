@@ -109,6 +109,11 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   corrupt state re-emits all + stderr warning, never suppresses
   silently) and `SlackAlertNotifier`/`NotifyAlerts` push surface
   mirroring the approval notifier's escaping.
+- R10 slice a shipped 2026-12-27: pilot evidence format
+  `agentid-pilot-evidence/v1` + `doctor pilot --bundle DIR` checker
+  (digests, denominators, label/denominator agreement — synthetic
+  never reads as production). Producing a real pilot bundle remains
+  external deployment evidence (D-15), not manufactured here.
 - R4 slice a shipped 2026-12-27: `pack build --import-dir DIR`
   generates per-harness projections from import-matrix drafts
   (systems from draft tools, entry from descriptor registry, ceiling

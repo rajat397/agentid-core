@@ -1119,6 +1119,9 @@ func findAgentidHookConfig(settings map[string]any) string {
 }
 
 func cmdDoctor(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "pilot" {
+		return cmdDoctorPilot(args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "coverage" {
 		return cmdDoctorCoverageArgs(args[1:], stdout, stderr)
 	}
@@ -2862,6 +2865,43 @@ func cmdOTelDemo(args []string, stdout, stderr io.Writer) int {
 		"spans": spans, "reconciliation": result,
 	})
 	fmt.Fprintln(stdout, string(data))
+	return 0
+}
+
+// cmdDoctorPilot validates a pilot evidence bundle (R10 slice a):
+// digests, denominators, label agreement. Exit 1 unless valid; a
+// synthetic-valid bundle exits 0 and is labelled synthetic in the
+// verdict — never as production evidence.
+func cmdDoctorPilot(args []string, stdout, stderr io.Writer) int {
+	bundle := ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--bundle":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: agentid doctor pilot --bundle DIR")
+				return 2
+			}
+			bundle = args[i+1]
+			i++
+		default:
+			fmt.Fprintf(stderr, "doctor pilot: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if bundle == "" {
+		fmt.Fprintln(stderr, "usage: agentid doctor pilot --bundle DIR")
+		return 2
+	}
+	verdict := CheckPilotBundle(bundle)
+	data, err := json.MarshalIndent(verdict, "", "  ")
+	if err != nil {
+		fmt.Fprintf(stderr, "doctor pilot: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, string(data))
+	if !verdict.Valid {
+		return 1
+	}
 	return 0
 }
 
