@@ -51,6 +51,22 @@ type persistedLease struct {
 
 // LeaseBinding binds a lease to the exact authorization it was issued
 // for: envelope digest (per-call) or session id (session lease) (P9-R02/Q-E007).
+// Sender-constraint binding kinds (R7 slice a / D-18): the lease
+// Value is the expected proof digest (DPoP JKT thumbprint or mTLS
+// client-cert digest); SecretForBinding resolves only on exact
+// kind+digest equality, and plain SecretFor always refuses these.
+const (
+	LeaseBindingDPoPThumbprint = "dpop_thumbprint"
+	LeaseBindingMTLSCertDigest = "mtls_cert_digest"
+)
+
+// leaseBindingKinds is the closed set of recognised binding kinds;
+// issue refuses anything else instead of minting unresolvable leases.
+var leaseBindingKinds = map[string]bool{
+	"legacy": true, "legacy-session": true, "session": true, "envelope": true,
+	LeaseBindingDPoPThumbprint: true, LeaseBindingMTLSCertDigest: true,
+}
+
 type LeaseBinding struct {
 	Kind  string `json:"kind,omitempty"`
 	Value string `json:"value,omitempty"`
@@ -289,6 +305,9 @@ func (b *LeaseBroker) issueBoundLocked(system, action string, actions []string, 
 	}
 	if binding.Kind == "" || binding.Value == "" {
 		return Lease{}, errors.New("lease binding required (envelope digest or session id)")
+	}
+	if !leaseBindingKinds[binding.Kind] {
+		return Lease{}, fmt.Errorf("lease binding kind %q not recognised (closed set)", binding.Kind)
 	}
 	if system == "" || action == "" {
 		return Lease{}, errors.New("lease needs system and action")

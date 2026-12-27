@@ -109,6 +109,13 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   corrupt state re-emits all + stderr warning, never suppresses
   silently) and `SlackAlertNotifier`/`NotifyAlerts` push surface
   mirroring the approval notifier's escaping.
+- R7 slice a shipped 2026-12-27 (D-18): sender-constrained lease
+  bindings — closed kind set (legacy/legacy-session/session/envelope
+  + `dpop_thumbprint`/`mtls_cert_digest`), issue refuses unknown
+  kinds, resolution requires exact kind+proof-digest equality,
+  plain `SecretFor` refuses sender-bound leases. Transport proof
+  possession is the caller transport duty (broker compares digests).
+  Still open: R7b D-17 exchange provider, R7c/d reputation+appeals.
 - R10 slice a shipped 2026-12-27: pilot evidence format
   `agentid-pilot-evidence/v1` + `doctor pilot --bundle DIR` checker
   (digests, denominators, label/denominator agreement — synthetic
