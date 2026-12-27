@@ -3146,7 +3146,7 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 	values := map[string]string{}
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
-		case "--registrations", "--tools", "--mandate", "--out":
+		case "--registrations", "--tools", "--mandate", "--out", "--child-window":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "steward report: %s requires a value\n", args[i])
 				return 2
@@ -3227,6 +3227,22 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 		if err := writeDraft("tools.draft.json", toolsDraft); err != nil {
 			fmt.Fprintf(stderr, "steward draft: %v\n", err)
 			return 1
+		}
+		if windowStr := values["--child-window"]; windowStr != "" {
+			window, werr := time.ParseDuration(windowStr)
+			if werr != nil || window <= 0 {
+				fmt.Fprintf(stderr, "steward draft: invalid --child-window %q\n", windowStr)
+				return 2
+			}
+			_, child, cerr := GenerateStewardDraftChild(store, tools, mandate, now, window)
+			if cerr != nil {
+				fmt.Fprintf(stderr, "steward draft: child: %v\n", cerr)
+				return 1
+			}
+			if err := writeDraft("mandate.child.json", child); err != nil {
+				fmt.Fprintf(stderr, "steward draft: %v\n", err)
+				return 1
+			}
 		}
 		fmt.Fprintf(stdout, "steward draft: wrote report.json, mandate.draft.json, tools.draft.json to %s (unsigned)\n", outDir)
 		return 0

@@ -180,3 +180,37 @@ func TestStewardDraftGrantsNewToolPermission(t *testing.T) {
 		t.Fatalf("draft chaining wrong: version=%d prev=%q", mandateDraft.Version, mandateDraft.PrevVersionHash)
 	}
 }
+
+// R1 slice (c): the child draft is a time-boxed attenuated variant of
+// the slice-(b) draft — only the new-tool grants, inside a UTC
+// window, verified against the draft by the Attenuate lattice.
+func TestStewardDraftChildWindow(t *testing.T) {
+	dir := t.TempDir()
+	regs := `[
+  {"harness_id":"h","server":"s","tool_name":"U","schema_digest":"sha256:ccc","manifest_digest":"m3","effect_class":"write","stage":"side_effect","source":"discovery","provenance":"untrusted","discovered_at":"2026-12-27T00:00:00Z"}
+]`
+	if err := os.WriteFile(filepath.Join(dir, "registrations.json"), []byte(regs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewRegistrationStore(dir)
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	parent := &Mandate{ExpiresAt: "2027-01-01T00:00:00Z", Version: 1,
+		Allow: MandateAllow{Permissions: []Grant{{Effect: "read", Action: "keep.read", System: "s"}}}}
+	_, child, err := GenerateStewardDraftChild(store, nil, parent, now, 2*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(child.Allow.Permissions) != 1 || child.Allow.Permissions[0].Action != "U" {
+		t.Fatalf("child permissions = %+v, want only the new-tool grant", child.Allow.Permissions)
+	}
+	if len(child.Allow.Windows) != 1 {
+		t.Fatalf("child windows = %+v, want one", child.Allow.Windows)
+	}
+	w := child.Allow.Windows[0]
+	if w.TZ != "UTC" || w.From != now.Format(time.RFC3339) || w.Until != now.Add(2*time.Hour).Format(time.RFC3339) {
+		t.Fatalf("child window = %+v", w)
+	}
+	if child.Version != 2 {
+		t.Fatalf("child version = %d, want 2 (same line as slice-b draft)", child.Version)
+	}
+}

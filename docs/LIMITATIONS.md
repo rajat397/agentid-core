@@ -111,6 +111,11 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   corrupt state re-emits all + stderr warning, never suppresses
   silently) and `SlackAlertNotifier`/`NotifyAlerts` push surface
   mirroring the approval notifier's escaping.
+- R1 slice c shipped 2026-12-27: `steward draft --child-window DUR`
+  writes `mandate.child.json` — the time-boxed attenuated variant
+  (new-tool grants only, one UTC window), lattice-verified against
+  the slice-b draft via `Attenuate` before emission. Still open in
+  R1: simulate summary + recert-due date in the steward report.
 - R8 slice a shipped 2026-12-27: stdlib-only Python second verifier
   (`tools/second-verifier/verify.py`) independently reproduces all
   four P20 receipt verdicts (canonical JSON mirroring `canon.go`,

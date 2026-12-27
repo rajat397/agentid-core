@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 )
@@ -164,4 +165,56 @@ func GenerateStewardDraft(store *RegistrationStore, tools []ToolMapping, mandate
 		})
 	}
 	return report, &draft, toolsDraft, nil
+}
+
+// GenerateStewardDraftChild builds the R1 slice-(c) time-boxed variant
+// of the slice-(b) draft: only the new-tool grants, inside one UTC
+// window. The variant is verified as a true attenuation of the draft
+// through the lattice (Attenuate); if it does not attenuate, drafting
+// fails instead of emitting an unverified child.
+func GenerateStewardDraftChild(store *RegistrationStore, tools []ToolMapping, mandate *Mandate, now time.Time, window time.Duration) (StewardReport, *Mandate, error) {
+	report, draft, toolsDraft, err := GenerateStewardDraft(store, tools, mandate, now)
+	if err != nil {
+		return report, nil, err
+	}
+	newGrant := map[Grant]bool{}
+	for _, nt := range report.NewTools {
+		if nt.EffectClass == "" {
+			continue
+		}
+		newGrant[Grant{Effect: nt.EffectClass, Action: nt.ToolName, System: nt.Server}] = true
+	}
+	child := *draft
+	child.Allow.Permissions = nil
+	for _, g := range draft.Allow.Permissions {
+		if newGrant[g] {
+			child.Allow.Permissions = append(child.Allow.Permissions, g)
+		}
+	}
+	child.Allow.Windows = []Window{{
+		From:  now.UTC().Format(time.RFC3339),
+		Until: now.UTC().Add(window).Format(time.RFC3339),
+		TZ:    "UTC",
+	}}
+	// Lattice verification: child must attenuate the slice-(b) draft.
+	_, draftConstraints, _, _, err := mandateConstraints(draft, toolsDraft)
+	if err != nil {
+		return report, nil, err
+	}
+	_, childConstraints, _, _, err := mandateConstraints(&child, toolsDraft)
+	if err != nil {
+		return report, nil, err
+	}
+	draftView, err := ParseConstraints(draftConstraints)
+	if err != nil {
+		return report, nil, err
+	}
+	childView, err := ParseConstraints(childConstraints)
+	if err != nil {
+		return report, nil, err
+	}
+	if _, err := Attenuate(draftView, childView); err != nil {
+		return report, nil, fmt.Errorf("steward child draft does not attenuate the draft: %w", err)
+	}
+	return report, &child, nil
 }
