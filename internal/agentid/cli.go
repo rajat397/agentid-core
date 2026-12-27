@@ -2724,6 +2724,7 @@ func cmdMCPServe(args []string, stdout, stderr io.Writer) int {
 	if !writeInitialShadowReport(wrapper, stderr) {
 		return 1
 	}
+	startShadowExpiryTimer(wrapper, stderr)
 	wrapper.SetAuthToken(authToken)
 	if approvalAuthEnv != "" {
 		approvalToken := os.Getenv(approvalAuthEnv)
@@ -2786,6 +2787,7 @@ func cmdGateway(args []string, stdout, stderr io.Writer) int {
 	if !writeInitialShadowReport(wrapper, stderr) {
 		return 1
 	}
+	startShadowExpiryTimer(wrapper, stderr)
 	wrapper.SetAuthToken(authToken)
 	installReloadSignal(wrapper, stderr)
 	gateway := NewMCPStreamableHTTPGateway(wrapper, downstream)
@@ -3888,6 +3890,7 @@ func cmdWrap(args []string, stdout, stderr io.Writer) int {
 	if !writeInitialShadowReport(wrapper, stderr) {
 		return 1
 	}
+	startShadowExpiryTimer(wrapper, stderr)
 	proxy := NewMCPProxy(wrapper)
 	command := exec.Command(args[separator+1], args[separator+2:]...)
 	// P8-R08: the wrapped child never inherits downstream credential material.
@@ -4182,6 +4185,7 @@ func cmdHookServe(args []string, stdout, stderr io.Writer) int {
 	if !writeInitialShadowReport(wrapper, stderr) {
 		return 1
 	}
+	startShadowExpiryTimer(wrapper, stderr)
 	fmt.Fprintf(stdout, "agentid pre-tool decisions on %s/v1/pre-tool\n", addr)
 	return serveError(gateHTTPServer(addr, HTTPHookHandler(NewClaudeHookAdapter(wrapper))).ListenAndServe())
 }
@@ -4495,6 +4499,49 @@ func cmdShadow(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "shadow trial report: %s -> %s\n", outPath, digest)
 	return 0
+}
+
+// writeShadowReportOnExpiry writes the shadow trial report once the
+// clock has passed shadow expiry (R6/D-16: pure time passage, no
+// reload or call). Returns true when a report was written now (or had
+// already been written). A write failure is reported and false is
+// returned so the next tick retries.
+func writeShadowReportOnExpiry(wrapper *MCPWrapper, stderr io.Writer, alreadyWritten bool) bool {
+	if alreadyWritten {
+		return false
+	}
+	if wrapper.config.ShadowReportPath == "" || wrapper.config.ShadowExpiresAt == "" {
+		return false
+	}
+	expiry, err := time.Parse(time.RFC3339, wrapper.config.ShadowExpiresAt)
+	if err != nil || !wrapper.now().UTC().After(expiry) {
+		return false
+	}
+	if _, err := wrapper.WriteShadowTrialReport(wrapper.config.ShadowReportPath); err != nil {
+		fmt.Fprintf(stderr, "write shadow trial report on expiry: %v\n", err)
+		return false
+	}
+	return true
+}
+
+// startShadowExpiryTimer polls on a 30s tick and writes the shadow
+// report when expiry passes (serve entrypoints only; the library
+// constructor deliberately writes nothing).
+func startShadowExpiryTimer(wrapper *MCPWrapper, stderr io.Writer) {
+	if wrapper.config.ShadowReportPath == "" || wrapper.config.ShadowExpiresAt == "" {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		written := false
+		for range ticker.C {
+			if written {
+				return
+			}
+			written = writeShadowReportOnExpiry(wrapper, stderr, written)
+		}
+	}()
 }
 
 // writeInitialShadowReport persists the shadow trial report at serve

@@ -96,7 +96,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   synthetic/local one-host, multi-host CAS remains D4-deferred);
   D-05 inline compaction past 256KiB reuses the startup
   rewrite-only-live path at append time (falsifier
-  `TestBindingsCompactionKeepsLive`). Still open: R6d D-16 shadow timer.
+  `TestBindingsCompactionKeepsLive`); D-16 shadow expiry timer in the
+  four serve entrypoints writes the trial report on pure time passage
+  (30s tick, fake-clock falsifier; one-shot stdin hook excluded by
+  design, library constructor still writes nothing).
 - R9 slice b shipped 2026-12-27: `doctor --alerts --sink DIR
   --deny-spike-threshold N [--deny-spike-tail N]` fires `deny_spike`
   when denied receipts in the sink tail reach the operator threshold
