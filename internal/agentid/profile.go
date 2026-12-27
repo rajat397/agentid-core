@@ -25,30 +25,30 @@ type Profile struct {
 	// AllowUnapprovedSideEffect: explicit opt-out when not
 	// RequireApprovalForSideEffect; mutually exclusive; recorded.
 	AllowUnapprovedSideEffect bool
-	StageAllowlist           []string
-	Combining                string
-	TypeProfile              map[string]any
+	StageAllowlist            []string
+	Combining                 string
+	TypeProfile               map[string]any
 }
 
 func (p Profile) document() map[string]any {
 	return map[string]any{
-		"iss":                        p.Iss,
-		"max_chain_length":           p.MaxChainLength,
-		"max_clock_skew":             p.MaxClockSkew,
-		"max_pop_window":             p.MaxPopWindow,
-		"max_status_age":             p.MaxStatusAge,
-		"max_token_lifetime":         p.MaxTokenLifetime,
-		"predicates":                 p.Predicates,
-		"status_values":              p.StatusValues,
-		"signature_algs":             p.SignatureAlgs,
-		"pq_sign":                    p.PQSign,
-		"require_trusted_provenance": p.RequireTrustedProvenance,
-		"require_signed_approvals":   p.RequireSignedApprovals,
+		"iss":                              p.Iss,
+		"max_chain_length":                 p.MaxChainLength,
+		"max_clock_skew":                   p.MaxClockSkew,
+		"max_pop_window":                   p.MaxPopWindow,
+		"max_status_age":                   p.MaxStatusAge,
+		"max_token_lifetime":               p.MaxTokenLifetime,
+		"predicates":                       p.Predicates,
+		"status_values":                    p.StatusValues,
+		"signature_algs":                   p.SignatureAlgs,
+		"pq_sign":                          p.PQSign,
+		"require_trusted_provenance":       p.RequireTrustedProvenance,
+		"require_signed_approvals":         p.RequireSignedApprovals,
 		"require_approval_for_side_effect": p.RequireApprovalForSideEffect,
-		"allow_unapproved_side_effect":   p.AllowUnapprovedSideEffect,
-		"stage_allowlist":            p.StageAllowlist,
-		"combining":                  p.Combining,
-		"type_profile":               p.TypeProfile,
+		"allow_unapproved_side_effect":     p.AllowUnapprovedSideEffect,
+		"stage_allowlist":                  p.StageAllowlist,
+		"combining":                        p.Combining,
+		"type_profile":                     p.TypeProfile,
 	}
 }
 
@@ -130,44 +130,44 @@ func ProfileFromMap(raw map[string]any) (Profile, error) {
 		}
 	}
 	return Profile{
-		URI:                      stringField(raw, "uri"),
-		Iss:                      stringField(raw, "iss"),
-		MaxClockSkew:             intValue(raw["max_clock_skew"]),
-		MaxPopWindow:             intValue(raw["max_pop_window"]),
-		MaxTokenLifetime:         intValue(raw["max_token_lifetime"]),
-		MaxStatusAge:             intValue(raw["max_status_age"]),
-		MaxChainLength:           intValue(raw["max_chain_length"]),
-		Predicates:               predicates,
-		StatusValues:             status,
-		SignatureAlgs:            algs,
-		PQSign:                   pqSign,
-		RequireTrustedProvenance: requireTrusted,
-		RequireSignedApprovals:   requireSignedApprovals,
+		URI:                          stringField(raw, "uri"),
+		Iss:                          stringField(raw, "iss"),
+		MaxClockSkew:                 intValue(raw["max_clock_skew"]),
+		MaxPopWindow:                 intValue(raw["max_pop_window"]),
+		MaxTokenLifetime:             intValue(raw["max_token_lifetime"]),
+		MaxStatusAge:                 intValue(raw["max_status_age"]),
+		MaxChainLength:               intValue(raw["max_chain_length"]),
+		Predicates:                   predicates,
+		StatusValues:                 status,
+		SignatureAlgs:                algs,
+		PQSign:                       pqSign,
+		RequireTrustedProvenance:     requireTrusted,
+		RequireSignedApprovals:       requireSignedApprovals,
 		RequireApprovalForSideEffect: requireApprovalForSideEffect,
-		AllowUnapprovedSideEffect:   allowUnapprovedSideEffect,
-		StageAllowlist:           stageAllowlist,
-		Combining:                combining,
-		TypeProfile:              typeProfile,
+		AllowUnapprovedSideEffect:    allowUnapprovedSideEffect,
+		StageAllowlist:               stageAllowlist,
+		Combining:                    combining,
+		TypeProfile:                  typeProfile,
 	}, nil
 }
 
 // ExampleProfile mirrors spec/validation-profile.example.json.
 func ExampleProfile() Profile {
 	return Profile{
-		URI:                    "https://example.invalid/profiles/agentic-v1.json",
-		Iss:                    "example-rp",
-		MaxClockSkew:           30,
-		MaxPopWindow:           300,
-		MaxTokenLifetime:       900,
-		MaxStatusAge:           60,
-		MaxChainLength:         3,
-		Predicates:             []string{"eq", "in", "max", "min", "window", "sum_max", "cosign_above", "require_approval"},
-		StatusValues:           map[string]any{"0x02": "suspended"},
-		SignatureAlgs:          []string{"ES256"},
-		PQSign:                 true,
-		RequireSignedApprovals: true,
+		URI:                          "https://example.invalid/profiles/agentic-v1.json",
+		Iss:                          "example-rp",
+		MaxClockSkew:                 30,
+		MaxPopWindow:                 300,
+		MaxTokenLifetime:             900,
+		MaxStatusAge:                 60,
+		MaxChainLength:               3,
+		Predicates:                   []string{"eq", "in", "max", "min", "window", "sum_max", "cosign_above", "require_approval"},
+		StatusValues:                 map[string]any{"0x02": "suspended"},
+		SignatureAlgs:                []string{"ES256"},
+		PQSign:                       true,
+		RequireSignedApprovals:       true,
 		RequireApprovalForSideEffect: true,
-		Combining:              CombiningDenyOverrides,
+		Combining:                    CombiningDenyOverrides,
 	}
 }
 

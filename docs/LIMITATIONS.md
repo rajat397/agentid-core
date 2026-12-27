@@ -62,7 +62,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   generator added; example profile admits the kind). Compiler projects
   non-amount `require_approval` rules with effect/action selectors onto
   it (emission works with and without spend tools); selector-less or
-  tool-less rules still refuse loudly. Still open: R9b-d, R1c, R3d,
+  tool-less rules still refuse loudly. (Follow-up style commit gofmt'd
+  `profile.go`; no behaviour change.) Still open: R9b-d, R1c, R3d,
   R4, R6–R8, R10.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
