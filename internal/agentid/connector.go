@@ -63,17 +63,26 @@ func SafeRedirect(req *http.Request, via []*http.Request) error {
 	return errors.New("refuses redirect to non-HTTPS endpoint")
 }
 
+// validateHTTPSOrLoopbackURL applies the connector URL standard:
+// HTTPS required, loopback excepted for local brokers/tests.
+func validateHTTPSOrLoopbackURL(name, raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return fmt.Errorf("connector %s is not a valid URL", name)
+	}
+	if parsed.Scheme != "https" && parsed.Hostname() != "127.0.0.1" && parsed.Hostname() != "localhost" {
+		return fmt.Errorf("connector %s must use HTTPS (loopback excepted for local brokers)", name)
+	}
+	return nil
+}
+
 func NewOAuthConnector(config OAuthConnectorConfig) (*OAuthConnector, error) {
 	if config.TokenURL == "" || config.ClientID == "" || config.SecretEnv == "" || config.Downstream == "" {
 		return nil, errors.New("connector needs token URL, client id, secret env and downstream URL")
 	}
 	for name, raw := range map[string]string{"token URL": config.TokenURL, "downstream URL": config.Downstream} {
-		parsed, err := url.Parse(raw)
-		if err != nil || parsed.Host == "" {
-			return nil, fmt.Errorf("connector %s is not a valid URL", name)
-		}
-		if parsed.Scheme != "https" && parsed.Hostname() != "127.0.0.1" && parsed.Hostname() != "localhost" {
-			return nil, fmt.Errorf("connector %s must use HTTPS (loopback excepted for local brokers)", name)
+		if err := validateHTTPSOrLoopbackURL(name, raw); err != nil {
+			return nil, err
 		}
 	}
 	client := config.HTTPClient

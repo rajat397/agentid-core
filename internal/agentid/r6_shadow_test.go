@@ -50,10 +50,7 @@ func TestShadowExpiryTimerGoroutine(t *testing.T) {
 		ShadowExpiresAt: "2026-12-27T12:00:00Z",
 		Now:             func() time.Time { return now },
 	}}
-	oldInterval := shadowTimerInterval
-	shadowTimerInterval = 10 * time.Millisecond
-	defer func() { shadowTimerInterval = oldInterval }()
-	startShadowExpiryTimer(w, io.Discard)
+	startShadowExpiryTimer(w, io.Discard, 10*time.Millisecond)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		if _, err := os.Stat(reportPath); err == nil {

@@ -1,10 +1,10 @@
 # PROGRAM STATE — agentid-core
 
-Updated: 2026-12-26
+Updated: 2026-12-27 (real-world gaps programme; historical sections below retained as record — later checkpoints supersede earlier "Current task" headers)
 
 > Canonical cross-repo program state lives in `/home/rajat/agent-identity/docs/PROGRAM-STATE.md`. This file retains the historical UI/UX task record below.
 
-## Current task (ideal-state implementation, 2026-12-25)
+## Current task (ideal-state implementation, 2026-12-25) — historical, superseded by checkpoints below
 - Task: exhaustive implementation of every point from the ideal-state vision/design docs (`docs/ideal-state/`), one point at a time, TDD-first + Ponytail. Tracker: `docs/ideal-state/IMPLEMENTATION.md`. Operator rule (2026-12-25): no feasible design feature may be skipped — implement and falsifier-test everything implementable with available code/tooling before declaring a point done; only deployment-evidence items (with all code-verifiable parts built) or user-approved deferrals may remain open, tracked in `DEFERRED.md`. Session length is never a reason to skip.
 - Completed: P1-P3 slices; P4-A, P4-B, P4-C, and P4-D (uniform live-status contract across gate/broker/approval, version required in stateless/archived status verification, authenticated HTTP `/status/push` transport); P4-A/B/C (fixes all 13 P4-A/B adversarial findings: pinned `lifecycle_trusted_keys` for enabling transitions/loader/compile, break-glass re-verification + fail-closed state, authenticated dual-control distinctness, reload status-pin copy, separate `mandate_issued_at` recert anchor, MCP `Effect` stamp, break-glass role/TTL/receipt obligations, write-stage recert gating, offline status report corrections, unbounded `RevocationBound` sentinel, `agentid lifecycle` operator CLI, recert decision semantics, extra falsifier tests).
 - Incident record (2026-12-26): an early version of `TestP8DoctorAgentHomeUnresolvedFails` wrote a fixture `.aws/credentials` file into the developer machine's real `$HOME` before HOME isolation was added; the current file there contains only the test fixture content ("x"). Operator action required outside the repo: verify whether real credentials were present and rotate/restore if so. The test now uses `t.Setenv("HOME", t.TempDir())` and cannot recur.
@@ -236,14 +236,15 @@ declared, not per-call enforced context today).
   R3a Review rollback; R2 empty-provenance=untrusted; R1b draft
   permission grants; P3 race guard, CLI tests, DEFERRED/D-06+D-19
   resolved. LIMITATIONS carries the per-slice labels + remainders.
-- Still open (design in docs/architecture/real-world-gaps-design.md):
-  R1c child-mandate variant; R1b remainders (simulate summary in
-  report, recert-due date, sign-to-decide E2E); R3d escalation/doctor
-  queue; R4 authoring; R6 HA containments (D-04/D-05/D-13/D-16);
-  R7 broker depth (D-17/D-18/reputation); R8 second verifier;
-  R9b–d; R10 pilot checker (evidence external).
-- Next move: re-run adversarial review on the fix batch; then
-  continue down the design order (R9b/c, R3d, R1c, R6 D-13 first).
+- Still open at that checkpoint (all since shipped except externals;
+  see batch-2 checkpoint below): R1c, R1b remainders, R3d, R4, R6,
+  R7, R8, R9b–d, R10 pilot checker.
+- Next move (done): adversarial re-review ran; batch-2 review fixes
+  in e4e8da4 + follow-up fix batch. Residual unknown: one transient
+  commit-check FAIL observed 2026-12-27 with the failing test not
+  captured (two subsequent full runs exit 0; candidates: drill sleep
+  timing, python-availability skip; owner: parent, reproduce on
+  recurrence).
 
 ## Real-world gaps batch 2 checkpoint (2026-12-27, post R4-R10 slices)
 

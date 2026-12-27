@@ -2737,7 +2737,7 @@ func cmdMCPServe(args []string, stdout, stderr io.Writer) int {
 	if !writeInitialShadowReport(wrapper, stderr) {
 		return 1
 	}
-	startShadowExpiryTimer(wrapper, stderr)
+	startShadowExpiryTimer(wrapper, stderr, shadowTimerInterval)
 	wrapper.SetAuthToken(authToken)
 	if approvalAuthEnv != "" {
 		approvalToken := os.Getenv(approvalAuthEnv)
@@ -2800,7 +2800,7 @@ func cmdGateway(args []string, stdout, stderr io.Writer) int {
 	if !writeInitialShadowReport(wrapper, stderr) {
 		return 1
 	}
-	startShadowExpiryTimer(wrapper, stderr)
+	startShadowExpiryTimer(wrapper, stderr, shadowTimerInterval)
 	wrapper.SetAuthToken(authToken)
 	installReloadSignal(wrapper, stderr)
 	gateway := NewMCPStreamableHTTPGateway(wrapper, downstream)
@@ -2937,6 +2937,10 @@ func cmdReputation(args []string, stdout, stderr io.Writer) int {
 	}
 	data, err := readBoundedFile(values["--file"], maxBundleBytes)
 	if err != nil {
+		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
+		return 1
+	}
+	if _, err := DecodeJSON(data); err != nil {
 		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
 		return 1
 	}
@@ -3315,19 +3319,28 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "steward draft: %v\n", err)
 			return 1
 		}
+		var published []string
+		cleanupPublished := func() {
+			for _, name := range published {
+				_ = os.Remove(filepath.Join(outDir, name))
+			}
+		}
 		for _, name := range []string{"mandate.draft.json", "tools.draft.json", "mandate.child.json", "report.json"} {
 			data, err := os.ReadFile(filepath.Join(stagingDir, name))
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			if err != nil {
+				cleanupPublished()
 				fmt.Fprintf(stderr, "steward draft: %v\n", err)
 				return 1
 			}
 			if err := os.WriteFile(filepath.Join(outDir, name), data, 0o600); err != nil {
+				cleanupPublished()
 				fmt.Fprintf(stderr, "steward draft: %v\n", err)
 				return 1
 			}
+			published = append(published, name)
 		}
 		fmt.Fprintf(stdout, "steward draft: wrote report.json, mandate.draft.json, tools.draft.json to %s (unsigned)\n", outDir)
 		return 0
@@ -4167,7 +4180,7 @@ func cmdWrap(args []string, stdout, stderr io.Writer) int {
 	if !writeInitialShadowReport(wrapper, stderr) {
 		return 1
 	}
-	startShadowExpiryTimer(wrapper, stderr)
+	startShadowExpiryTimer(wrapper, stderr, shadowTimerInterval)
 	proxy := NewMCPProxy(wrapper)
 	command := exec.Command(args[separator+1], args[separator+2:]...)
 	// P8-R08: the wrapped child never inherits downstream credential material.
@@ -4462,7 +4475,7 @@ func cmdHookServe(args []string, stdout, stderr io.Writer) int {
 	if !writeInitialShadowReport(wrapper, stderr) {
 		return 1
 	}
-	startShadowExpiryTimer(wrapper, stderr)
+	startShadowExpiryTimer(wrapper, stderr, shadowTimerInterval)
 	fmt.Fprintf(stdout, "agentid pre-tool decisions on %s/v1/pre-tool\n", addr)
 	return serveError(gateHTTPServer(addr, HTTPHookHandler(NewClaudeHookAdapter(wrapper))).ListenAndServe())
 }
@@ -4801,19 +4814,19 @@ func writeShadowReportOnExpiry(wrapper *MCPWrapper, stderr io.Writer, alreadyWri
 	return true
 }
 
-// shadowTimerInterval is the expiry poll period (var so tests can
-// shorten it; production default 30s).
-var shadowTimerInterval = 30 * time.Second
+// shadowTimerInterval is the production expiry poll period; tests
+// pass a shorter interval explicitly (no mutable global).
+const shadowTimerInterval = 30 * time.Second
 
 // startShadowExpiryTimer polls on a tick and writes the shadow
 // report when expiry passes (serve entrypoints only; the library
 // constructor deliberately writes nothing).
-func startShadowExpiryTimer(wrapper *MCPWrapper, stderr io.Writer) {
+func startShadowExpiryTimer(wrapper *MCPWrapper, stderr io.Writer, interval time.Duration) {
 	if wrapper.config.ShadowReportPath == "" || wrapper.config.ShadowExpiresAt == "" {
 		return
 	}
 	go func() {
-		ticker := time.NewTicker(shadowTimerInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		written := false
 		for range ticker.C {

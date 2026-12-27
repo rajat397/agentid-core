@@ -134,8 +134,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   exit-1 predicate; broker re-exchange runs outside the mutex
   (double-check); pilot checker confines artifact paths + strict
   decode + identity fields; reputation decoders reject trailing
-  data; steward draft stages to a temp dir (failures never poison
-  the output dir); stale still-open labels annotated superseded.
+  data; steward draft stages to a temp dir (validation/simulate
+  failures never touch the output dir; copy failures clean up
+  partial writes — final publish is sequential per-file, not atomic);
+  stale still-open labels annotated superseded.
   Still open: R5b operator choice, R4c/R9d stranger drills + R10
   production pilot (external), steward recert-store view.
 - R1 slice c shipped 2026-12-27: `steward draft --child-window DUR`

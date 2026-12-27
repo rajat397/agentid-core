@@ -219,3 +219,18 @@ func TestApprovalEscalationConfigValidation(t *testing.T) {
 		t.Fatalf("bad escalation ttl must refuse load, got %v", err)
 	}
 }
+
+// P3-3 falsifier: a validation failure leaves the output dir untouched.
+func TestStewardDraftFailureLeavesOutDirUntouched(t *testing.T) {
+	dir := stewardFixtureDir(t, driftRegs)
+	outDir := filepath.Join(dir, "drafts")
+	_, _, code := runCLI(t, "steward", "draft", "--registrations", dir,
+		"--tools", filepath.Join(dir, "tools.json"), "--mandate", filepath.Join(dir, "mandate.json"),
+		"--child-window", "bogus", "--out", outDir)
+	if code == 0 {
+		t.Fatal("invalid child-window must fail")
+	}
+	if entries, err := os.ReadDir(outDir); err == nil && len(entries) > 0 {
+		t.Fatalf("failed draft must not publish files, found %v", entries)
+	}
+}

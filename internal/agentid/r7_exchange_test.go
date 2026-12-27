@@ -2,9 +2,13 @@ package agentid
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -124,6 +128,8 @@ func TestGateExchangedLeaseReachesDownstream(t *testing.T) {
 
 type blockingExchanger struct {
 	release chan struct{}
+	entered chan struct{}
+	once    sync.Once
 	calls   atomic.Int32
 	secret  string
 }
@@ -132,6 +138,7 @@ func (e *blockingExchanger) ExchangeSecret(ctx context.Context, credentialEnv st
 	if e.calls.Add(1) == 1 {
 		return e.secret, time.Minute, nil
 	}
+	e.once.Do(func() { close(e.entered) })
 	<-e.release
 	return e.secret, time.Minute, nil
 }
@@ -144,7 +151,7 @@ func TestBrokerReexchangeOutsideLock(t *testing.T) {
 	now := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
 	broker := NewLeaseBroker(func(env string) (string, error) { return "static", nil })
 	broker.now = func() time.Time { return now }
-	exchanger := &blockingExchanger{release: make(chan struct{}), secret: "exchanged-tok"}
+	exchanger := &blockingExchanger{release: make(chan struct{}), entered: make(chan struct{}), secret: "exchanged-tok"}
 	broker.Exchange = exchanger
 	binding := LeaseBinding{Kind: "envelope", Value: "digest-x"}
 	lease, err := broker.IssueWithBindingExchanged(context.Background(), "sys", "act", "TOKEN", time.Minute, binding)
@@ -161,8 +168,14 @@ func TestBrokerReexchangeOutsideLock(t *testing.T) {
 		_, err := broker.SecretForBinding(lease.ID, lease.Action, binding)
 		resolveDone <- err
 	}()
-	// Exchange (call 2) is now blocked inside the HTTP-equivalent;
-	// RevokeSystem must complete promptly (lock not held).
+	// Wait until the exchange is genuinely in flight (call 2 entered
+	// the blocking exchange), then RevokeSystem must complete
+	// promptly (lock not held during HTTP).
+	select {
+	case <-exchanger.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("second exchange never entered")
+	}
 	revokeDone := make(chan struct{})
 	go func() {
 		_ = broker.RevokeSystem("sys")
@@ -181,5 +194,119 @@ func TestBrokerReexchangeOutsideLock(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("resolve did not return after exchange release")
+	}
+}
+
+// P2 falsifiers: plaintext non-loopback exchange URLs refuse at
+// construction and at exchange time; redirects to plaintext refuse.
+func TestExchangeTransportProtections(t *testing.T) {
+	if _, err := NewTokenExchangeProvider("http://203.0.113.10/token", "cid", "SE", ""); err == nil {
+		t.Fatal("plaintext non-loopback exchange URL must refuse at construction")
+	}
+	bad := &TokenExchangeProvider{TokenURL: "http://203.0.113.10/token", ClientID: "cid", SecretEnv: "EXCH_CLIENT_SECRET"}
+	t.Setenv("EXCH_CLIENT_SECRET", "s")
+	if _, _, err := bad.ExchangeSecret(context.Background(), "TOKEN"); err == nil {
+		t.Fatal("plaintext exchange URL must refuse at exchange time")
+	}
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://203.0.113.10/token", http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+	provider := &TokenExchangeProvider{TokenURL: redirector.URL, ClientID: "cid", SecretEnv: "EXCH_CLIENT_SECRET"}
+	if _, _, err := provider.ExchangeSecret(context.Background(), "TOKEN"); err == nil {
+		t.Fatal("redirect to plaintext must refuse")
+	}
+}
+
+type countingExchanger struct{ calls atomic.Int32 }
+
+func (e *countingExchanger) ExchangeSecret(ctx context.Context, credentialEnv string) (string, time.Duration, error) {
+	e.calls.Add(1)
+	return "session-exchanged-tok", time.Minute, nil
+}
+
+// P3-4 falsifiers: file-config loader wires Broker.Exchange (and
+// refuses incomplete exchange config); session-scoped gate calls mint
+// through exchange once and reuse the session lease.
+func TestExchangeLoaderAndSessionGate(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	mandatePath, toolsPath := compileFixtures(t, server.URL)
+	out := t.TempDir()
+	if _, _, err := CompileMandate(mandatePath, toolsPath, out); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(out, "mcp.json")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["broker"] = true
+	cfg["broker_exchange_token_url"] = "https://127.0.0.1:8443/token"
+	cfg["broker_exchange_client_id"] = "cid"
+	cfg["broker_exchange_secret_env"] = "EXCH_CLIENT_SECRET"
+	patched, _ := json.Marshal(cfg)
+	if err := os.WriteFile(configPath, patched, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadMCPWrapper(configPath)
+	if err != nil {
+		t.Fatalf("exchange config must load: %v", err)
+	}
+	if loaded.config.Broker == nil || loaded.config.Broker.Exchange == nil {
+		t.Fatal("loader must wire Broker.Exchange from file config")
+	}
+	// Missing client id refuses load.
+	cfg = map[string]any{}
+	_ = json.Unmarshal(data, &cfg)
+	cfg["broker"] = true
+	cfg["broker_exchange_token_url"] = "https://127.0.0.1:8443/token"
+	cfg["broker_exchange_secret_env"] = "EXCH_CLIENT_SECRET"
+	patched2, _ := json.Marshal(cfg)
+	badPath := filepath.Join(out, "bad.json")
+	if err := os.WriteFile(badPath, patched2, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadMCPWrapper(badPath); err == nil {
+		t.Fatal("exchange config without client_id must refuse load")
+	}
+	// Session-scoped gate path mints through exchange once.
+	var gotAuths []string
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuths = append(gotAuths, r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	wrapper := brokerTestWrapper(t, downstream.URL)
+	wrapper.config.Tools[0].SessionScoped = true
+	wrapper.config.SessionScope = "session"
+	exchanger := &countingExchanger{}
+	wrapper.config.Broker.Exchange = exchanger
+	rebuilt, err := NewMCPWrapper(wrapper.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(id int) {
+		resp := rebuilt.HandleRPC(context.Background(), map[string]any{
+			"jsonrpc": "2.0", "id": id, "method": "tools/call",
+			"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 100, "currency": "USD"}},
+		})
+		if AsMap(resp["error"]) != nil {
+			t.Fatalf("session exchanged call denied: %v", resp["error"])
+		}
+	}
+	call(1)
+	call(2)
+	if exchanger.calls.Load() != 1 {
+		t.Fatalf("session lease must exchange once and reuse, got %d calls", exchanger.calls.Load())
+	}
+	if len(gotAuths) != 2 || gotAuths[0] != "Bearer session-exchanged-tok" || gotAuths[1] != "Bearer session-exchanged-tok" {
+		t.Fatalf("downstream auths = %v, want exchanged token twice", gotAuths)
 	}
 }

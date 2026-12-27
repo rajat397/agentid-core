@@ -123,6 +123,11 @@ func LoadReputationFile(path string, trustedKeys map[string]string) (*Reputation
 	if err != nil {
 		return nil, err
 	}
+	// Strict first pass (duplicate keys / trailing data refused by
+	// the project decoder), then the unknown-field-strict struct pass.
+	if _, err := DecodeJSON(data); err != nil {
+		return nil, fmt.Errorf("reputation: %w", err)
+	}
 	var file ReputationFile
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()

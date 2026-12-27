@@ -3,6 +3,7 @@ package agentid
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -162,7 +163,7 @@ func CheckPilotBundle(dir string) PilotVerdict {
 // pilotArtifactPath confines artifact paths to the bundle directory
 // (producer-supplied bundles are untrusted input to the checker).
 func pilotArtifactPath(dir, artifactPath string) (string, error) {
-	if artifactPath == "" || filepath.IsAbs(artifactPath) {
+	if artifactPath == "" || filepath.IsAbs(artifactPath) || strings.Contains(artifactPath, "\\") {
 		return "", fmt.Errorf("artifact path %q must be a relative in-bundle path", artifactPath)
 	}
 	joined := filepath.Join(dir, artifactPath)
@@ -170,8 +171,21 @@ func pilotArtifactPath(dir, artifactPath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("artifact path %q: %w", artifactPath, err)
 	}
-	if rel == ".." || len(rel) >= 3 && rel[:3] == "../" {
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("artifact path %q escapes the bundle", artifactPath)
+	}
+	// Symlink containment: resolve the bundle and target (when the
+	// target exists) and require the target inside the bundle.
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", fmt.Errorf("artifact path %q: %w", artifactPath, err)
+	}
+	if resolved, err := filepath.EvalSymlinks(joined); err == nil {
+		relResolved, rerr := filepath.Rel(resolvedDir, resolved)
+		if rerr != nil || relResolved == ".." || strings.HasPrefix(relResolved, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("artifact path %q escapes the bundle via symlink", artifactPath)
+		}
+		return resolved, nil
 	}
 	return joined, nil
 }

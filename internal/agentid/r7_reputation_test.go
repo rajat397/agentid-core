@@ -152,3 +152,17 @@ func TestReputationTrailingDataRejected(t *testing.T) {
 		t.Fatal("trailing data after reputation document must fail load")
 	}
 }
+
+// P3-6 falsifier: duplicate keys in the reputation document fail load.
+func TestReputationDuplicateKeyRejected(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "reputation.json")
+	dup := []byte(`{"schema_version":1,"schema_version":1,"entries":[]}`)
+	if err := os.WriteFile(path, dup, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, pub := newSigner(t, "repkey4")
+	if _, err := LoadReputationFile(path, map[string]string{"k": string(pub)}); err == nil {
+		t.Fatal("duplicate-key reputation document must fail load")
+	}
+}

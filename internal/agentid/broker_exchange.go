@@ -26,9 +26,25 @@ type TokenExchangeProvider struct {
 	HTTPClient *http.Client
 }
 
+// NewTokenExchangeProvider validates exchange config with the same
+// URL standard as the OAuth connector (HTTPS, loopback excepted)
+// before any secret-bearing POST is possible.
+func NewTokenExchangeProvider(tokenURL, clientID, secretEnv, scope string) (*TokenExchangeProvider, error) {
+	if tokenURL == "" || clientID == "" || secretEnv == "" {
+		return nil, fmt.Errorf("token exchange provider needs token URL, client id and secret env")
+	}
+	if err := validateHTTPSOrLoopbackURL("exchange token URL", tokenURL); err != nil {
+		return nil, err
+	}
+	return &TokenExchangeProvider{TokenURL: tokenURL, ClientID: clientID, SecretEnv: secretEnv, Scope: scope}, nil
+}
+
 func (p *TokenExchangeProvider) ExchangeSecret(ctx context.Context, credentialEnv string) (string, time.Duration, error) {
 	if p == nil || p.TokenURL == "" || p.ClientID == "" || p.SecretEnv == "" {
 		return "", 0, fmt.Errorf("token exchange provider not configured")
+	}
+	if err := validateHTTPSOrLoopbackURL("exchange token URL", p.TokenURL); err != nil {
+		return "", 0, err
 	}
 	secret := os.Getenv(p.SecretEnv)
 	if secret == "" {
@@ -38,6 +54,9 @@ func (p *TokenExchangeProvider) ExchangeSecret(ctx context.Context, credentialEn
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
+	// Mirror the connector: never follow a redirect to a plaintext
+	// endpoint (Go would replay the secret-bearing POST body).
+	client.CheckRedirect = SafeRedirect
 	token, err := postTokenGrant(ctx, client, p.TokenURL, p.ClientID, secret, p.Scope)
 	if err != nil {
 		return "", 0, err

@@ -131,7 +131,7 @@ func TestStewardDraftCompiles(t *testing.T) {
 	if _, _, err := CompileMandate(mandatePath, toolsPath, outDir); err != nil {
 		t.Fatalf("steward draft must compile: %v", err)
 	}
-	// Sign→decide half of the R1b falsifier: the compiled draft bundle
+	// Compile→decide half of the R1b falsifier: the compiled draft bundle
 	// loads as a gate and decides a call to the newly granted tool U
 	// (receipt minted; approval-required is a decision, load failure
 	// is not). Signed-mandate compile is covered by the P1 widening

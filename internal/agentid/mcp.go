@@ -2228,12 +2228,13 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 			if file.BrokerExchangeClientID == "" || file.BrokerExchangeSecretEnv == "" {
 				return nil, fmt.Errorf("broker_exchange_token_url requires broker_exchange_client_id and broker_exchange_secret_env")
 			}
-			config.Broker.Exchange = &TokenExchangeProvider{
-				TokenURL:  file.BrokerExchangeTokenURL,
-				ClientID:  file.BrokerExchangeClientID,
-				SecretEnv: file.BrokerExchangeSecretEnv,
-				Scope:     file.BrokerExchangeScope,
+			exchangeProvider, err := NewTokenExchangeProvider(
+				file.BrokerExchangeTokenURL, file.BrokerExchangeClientID,
+				file.BrokerExchangeSecretEnv, file.BrokerExchangeScope)
+			if err != nil {
+				return nil, err
 			}
+			config.Broker.Exchange = exchangeProvider
 		}
 	}
 	if file.ApprovalDir != "" {

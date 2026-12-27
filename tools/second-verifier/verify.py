@@ -274,22 +274,30 @@ def _mode_receipt(receipt_path, keys):
 
 
 def _mode_bundle(bundle_dir, keys):
+    # Mirrors Go VerifyHashes chain semantics (ledger.go): genesis
+    # prev_hash is 64 zeroes, each next prev_hash is the previous
+    # receipt's bare content hash (its id minus the rcp_ prefix), and
+    # an empty bundle is invalid.
     path = os.path.join(bundle_dir, 'receipts.jsonl')
     verdicts = []
-    prev_id = None
+    expected_prev = '0' * 64
     with open(path, 'r', encoding='utf-8') as fh:
         lines = [ln for ln in fh.read().splitlines() if ln.strip()]
+    if not lines:
+        print('second-verifier bundle: empty bundle is invalid')
+        return 1
     for i, line in enumerate(lines):
         receipt = json.loads(line)
         got = verify_receipt(receipt, keys)
-        if prev_id is not None and receipt.get('prev_hash') != prev_id:
+        if receipt.get('prev_hash') != expected_prev:
             got = {'verified': False, 'verdict': 'invalid'}
             print('receipt[%d] %s verdict=invalid (prev_hash linkage mismatch)' % (i, receipt.get('id')))
         else:
             print('receipt[%d] %s verified=%s verdict=%s' % (
                 i, receipt.get('id'), got['verified'], got['verdict']))
         verdicts.append(got)
-        prev_id = receipt.get('id')
+        rid = receipt.get('id') or ''
+        expected_prev = rid[4:] if rid.startswith('rcp_') else rid
     print('second-verifier bundle: %d receipts' % len(verdicts))
     return _exit_for(verdicts)
 

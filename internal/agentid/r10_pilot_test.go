@@ -115,3 +115,33 @@ func TestPilotCheckerContainmentAndStrict(t *testing.T) {
 		t.Fatalf("duplicate-key manifest must fail: %+v", verdict)
 	}
 }
+
+// P3-7 falsifier: symlink escaping the bundle fails containment.
+func TestPilotCheckerSymlinkContainment(t *testing.T) {
+	dir := writePilotBundle(t, "production", false)
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	content, err := os.ReadFile(filepath.Join(dir, "coverage.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outside, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	var manifest PilotEvidenceManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Artifacts[0].Path = "link.json"
+	patched, _ := json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), patched, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := CheckPilotBundle(dir); verdict.Valid {
+		t.Fatalf("symlink-escaping artifact must fail: %+v", verdict)
+	}
+}

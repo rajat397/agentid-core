@@ -128,3 +128,82 @@ func TestSecondVerifierLiveModes(t *testing.T) {
 		t.Fatalf("single-receipt bundle: exit=%d out=%s, want 0", code, out)
 	}
 }
+
+// R8 P1 falsifier: a genuinely chained 2-receipt bundle (Go chain
+// semantics: genesis zeros, prev_hash = previous bare hash) verifies
+// exit 0 in live bundle mode.
+func TestSecondVerifierValidChainBundle(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	signer, pub := newSigner(t, "chainkey")
+	mkReceipt := func(prev, action string) *Receipt {
+		r := &Receipt{
+			SchemaVersion: 1, IssuedAt: "2026-12-27T00:00:00Z", Fleet: "test",
+			Actor:        map[string]any{"agent_id": "agent"},
+			DelegationID: "dlg_chain",
+			Action:       action,
+			Resource:     map[string]any{"system": "sys", "id": "x1"},
+			Decision:     map[string]any{"result": "allowed", "outcome": "valid"},
+			Outcome:      map[string]any{"status": "succeeded", "executed": true},
+			ActionType:   "observed",
+			PrevHash:     prev,
+			SignatureAlg: "ES256",
+		}
+		hash, err := r.Hash()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.ID = "rcp_" + hash
+		sig, err := signer.Sign(r.Body())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Signature = &sig
+		return r
+	}
+	r1 := mkReceipt(stringsRepeatedZero, "sys.act1")
+	r2 := mkReceipt(strings.TrimPrefix(r1.ID, "rcp_"), "sys.act2")
+	dir := t.TempDir()
+	line1, _ := json.Marshal(r1.ToMap())
+	line2, _ := json.Marshal(r2.ToMap())
+	bundleDir := filepath.Join(dir, "bundle")
+	if err := os.MkdirAll(bundleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundleDir, "receipts.jsonl"),
+		append(append(line1, '\n'), append(line2, '\n')...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keysPath := filepath.Join(dir, "keys.json")
+	keysDoc, _ := json.Marshal(map[string]any{"keys": map[string]string{signer.Kid(): string(pub)}})
+	if err := os.WriteFile(keysPath, keysDoc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join("..", "..", "tools", "second-verifier", "verify.py")
+	out, runErr := exec.Command(python, script, "--bundle", bundleDir, "--keys", keysPath).CombinedOutput()
+	code := 0
+	if exitErr, ok := runErr.(*exec.ExitError); ok {
+		code = exitErr.ExitCode()
+	}
+	if code != 0 {
+		t.Fatalf("valid chained bundle exit=%d, want 0:\n%s", code, out)
+	}
+	// Empty bundle is invalid.
+	emptyDir := filepath.Join(dir, "empty")
+	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(emptyDir, "receipts.jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, runErr = exec.Command(python, script, "--bundle", emptyDir, "--keys", keysPath).CombinedOutput()
+	code = 0
+	if exitErr, ok := runErr.(*exec.ExitError); ok {
+		code = exitErr.ExitCode()
+	}
+	if code != 1 {
+		t.Fatalf("empty bundle exit=%d, want 1:\n%s", code, out)
+	}
+}
