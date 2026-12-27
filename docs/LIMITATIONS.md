@@ -14,8 +14,13 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   `ConsumeApprovalAtomic`, gate wires it when the workflow has a durable
   store (in-memory workflow path remains sequential, labelled);
   R5a: every coverage report (incl. refused-config) stamps the mechanical
-  scope statement (`CoverageScopeStatement`). Still open: R3c D-06
-  non-amount projection, R3d escalation/doctor queue, R1, R2, R4, R6–R10.
+  scope statement (`CoverageScopeStatement`).
+- R1 slice a shipped 2026-12-27: `agentid steward report` aggregates
+  registry drift (old→new schema digests), unmapped new tools, and
+  mandate expiry/recertification into one JSON report (exit 1 when any
+  signal fires); report-only, writes/signs nothing. Still open: R1b draft
+  mandate/tools generation, R1c child-mandate variant, R3c D-06, R3d,
+  R2, R4, R6–R10.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

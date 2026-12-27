@@ -104,6 +104,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdPack(args[1:], stdout, stderr)
 	case "classify":
 		return cmdClassify(args[1:], stdout, stderr)
+	case "steward":
+		return cmdSteward(args[1:], stdout, stderr)
 	case "flow-demo":
 		return cmdFlowDemo(args[1:], stdout, stderr)
 	case "wrap":
@@ -2848,6 +2850,73 @@ func cmdOTelDemo(args []string, stdout, stderr io.Writer) int {
 		"spans": spans, "reconciliation": result,
 	})
 	fmt.Fprintln(stdout, string(data))
+	return 0
+}
+
+// cmdSteward reports the weekly-change stewardship signals (R1 slice
+// a): registry drift, unmapped new tools, mandate expiry. Report-only:
+// it writes nothing and signs nothing.
+func cmdSteward(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "report" {
+		fmt.Fprintln(stderr, "usage: agentid steward report --registrations DIR [--tools tools.json] [--mandate mandate.json]")
+		return 2
+	}
+	values := map[string]string{}
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--registrations", "--tools", "--mandate":
+			if i+1 >= len(args) {
+				fmt.Fprintf(stderr, "steward report: %s requires a value\n", args[i])
+				return 2
+			}
+			values[args[i]] = args[i+1]
+			i++
+		default:
+			fmt.Fprintf(stderr, "steward report: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if values["--registrations"] == "" {
+		fmt.Fprintln(stderr, "usage: agentid steward report --registrations DIR [--tools tools.json] [--mandate mandate.json]")
+		return 2
+	}
+	var tools []ToolMapping
+	if path := values["--tools"]; path != "" {
+		data, err := readBoundedFile(path, maxBundleBytes)
+		if err != nil {
+			fmt.Fprintf(stderr, "steward report: %v\n", err)
+			return 1
+		}
+		if err := DecodeJSONInto(data, &tools); err != nil {
+			fmt.Fprintf(stderr, "steward report: tools: %v\n", err)
+			return 1
+		}
+	}
+	var mandate *Mandate
+	if path := values["--mandate"]; path != "" {
+		data, err := readBoundedFile(path, maxBundleBytes)
+		if err != nil {
+			fmt.Fprintf(stderr, "steward report: %v\n", err)
+			return 1
+		}
+		parsed := &Mandate{}
+		if err := DecodeJSONInto(data, parsed); err != nil {
+			fmt.Fprintf(stderr, "steward report: mandate: %v\n", err)
+			return 1
+		}
+		mandate = parsed
+	}
+	store := NewRegistrationStore(values["--registrations"])
+	report := BuildStewardReport(store, tools, mandate, time.Now())
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		fmt.Fprintf(stderr, "steward report: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, string(data))
+	if len(report.Drifted) > 0 || len(report.NewTools) > 0 || report.MandateExpired {
+		return 1
+	}
 	return 0
 }
 
