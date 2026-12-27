@@ -2,6 +2,10 @@
 
 **Rule:** update this file every task; nothing claimed closed here without
 evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
+- Real-world usability gaps enumerated 2026-12-27 in `docs/REAL-WORLD-GAPS.md`
+  (R1 stewardship loop → R10 pilot evidence + invariants I1–I10): documentation
+  of open gaps only — no capability changed, no claim added; each R-item traces
+  to limits/deferred/options already recorded here.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

@@ -184,5 +184,43 @@ the durable stores (survives restarts), labels joined on read/write
 edges; cross-session split-attack falsifier (read untrusted in session
 A -> exfiltrate in session B must deny/require approval). Compare also:
 FORGE (external monitor + event graph + Datalog) and nlip-depsguard
-(arXiv:2612.23238, deterministic package vetting — our gate has no
-package/URL reputation tier).
+  (arXiv:2612.23238, deterministic package vetting — our gate has no
+  package/URL reputation tier).
+
+## Saved option 9 (2026-12-27): policy stewardship lifecycle (Mike Zhuo's ownership question)
+
+First-principles read of Mike's thread question ("Who owns the
+policy when the workflow changes weekly?" + valid-looking wrong-scope
+calls), from the adopter's seat. Mandate primitives exist
+(compile.go: ExpiresAt, Window, RecertifyEvery, BreakGlassRule
+{role,dual,review_required}, ApproverRegistry, Purpose, DataClasses,
+PrevVersionHash; registry.go schema-digest drift; receipts
+simulate/promote) — accountability (who signed, dual-control widening)
+is solved. Missing is stewardship: nothing turns observed drift,
+shadow/simulate diffs, or recert-due into a drafted mandate delta for
+the owner to sign; weekly tool/schema churn stays hand-edited JSON +
+signing ceremony, so the lag failure mode is stale-deny (work stops,
+pressure to widen broadly or bypass unwrapped) vs stale-allow
+(wrong-scope passes). Candidate build: drift-to-draft generator
+(registry drift + simulate diffs + recert due -> draft mandate delta,
+owner signs), routine time-boxed widening via windowed attenuated
+child mandates instead of root edits, new-tool classification
+proposal flow from shadow evidence. Falsifier: timed weekly-change
+drill (new tool + schema change -> enforce-ready mandate) done by
+hand today; if it is minutes of manual JSON/signing, stewardship is
+unsolved. Pairs with option 8 (contextual scope: dynamic labels catch
+letter-allowed but session-wrong calls; Purpose/DataClasses are
+declared, not per-call enforced context today).
+
+## Current task — real-world gaps: design + exhaustive implementation (2026-12-27)
+
+- Task: `docs/REAL-WORLD-GAPS.md` R1–R10 + invariants I1–I10 saved;
+  operator directed: design-agent pass over the new fixes/features,
+  then implement exhaustively in limiting-factor order (R1, R2, ...),
+  TDD-first, each slice falsifier-tested + LIMITATIONS updated.
+- Lanes: design-agent (single write: design doc) -> main impl
+  (sequential) -> adversarial-reviewer (read-only, before done).
+- Open questions: none blocking (R-2 decide-by-first-principles;
+  R8 real-TSA provisioning + R10 pilot evidence are external-evidence
+  items — build code-verifiable parts, record external evidence owed).
+- Next move: dispatch design-agent with R1–R10 + code pointers.
