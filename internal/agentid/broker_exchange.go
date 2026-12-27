@@ -50,13 +50,16 @@ func (p *TokenExchangeProvider) ExchangeSecret(ctx context.Context, credentialEn
 	if secret == "" {
 		return "", 0, fmt.Errorf("connector credential %s is not configured", p.SecretEnv)
 	}
-	client := p.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
-	}
 	// Mirror the connector: never follow a redirect to a plaintext
-	// endpoint (Go would replay the secret-bearing POST body).
-	client.CheckRedirect = SafeRedirect
+	// endpoint (Go would replay the secret-bearing POST body). Clone
+	// a caller-supplied client instead of mutating it in place
+	// (concurrent ExchangeSecret calls race on the shared field).
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: SafeRedirect}
+	if p.HTTPClient != nil {
+		clone := *p.HTTPClient
+		clone.CheckRedirect = SafeRedirect
+		client = &clone
+	}
 	token, err := postTokenGrant(ctx, client, p.TokenURL, p.ClientID, secret, p.Scope)
 	if err != nil {
 		return "", 0, err

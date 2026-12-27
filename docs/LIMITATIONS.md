@@ -137,7 +137,14 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   data; steward draft stages to a temp dir (validation/simulate
   failures never touch the output dir; copy failures clean up
   partial writes — final publish is sequential per-file, not atomic);
-  stale still-open labels annotated superseded.
+  stale still-open labels annotated superseded. Residual unknown:
+  one transient commit-check FAIL observed 2026-12-27 with the
+  failing test not captured (subsequent full runs exit 0; candidates:
+  drill sleep timing, python-availability skip; owner: parent,
+  reproduce on recurrence — also recorded in PROGRAM-STATE).
+  Re-review-3 P3s (steward publish cleanup, otherwise-valid
+  duplicate-key falsifier asserting PR-E002, ExchangeSecret client
+  cloning, timer interval guard) fixed same day.
   Still open: R5b operator choice, R4c/R9d stranger drills + R10
   production pilot (external), steward recert-store view.
 - R1 slice c shipped 2026-12-27: `steward draft --child-window DUR`

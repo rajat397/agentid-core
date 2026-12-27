@@ -3177,6 +3177,37 @@ func applyStewardRecertDue(report *StewardReport, mandate *Mandate, values map[s
 	return true
 }
 
+// publishStagedDrafts copies staged steward drafts into the output
+// dir. Any failure removes every file it published (including a
+// partial target file) so a failed run leaves no partial draft set.
+func publishStagedDrafts(stagingDir, outDir string) error {
+	var published []string
+	cleanup := func(extra string) {
+		for _, name := range published {
+			_ = os.Remove(filepath.Join(outDir, name))
+		}
+		if extra != "" {
+			_ = os.Remove(filepath.Join(outDir, extra))
+		}
+	}
+	for _, name := range []string{"mandate.draft.json", "tools.draft.json", "mandate.child.json", "report.json"} {
+		data, err := os.ReadFile(filepath.Join(stagingDir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			cleanup("")
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name), data, 0o600); err != nil {
+			cleanup(name)
+			return err
+		}
+		published = append(published, name)
+	}
+	return nil
+}
+
 // cmdSteward reports the weekly-change stewardship signals (R1 slice
 // a): registry drift, unmapped new tools, mandate expiry. Report-only:
 // it writes nothing and signs nothing.
@@ -3319,28 +3350,9 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "steward draft: %v\n", err)
 			return 1
 		}
-		var published []string
-		cleanupPublished := func() {
-			for _, name := range published {
-				_ = os.Remove(filepath.Join(outDir, name))
-			}
-		}
-		for _, name := range []string{"mandate.draft.json", "tools.draft.json", "mandate.child.json", "report.json"} {
-			data, err := os.ReadFile(filepath.Join(stagingDir, name))
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				cleanupPublished()
-				fmt.Fprintf(stderr, "steward draft: %v\n", err)
-				return 1
-			}
-			if err := os.WriteFile(filepath.Join(outDir, name), data, 0o600); err != nil {
-				cleanupPublished()
-				fmt.Fprintf(stderr, "steward draft: %v\n", err)
-				return 1
-			}
-			published = append(published, name)
+		if err := publishStagedDrafts(stagingDir, outDir); err != nil {
+			fmt.Fprintf(stderr, "steward draft: %v\n", err)
+			return 1
 		}
 		fmt.Fprintf(stdout, "steward draft: wrote report.json, mandate.draft.json, tools.draft.json to %s (unsigned)\n", outDir)
 		return 0
@@ -4822,6 +4834,9 @@ const shadowTimerInterval = 30 * time.Second
 // report when expiry passes (serve entrypoints only; the library
 // constructor deliberately writes nothing).
 func startShadowExpiryTimer(wrapper *MCPWrapper, stderr io.Writer, interval time.Duration) {
+	if interval <= 0 {
+		interval = shadowTimerInterval
+	}
 	if wrapper.config.ShadowReportPath == "" || wrapper.config.ShadowExpiresAt == "" {
 		return
 	}

@@ -234,3 +234,25 @@ func TestStewardDraftFailureLeavesOutDirUntouched(t *testing.T) {
 		t.Fatalf("failed draft must not publish files, found %v", entries)
 	}
 }
+
+// P3-1 falsifier: a mid-publish write failure removes already
+// published files (no partial draft set left behind).
+func TestPublishStagedDraftsCleanupOnFailure(t *testing.T) {
+	staging := t.TempDir()
+	for _, name := range []string{"mandate.draft.json", "tools.draft.json", "report.json"} {
+		if err := os.WriteFile(filepath.Join(staging, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outDir := t.TempDir()
+	// Block tools.draft.json with a directory so its write fails.
+	if err := os.Mkdir(filepath.Join(outDir, "tools.draft.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishStagedDrafts(staging, outDir); err == nil {
+		t.Fatal("publish onto a directory target must fail")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "mandate.draft.json")); !os.IsNotExist(err) {
+		t.Fatalf("partial publish must be cleaned up, stat err=%v", err)
+	}
+}

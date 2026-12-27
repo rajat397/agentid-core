@@ -166,3 +166,32 @@ func TestReputationDuplicateKeyRejected(t *testing.T) {
 		t.Fatal("duplicate-key reputation document must fail load")
 	}
 }
+
+// P3-2 falsifier: duplicate keys in an otherwise-valid signed
+// document fail at the strict decoder (PR-E002), not later checks.
+func TestReputationDuplicateKeyOtherwiseValid(t *testing.T) {
+	signer, pub := newSigner(t, "repkey5")
+	file := &ReputationFile{SchemaVersion: 1, Entries: []ReputationEntry{
+		{Pattern: "evil-pkg", Kind: "package", Verdict: "deny"},
+	}}
+	if err := SignReputationFile(file, signer); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dup := strings.Replace(string(data), `{"schema_version":1,`, `{"schema_version":1,"schema_version":1,`, 1)
+	if dup == string(data) {
+		t.Fatal("fixture construction failed: dup key not inserted")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "reputation.json")
+	if err := os.WriteFile(path, []byte(dup), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = LoadReputationFile(path, map[string]string{file.Signature.Kid: string(pub)})
+	if err == nil || !strings.Contains(err.Error(), "PR-E002") {
+		t.Fatalf("duplicate key must fail with PR-E002, got %v", err)
+	}
+}
