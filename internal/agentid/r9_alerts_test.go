@@ -146,3 +146,43 @@ func TestSlackAlertNotifier(t *testing.T) {
 		t.Fatalf("mrkdwn must be escaped in webhook text: %s", text)
 	}
 }
+
+type spyAlertNotifier struct{ titles []string }
+
+func (s *spyAlertNotifier) NotifyAlert(title, body string) error {
+	s.titles = append(s.titles, title+" :: "+body)
+	return nil
+}
+
+// R3 slice (d): a pending approval older than its role TTL escalates
+// to the deputy role; fresh pendings and unruled roles stay silent.
+func TestApprovalEscalationReachesDeputy(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	requests := []ApprovalRequest{
+		{ID: "apr_old", Status: "pending", ApproverRole: "sec-lead",
+			CreatedAt: now.Add(-2 * time.Hour).Format(timeLayout)},
+		{ID: "apr_fresh", Status: "pending", ApproverRole: "sec-lead",
+			CreatedAt: now.Add(-10 * time.Minute).Format(timeLayout)},
+		{ID: "apr_norule", Status: "pending", ApproverRole: "other",
+			CreatedAt: now.Add(-3 * time.Hour).Format(timeLayout)},
+		{ID: "apr_done", Status: "approved", ApproverRole: "sec-lead",
+			CreatedAt: now.Add(-3 * time.Hour).Format(timeLayout)},
+	}
+	rules := map[string]ApprovalEscalationRule{
+		"sec-lead": {TTL: time.Hour, DeputyRole: "ciso"},
+	}
+	events := AgedPendingAlerts(requests, rules, now)
+	if len(events) != 1 || events[0].Kind != "approval_aged" || events[0].Subject != "apr_old" {
+		t.Fatalf("aged events = %+v, want one approval_aged for apr_old", events)
+	}
+	if !strings.Contains(events[0].Detail, "ciso") {
+		t.Fatalf("aged event must name deputy role: %+v", events[0])
+	}
+	spy := &spyAlertNotifier{}
+	if err := NotifyAlerts(spy, events); err != nil {
+		t.Fatal(err)
+	}
+	if len(spy.titles) != 1 || !strings.Contains(spy.titles[0], "ciso") {
+		t.Fatalf("deputy notification missing: %+v", spy.titles)
+	}
+}

@@ -93,6 +93,10 @@ type MCPWrapperConfig struct {
 	// slice c): reads observed at a tier outside this set taint the
 	// principal by tier. Empty = no tier constraint.
 	DataClasses []string
+	// ApprovalEscalation is the per-role aged-pending policy (R3
+	// slice d), resolved from file config at load.
+	ApprovalEscalation           map[string]ApprovalEscalationRule
+	ApprovalEscalationWebhookEnv map[string]string
 	// SinkMaxBytes bounds the local receipt spool (RC-E004 fail-closed);
 	// 0 = unbounded.
 	SinkMaxBytes int64
@@ -1746,6 +1750,13 @@ func MCPRequestJSON(id int, tool string, arguments map[string]any) []byte {
 
 // MCPConfigFile is the on-disk configuration. Credentials are referenced by
 // environment-variable name only; no secret is ever stored in this file.
+// ApprovalEscalationConfig is the file form of one escalation rule.
+type ApprovalEscalationConfig struct {
+	TTL        string `json:"ttl"`
+	DeputyRole string `json:"deputy_role"`
+	WebhookEnv string `json:"webhook_env,omitempty"`
+}
+
 type MCPConfigFile struct {
 	Mode         string        `json:"mode"`
 	SessionScope string        `json:"session_scope,omitempty"`
@@ -1851,6 +1862,8 @@ type MCPConfigFile struct {
 	// ApprovalDir, when set, installs a durable approval workflow
 	// persisted under this directory (requests + used-keys survive restart).
 	ApprovalDir string `json:"approval_dir,omitempty"`
+	// ApprovalEscalation maps approver role -> aged-pending policy.
+	ApprovalEscalation map[string]ApprovalEscalationConfig `json:"approval_escalation,omitempty"`
 	// ApprovalStoreDir persists durable approval-consumption markers
 	// (ApprovalStoreDir on the ledger; required with fleet production).
 	ApprovalStoreDir string `json:"approval_store_dir,omitempty"`
@@ -2081,6 +2094,21 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 	if file.Installable != nil && !*file.Installable {
 		return nil, errors.New("mcp config is a draft that is not installable (installable: false): add trust and compile without --draft")
 	}
+	approvalEscalation := map[string]ApprovalEscalationRule{}
+	approvalEscalationWebhookEnv := map[string]string{}
+	for role, rule := range file.ApprovalEscalation {
+		ttl, err := time.ParseDuration(rule.TTL)
+		if err != nil || ttl <= 0 {
+			return nil, fmt.Errorf("approval_escalation[%q]: ttl must be a positive duration", role)
+		}
+		if rule.DeputyRole == "" {
+			return nil, fmt.Errorf("approval_escalation[%q]: deputy_role is required", role)
+		}
+		approvalEscalation[role] = ApprovalEscalationRule{TTL: ttl, DeputyRole: rule.DeputyRole}
+		if rule.WebhookEnv != "" {
+			approvalEscalationWebhookEnv[role] = rule.WebhookEnv
+		}
+	}
 	if file.PQAsync && file.PQQueueDir == "" {
 		return nil, errors.New("pq_async requires pq_queue_dir")
 	}
@@ -2106,7 +2134,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, TaintStoreDir: file.TaintStoreDir, DataClasses: file.DataClasses, SinkMaxBytes: file.SinkMaxBytes, MaxConcurrentCalls: file.MaxConcurrentCalls}
+	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, TaintStoreDir: file.TaintStoreDir, DataClasses: file.DataClasses, ApprovalEscalation: approvalEscalation, ApprovalEscalationWebhookEnv: approvalEscalationWebhookEnv, SinkMaxBytes: file.SinkMaxBytes, MaxConcurrentCalls: file.MaxConcurrentCalls}
 	if file.DownstreamTimeout != "" {
 		parsed, perr := time.ParseDuration(file.DownstreamTimeout)
 		if perr != nil {

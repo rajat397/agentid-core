@@ -2939,6 +2939,16 @@ func cmdDoctorAlerts(args []string, stdout, stderr io.Writer) int {
 			events = append(events, event)
 		}
 	}
+	// R3 slice (d): aged pending approvals escalate to deputy roles
+	// (listed here; pushed below only if they survive dedupe).
+	roleBySubject := map[string]string{}
+	if wf := wrapper.config.ApprovalWorkflow; wf != nil && len(wrapper.config.ApprovalEscalation) > 0 {
+		pendings := wf.List("pending")
+		for _, r := range pendings {
+			roleBySubject[r.ID] = r.ApproverRole
+		}
+		events = append(events, AgedPendingAlerts(pendings, wrapper.config.ApprovalEscalation, now)...)
+	}
 	// R9 slice (c): dedupe via <sink>/alert-state.json when a sink is
 	// configured. A corrupt state file re-emits everything (never
 	// suppresses silently) and says so on stderr.
@@ -2951,6 +2961,25 @@ func cmdDoctorAlerts(args []string, stdout, stderr io.Writer) int {
 		if err := state.Save(sinkDir); err != nil {
 			fmt.Fprintf(stderr, "doctor --alerts: save alert state: %v\n", err)
 			return 1
+		}
+	}
+	// Deputy push for aged approvals that survived dedupe (best-effort;
+	// pull-first listing above remains authoritative).
+	for _, ev := range events {
+		if ev.Kind != "approval_aged" {
+			continue
+		}
+		envName := wrapper.config.ApprovalEscalationWebhookEnv[roleBySubject[ev.Subject]]
+		if envName == "" {
+			continue
+		}
+		url := os.Getenv(envName)
+		if url == "" {
+			continue
+		}
+		notifier := &SlackAlertNotifier{URL: url}
+		if err := notifier.NotifyAlert("agentid alert: "+ev.Kind, ev.Subject+" — "+ev.Detail+" (role: "+ev.Role+")"); err != nil {
+			fmt.Fprintf(stderr, "doctor --alerts: deputy push failed: %v\n", err)
 		}
 	}
 	if events == nil {

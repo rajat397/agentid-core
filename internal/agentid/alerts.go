@@ -223,3 +223,38 @@ func NotifyAlerts(notifier AlertNotifier, events []AlertEvent) error {
 	}
 	return firstErr
 }
+
+// ApprovalEscalationRule is one role's aged-pending escalation policy
+// (R3 slice d): a pending request older than TTL escalates to DeputyRole.
+type ApprovalEscalationRule struct {
+	TTL        time.Duration
+	DeputyRole string
+}
+
+// AgedPendingAlerts emits one approval_aged event per pending request
+// older than its role's TTL. Requests without a rule, fresh requests,
+// malformed CreatedAt, and non-pending requests stay silent.
+func AgedPendingAlerts(requests []ApprovalRequest, rules map[string]ApprovalEscalationRule, now time.Time) []AlertEvent {
+	var events []AlertEvent
+	for _, req := range requests {
+		if req.Status != "pending" {
+			continue
+		}
+		rule, ok := rules[req.ApproverRole]
+		if !ok || rule.TTL <= 0 {
+			continue
+		}
+		created, err := time.Parse(timeLayout, req.CreatedAt)
+		if err != nil {
+			continue
+		}
+		age := now.Sub(created)
+		if age <= rule.TTL {
+			continue
+		}
+		detail := fmt.Sprintf("role=%s deputy=%s age=%s ttl=%s", req.ApproverRole, rule.DeputyRole, age.Round(time.Second), rule.TTL)
+		events = append(events, alertEvent("approval_aged", rule.DeputyRole, req.ID, detail, now))
+	}
+	sort.Slice(events, func(i, j int) bool { return events[i].Subject < events[j].Subject })
+	return events
+}

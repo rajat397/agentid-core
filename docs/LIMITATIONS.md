@@ -108,8 +108,15 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   (doctor --alerts with --sink emits each evidence digest once;
   corrupt state re-emits all + stderr warning, never suppresses
   silently) and `SlackAlertNotifier`/`NotifyAlerts` push surface
-  mirroring the approval notifier's escaping. Still open: R9d timed
-  drills, R1c, R3d, R4, R6–R8, R10.
+  mirroring the approval notifier's escaping.
+- R3 slice d shipped 2026-12-27: `approval_escalation` file config
+  (per-role `{ttl, deputy_role, webhook_env}`, validated at load:
+  positive TTL + deputy required); `doctor --alerts` lists aged
+  pendings as `approval_aged` events routed to the deputy role and
+  pushes survivors (post-dedupe) via Slack webhook when the role's
+  env var is set (best-effort, stderr on failure). Pull-first only —
+  no serve-mode escalation timer (doctor + operator scheduler is the
+  loop, labelled). Still open: R9d timed drills, R1c, R4, R7, R8, R10.
 - Re-review fixes 2026-12-27 (N1–N4, operator-confirmed): verdict
   rendering fixed (`require_approval` in `hasApprovalObligation` →
   `approval_required`, falsifier asserts ReasonCode); six sub-branch
