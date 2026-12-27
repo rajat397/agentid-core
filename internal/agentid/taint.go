@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 // R2 slice (a): per-principal taint state. Keys are principal-ref
@@ -28,7 +29,7 @@ func (w *MCPWrapper) taintPrincipalKey() string {
 	return PseudonymousID(id)
 }
 
-func (w *MCPWrapper) observeTaint(key, provenance string) {
+func (w *MCPWrapper) observeTaint(key, provenance, tier string) {
 	if key == "" {
 		return
 	}
@@ -43,6 +44,15 @@ func (w *MCPWrapper) observeTaint(key, provenance string) {
 		w.taints[key] = tracker
 	}
 	tracker.Observe(provenance)
+	if tier != "" {
+		if w.taintTiers == nil {
+			w.taintTiers = map[string]map[string]bool{}
+		}
+		if w.taintTiers[key] == nil {
+			w.taintTiers[key] = map[string]bool{}
+		}
+		w.taintTiers[key][tier] = true
+	}
 	w.persistTaintLocked()
 }
 
@@ -71,8 +81,9 @@ func (w *MCPWrapper) taintUntrusted(key string) bool {
 // fails closed: every outward effect denies until the store is repaired.
 
 type taintRecord struct {
-	Provenance string `json:"provenance"`
-	Observed   bool   `json:"observed"`
+	Provenance string   `json:"provenance"`
+	Observed   bool     `json:"observed"`
+	Tiers      []string `json:"tiers,omitempty"`
 }
 
 func (w *MCPWrapper) taintStorePath() string {
@@ -111,6 +122,15 @@ func (w *MCPWrapper) loadTaintStore() {
 			tracker.Observe(rec.Provenance)
 		}
 		w.taints[key] = tracker
+		if len(rec.Tiers) > 0 {
+			if w.taintTiers == nil {
+				w.taintTiers = map[string]map[string]bool{}
+			}
+			w.taintTiers[key] = map[string]bool{}
+			for _, tier := range rec.Tiers {
+				w.taintTiers[key][tier] = true
+			}
+		}
 	}
 }
 
@@ -123,7 +143,12 @@ func (w *MCPWrapper) persistTaintLocked() {
 	}
 	records := map[string]taintRecord{}
 	for key, tracker := range w.taints {
-		records[key] = taintRecord{Provenance: tracker.Value(), Observed: tracker.observed}
+		rec := taintRecord{Provenance: tracker.Value(), Observed: tracker.observed}
+		for tier := range w.taintTiers[key] {
+			rec.Tiers = append(rec.Tiers, tier)
+		}
+		sort.Strings(rec.Tiers)
+		records[key] = rec
 	}
 	data, err := json.Marshal(records)
 	if err != nil {
@@ -142,4 +167,29 @@ func (w *MCPWrapper) persistTaintLocked() {
 	if err := os.Rename(tmp, path); err != nil {
 		w.taintLoadErr = true
 	}
+}
+
+// taintTierOutsideClasses reports whether the principal has observed a
+// sensitivity tier outside the configured DataClasses (R2 slice c).
+// No configured classes -> no tier constraint. A corrupt store fails
+// closed here too (taintLoadErr).
+func (w *MCPWrapper) taintTierOutsideClasses(key string) bool {
+	if w.taintLoadErr {
+		return true
+	}
+	if key == "" || len(w.config.DataClasses) == 0 {
+		return false
+	}
+	allowed := map[string]bool{}
+	for _, class := range w.config.DataClasses {
+		allowed[class] = true
+	}
+	w.taintMu.Lock()
+	defer w.taintMu.Unlock()
+	for tier := range w.taintTiers[key] {
+		if !allowed[tier] {
+			return true
+		}
+	}
+	return false
 }

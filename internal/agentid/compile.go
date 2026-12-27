@@ -486,6 +486,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	if err := checkProvenance(provIndex, provExemptions, provDocs, mandateCanonical); err != nil {
 		return "", nil, err
 	}
+	config.DataClasses = mandate.DataClasses
 	config.MandateVersion = mandate.Version
 	config.SessionScope = mandate.SessionScope
 	config.MandateDigest = mandateHash

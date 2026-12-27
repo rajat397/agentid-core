@@ -39,8 +39,14 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   `TestTaintSurvivesRestart`). A corrupt/unwritable store fails closed:
   every outward effect denies until repaired
   (`TestTaintCorruptStoreFailsClosed`). Empty dir = in-memory only.
-  Still open: R2c DataClasses mismatch + doctor surface, R1c, R3c
-  D-06, R3d, R4, R6–R10.
+  Still open: R2c doctor surface, R1c, R3c D-06, R3d, R4, R6–R10.
+- R2 slice c shipped 2026-12-27: mandate `DataClasses` compiled into
+  gate config (file key `data_classes`); reads join their
+  `SensitivityTier` into the principal's persistent tier set; an
+  outward call blocks with `TN-E002` when an observed tier is outside
+  the declared classes (tiers are the closed
+  public/internal/confidential/regulated set). Still open: R2 doctor
+  surface, R1c, R3c, R3d, R4, R6–R10.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

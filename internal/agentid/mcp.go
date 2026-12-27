@@ -89,6 +89,10 @@ type MCPWrapperConfig struct {
 	// TaintStoreDir persists per-principal provenance taint across
 	// restarts (R2 slice b; empty = in-memory only).
 	TaintStoreDir string
+	// DataClasses is the mandate's declared sensitivity classes (R2
+	// slice c): reads observed at a tier outside this set taint the
+	// principal by tier. Empty = no tier constraint.
+	DataClasses []string
 	// SinkMaxBytes bounds the local receipt spool (RC-E004 fail-closed);
 	// 0 = unbounded.
 	SinkMaxBytes int64
@@ -273,6 +277,7 @@ type MCPWrapper struct {
 	// config.TaintStoreDir is set, fail-closed on load error).
 	taintMu      sync.Mutex
 	taints       map[string]*ProvenanceTracker
+	taintTiers   map[string]map[string]bool
 	taintLoadErr bool
 	// sem bounds in-flight calls for overload shedding (P18-R03).
 	sem       chan struct{}
@@ -1075,7 +1080,12 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		}
 		taintKey := w.taintPrincipalKey()
 		if effect == "read" {
-			w.observeTaint(taintKey, mapping.Provenance)
+			w.observeTaint(taintKey, mapping.Provenance, mapping.SensitivityTier)
+		} else if effect != "" && !w.shadowActive() && w.taintTierOutsideClasses(taintKey) {
+			if err := w.appendDownstreamResult(receipt, "not_executed", "taint_blocked", false, false, "error_code:TN-E002"); err != nil {
+				return rpcError(id, -32000, "receipt failed: "+err.Error(), receipt.ID)
+			}
+			return rpcError(id, -32000, "blocked: taint_tier_outside_data_classes", receipt.ID)
 		} else if effect != "" && !w.shadowActive() && w.taintUntrusted(taintKey) {
 			if err := w.appendDownstreamResult(receipt, "not_executed", "taint_blocked", false, false, "error_code:TN-E001"); err != nil {
 				return rpcError(id, -32000, "receipt failed: "+err.Error(), receipt.ID)
@@ -1846,6 +1856,8 @@ type MCPConfigFile struct {
 	ApprovalStoreDir string `json:"approval_store_dir,omitempty"`
 	// TaintStoreDir persists per-principal provenance taint (R2 slice b).
 	TaintStoreDir string `json:"taint_store_dir,omitempty"`
+	// DataClasses is the compiled mandate's declared classes (R2 slice c).
+	DataClasses []string `json:"data_classes,omitempty"`
 	// EvidenceRetention is the retention horizon the object lock must cover.
 	EvidenceRetention string `json:"evidence_retention,omitempty"`
 	// SinkMaxBytes bounds the local receipt spool (0 = unbounded).
@@ -2094,7 +2106,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, TaintStoreDir: file.TaintStoreDir, SinkMaxBytes: file.SinkMaxBytes, MaxConcurrentCalls: file.MaxConcurrentCalls}
+	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, TaintStoreDir: file.TaintStoreDir, DataClasses: file.DataClasses, SinkMaxBytes: file.SinkMaxBytes, MaxConcurrentCalls: file.MaxConcurrentCalls}
 	if file.DownstreamTimeout != "" {
 		parsed, perr := time.ParseDuration(file.DownstreamTimeout)
 		if perr != nil {

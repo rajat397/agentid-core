@@ -161,3 +161,64 @@ func TestTaintCorruptStoreFailsClosed(t *testing.T) {
 		t.Fatalf("downstream calls = %d, want 0", calls.Load())
 	}
 }
+
+// R2 slice (c): a read at a sensitivity tier outside the mandate's
+// declared DataClasses taints the principal by tier; a later outward
+// call blocks even when provenance is trusted throughout.
+func TestTaintSensitivityTierOutsideDataClassesBlocks(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	t.Setenv("TAINT_TEST_CREDENTIAL", "x")
+	signer, pub := newSigner(t, "taint_key3")
+	grant := map[string]any{"permissions": []any{
+		map[string]any{"action": "data.fetch", "system": "docs"},
+		map[string]any{"action": "data.send", "system": "out"},
+	}}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u1"}, "agent",
+		grant, "2030-01-01T00:00:00Z", DelegationOptions{Signer: signer, NoPQ: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := []ToolMapping{
+		{Name: "fetch_secret", Action: "data.fetch", System: "docs", Stage: StageRead,
+			Effect: "read", Provenance: ProvenanceTrusted, SensitivityTier: "confidential",
+			DownstreamURL: server.URL, CredentialEnv: "TAINT_TEST_CREDENTIAL"},
+		{Name: "fetch_public", Action: "data.fetch", System: "docs", Stage: StageRead,
+			Effect: "read", Provenance: ProvenanceTrusted, SensitivityTier: "public",
+			DownstreamURL: server.URL, CredentialEnv: "TAINT_TEST_CREDENTIAL"},
+		{Name: "send_out", Action: "data.send", System: "out", Stage: StageSideEffect,
+			Effect: "export", Provenance: ProvenanceTrusted, DownstreamURL: server.URL, CredentialEnv: "TAINT_TEST_CREDENTIAL"},
+	}
+	wrapper, err := NewMCPWrapper(MCPWrapperConfig{
+		Tools: tools, Chain: []Delegation{delegation}, Profile: mcpTestProfile(),
+		RootKeyPEM: pub, Signer: signer, Mode: OperatorModeEnforce,
+		DataClasses: []string{"public", "internal"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(id int, tool string) map[string]any {
+		request, _ := DecodeJSON(MCPRequestJSON(id, tool, map[string]any{"ref": "r1"}))
+		return wrapper.HandleRPC(context.Background(), AsMap(request))
+	}
+	if resp := call(1, "fetch_public"); AsMap(resp["result"]) == nil {
+		t.Fatalf("public read denied: %+v", resp)
+	}
+	if resp := call(2, "send_out"); AsMap(resp["result"]) == nil {
+		t.Fatalf("export after public-only reads must pass: %+v", resp)
+	}
+	if resp := call(3, "fetch_secret"); AsMap(resp["result"]) == nil {
+		t.Fatalf("confidential read denied (reads observe): %+v", resp)
+	}
+	resp := call(4, "send_out")
+	if AsMap(resp["error"]) == nil {
+		t.Fatalf("export after out-of-classes read must block, got %+v", resp)
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("downstream calls = %d, want 3", calls.Load())
+	}
+}
