@@ -1,0 +1,62 @@
+package agentid
+
+import (
+	"sort"
+	"time"
+)
+
+// AlertEvent is one pull-first owner alert (R9 slice a): kind, the
+// role it routes to, the subject it concerns, and a digest over the
+// event content so an operator's scheduler can dedupe downstream.
+type AlertEvent struct {
+	Kind           string `json:"kind"`
+	Role           string `json:"role"`
+	Subject        string `json:"subject"`
+	Detail         string `json:"detail,omitempty"`
+	DetectedAt     string `json:"detected_at"`
+	EvidenceDigest string `json:"evidence_digest"`
+}
+
+func alertEvent(kind, role, subject, detail string, now time.Time) AlertEvent {
+	e := AlertEvent{
+		Kind: kind, Role: role, Subject: subject, Detail: detail,
+		DetectedAt: now.UTC().Format(timeLayout),
+	}
+	e.EvidenceDigest = DigestSHA256([]byte(kind + "|" + role + "|" + subject + "|" + detail))
+	return e
+}
+
+// ComputeAlerts derives alert events from signals the gate already
+// records: steward drift/unmapped tools, mandate expiry, and the
+// wrapper's recertification-due predicate. No thresholds are invented
+// here (owner choice): expiry fires only once expired; deny-spike and
+// dedupe state are later slices.
+func ComputeAlerts(report StewardReport, recertDue bool, role string, now time.Time) []AlertEvent {
+	if role == "" {
+		role = "policy-owner"
+	}
+	var events []AlertEvent
+	for _, d := range report.Drifted {
+		events = append(events, alertEvent("tool_drift", role, d.ToolName,
+			"active="+d.ActiveSchemaDigest+" drifted="+d.DriftedSchemaDigest, now))
+	}
+	for _, n := range report.NewTools {
+		events = append(events, alertEvent("tool_unmapped", role, n.ToolName,
+			"schema="+n.SchemaDigest+" effect="+n.EffectClass, now))
+	}
+	if report.MandateExpired {
+		events = append(events, alertEvent("mandate_expired", role, "mandate",
+			"expires_at="+report.MandateExpiresAt, now))
+	}
+	if recertDue {
+		events = append(events, alertEvent("recertification_due", role, "mandate",
+			"recertify_every="+report.RecertifyEvery, now))
+	}
+	sort.Slice(events, func(i, j int) bool {
+		if events[i].Kind != events[j].Kind {
+			return events[i].Kind < events[j].Kind
+		}
+		return events[i].Subject < events[j].Subject
+	})
+	return events
+}

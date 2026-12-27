@@ -1122,6 +1122,9 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "coverage" {
 		return cmdDoctorCoverageArgs(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "--alerts" {
+		return cmdDoctorAlerts(args[1:], stdout, stderr)
+	}
 	path := ""
 	importPath := ""
 	importMCPPath := ""
@@ -2850,6 +2853,81 @@ func cmdOTelDemo(args []string, stdout, stderr io.Writer) int {
 		"spans": spans, "reconciliation": result,
 	})
 	fmt.Fprintln(stdout, string(data))
+	return 0
+}
+
+// cmdDoctorAlerts is the pull-first R9 slice-(a) alert surface:
+// drift + unmapped tools + mandate expiry + recert-due as JSON events
+// for an operator scheduler. Exit 1 when any event fires.
+func cmdDoctorAlerts(args []string, stdout, stderr io.Writer) int {
+	values := map[string]string{}
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--config", "--registrations", "--mandate", "--role", "--out":
+			if i+1 >= len(args) {
+				fmt.Fprintf(stderr, "doctor --alerts: %s requires a value\n", args[i])
+				return 2
+			}
+			values[args[i]] = args[i+1]
+			i++
+		default:
+			fmt.Fprintf(stderr, "doctor --alerts: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if values["--config"] == "" {
+		fmt.Fprintln(stderr, "usage: agentid doctor --alerts --config mcp.json [--registrations DIR] [--mandate mandate.json] [--role NAME] [--out FILE]")
+		return 2
+	}
+	wrapper, err := LoadMCPWrapper(values["--config"])
+	if err != nil {
+		fmt.Fprintf(stderr, "doctor --alerts: %v\n", err)
+		return 1
+	}
+	var mandate *Mandate
+	if path := values["--mandate"]; path != "" {
+		data, err := readBoundedFile(path, maxBundleBytes)
+		if err != nil {
+			fmt.Fprintf(stderr, "doctor --alerts: %v\n", err)
+			return 1
+		}
+		parsed := &Mandate{}
+		if err := DecodeJSONInto(data, parsed); err != nil {
+			fmt.Fprintf(stderr, "doctor --alerts: mandate: %v\n", err)
+			return 1
+		}
+		mandate = parsed
+	}
+	var store *RegistrationStore
+	if dir := values["--registrations"]; dir != "" {
+		store = NewRegistrationStore(dir)
+	}
+	var tools []ToolMapping
+	for _, t := range wrapper.config.Tools {
+		tools = append(tools, t)
+	}
+	now := time.Now()
+	report := BuildStewardReport(store, tools, mandate, now)
+	events := ComputeAlerts(report, wrapper.recertificationDue(), values["--role"], now)
+	if events == nil {
+		events = []AlertEvent{}
+	}
+	data, err := json.MarshalIndent(events, "", "  ")
+	if err != nil {
+		fmt.Fprintf(stderr, "doctor --alerts: %v\n", err)
+		return 1
+	}
+	if out := values["--out"]; out != "" {
+		if err := os.WriteFile(out, append(data, '\n'), 0o600); err != nil {
+			fmt.Fprintf(stderr, "doctor --alerts: %v\n", err)
+			return 1
+		}
+	} else {
+		fmt.Fprintln(stdout, string(data))
+	}
+	if len(events) > 0 {
+		return 1
+	}
 	return 0
 }
 
