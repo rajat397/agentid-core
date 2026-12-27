@@ -91,8 +91,13 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
 - R9 slice b shipped 2026-12-27: `doctor --alerts --sink DIR
   --deny-spike-threshold N [--deny-spike-tail N]` fires `deny_spike`
   when denied receipts in the sink tail reach the operator threshold
-  (0/absent = disabled; no threshold invented). Still open: R9c
-  dedupe/push, R9d drills, R1c, R3d, R4, R6–R8, R10.
+  (0/absent = disabled; no threshold invented).
+- R9 slice c shipped 2026-12-27: dedupe state `<sink>/alert-state.json`
+  (doctor --alerts with --sink emits each evidence digest once;
+  corrupt state re-emits all + stderr warning, never suppresses
+  silently) and `SlackAlertNotifier`/`NotifyAlerts` push surface
+  mirroring the approval notifier's escaping. Still open: R9d timed
+  drills, R1c, R3d, R4, R6–R8, R10.
 - Re-review fixes 2026-12-27 (N1–N4, operator-confirmed): verdict
   rendering fixed (`require_approval` in `hasApprovalObligation` →
   `approval_required`, falsifier asserts ReasonCode); six sub-branch

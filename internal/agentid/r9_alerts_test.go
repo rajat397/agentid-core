@@ -1,8 +1,13 @@
 package agentid
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -79,5 +84,65 @@ func TestDenySpikeThreshold(t *testing.T) {
 	// Threshold 0 disables (operator choice not yet made).
 	if _, fired := DenySpikeEvent(mk(9, 1), 10, 0, "policy-owner", now); fired {
 		t.Fatal("threshold 0 must disable deny-spike")
+	}
+}
+
+// R9 slice (c): dedupe state suppresses repeats; a corrupt state file
+// re-emits (never suppresses silently).
+func TestAlertDedupeState(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	events := []AlertEvent{alertEvent("tool_drift", "policy-owner", "T", "active=a drifted=b", now)}
+	dir := t.TempDir()
+	state, corrupt := LoadAlertState(dir)
+	if corrupt {
+		t.Fatal("missing state file must be fresh, not corrupt")
+	}
+	fresh := FilterNewAlerts(events, state)
+	if len(fresh) != 1 {
+		t.Fatalf("first run must emit, got %d", len(fresh))
+	}
+	if err := state.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	state2, corrupt := LoadAlertState(dir)
+	if corrupt {
+		t.Fatal("saved state must load clean")
+	}
+	if again := FilterNewAlerts(events, state2); len(again) != 0 {
+		t.Fatalf("second run must dedupe, got %d", len(again))
+	}
+	// Corrupt state re-emits.
+	if err := os.WriteFile(filepath.Join(dir, "alert-state.json"), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state3, corrupt := LoadAlertState(dir)
+	if !corrupt {
+		t.Fatal("corrupt state file must report corrupt")
+	}
+	if again := FilterNewAlerts(events, state3); len(again) != 1 {
+		t.Fatalf("corrupt state must re-emit, got %d", len(again))
+	}
+}
+
+// R9 slice (c): push notifier posts title/body to the webhook.
+func TestSlackAlertNotifier(t *testing.T) {
+	var body string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		body = string(data)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	notifier := &SlackAlertNotifier{URL: server.URL}
+	if err := notifier.NotifyAlert("agentid alert: tool_drift", "T drifted *today*"); err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	text := stringValue(decoded["text"])
+	if !strings.Contains(text, `tool\_drift`) || !strings.Contains(text, `\*today\*`) {
+		t.Fatalf("mrkdwn must be escaped in webhook text: %s", text)
 	}
 }

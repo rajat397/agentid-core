@@ -2937,6 +2937,20 @@ func cmdDoctorAlerts(args []string, stdout, stderr io.Writer) int {
 			events = append(events, event)
 		}
 	}
+	// R9 slice (c): dedupe via <sink>/alert-state.json when a sink is
+	// configured. A corrupt state file re-emits everything (never
+	// suppresses silently) and says so on stderr.
+	if sinkDir := values["--sink"]; sinkDir != "" {
+		state, corrupt := LoadAlertState(sinkDir)
+		if corrupt {
+			fmt.Fprintln(stderr, "doctor --alerts: alert-state.json corrupt — re-emitting all alerts")
+		}
+		events = FilterNewAlerts(events, state)
+		if err := state.Save(sinkDir); err != nil {
+			fmt.Fprintf(stderr, "doctor --alerts: save alert state: %v\n", err)
+			return 1
+		}
+	}
 	if events == nil {
 		events = []AlertEvent{}
 	}

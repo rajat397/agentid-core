@@ -99,3 +99,31 @@ func TestDoctorAlertsCLIHappyPath(t *testing.T) {
 		t.Fatalf("quiet alerts must not fire tool_drift:\n%s", stdout)
 	}
 }
+
+// R9 slice (c) CLI: second run against the same sink dedupes.
+func TestDoctorAlertsCLIDedupe(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	mandatePath, toolsPath := compileFixtures(t, server.URL)
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath, "--out", out); code != 0 {
+		t.Fatalf("compile exit %d stderr=%s", code, errOut)
+	}
+	regDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(regDir, "registrations.json"), []byte(driftRegs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sink := t.TempDir()
+	args := []string{"doctor", "--alerts", "--config", filepath.Join(out, "mcp.json"),
+		"--registrations", regDir, "--sink", sink}
+	stdout, _, code := runCLI(t, args...)
+	if code != 1 || !strings.Contains(stdout, "tool_drift") {
+		t.Fatalf("first run must fire tool_drift exit1, got code=%d out=%s", code, stdout)
+	}
+	stdout, _, code = runCLI(t, args...)
+	if code != 0 || strings.Contains(stdout, "tool_drift") {
+		t.Fatalf("second run must dedupe (exit0, no tool_drift), got code=%d out=%s", code, stdout)
+	}
+}
