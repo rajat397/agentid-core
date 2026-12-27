@@ -9,6 +9,20 @@ permissions:
   contents: read
 
 jobs:
+  optional-spire:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: spire attestor module tests (D-13)
+        run: |
+          cd optional/spire
+          go vet ./...
+          go test ./... -count=1
+
   optional-pkcs11:
     runs-on: ubuntu-latest
     steps:

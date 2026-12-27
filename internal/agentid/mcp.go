@@ -2910,7 +2910,38 @@ func (w *MCPWrapper) commitAttestations(bindings []AttestationBinding) error {
 		fresh = append(fresh, b)
 	}
 	if w.attFile != "" && len(fresh) > 0 {
-		if err := w.appendAttestationBindingsLocked(fresh); err != nil {
+		// D-04 containment: hold the cross-process file lock across
+		// re-read/merge/append so two replicas sharing one bindings
+		// file serialise and never double-commit one nonce.
+		unlock, err := w.lockAttestationBindingsFile()
+		if err != nil {
+			return err
+		}
+		err = func() error {
+			if err := w.mergeAttestationBindingsFromFileLocked(); err != nil {
+				return err
+			}
+			// Recompute freshness against the merged view: entries a
+			// peer already committed identically are skipped; a peer's
+			// conflicting entry for the same key is a replay.
+			stillFresh := fresh[:0]
+			for _, b := range fresh {
+				key := attBindingKey(b.Digest, b.Nonce)
+				if prior, ok := w.attested[key]; ok {
+					if prior.delegationID != b.DelegationID {
+						return errAttestationReplay
+					}
+					continue
+				}
+				stillFresh = append(stillFresh, b)
+			}
+			if len(stillFresh) == 0 {
+				return nil
+			}
+			return w.appendAttestationBindingsLocked(stillFresh)
+		}()
+		unlock()
+		if err != nil {
 			return err
 		}
 	}
@@ -2971,6 +3002,69 @@ func writeAttestationBatch(f attestationBatchWriter, buf []byte, origSize int64)
 		return err
 	}
 	_ = f.Close()
+	return nil
+}
+
+// lockAttestationBindingsFile takes the exclusive cross-process lock
+// for the bindings file (D-04), mirroring the ledger sink lock.
+func (w *MCPWrapper) lockAttestationBindingsFile() (func(), error) {
+	if dir := filepath.Dir(w.attFile); dir != "." && dir != "" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	f, err := os.OpenFile(w.attFile+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFileExclusive(f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = unlockFile(f)
+		_ = f.Close()
+	}, nil
+}
+
+// mergeAttestationBindingsFromFileLocked re-reads the shared bindings
+// file and folds peer commits into w.attested. Caller holds both
+// attMu (via commitAttestations) and the file lock. A conflicting
+// entry for an already-known key is a replay; malformed lines fail
+// closed. Expired entries are skipped (startup compaction owns
+// rewriting; inline compaction is D-05).
+func (w *MCPWrapper) mergeAttestationBindingsFromFileLocked() error {
+	data, err := os.ReadFile(w.attFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var entry persistedAttestationBinding
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			return fmt.Errorf("attestation bindings file %s: %w", w.attFile, err)
+		}
+		if entry.Digest == "" || entry.DelegationID == "" {
+			return fmt.Errorf("attestation bindings file %s: entry missing digest or delegation_id", w.attFile)
+		}
+		expiresAt, perr := time.Parse(time.RFC3339, entry.ExpiresAt)
+		if perr != nil {
+			return fmt.Errorf("attestation bindings file %s: expires_at: %w", w.attFile, perr)
+		}
+		if !expiresAt.After(time.Now()) {
+			continue
+		}
+		key := attBindingKey(entry.Digest, entry.Nonce)
+		if prior, ok := w.attested[key]; ok && prior.delegationID != entry.DelegationID {
+			return errAttestationReplay
+		}
+		w.attested[key] = attestationBinding{delegationID: entry.DelegationID, expiresAt: expiresAt}
+	}
 	return nil
 }
 
