@@ -120,8 +120,17 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   transport with the connector), TTL = min(requested, token expiry,
   scope caps), fail-closed with no static fallback; `Lease.Exchanged`
   persists and resolution re-exchanges (refuses without a provider).
-  RFC 8693 subject-token minting is still downstream work. Still
-  open: R7c/d reputation+appeals.
+  RFC 8693 subject-token minting is still downstream work.
+- R7 slices c–d shipped 2026-12-27: signed reputation file
+  (`reputation_file` + `reputation_trusted_keys` gate config, verified
+  at load fail-closed; `agentid reputation sign` for the security
+  owner) checked pre-policy in the gate: listed package/URL patterns
+  deny with a receipted `reputation_denied`; scoped allow exceptions
+  (appeals) require version pin shape + expiry in the signed file —
+  expired or version-mismatched exceptions deny again (falsifier
+  `TestReputationDenyWithAppeal`). Lifecycle-record appeal workflow
+  (request/approve CLI) remains future work; appeals today are
+  re-signed file versions.
 - R10 slice a shipped 2026-12-27: pilot evidence format
   `agentid-pilot-evidence/v1` + `doctor pilot --bundle DIR` checker
   (digests, denominators, label/denominator agreement — synthetic

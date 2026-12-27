@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -106,6 +107,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdClassify(args[1:], stdout, stderr)
 	case "steward":
 		return cmdSteward(args[1:], stdout, stderr)
+	case "reputation":
+		return cmdReputation(args[1:], stdout, stderr)
 	case "flow-demo":
 		return cmdFlowDemo(args[1:], stdout, stderr)
 	case "wrap":
@@ -2902,6 +2905,86 @@ func cmdDoctorPilot(args []string, stdout, stderr io.Writer) int {
 	if !verdict.Valid {
 		return 1
 	}
+	return 0
+}
+
+// cmdReputation signs a reputation file (R7 slices c/d). The gate
+// verifies against explicitly trusted keys at load; signing is the
+// security owner's act, mirroring pack sign.
+func cmdReputation(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "sign" {
+		fmt.Fprintln(stderr, "usage: agentid reputation sign --file reputation.json --key key.pem [--kid K] --out signed.json")
+		return 2
+	}
+	values := map[string]string{}
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--file", "--key", "--kid", "--out":
+			if i+1 >= len(args) {
+				fmt.Fprintf(stderr, "reputation sign: %s requires a value\n", args[i])
+				return 2
+			}
+			values[args[i]] = args[i+1]
+			i++
+		default:
+			fmt.Fprintf(stderr, "reputation sign: unknown argument %q\n", args[i])
+			return 2
+		}
+	}
+	if values["--file"] == "" || values["--key"] == "" || values["--out"] == "" {
+		fmt.Fprintln(stderr, "usage: agentid reputation sign --file reputation.json --key key.pem [--kid K] --out signed.json")
+		return 2
+	}
+	data, err := readBoundedFile(values["--file"], maxBundleBytes)
+	if err != nil {
+		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
+		return 1
+	}
+	var file ReputationFile
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&file); err != nil {
+		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
+		return 1
+	}
+	privData, err := os.ReadFile(values["--key"])
+	if err != nil {
+		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
+		return 1
+	}
+	priv, err := ParsePrivatePEM(privData)
+	if err != nil {
+		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
+		return 1
+	}
+	pubPEM, err := PublicPEMFromPrivate(priv)
+	if err != nil {
+		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
+		return 1
+	}
+	kid := values["--kid"]
+	if kid == "" {
+		kid = KeyFingerprint(pubPEM)
+	}
+	signer, err := NewDevSigner(privData, pubPEM, kid)
+	if err != nil {
+		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
+		return 1
+	}
+	if err := SignReputationFile(&file, signer); err != nil {
+		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
+		return 1
+	}
+	out, err := json.MarshalIndent(file, "", "  ")
+	if err != nil {
+		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
+		return 1
+	}
+	if err := os.WriteFile(values["--out"], append(out, '\n'), 0o644); err != nil {
+		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "reputation file signed (kid %s) -> %s\n", kid, values["--out"])
 	return 0
 }
 

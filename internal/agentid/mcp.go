@@ -93,6 +93,10 @@ type MCPWrapperConfig struct {
 	// slice c): reads observed at a tier outside this set taint the
 	// principal by tier. Empty = no tier constraint.
 	DataClasses []string
+	// ReputationFile/ReputationTrustedKeys load a signed package/URL
+	// reputation list checked pre-policy (R7 slices c/d).
+	ReputationFile        string
+	ReputationTrustedKeys map[string]string
 	// PackDigest is the applied pack's digest stamped at compile
 	// (R4 slice b); receipts carry it when set.
 	PackDigest string
@@ -286,6 +290,7 @@ type MCPWrapper struct {
 	taints       map[string]*ProvenanceTracker
 	taintTiers   map[string]map[string]bool
 	taintLoadErr bool
+	reputation   *ReputationFile
 	// sem bounds in-flight calls for overload shedding (P18-R03).
 	sem       chan struct{}
 	mu        sync.RWMutex
@@ -680,6 +685,13 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		config.ApprovalWorkflow.StatusCheck = func() error { return wrapper.checkChainStatus() }
 	}
 	wrapper.loadTaintStore()
+	if config.ReputationFile != "" {
+		repFile, err := LoadReputationFile(config.ReputationFile, config.ReputationTrustedKeys)
+		if err != nil {
+			return nil, fmt.Errorf("reputation: %w", err)
+		}
+		wrapper.reputation = repFile
+	}
 	return wrapper, nil
 }
 
@@ -875,6 +887,16 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 	if !ok {
 		return rpcError(id, -32601, "blocked: denied_unknown_tool",
 			w.appendDenialReceipt(name, "", "unknown tool: "+name, denialObligations...))
+	}
+	// R7 slices (c/d): reputation pre-policy check — a listed
+	// package/URL denies before Act unless a live scoped exception
+	// covers this exact candidate version.
+	if w.reputation != nil {
+		if denied, pattern := w.reputation.ReputationDenied(collectStringLeaves(arguments), w.now()); denied {
+			msg := "blocked: reputation_denied " + pattern
+			return rpcError(id, -32000, "blocked: reputation_denied",
+				w.appendDenialReceipt(mapping.Action, mapping.System, msg))
+		}
 	}
 	if implied := ImpliedActsForKey(arguments); implied != "" {
 		msg := fmt.Sprintf("ID-E006: implied acts-for key %q is not authority; use a signed delegation link", implied)
@@ -1877,6 +1899,9 @@ type MCPConfigFile struct {
 	DataClasses []string `json:"data_classes,omitempty"`
 	// PackDigest stamps the applied pack digest into gate config (R4).
 	PackDigest string `json:"pack_digest,omitempty"`
+	// ReputationFile/ReputationTrustedKeys (file path to kid->PEM JSON).
+	ReputationFile        string `json:"reputation_file,omitempty"`
+	ReputationTrustedKeys string `json:"reputation_trusted_keys,omitempty"`
 	// EvidenceRetention is the retention horizon the object lock must cover.
 	EvidenceRetention string `json:"evidence_retention,omitempty"`
 	// SinkMaxBytes bounds the local receipt spool (0 = unbounded).
@@ -2115,6 +2140,14 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 			approvalEscalationWebhookEnv[role] = rule.WebhookEnv
 		}
 	}
+	var reputationTrustedKeys map[string]string
+	if file.ReputationTrustedKeys != "" {
+		keys, err := loadStringMapFile(file.ReputationTrustedKeys)
+		if err != nil {
+			return nil, fmt.Errorf("reputation trusted keys: %w", err)
+		}
+		reputationTrustedKeys = keys
+	}
 	if file.PQAsync && file.PQQueueDir == "" {
 		return nil, errors.New("pq_async requires pq_queue_dir")
 	}
@@ -2140,7 +2173,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, TaintStoreDir: file.TaintStoreDir, DataClasses: file.DataClasses, PackDigest: file.PackDigest, ApprovalEscalation: approvalEscalation, ApprovalEscalationWebhookEnv: approvalEscalationWebhookEnv, SinkMaxBytes: file.SinkMaxBytes, MaxConcurrentCalls: file.MaxConcurrentCalls}
+	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, TaintStoreDir: file.TaintStoreDir, DataClasses: file.DataClasses, PackDigest: file.PackDigest, ReputationFile: file.ReputationFile, ReputationTrustedKeys: reputationTrustedKeys, ApprovalEscalation: approvalEscalation, ApprovalEscalationWebhookEnv: approvalEscalationWebhookEnv, SinkMaxBytes: file.SinkMaxBytes, MaxConcurrentCalls: file.MaxConcurrentCalls}
 	if file.DownstreamTimeout != "" {
 		parsed, perr := time.ParseDuration(file.DownstreamTimeout)
 		if perr != nil {
