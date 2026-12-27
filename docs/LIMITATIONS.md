@@ -114,6 +114,11 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   corrupt state re-emits all + stderr warning, never suppresses
   silently) and `SlackAlertNotifier`/`NotifyAlerts` push surface
   mirroring the approval notifier's escaping.
+- R9 slice d shipped 2026-12-27: `TestIncidentDrillTimed` drives
+  drift→steward draft→compile→kill-switch→break-glass
+  request/grant/activate/review/close through shipped CLIs with
+  per-step elapsed logged (reported, not asserted); fixture operator
+  only — stranger-with-a-clock remains external evidence (R10).
 - R1 slice c shipped 2026-12-27: `steward draft --child-window DUR`
   writes `mandate.child.json` — the time-boxed attenuated variant
   (new-tool grants only, one UTC window), lattice-verified against

@@ -244,3 +244,23 @@ declared, not per-call enforced context today).
   R9b–d; R10 pilot checker (evidence external).
 - Next move: re-run adversarial review on the fix batch; then
   continue down the design order (R9b/c, R3d, R1c, R6 D-13 first).
+
+## Real-world gaps batch 2 checkpoint (2026-12-27, post R4-R10 slices)
+
+- Landed since checkpoint above: R6 a-d (D-13a CI, D-04 lock/merge,
+  D-05 inline compaction, D-16 shadow timer); R9b deny-spike, R9c
+  dedupe+push; R3d escalation; R4a projections-from-import, R4b
+  pack-digest-to-receipt; R10a pilot format+checker; R7a sender
+  bindings (D-18), R7b exchange leases (D-17), R7c/d reputation file
+  + scoped exceptions; R8 stdlib Python second verifier; R1c child
+  window draft; R1b simulate-summary + recert-due in steward;
+  R9d timed incident drill. Adversarial batch 1 fixes in 521db23 +
+  f7dcd59. All pushed to origin main.
+- Remaining open: R5b example HTTP client (design gates on operator
+  confirming the no-SDK line); R4c timed cold-start + R9d stranger
+  drill + R10 production pilot (external evidence, owed by pilots);
+  steward recert-due has no recert-store view (doctor authoritative);
+  reputation appeals are re-signed file versions (lifecycle appeal
+  CLI future work).
+- Next move: adversarial re-review of batch 2; then operator choices
+  on R5b and pilot recruitment.
