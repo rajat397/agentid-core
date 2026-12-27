@@ -167,3 +167,22 @@ published (tag + workflow run 52016992281 success).
    separation (P19-R09), error-budget promotion pause (P18-R09).
 7. **Deployment-evidence items** — P8 G3/G4 production evidence;
    cannot be manufactured in-repo (needs a real deployment).
+
+## Saved option 8 (2026-12-27): principal-keyed dynamic taint propagation
+
+Prompted by DeepMind's security oversight agent (stateful
+neuro-symbolic monitor; Temporal Knowledge Graph with trust/sensitivity
+label propagation, session-scoped — cross-session attacks reached 80%
+of unguarded rate in their red team). Our gate already keys authority to
+the principal (mandate/delegation + durable stores outside the agent
+process, compaction-proof by construction), but does NOT propagate
+trust/sensitivity labels through data flow across calls: today's
+provenance is static per tool mapping, and `ProvenanceTracker`
+(provenance.go) is unwired in production. Candidate design: wire the
+tracker into the gate keyed by principal_ref digest, persisted alongside
+the durable stores (survives restarts), labels joined on read/write
+edges; cross-session split-attack falsifier (read untrusted in session
+A -> exfiltrate in session B must deny/require approval). Compare also:
+FORGE (external monitor + event graph + Datalog) and nlip-depsguard
+(arXiv:2612.23238, deterministic package vetting — our gate has no
+package/URL reputation tier).
