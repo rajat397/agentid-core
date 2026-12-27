@@ -29,7 +29,7 @@ go run ./cmd/agentid quickstart --out ./quickstart
 ```
 
 Expected shape: the over-cap call is blocked before any credential is
-released, the approved call executes exactly once, the evidence bundle
+released, the approved call executes a single time, never twice, the evidence bundle
 verifies offline:
 
 ```text
