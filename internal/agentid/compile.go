@@ -950,17 +950,47 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 	// P5-R04: an approval rule that this compiler cannot project is refused,
 	// never silently dropped. This check runs whether or not any allowed tool
 	// accepts `amount`.
+	// R3 slice c / D-06: non-amount rules with an effect and/or action
+	// selector are projected to require_approval predicates (emission
+	// below); rules with no selector, or matching no tool, still refuse
+	// loudly here instead of being silently dropped.
+	nonAmountActions := map[int][]string{}
 	for i, entry := range mandate.RequireApproval {
 		value := entry.AboveUSD
 		if entry.AmountAbove != nil && entry.AmountAbove.Value != "" {
 			value = entry.AmountAbove.Value
 		}
-		if value == "" {
-			return nil, nil, nil, nil, fmt.Errorf("mandate: require_approval[%d] has no amount_above; non-amount approval rules are not enforced by this compiler (refusing to drop them)", i)
+		if value != "" {
+			if len(actionsFor(entry.System)) == 0 {
+				return nil, nil, nil, nil, fmt.Errorf("mandate: require_approval[%d] matches no amount-bearing allowed tool; refusing to drop it", i)
+			}
+			continue
 		}
-		if len(actionsFor(entry.System)) == 0 {
-			return nil, nil, nil, nil, fmt.Errorf("mandate: require_approval[%d] matches no amount-bearing allowed tool; refusing to drop it", i)
+		if entry.Action == "" && entry.Effect == "" {
+			return nil, nil, nil, nil, fmt.Errorf("mandate: require_approval[%d] has no amount_above and no effect/action selector; refusing to drop it", i)
 		}
+		seenAction := map[string]bool{}
+		var matched []string
+		for _, tool := range tools {
+			if entry.System != "" && tool.System != entry.System {
+				continue
+			}
+			if entry.Action != "" && tool.Action != entry.Action {
+				continue
+			}
+			if entry.Effect != "" && tool.Effect != entry.Effect {
+				continue
+			}
+			if !seenAction[tool.Action] {
+				seenAction[tool.Action] = true
+				matched = append(matched, tool.Action)
+			}
+		}
+		if len(matched) == 0 {
+			return nil, nil, nil, nil, fmt.Errorf("mandate: require_approval[%d] matches no allowed tool; refusing to drop it", i)
+		}
+		sort.Strings(matched)
+		nonAmountActions[i] = matched
 	}
 	if len(spendActions) > 0 {
 		var predicates []any
@@ -1022,6 +1052,31 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 			predicates = append(predicates, predicate)
 			predicateSources = append(predicateSources, fmt.Sprintf("/require_approval/%d", i))
 		}
+		for i, entry := range mandate.RequireApproval {
+			matched, ok := nonAmountActions[i]
+			if !ok {
+				continue
+			}
+			actions := make([]any, len(matched))
+			for j, a := range matched {
+				actions[j] = a
+			}
+			predicate := map[string]any{
+				"type":    "require_approval",
+				"actions": actions,
+			}
+			if entry.Effect != "" {
+				predicate["effect"] = entry.Effect
+			}
+			if entry.ApproverRole != "" {
+				predicate["approver_role"] = entry.ApproverRole
+			}
+			if entry.Dual {
+				predicate["dual"] = true
+			}
+			predicates = append(predicates, predicate)
+			predicateSources = append(predicateSources, fmt.Sprintf("/require_approval/%d", i))
+		}
 		if len(predicates) > 0 {
 			constraints["predicates"] = predicates
 		}
@@ -1042,6 +1097,36 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 		return warnings, constraints, predicateSources, budgetSources, nil
 	} else if mandate.Allow.Caps.MaxAmount != nil || mandate.Allow.Caps.MonthlySpendUSD != "" {
 		warnings = append(warnings, "mandate caps ignored: no amount-bearing tools in allow.systems")
+	}
+	if len(nonAmountActions) > 0 {
+		var predicates []any
+		for i, entry := range mandate.RequireApproval {
+			matched, ok := nonAmountActions[i]
+			if !ok {
+				continue
+			}
+			actions := make([]any, len(matched))
+			for j, a := range matched {
+				actions[j] = a
+			}
+			predicate := map[string]any{
+				"type":    "require_approval",
+				"actions": actions,
+			}
+			if entry.Effect != "" {
+				predicate["effect"] = entry.Effect
+			}
+			if entry.ApproverRole != "" {
+				predicate["approver_role"] = entry.ApproverRole
+			}
+			if entry.Dual {
+				predicate["dual"] = true
+			}
+			predicates = append(predicates, predicate)
+		}
+		if len(predicates) > 0 {
+			constraints["predicates"] = predicates
+		}
 	}
 	if len(constraints) == 1 && len(permissions) == 0 {
 		warnings = append(warnings, "mandate compiles to zero permissions — every call will deny")

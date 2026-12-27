@@ -63,6 +63,13 @@ var predicateGenerators = map[string]func(*rand.Rand) Atom{
 	"cosign_above": func(r *rand.Rand) Atom {
 		return Atom{Type: "cosign_above", Path: "/attributes/amount", Value: randomAmount(r)}
 	},
+	"require_approval": func(r *rand.Rand) Atom {
+		return Atom{Type: "require_approval",
+			Effect:       randomChoice(r, []string{"", "delete", "export"}),
+			ApproverRole: randomChoice(r, []string{"", "sec-lead"}),
+			Dual:         r.Intn(2) == 0,
+			Actions:      []string{randomChoice(r, []string{"x.do", "y.do"})}}
+	},
 }
 
 func registeredPredicateKinds() []string {
@@ -122,6 +129,9 @@ func narrowAtom(r *rand.Rand, parent Atom) Atom {
 		}
 	case "min", "cosign_above":
 		child.Value = narrowBound(r, parent.Value, true)
+	case "require_approval":
+		// Dual control is the only narrowing; effect/role carry over.
+		child.Dual = true
 	case "window":
 		start, errStart := time.Parse(time.RFC3339, parent.Start)
 		end, errEnd := time.Parse(time.RFC3339, parent.End)
@@ -333,6 +343,14 @@ func atomBelow(child, parent Atom) bool {
 			return left.Cmp(right) >= 0
 		}
 		return left.Cmp(right) <= 0
+	case "require_approval":
+		if child.Effect != parent.Effect {
+			return false
+		}
+		if parent.Dual && !child.Dual {
+			return false
+		}
+		return parent.ApproverRole == "" || child.ApproverRole == parent.ApproverRole
 	case "window":
 		return child.Start >= parent.Start && child.End <= parent.End
 	}

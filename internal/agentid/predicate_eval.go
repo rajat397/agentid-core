@@ -469,13 +469,23 @@ func atomOperand(atom Atom) (AttributeValue, error) {
 // have a row (the truth-table gate checks it), and an unregistered kind is
 // Indeterminate, never a default.
 var predicateEvaluators = map[string]func(Atom, any, EvalPolicy) EvalResult{
-	"eq":           evalEq,
-	"in":           evalIn,
-	"max":          evalMax,
-	"min":          evalMin,
-	"window":       evalWindow,
-	"sum_max":      evalSumMax,
-	"cosign_above": evalCosignAbove,
+	"eq":               evalEq,
+	"in":               evalIn,
+	"max":              evalMax,
+	"min":              evalMin,
+	"window":           evalWindow,
+	"sum_max":          evalSumMax,
+	"cosign_above":     evalCosignAbove,
+	"require_approval": evalRequireApproval,
+}
+
+// evalRequireApproval: a projected non-amount approval rule (R3 slice
+// c / D-06). When the atom applies to the action, approval is always
+// required (role/dual enforced by the validator's obligation path).
+func evalRequireApproval(atom Atom, observed any, policy EvalPolicy) EvalResult {
+	return EvalResult{Outcome: EvalIndeterminate,
+		Reason: "an approval is required for this action",
+		Code:   EvalCodeApprovalRequired}
 }
 
 func evalMax(atom Atom, observed any, policy EvalPolicy) EvalResult {

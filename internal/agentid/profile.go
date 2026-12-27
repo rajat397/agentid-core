@@ -161,7 +161,7 @@ func ExampleProfile() Profile {
 		MaxTokenLifetime:       900,
 		MaxStatusAge:           60,
 		MaxChainLength:         3,
-		Predicates:             []string{"eq", "in", "max", "min", "window", "sum_max", "cosign_above"},
+		Predicates:             []string{"eq", "in", "max", "min", "window", "sum_max", "cosign_above", "require_approval"},
 		StatusValues:           map[string]any{"0x02": "suspended"},
 		SignatureAlgs:          []string{"ES256"},
 		PQSign:                 true,

@@ -3197,6 +3197,44 @@
           "want": "indeterminate"
         }
       ],
+      "require_approval": [
+        {
+          "atom": {
+            "actions": [
+              "vault.purge"
+            ],
+            "approver_role": "sec-lead",
+            "effect": "delete",
+            "type": "require_approval"
+          },
+          "class": "well-formed",
+          "name": "matching action always needs approval",
+          "want": "indeterminate"
+        },
+        {
+          "atom": {
+            "actions": [
+              "x.do"
+            ],
+            "type": "require_approval"
+          },
+          "class": "well-formed",
+          "name": "scoped action needs approval",
+          "want": "indeterminate"
+        },
+        {
+          "atom": {
+            "actions": [
+              "x.do"
+            ],
+            "effect": "bogus_effect",
+            "type": "require_approval"
+          },
+          "class": "malformed",
+          "name": "unknown effect class still fails closed to approval",
+          "want": "indeterminate"
+        }
+      ],
       "sum_max": [
         {
           "atom": {

@@ -186,7 +186,7 @@ func predicateTruthTableProblems(tables map[string][]truthRow) []string {
 // delete a subtest; with it a deletion fails a test and an addition is an
 // explicit update alongside the normative table change.
 var predicateVectorRowCounts = map[string]int{
-	"eq": 9, "in": 7, "max": 11, "min": 6, "window": 10, "sum_max": 4, "cosign_above": 4,
+	"eq": 9, "in": 7, "max": 11, "min": 6, "window": 10, "sum_max": 4, "cosign_above": 4, "require_approval": 3,
 }
 
 // predicateVectorCorpusCounts pins the combination vectors and each corpus

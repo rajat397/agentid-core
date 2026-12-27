@@ -54,8 +54,16 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   fires only once expired); no dedupe state or push notifier yet
   (slice c); CLI happy path covered by library falsifier
   `TestDoctorAlertsFireOnDriftExpiryRecert` + usage-path smoke, not a
-  compiled-config E2E. Still open: R9b deny-spike, R9c push+dedupe,
-  R9d timed drills, R1c, R3c, R3d, R4, R6–R8, R10.
+  compiled-config E2E.
+- R3 slice c shipped 2026-12-27 (D-06): new `require_approval` predicate
+  kind (evaluator = always approval-required when scoped in; role/dual
+  via existing obligation path; attenuation meet preserves
+  effect/role/dual; truth-table rows + row-count pin + property
+  generator added; example profile admits the kind). Compiler projects
+  non-amount `require_approval` rules with effect/action selectors onto
+  it (emission works with and without spend tools); selector-less or
+  tool-less rules still refuse loudly. Still open: R9b-d, R1c, R3d,
+  R4, R6–R8, R10.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

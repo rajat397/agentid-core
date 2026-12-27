@@ -520,13 +520,31 @@ func attenuateDepth(depth int) error {
 // here; TestEveryRegisteredPredicateKindHasARule keeps this and predicateTypes
 // in step.
 var predicateAttenuation = map[string]func(parent, child Atom) error{
-	"eq":           meetEq,
-	"in":           meetIn,
-	"max":          meetUpper,
-	"min":          meetLower,
-	"window":       meetWindow,
-	"sum_max":      meetSumMax,
-	"cosign_above": meetLower,
+	"eq":               meetEq,
+	"in":               meetIn,
+	"max":              meetUpper,
+	"min":              meetLower,
+	"window":           meetWindow,
+	"sum_max":          meetSumMax,
+	"cosign_above":     meetLower,
+	"require_approval": meetRequireApproval,
+}
+
+// meetRequireApproval (R3 slice c): a child keeps the parent's approval
+// rule only by carrying the same effect scope, at least the same dual
+// requirement, and the same approver role (action-set widening is
+// already handled by scopeCovers; loosening any of these is a widen).
+func meetRequireApproval(parent, child Atom) error {
+	if child.Effect != parent.Effect {
+		return attenuationViolation("require_approval", "child effect scope %q differs from parent %q", child.Effect, parent.Effect)
+	}
+	if parent.Dual && !child.Dual {
+		return attenuationViolation("require_approval", "child drops the parent's dual-approval requirement")
+	}
+	if parent.ApproverRole != "" && child.ApproverRole != parent.ApproverRole {
+		return attenuationViolation("require_approval", "child approver role %q differs from parent %q", child.ApproverRole, parent.ApproverRole)
+	}
+	return nil
 }
 
 func attenuatePredicates(parent, child []Atom) error {

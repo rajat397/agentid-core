@@ -11,7 +11,7 @@ import (
 
 var predicateTypes = map[string]bool{
 	"eq": true, "in": true, "max": true, "min": true,
-	"window": true, "sum_max": true, "cosign_above": true,
+	"window": true, "sum_max": true, "cosign_above": true, "require_approval": true,
 }
 
 // Permission is an explicit (action, system) pair.
@@ -51,6 +51,9 @@ type Atom struct {
 	// cosign_above predicate (P5-R04 role-scoped approval).
 	ApproverRole string
 	Dual         bool
+	// Effect scopes a require_approval predicate to an effect class
+	// (R3 slice c / D-06 projection of non-amount approval rules).
+	Effect string
 }
 
 // Normalize translates constraints into permissions and predicate atoms.
@@ -147,6 +150,16 @@ func parseAtom(raw map[string]any) (Atom, error) {
 			return Atom{}, errors.New("in predicate needs a path and a non-empty values list")
 		}
 		atom.Values = values
+	case "require_approval":
+		if eff, ok := raw["effect"].(string); ok {
+			atom.Effect = eff
+		}
+		if role, ok := raw["approver_role"].(string); ok {
+			atom.ApproverRole = role
+		}
+		if dual, ok := raw["dual"].(bool); ok {
+			atom.Dual = dual
+		}
 	case "eq", "cosign_above":
 		if _, ok := raw["value"]; !ok {
 			return Atom{}, fmt.Errorf("%s predicate needs a value", kind)
