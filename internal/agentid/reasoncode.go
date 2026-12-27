@@ -123,7 +123,7 @@ func deriveReasonCode(result ValidationResult) ReasonCode {
 func hasApprovalObligation(obligations []any) bool {
 	for _, raw := range obligations {
 		typ := stringField(AsMap(raw), "type")
-		if typ == "cosign_above" || typ == "cosign_untrusted" || typ == "require_approval_for_side_effect" {
+		if typ == "cosign_above" || typ == "cosign_untrusted" || typ == "require_approval_for_side_effect" || typ == "require_approval" {
 			return true
 		}
 	}

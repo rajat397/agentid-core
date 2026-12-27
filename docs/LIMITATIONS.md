@@ -39,7 +39,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   `TestTaintSurvivesRestart`). A corrupt/unwritable store fails closed:
   every outward effect denies until repaired
   (`TestTaintCorruptStoreFailsClosed`). Empty dir = in-memory only.
-  Still open: R2c doctor surface, R1c, R3c D-06, R3d, R4, R6–R10.
+  Still open at that point: R2c doctor surface, R1c, R3c D-06 (shipped
+  below), R3d, R4, R6–R10.
 - R2 slice c shipped 2026-12-27: mandate `DataClasses` compiled into
   gate config (file key `data_classes`); reads join their
   `SensitivityTier` into the principal's persistent tier set; an
@@ -86,8 +87,16 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   falsifiers added (steward report/draft, doctor --alerts, refused-
   config scope stamp, digest-binding check). R1b remainders still
   open: simulate summary inside steward report, recert-due date in
-  report, sign→decide E2E falsifier. Still open overall: R9b-d, R1c,
-  R3d, R4, R6–R8, R10.
+  report, sign→decide E2E falsifier.
+- Re-review fixes 2026-12-27 (N1–N4, operator-confirmed): verdict
+  rendering fixed (`require_approval` in `hasApprovalObligation` →
+  `approval_required`, falsifier asserts ReasonCode); six sub-branch
+  falsifiers added (trusted-approver discharge, dual-final rollback,
+  action-only compile shape, mixed-shape cosign absence, taint replay
+  normalize, concurrent-persist race); steward draft deep-copies
+  Permissions before appending grants; stale D-06/D-19 present-tense
+  labels annotated historical in LIMITATIONS/IMPLEMENTATION/
+  REAL-WORLD-GAPS. Still open overall: R9b-d, R1c, R3d, R4, R6–R8, R10.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

@@ -777,7 +777,7 @@ Rule for these slices: a failing test first, the smallest complete implementatio
   - **Dedup + metrics (R10):** one open request per (action class, obligation, delegation, role, dual, mandate head, schema/manifest digests); duplicates return the existing request (expired or malformed-expiry pendings never collapse a fresh request), gate paging fires only on creation, and `agentid_approval_requests_total{result="created|deduplicated"}` counts both.
 - **Tests:** new `internal/agentid/p7_approval_test.go` (19 TestP7* tests). One existing test updated with reason: `TestApprovalReviewRejectsExpiredRequest` now expires the stored request (requests are returned as copies under dedup semantics).
 - **Verification:** tier-1/3/4 per RUNBOOK (see commit message). Full suite green.
-- **Not done / limits:** non-amount approval rules remain refused at compile (tracked D-06); downstream exactly-once after consumption is P12; alert thresholds are operator policy (D-13 area); channel display for dual control is product work (P7.11 Q2).
+- **Not done / limits:** ~~non-amount approval rules remain refused at compile (tracked D-06)~~ (historical — resolved by R3 slice c 2026-12-27, see DEFERRED D-06 + LIMITATIONS); downstream exactly-once after consumption is P12; alert thresholds are operator policy (D-13 area); channel display for dual control is product work (P7.11 Q2).
 - **Today label:** P7-R01..R09 `shipped`, R10 `shipped` (dedup + metric); P7 is `done` in the tracker.
 
 ### P8-A - one path: coverage predicate, grades, startup integrity, shadow bounds (2026-12-25)

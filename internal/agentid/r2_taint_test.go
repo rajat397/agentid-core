@@ -287,3 +287,47 @@ func TestTaintConcurrentObserveRace(t *testing.T) {
 		t.Fatal("concurrent untrusted observes must taint")
 	}
 }
+
+// N2: replay normalize — a persisted empty-provenance observation
+// loads as untrusted (missing = untrusted survives restart too).
+func TestTaintReplayEmptyProvenanceRecord(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	t.Setenv("TAINT_TEST_CREDENTIAL", "x")
+	dir := t.TempDir()
+	key := PseudonymousID("u1")
+	record := `{"` + key + `":{"provenance":"","observed":true}}`
+	if err := os.WriteFile(filepath.Join(dir, "taint.json"), []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := buildTaintWrapper(t, server.URL, dir)
+	if resp := taintCall(w, 1, "send_out"); AsMap(resp["error"]) == nil {
+		t.Fatalf("replayed empty-provenance taint must block export, got %+v", resp)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("downstream calls = %d, want 0", calls.Load())
+	}
+}
+
+// N2: concurrent observes with a configured store exercise the
+// persist path under the race detector.
+func TestTaintConcurrentPersistRace(t *testing.T) {
+	w := &MCPWrapper{config: MCPWrapperConfig{TaintStoreDir: t.TempDir()}}
+	var wg sync.WaitGroup
+	for i := 0; i < 30; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w.observeTaint("k", ProvenanceUntrusted, "confidential")
+			_ = w.taintUntrusted("k")
+		}()
+	}
+	wg.Wait()
+	if !w.taintUntrusted("k") {
+		t.Fatal("concurrent persisted observes must taint")
+	}
+}

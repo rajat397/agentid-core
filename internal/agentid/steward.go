@@ -132,6 +132,7 @@ func GenerateStewardDraft(store *RegistrationStore, tools []ToolMapping, mandate
 		return report, nil, nil, err
 	}
 	draft := *mandate
+	draft.Allow.Permissions = append([]Grant{}, mandate.Allow.Permissions...)
 	draft.PrevVersionHash = prevHash
 	draft.Version++
 	// Permission grants for new tools (F5): a staged tool with no grant

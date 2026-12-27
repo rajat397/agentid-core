@@ -40,8 +40,9 @@ ship are named so gaps are stated as *missing loops*, not missing parts.
 - Exists: approval workflow with replay protection, durable replay
   marker/store, reason-coded denials.
 - Missing: requests are not fully persisted (`LIMITATIONS`: workflow
-  persistence partial; D-19 atomic workflow+ledger consumption);
-  non-amount approval rules are refused at compile (D-06); no
+  persistence partial; D-19 atomic workflow+ledger consumption — both since
+  resolved by R3 slices a–b);
+  (historical at R3 audit time: non-amount approval rules were refused at compile (D-06) — resolved by R3 slice c); no
   approver-facing queue/alerting/escalation — approvals are CLI-shaped,
   so an absent approver silently becomes a work stoppage or a bypass.
 - Acceptance: kill/restart mid-approval loses nothing; approver-absent

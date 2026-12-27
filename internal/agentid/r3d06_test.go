@@ -108,6 +108,9 @@ func TestRequireApprovalDischarge(t *testing.T) {
 	// No approval: indeterminate WITH a require_approval obligation (the
 	// gate turns this into an approver request).
 	noApproval := Validate(chain, action, profile, rootPub, ValidationOptions{})
+	if noApproval.ReasonCode != ReasonApprovalRequired {
+		t.Fatalf("no-approval verdict must render approval_required, got %q (%+v)", noApproval.ReasonCode, noApproval)
+	}
 	if noApproval.Outcome == "valid" {
 		t.Fatalf("delete without approval must not validate: %+v", noApproval)
 	}
@@ -271,6 +274,9 @@ func TestCompileMandateNonAmountApprovalRuleShapes(t *testing.T) {
 		if !strings.Contains(delegations, "require_approval") {
 			t.Fatalf("mixed delegation must carry require_approval: %s", delegations)
 		}
+		if strings.Contains(delegations, "cosign_above") {
+			t.Fatalf("mixed delegation must not carry an (empty) cosign_above for the projected rule: %s", delegations)
+		}
 	})
 	t.Run("amount-only regression", func(t *testing.T) {
 		tools := []ToolMapping{{Name: "pay", Action: "pay.charge", System: "billing",
@@ -285,4 +291,98 @@ func TestCompileMandateNonAmountApprovalRuleShapes(t *testing.T) {
 			t.Fatalf("amount rule must still emit cosign_above: %s", delegations)
 		}
 	})
+}
+
+// N2: trusted-approver enforcement applies to require_approval too
+// (mirrors the cosign_above P5-R04 falsifier).
+func TestRequireApprovalTrustedApprover(t *testing.T) {
+	signer, rootPub := newSigner(t, "d06_trusted_issuer")
+	constraints := map[string]any{
+		"permissions": []any{map[string]any{"action": "vault.purge", "system": "vault"}},
+		"predicates": []any{map[string]any{
+			"type": "require_approval", "actions": []any{"vault.purge"},
+			"effect": "delete", "approver_role": "sec-lead",
+		}},
+	}
+	leaf, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u"}, "agent",
+		constraints, "2030-01-01T00:00:00Z", DelegationOptions{Signer: signer, NoPQ: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := []Delegation{leaf}
+	profile := ExampleProfile()
+	profile.RequireApprovalForSideEffect = false
+	action := map[string]any{"action": "vault.purge", "system": "vault", "stage": StageSideEffect, "effect": "delete"}
+	digest, err := EnvelopeDigest(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkApproval := func(s Signer) map[string]any {
+		approval, err := SignApproval(map[string]any{
+			"id": "apr_t", "delegation_id": leaf.ID, "action": "vault.purge",
+			"approver": "carol", "nonce": "n-t", "expires_at": "2030-01-01T00:00:00Z",
+			"envelope_digest": digest,
+		}, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return approval
+	}
+	trustedSigner, trustedPub := newSigner(t, "d06_trusted")
+	untrustedSigner, _ := newSigner(t, "d06_untrusted")
+	roles := map[string]string{"carol": "sec-lead"}
+	keys := map[string]string{"carol": string(trustedPub)}
+	if result := Validate(chain, action, profile, rootPub, ValidationOptions{
+		Approval: mkApproval(untrustedSigner), ApproverRoles: roles,
+		RequireTrustedApprover: true, TrustedApproverKeys: keys,
+	}); result.Outcome == "valid" {
+		t.Fatalf("untrusted-key approval must not discharge require_approval: %+v", result)
+	}
+	if result := Validate(chain, action, profile, rootPub, ValidationOptions{
+		Approval: mkApproval(trustedSigner), ApproverRoles: roles,
+		RequireTrustedApprover: true, TrustedApproverKeys: keys,
+	}); result.Outcome != "valid" {
+		t.Fatalf("trusted-key role approval must discharge: %+v", result)
+	}
+}
+
+// N2: action-only selector shape compiles end-to-end.
+func TestCompileMandateActionOnlyApprovalRule(t *testing.T) {
+	dir := t.TempDir()
+	mdata, err := json.Marshal(v1Mandate(map[string]any{
+		"allow": map[string]any{"permissions": []any{
+			map[string]any{"effect": "delete", "action": "vault.purge", "system": "vault"},
+		}},
+		"require_approval": []any{
+			map[string]any{"action": "vault.purge", "approver_role": "sec-lead"},
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tdata, err := json.Marshal([]ToolMapping{
+		{Name: "purge", Action: "vault.purge", System: "vault", Effect: "delete", Stage: StageSideEffect},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mp := filepath.Join(dir, "mandate.json")
+	tp := filepath.Join(dir, "tools.json")
+	if err := os.WriteFile(mp, mdata, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tp, tdata, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out")
+	if _, _, err := CompileMandate(mp, tp, out); err != nil {
+		t.Fatalf("action-only rule must compile: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(out, "delegations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "require_approval") {
+		t.Fatalf("action-only delegation must carry require_approval: %s", content)
+	}
 }

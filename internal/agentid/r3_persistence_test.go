@@ -127,3 +127,34 @@ func TestApprovalReviewPersistFailureRollsBack(t *testing.T) {
 		t.Fatalf("dual-first mutation not rolled back: status=%q approvals=%d", got2.Status, len(got2.Approvals))
 	}
 }
+
+// N2: dual-final rollback — a failed second approval leaves the first
+// approval intact and the request pending (not approved, not wedged).
+func TestApprovalDualFinalPersistFailureRollsBack(t *testing.T) {
+	dir := t.TempDir()
+	dev1, _ := newSigner(t, "dual1")
+	dev2, _ := newSigner(t, "dual2")
+	w := NewDurableApprovalWorkflow(dir)
+	req, err := w.Request("z.do", "sys", "dlg", "sha256:z", "dual", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	w.requests[req.ID].Dual = true
+	w.mu.Unlock()
+	if _, err := w.Review(req.ID, true, dev1, "first"); err != nil {
+		t.Fatal(err)
+	}
+	filePath := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(filePath, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.durable = NewDurableApprovalStore(filePath)
+	if _, err := w.Review(req.ID, true, dev2, "second"); err == nil {
+		t.Fatal("dual-final with broken store must fail")
+	}
+	got, _ := w.Get(req.ID)
+	if got.Status != "pending" || len(got.Approvals) != 1 || got.Approval != nil {
+		t.Fatalf("dual-final rollback wrong: status=%q approvals=%d approval=%v", got.Status, len(got.Approvals), got.Approval)
+	}
+}
