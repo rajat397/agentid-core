@@ -87,3 +87,31 @@ func TestPilotEvidenceChecker(t *testing.T) {
 		t.Fatalf("missing denominator must fail: %+v", verdict)
 	}
 }
+
+// P3-10 falsifiers: escaping artifact paths and duplicate manifest
+// keys fail the checker.
+func TestPilotCheckerContainmentAndStrict(t *testing.T) {
+	dir := writePilotBundle(t, "production", false)
+	data, _ := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	var manifest PilotEvidenceManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Artifacts[0].Path = "../outside.txt"
+	patched, _ := json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), patched, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := CheckPilotBundle(dir); verdict.Valid {
+		t.Fatalf("path traversal artifact must fail: %+v", verdict)
+	}
+	// Duplicate keys are rejected by the strict decoder.
+	dir2 := writePilotBundle(t, "production", false)
+	raw := []byte(`{"schema_version":"agentid-pilot-evidence/v1","schema_version":"agentid-pilot-evidence/v1"}`)
+	if err := os.WriteFile(filepath.Join(dir2, "manifest.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := CheckPilotBundle(dir2); verdict.Valid {
+		t.Fatalf("duplicate-key manifest must fail: %+v", verdict)
+	}
+}

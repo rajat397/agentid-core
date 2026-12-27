@@ -60,6 +60,9 @@ func (f *ReputationFile) validate() error {
 			return fmt.Errorf("reputation: entries[%d] verdict %q must be deny or allow", i, e.Verdict)
 		}
 		if e.Verdict == "allow" {
+			if e.Version == "" {
+				return fmt.Errorf("reputation: entries[%d] allow (exception) requires a version pin — unversioned appeals widen by name alone", i)
+			}
 			if e.ExpiresAt == "" {
 				return fmt.Errorf("reputation: entries[%d] allow (exception) requires expires_at — appeals never stand permanently", i)
 			}
@@ -126,6 +129,9 @@ func LoadReputationFile(path string, trustedKeys map[string]string) (*Reputation
 	if err := decoder.Decode(&file); err != nil {
 		return nil, fmt.Errorf("reputation: %w", err)
 	}
+	if decoder.More() {
+		return nil, errors.New("reputation: trailing data after first JSON document")
+	}
 	if err := file.validate(); err != nil {
 		return nil, err
 	}
@@ -156,6 +162,22 @@ func splitNameVersion(candidate string) (name, version string) {
 	return candidate, ""
 }
 
+// reputationKindMatches enforces entry kind at match time: url
+// entries only match URL-shaped candidates (containing "://"),
+// package entries only non-URL candidates — a cross-kind entry can
+// neither deny nor except the other shape.
+func reputationKindMatches(kind, candidate string) bool {
+	isURL := strings.Contains(candidate, "://")
+	switch kind {
+	case "url":
+		return isURL
+	case "package":
+		return !isURL
+	default:
+		return false
+	}
+}
+
 func reputationPatternMatches(pattern, candidate string) bool {
 	if strings.Contains(pattern, "*") {
 		if ok, err := path.Match(pattern, candidate); err == nil && ok {
@@ -180,7 +202,7 @@ func (f *ReputationFile) ReputationDenied(candidates []string, now time.Time) (b
 		_, version := splitNameVersion(candidate)
 		deniedBy := ""
 		for _, e := range f.Entries {
-			if e.Verdict != "deny" || !reputationPatternMatches(e.Pattern, candidate) {
+			if e.Verdict != "deny" || !reputationKindMatches(e.Kind, candidate) || !reputationPatternMatches(e.Pattern, candidate) {
 				continue
 			}
 			deniedBy = e.Pattern
@@ -191,7 +213,7 @@ func (f *ReputationFile) ReputationDenied(candidates []string, now time.Time) (b
 		}
 		excepted := false
 		for _, e := range f.Entries {
-			if e.Verdict != "allow" || !reputationPatternMatches(e.Pattern, candidate) {
+			if e.Verdict != "allow" || !reputationKindMatches(e.Kind, candidate) || !reputationPatternMatches(e.Pattern, candidate) {
 				continue
 			}
 			if e.Version != "" && e.Version != version {

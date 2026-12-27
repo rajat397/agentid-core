@@ -94,3 +94,47 @@ func TestBindingsCompactionKeepsLive(t *testing.T) {
 		t.Fatalf("expired lines must be compacted away:\n%.200s", data)
 	}
 }
+
+// P2-3 falsifier: startup load/compaction holds the cross-process
+// file lock — while a peer holds it, load blocks; after release it
+// completes and compacts.
+func TestStartupLoadBlocksOnPeerLock(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bindings.jsonl")
+	live := `{"digest":"live1","nonce":"n1","delegation_id":"d","expires_at":"2999-01-01T00:00:00Z"}` + "\n"
+	stale := `{"digest":"old","nonce":"o","delegation_id":"d","expires_at":"2020-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(stale+live), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lockFile, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockFile.Close()
+	if err := lockFileExclusive(lockFile); err != nil {
+		t.Fatal(err)
+	}
+	w := &MCPWrapper{attFile: path}
+	done := make(chan error, 1)
+	go func() { done <- w.loadAttestationBindings() }()
+	select {
+	case err := <-done:
+		t.Fatalf("startup load must block on peer lock, returned %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := unlockFile(lockFile); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup load did not complete after lock release")
+	}
+	data, _ := os.ReadFile(path)
+	if strings.Contains(string(data), "2020-01-01") || !strings.Contains(string(data), "live1") {
+		t.Fatalf("startup compaction wrong: %s", data)
+	}
+}

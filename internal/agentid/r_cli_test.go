@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -167,8 +168,8 @@ func TestStewardReportRecertDue(t *testing.T) {
 	}
 	out, _, code := runCLI(t, "steward", "report", "--registrations", dir,
 		"--mandate", filepath.Join(dir, "mandate.json"), "--config", dueConfig)
-	if code != 0 && code != 1 {
-		t.Fatalf("steward report exit = %d", code)
+	if code != 1 {
+		t.Fatalf("recert-due steward report exit = %d, want 1", code)
 	}
 	if !strings.Contains(out, `"recert_due": true`) || !strings.Contains(out, `"recert_due_at": "2026-12-01T00:00:00Z"`) {
 		t.Fatalf("expected recert due 2026-12-01 in report:\n%s", out)
@@ -177,9 +178,44 @@ func TestStewardReportRecertDue(t *testing.T) {
 	if err := os.WriteFile(freshConfig, []byte(`{"mandate_issued_at":"2026-12-20T00:00:00Z"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, _, _ = runCLI(t, "steward", "report", "--registrations", dir,
+	out, _, code = runCLI(t, "steward", "report", "--registrations", dir,
 		"--mandate", filepath.Join(dir, "mandate.json"), "--config", freshConfig)
+	if code != 0 {
+		t.Fatalf("fresh steward report exit = %d, want 0", code)
+	}
 	if !strings.Contains(out, `"recert_due": false`) {
 		t.Fatalf("expected recert_due false for fresh anchor:\n%s", out)
+	}
+}
+
+// P3-8: malformed approval_escalation config refuses wrapper load.
+func TestApprovalEscalationConfigValidation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	mandatePath, toolsPath := compileFixtures(t, server.URL)
+	out := t.TempDir()
+	if _, errOut, code := runCLI(t, "compile", "--mandate", mandatePath, "--tools", toolsPath, "--out", out); code != 0 {
+		t.Fatalf("compile exit %d stderr=%s", code, errOut)
+	}
+	configPath := filepath.Join(out, "mcp.json")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["approval_escalation"] = map[string]any{
+		"sec-lead": map[string]any{"ttl": "bogus", "deputy_role": "ciso"},
+	}
+	patched, _ := json.Marshal(cfg)
+	if err := os.WriteFile(configPath, patched, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadMCPWrapper(configPath); err == nil || !strings.Contains(err.Error(), "approval_escalation") {
+		t.Fatalf("bad escalation ttl must refuse load, got %v", err)
 	}
 }

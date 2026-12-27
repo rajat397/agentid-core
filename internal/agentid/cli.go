@@ -2947,6 +2947,10 @@ func cmdReputation(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
 		return 1
 	}
+	if dec.More() {
+		fmt.Fprintf(stderr, "reputation sign: trailing data after first JSON document\n")
+		return 1
+	}
 	privData, err := os.ReadFile(values["--key"])
 	if err != nil {
 		fmt.Fprintf(stderr, "reputation sign: %v\n", err)
@@ -3243,16 +3247,22 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 		if !applyStewardRecertDue(&report, mandate, values, stderr, now) {
 			return 1
 		}
-		if err := os.MkdirAll(outDir, 0o700); err != nil {
+		// Stage all drafts in a temp dir first (validation, child
+		// generation, and sink simulation run there); the output dir
+		// is touched only after every step succeeds, so a failed run
+		// never poisons it (P3-11).
+		stagingDir, err := os.MkdirTemp("", "agentid-steward-draft-")
+		if err != nil {
 			fmt.Fprintf(stderr, "steward draft: %v\n", err)
 			return 1
 		}
+		defer os.RemoveAll(stagingDir)
 		writeDraft := func(name string, v any) error {
 			data, err := json.MarshalIndent(v, "", "  ")
 			if err != nil {
 				return err
 			}
-			return os.WriteFile(filepath.Join(outDir, name), append(data, '\n'), 0o600)
+			return os.WriteFile(filepath.Join(stagingDir, name), append(data, '\n'), 0o600)
 		}
 		if err := writeDraft("mandate.draft.json", mandateDraft); err != nil {
 			fmt.Fprintf(stderr, "steward draft: %v\n", err)
@@ -3289,8 +3299,8 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 			summary, serr := simulateDraftFiles(ledger,
-				filepath.Join(outDir, "mandate.draft.json"),
-				filepath.Join(outDir, "tools.draft.json"))
+				filepath.Join(stagingDir, "mandate.draft.json"),
+				filepath.Join(stagingDir, "tools.draft.json"))
 			if serr != nil {
 				fmt.Fprintf(stderr, "steward draft: simulate: %v\n", serr)
 				return 1
@@ -3300,6 +3310,24 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 		if err := writeDraft("report.json", report); err != nil {
 			fmt.Fprintf(stderr, "steward draft: %v\n", err)
 			return 1
+		}
+		if err := os.MkdirAll(outDir, 0o700); err != nil {
+			fmt.Fprintf(stderr, "steward draft: %v\n", err)
+			return 1
+		}
+		for _, name := range []string{"mandate.draft.json", "tools.draft.json", "mandate.child.json", "report.json"} {
+			data, err := os.ReadFile(filepath.Join(stagingDir, name))
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				fmt.Fprintf(stderr, "steward draft: %v\n", err)
+				return 1
+			}
+			if err := os.WriteFile(filepath.Join(outDir, name), data, 0o600); err != nil {
+				fmt.Fprintf(stderr, "steward draft: %v\n", err)
+				return 1
+			}
 		}
 		fmt.Fprintf(stdout, "steward draft: wrote report.json, mandate.draft.json, tools.draft.json to %s (unsigned)\n", outDir)
 		return 0
@@ -3314,7 +3342,7 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintln(stdout, string(data))
-	if len(report.Drifted) > 0 || len(report.NewTools) > 0 || report.MandateExpired {
+	if len(report.Drifted) > 0 || len(report.NewTools) > 0 || report.MandateExpired || (report.RecertDue != nil && *report.RecertDue) {
 		return 1
 	}
 	return 0
@@ -4773,7 +4801,11 @@ func writeShadowReportOnExpiry(wrapper *MCPWrapper, stderr io.Writer, alreadyWri
 	return true
 }
 
-// startShadowExpiryTimer polls on a 30s tick and writes the shadow
+// shadowTimerInterval is the expiry poll period (var so tests can
+// shorten it; production default 30s).
+var shadowTimerInterval = 30 * time.Second
+
+// startShadowExpiryTimer polls on a tick and writes the shadow
 // report when expiry passes (serve entrypoints only; the library
 // constructor deliberately writes nothing).
 func startShadowExpiryTimer(wrapper *MCPWrapper, stderr io.Writer) {
@@ -4781,7 +4813,7 @@ func startShadowExpiryTimer(wrapper *MCPWrapper, stderr io.Writer) {
 		return
 	}
 	go func() {
-		ticker := time.NewTicker(30 * time.Second)
+		ticker := time.NewTicker(shadowTimerInterval)
 		defer ticker.Stop()
 		written := false
 		for range ticker.C {

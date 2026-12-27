@@ -212,8 +212,15 @@ def ecdsa_verify(pubkey_pem, message, der_signature_b64url):
 
 # --- per-entry verification ---------------------------------------------
 
+def verify_receipt(receipt, keys):
+    return _verify_receipt_body(receipt, keys)
+
+
 def verify_entry(entry, keys):
-    receipt = entry['receipt']
+    return _verify_receipt_body(entry['receipt'], keys)
+
+
+def _verify_receipt_body(receipt, keys):
     body = receipt_body(receipt)
     canonical_bytes = canonical(body).encode('utf-8')
     expected_id = 'rcp_' + hashlib.sha256(canonical_bytes).hexdigest()
@@ -242,10 +249,88 @@ def verify_entry(entry, keys):
     return {'verified': False, 'verdict': 'invalid'}
 
 
+def _exit_for(verdicts):
+    if any(v['verdict'] == 'invalid' for v in verdicts):
+        return 1
+    if any(v['verdict'] == 'valid_primary_pq_pending' for v in verdicts):
+        return 3
+    return 0
+
+
+def _load_keys(path):
+    with open(path, 'r', encoding='utf-8') as fh:
+        return json.load(fh).get('keys') or {}
+
+
+def _mode_receipt(receipt_path, keys):
+    with open(receipt_path, 'r', encoding='utf-8') as fh:
+        receipt = json.load(fh)
+    if isinstance(receipt, dict) and 'receipt' in receipt and 'signature' not in receipt:
+        receipt = receipt['receipt']
+    got = verify_receipt(receipt, keys)
+    print('receipt %s verified=%s verdict=%s' % (
+        receipt.get('id'), got['verified'], got['verdict']))
+    return _exit_for([got])
+
+
+def _mode_bundle(bundle_dir, keys):
+    path = os.path.join(bundle_dir, 'receipts.jsonl')
+    verdicts = []
+    prev_id = None
+    with open(path, 'r', encoding='utf-8') as fh:
+        lines = [ln for ln in fh.read().splitlines() if ln.strip()]
+    for i, line in enumerate(lines):
+        receipt = json.loads(line)
+        got = verify_receipt(receipt, keys)
+        if prev_id is not None and receipt.get('prev_hash') != prev_id:
+            got = {'verified': False, 'verdict': 'invalid'}
+            print('receipt[%d] %s verdict=invalid (prev_hash linkage mismatch)' % (i, receipt.get('id')))
+        else:
+            print('receipt[%d] %s verified=%s verdict=%s' % (
+                i, receipt.get('id'), got['verified'], got['verdict']))
+        verdicts.append(got)
+        prev_id = receipt.get('id')
+    print('second-verifier bundle: %d receipts' % len(verdicts))
+    return _exit_for(verdicts)
+
+
 def main(argv):
     default = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            '..', '..', 'testdata', 'p20-receipt-vectors.json')
-    path = argv[1] if len(argv) > 1 else default
+    args = argv[1:]
+    mode = None
+    mode_path = None
+    keys_path = default
+    positional = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ('--receipt', '--bundle'):
+            mode = arg[2:]
+            i += 1
+            if i >= len(args):
+                print('second-verifier: %s requires a path' % arg)
+                return 1
+            mode_path = args[i]
+        elif arg == '--keys':
+            i += 1
+            if i >= len(args):
+                print('second-verifier: --keys requires a path')
+                return 1
+            keys_path = args[i]
+        else:
+            positional.append(arg)
+        i += 1
+    if mode is not None:
+        try:
+            keys = _load_keys(keys_path)
+            if mode == 'receipt':
+                return _mode_receipt(mode_path, keys)
+            return _mode_bundle(mode_path, keys)
+        except Exception as exc:
+            print('second-verifier: %s mode failed: %s' % (mode, exc))
+            return 1
+    path = positional[0] if positional else default
     try:
         with open(path, 'r', encoding='utf-8') as fh:
             doc = json.load(fh)

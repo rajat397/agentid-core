@@ -1,5 +1,11 @@
 # Real-world usability gaps — from toy to adoptable
 
+> **Historical audit (2026-12-27).** R1–R10 below were subsequently
+> implemented slice-by-slice (see dated entries in
+> `docs/LIMITATIONS.md`); present-tense "missing" claims in R3/R4/R6/
+> R7/R8 sections are superseded there. Remaining externals: R4c/R9d
+> stranger drills, R10 production pilot, R5b operator choice.
+
 **Frame.** "Usable for real" means: a team that did not write this code can
 adopt the gate, keep its policy true while their workflow changes weekly,
 survive an incident/change drill, and prove decisions to an auditor —

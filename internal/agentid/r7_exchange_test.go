@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -78,5 +79,107 @@ func TestBrokerExchangeLeaseCappedByTokenExpiry(t *testing.T) {
 	if _, err := broker3.IssueWithBindingExchanged(context.Background(),
 		"meta-ads", "ad.credit.purchase", "TOKEN_A", time.Minute, binding); err == nil {
 		t.Fatal("exchanged issue without provider must refuse")
+	}
+}
+
+// P1-1 falsifier: gate issuance goes through the exchange provider
+// when configured — the downstream sees the exchanged token, never
+// the static provider secret, and the recorded lease is exchanged.
+func TestGateExchangedLeaseReachesDownstream(t *testing.T) {
+	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"access_token":"gate-exchanged-tok","expires_in":120}`)
+	}))
+	defer tokenServer.Close()
+	var gotAuth string
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer downstream.Close()
+	t.Setenv("EXCH_CLIENT_SECRET", "client-secret-value")
+	wrapper := brokerTestWrapper(t, downstream.URL)
+	wrapper.config.Broker.Exchange = &TokenExchangeProvider{
+		TokenURL: tokenServer.URL, ClientID: "cid", SecretEnv: "EXCH_CLIENT_SECRET",
+	}
+	rebuilt, err := NewMCPWrapper(wrapper.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := rebuilt.HandleRPC(context.Background(), map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "purchase", "arguments": map[string]any{"amount": 100, "currency": "USD"}},
+	})
+	if AsMap(resp["error"]) != nil {
+		t.Fatalf("exchanged gated call denied: %v", resp["error"])
+	}
+	if gotAuth != "Bearer gate-exchanged-tok" {
+		t.Fatalf("downstream Authorization = %q, want exchanged token (static secret must not be used)", gotAuth)
+	}
+	leases := rebuilt.config.Broker.Leases()
+	if len(leases) == 0 || !leases[0].Exchanged {
+		t.Fatalf("recorded lease must be exchanged: %+v", leases)
+	}
+}
+
+type blockingExchanger struct {
+	release chan struct{}
+	calls   atomic.Int32
+	secret  string
+}
+
+func (e *blockingExchanger) ExchangeSecret(ctx context.Context, credentialEnv string) (string, time.Duration, error) {
+	if e.calls.Add(1) == 1 {
+		return e.secret, time.Minute, nil
+	}
+	<-e.release
+	return e.secret, time.Minute, nil
+}
+
+// P3-9 falsifier: re-exchange HTTP runs outside the broker lock — a
+// RevokeSystem issued while exchange is in flight completes without
+// waiting for the token endpoint, and the in-flight resolve then
+// fails as revoked instead of returning the secret.
+func TestBrokerReexchangeOutsideLock(t *testing.T) {
+	now := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	broker := NewLeaseBroker(func(env string) (string, error) { return "static", nil })
+	broker.now = func() time.Time { return now }
+	exchanger := &blockingExchanger{release: make(chan struct{}), secret: "exchanged-tok"}
+	broker.Exchange = exchanger
+	binding := LeaseBinding{Kind: "envelope", Value: "digest-x"}
+	lease, err := broker.IssueWithBindingExchanged(context.Background(), "sys", "act", "TOKEN", time.Minute, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate restart: secret no longer resolved in memory.
+	broker.mu.Lock()
+	broker.leases[lease.ID].secretResolved = false
+	broker.leases[lease.ID].secret = ""
+	broker.mu.Unlock()
+	resolveDone := make(chan error, 1)
+	go func() {
+		_, err := broker.SecretForBinding(lease.ID, lease.Action, binding)
+		resolveDone <- err
+	}()
+	// Exchange (call 2) is now blocked inside the HTTP-equivalent;
+	// RevokeSystem must complete promptly (lock not held).
+	revokeDone := make(chan struct{})
+	go func() {
+		_ = broker.RevokeSystem("sys")
+		close(revokeDone)
+	}()
+	select {
+	case <-revokeDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("RevokeSystem blocked behind in-flight exchange (lock held during HTTP)")
+	}
+	close(exchanger.release)
+	select {
+	case err := <-resolveDone:
+		if err == nil {
+			t.Fatal("resolve after revoke during exchange must fail")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("resolve did not return after exchange release")
 	}
 }

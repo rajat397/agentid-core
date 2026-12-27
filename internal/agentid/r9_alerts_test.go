@@ -186,3 +186,27 @@ func TestApprovalEscalationReachesDeputy(t *testing.T) {
 		t.Fatalf("deputy notification missing: %+v", spy.titles)
 	}
 }
+
+// P1-2 falsifier: aged-alert digests are stable across runs (age is
+// volatile and excluded), so dedupe suppresses run 2.
+func TestApprovalAgedDedupeStableAcrossRuns(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	requests := []ApprovalRequest{{ID: "apr_old", Status: "pending", ApproverRole: "sec-lead",
+		CreatedAt: now.Add(-2 * time.Hour).Format(timeLayout)}}
+	rules := map[string]ApprovalEscalationRule{"sec-lead": {TTL: time.Hour, DeputyRole: "ciso"}}
+	first := AgedPendingAlerts(requests, rules, now)
+	second := AgedPendingAlerts(requests, rules, now.Add(90*time.Second))
+	if len(first) != 1 || len(second) != 1 {
+		t.Fatalf("aged events: %v / %v", first, second)
+	}
+	if first[0].EvidenceDigest != second[0].EvidenceDigest {
+		t.Fatalf("aged digest must be stable across runs: %s vs %s", first[0].EvidenceDigest, second[0].EvidenceDigest)
+	}
+	state := &AlertState{Seen: map[string]string{}}
+	if got := FilterNewAlerts(first, state); len(got) != 1 {
+		t.Fatalf("run1 must emit, got %d", len(got))
+	}
+	if got := FilterNewAlerts(second, state); len(got) != 0 {
+		t.Fatalf("run2 must dedupe, got %d", len(got))
+	}
+}

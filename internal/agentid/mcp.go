@@ -1871,9 +1871,16 @@ type MCPConfigFile struct {
 	// BrokerSecretSource selects the secret provider ladder:
 	// "env" (default), "file" (BrokerSecretDir), "command"
 	// (BrokerSecretCommand), or "chain" (env + configured extras).
-	BrokerSecretSource  string `json:"broker_secret_source,omitempty"`
-	BrokerSecretDir     string `json:"broker_secret_dir,omitempty"`
-	BrokerSecretCommand string `json:"broker_secret_command,omitempty"`
+	BrokerSecretSource string `json:"broker_secret_source,omitempty"`
+	// Broker exchange (D-17): token_url set enables exchanged lease
+	// minting in the gate; client_id + secret_env (env var name for
+	// the client secret) are then required.
+	BrokerExchangeTokenURL  string `json:"broker_exchange_token_url,omitempty"`
+	BrokerExchangeClientID  string `json:"broker_exchange_client_id,omitempty"`
+	BrokerExchangeSecretEnv string `json:"broker_exchange_secret_env,omitempty"`
+	BrokerExchangeScope     string `json:"broker_exchange_scope,omitempty"`
+	BrokerSecretDir         string `json:"broker_secret_dir,omitempty"`
+	BrokerSecretCommand     string `json:"broker_secret_command,omitempty"`
 	// Vault settings for broker_secret_source=vault (token from
 	// the VAULT_TOKEN env var at resolve time, never from this file).
 	BrokerSecretVaultAddr   string `json:"broker_secret_vault_addr,omitempty"`
@@ -2216,6 +2223,17 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 			config.Broker = NewLeaseBrokerWithDir(file.BrokerDir, provider)
 		} else {
 			config.Broker = NewLeaseBroker(provider)
+		}
+		if file.BrokerExchangeTokenURL != "" {
+			if file.BrokerExchangeClientID == "" || file.BrokerExchangeSecretEnv == "" {
+				return nil, fmt.Errorf("broker_exchange_token_url requires broker_exchange_client_id and broker_exchange_secret_env")
+			}
+			config.Broker.Exchange = &TokenExchangeProvider{
+				TokenURL:  file.BrokerExchangeTokenURL,
+				ClientID:  file.BrokerExchangeClientID,
+				SecretEnv: file.BrokerExchangeSecretEnv,
+				Scope:     file.BrokerExchangeScope,
+			}
 		}
 	}
 	if file.ApprovalDir != "" {
@@ -3169,7 +3187,7 @@ func (w *MCPWrapper) appendAttestationBindingsLocked(bindings []AttestationBindi
 	// D-05 inline compaction: past the size threshold, run the startup
 	// rewrite-only-live compaction now instead of waiting for restart.
 	if info, err := os.Stat(w.attFile); err == nil && info.Size() > attestationCompactionThreshold {
-		return w.loadAttestationBindings()
+		return w.loadAttestationBindingsLocked()
 	}
 	return nil
 }
@@ -3178,7 +3196,25 @@ func (w *MCPWrapper) appendAttestationBindingsLocked(bindings []AttestationBindi
 // restarts (R6/D-05): appends past it trigger inline compaction.
 const attestationCompactionThreshold = 256 << 10
 
+// loadAttestationBindings loads under the cross-process file lock
+// (P2-3): startup compaction rewrites by rename, which must not race
+// a peer replica appending under the same lock (D-04). The locked
+// internal form serves the append-path compaction, where the caller
+// already holds the lock (flock is not re-entrant across file
+// descriptions in one process and would deadlock).
 func (w *MCPWrapper) loadAttestationBindings() error {
+	if w.attFile == "" {
+		return nil
+	}
+	unlock, err := w.lockAttestationBindingsFile()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return w.loadAttestationBindingsLocked()
+}
+
+func (w *MCPWrapper) loadAttestationBindingsLocked() error {
 	if w.attFile == "" {
 		return nil
 	}
@@ -3361,7 +3397,13 @@ func (w *MCPWrapper) resolveCredential(mapping ToolMapping, action map[string]an
 				actions = append(actions, tool.Action)
 			}
 		}
-		lease, err := w.config.Broker.IssueSessionWithBinding(mapping.System, actions, mapping.CredentialEnv, ttl, binding)
+		var lease Lease
+		var err error
+		if w.config.Broker.Exchange != nil {
+			lease, err = w.config.Broker.IssueSessionWithBindingExchanged(context.Background(), mapping.System, actions, mapping.CredentialEnv, ttl, binding)
+		} else {
+			lease, err = w.config.Broker.IssueSessionWithBinding(mapping.System, actions, mapping.CredentialEnv, ttl, binding)
+		}
 		if err != nil {
 			return "", "", err
 		}
@@ -3382,7 +3424,12 @@ func (w *MCPWrapper) resolveCredential(mapping ToolMapping, action map[string]an
 		return "", "", err
 	}
 	binding := LeaseBinding{Kind: "envelope", Value: digest}
-	lease, err := w.config.Broker.IssueWithBinding(mapping.System, mapping.Action, mapping.CredentialEnv, ttl, binding)
+	var lease Lease
+	if w.config.Broker.Exchange != nil {
+		lease, err = w.config.Broker.IssueWithBindingExchanged(context.Background(), mapping.System, mapping.Action, mapping.CredentialEnv, ttl, binding)
+	} else {
+		lease, err = w.config.Broker.IssueWithBinding(mapping.System, mapping.Action, mapping.CredentialEnv, ttl, binding)
+	}
 	if err != nil {
 		return "", "", err
 	}

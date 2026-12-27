@@ -48,9 +48,9 @@ func TestReputationDenyWithAppeal(t *testing.T) {
 	}
 	tampered := *file
 	tampered.Entries = append(append([]ReputationEntry{}, file.Entries...),
-		ReputationEntry{Pattern: "good-pkg", Kind: "package", Verdict: "allow"})
-	if err := VerifyReputationFile(&tampered, string(pub)); err == nil {
-		t.Fatal("tampered reputation file must fail verification")
+		ReputationEntry{Pattern: "good-pkg", Kind: "package", Verdict: "allow", Version: "1.0.0", ExpiresAt: "2999-01-01T00:00:00Z"})
+	if err := VerifyReputationFile(&tampered, string(pub)); err == nil || !strings.Contains(err.Error(), "signature invalid") {
+		t.Fatalf("shape-valid tamper must fail at signature verification, got %v", err)
 	}
 
 	var calls atomic.Int64
@@ -103,5 +103,52 @@ func TestReputationDenyWithAppeal(t *testing.T) {
 	// Unlisted package passes.
 	if resp := call(4, "good-pkg@1.0.0"); AsMap(resp["result"]) == nil {
 		t.Fatalf("unlisted package must pass: %+v", resp)
+	}
+}
+
+// P2-4 falsifiers: unversioned exceptions refuse to sign; entry kind
+// is enforced at match time (a package-kind deny cannot match a URL
+// candidate and vice versa).
+func TestReputationExceptionShapeAndKind(t *testing.T) {
+	signer, _ := newSigner(t, "repkey2")
+	unversioned := &ReputationFile{SchemaVersion: 1, Entries: []ReputationEntry{
+		{Pattern: "evil-pkg", Kind: "package", Verdict: "allow", ExpiresAt: "2999-01-01T00:00:00Z"},
+	}}
+	if err := SignReputationFile(unversioned, signer); err == nil {
+		t.Fatal("unversioned allow exception must refuse to sign")
+	}
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	file := &ReputationFile{SchemaVersion: 1, Entries: []ReputationEntry{
+		{Pattern: "https://bad.example/x", Kind: "package", Verdict: "deny"},
+		{Pattern: "https://bad.example/*", Kind: "url", Verdict: "deny"},
+	}}
+	if denied, _ := file.ReputationDenied([]string{"https://bad.example/x"}, now); !denied {
+		t.Fatal("url-kind deny must match URL candidate")
+	}
+	onlyPkgKind := &ReputationFile{SchemaVersion: 1, Entries: []ReputationEntry{
+		{Pattern: "https://bad.example/x", Kind: "package", Verdict: "deny"},
+	}}
+	if denied, _ := onlyPkgKind.ReputationDenied([]string{"https://bad.example/x"}, now); denied {
+		t.Fatal("package-kind deny must not match a URL candidate")
+	}
+}
+
+// P3-11 falsifier: trailing data after the reputation document fails load.
+func TestReputationTrailingDataRejected(t *testing.T) {
+	signer, pub := newSigner(t, "repkey3")
+	file := &ReputationFile{SchemaVersion: 1, Entries: []ReputationEntry{
+		{Pattern: "evil-pkg", Kind: "package", Verdict: "deny"},
+	}}
+	if err := SignReputationFile(file, signer); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(file)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "reputation.json")
+	if err := os.WriteFile(path, append(data, []byte("{}")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadReputationFile(path, map[string]string{file.Signature.Kid: string(pub)}); err == nil {
+		t.Fatal("trailing data after reputation document must fail load")
 	}
 }

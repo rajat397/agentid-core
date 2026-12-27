@@ -1,7 +1,6 @@
 package agentid
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -76,7 +75,7 @@ func CheckPilotBundle(dir string) PilotVerdict {
 		return verdict
 	}
 	var manifest PilotEvidenceManifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
+	if err := DecodeJSONInto(data, &manifest); err != nil {
 		verdict.Errors = append(verdict.Errors, fmt.Sprintf("manifest.json parse: %v", err))
 		return verdict
 	}
@@ -92,6 +91,12 @@ func CheckPilotBundle(dir string) PilotVerdict {
 	}
 	if manifest.Hosts <= 0 {
 		fail("hosts must be positive, got %d", manifest.Hosts)
+	}
+	if manifest.BinaryVersion == "" {
+		fail("binary_version is required")
+	}
+	if manifest.DeploymentShape == "" {
+		fail("deployment_shape is required")
 	}
 	if manifest.EvidenceKind != "synthetic" && manifest.EvidenceKind != "production" {
 		fail("evidence_kind %q must be synthetic or production", manifest.EvidenceKind)
@@ -115,7 +120,12 @@ func CheckPilotBundle(dir string) PilotVerdict {
 			continue
 		}
 		artifactDigests[artifact.SHA256] = true
-		content, err := readBoundedFile(filepath.Join(dir, artifact.Path), maxBundleBytes)
+		artifactPath, pathErr := pilotArtifactPath(dir, artifact.Path)
+		if pathErr != nil {
+			fail("%s %v", prefix, pathErr)
+			continue
+		}
+		content, err := readBoundedFile(artifactPath, maxBundleBytes)
 		if err != nil {
 			fail("%s %s: %v", prefix, artifact.Path, err)
 			continue
@@ -147,4 +157,21 @@ func CheckPilotBundle(dir string) PilotVerdict {
 	verdict.Synthetic = anySynthetic || manifest.EvidenceKind == "synthetic"
 	verdict.Valid = len(verdict.Errors) == 0
 	return verdict
+}
+
+// pilotArtifactPath confines artifact paths to the bundle directory
+// (producer-supplied bundles are untrusted input to the checker).
+func pilotArtifactPath(dir, artifactPath string) (string, error) {
+	if artifactPath == "" || filepath.IsAbs(artifactPath) {
+		return "", fmt.Errorf("artifact path %q must be a relative in-bundle path", artifactPath)
+	}
+	joined := filepath.Join(dir, artifactPath)
+	rel, err := filepath.Rel(filepath.Clean(dir), joined)
+	if err != nil {
+		return "", fmt.Errorf("artifact path %q: %w", artifactPath, err)
+	}
+	if rel == ".." || len(rel) >= 3 && rel[:3] == "../" {
+		return "", fmt.Errorf("artifact path %q escapes the bundle", artifactPath)
+	}
+	return joined, nil
 }

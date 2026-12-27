@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -55,6 +56,21 @@ func TestIncidentDrillTimed(t *testing.T) {
 		if _, _, err := CompileMandate(filepath.Join(outDir, "mandate.draft.json"),
 			filepath.Join(outDir, "tools.draft.json"), filepath.Join(dir, "compiled")); err != nil {
 			t.Fatalf("compile step: %v", err)
+		}
+	})
+	// (3b) Enforce: the compiled draft gate decides a call (receipt minted).
+	step("load+decide compiled gate", func() {
+		wrapper, err := LoadMCPWrapper(filepath.Join(dir, "compiled", "mcp.json"))
+		if err != nil {
+			t.Fatalf("load compiled gate: %v", err)
+		}
+		request, _ := DecodeJSON(MCPRequestJSON(1, "purchase_ads", map[string]any{"account": "a", "amount": 1, "currency": "USD"}))
+		resp := wrapper.HandleRPC(context.Background(), AsMap(request))
+		if AsMap(resp["result"]) == nil && AsMap(resp["error"]) == nil {
+			t.Fatalf("compiled gate must decide: %+v", resp)
+		}
+		if len(wrapper.ledger.Receipts) == 0 {
+			t.Fatal("compiled gate minted no receipt")
 		}
 	})
 	// (4) Kill-switch activate + reenable (distinct pinned keys).

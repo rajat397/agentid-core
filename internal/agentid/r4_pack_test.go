@@ -55,6 +55,17 @@ func TestPackDigestFlowsToReceipt(t *testing.T) {
 	if !found {
 		t.Fatalf("no receipt carries pack_digest %s: %+v", digest, wrapper.ledger.Receipts[len(wrapper.ledger.Receipts)-1].Decision)
 	}
+	// Denial-append path (unknown tool) also carries the stamp.
+	before := len(wrapper.ledger.Receipts)
+	denialReq, _ := DecodeJSON(MCPRequestJSON(2, "no_such_tool", map[string]any{}))
+	_ = wrapper.HandleRPC(context.Background(), AsMap(denialReq))
+	if len(wrapper.ledger.Receipts) <= before {
+		t.Fatal("unknown-tool denial minted no receipt")
+	}
+	last := wrapper.ledger.Receipts[len(wrapper.ledger.Receipts)-1]
+	if stringField(last.Decision, "pack_digest") != digest {
+		t.Fatalf("denial-path receipt missing pack_digest: %v", last.Decision)
+	}
 	// Invalid digest shapes refuse at compile instead of stamping junk.
 	if _, _, err := CompileMandateWithOptions(mandatePath, toolsPath, t.TempDir(), CompileOptions{PackDigest: "not-a-digest"}); err == nil {
 		t.Fatal("malformed pack digest must refuse compile")

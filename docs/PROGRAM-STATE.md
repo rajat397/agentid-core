@@ -212,7 +212,7 @@ unsolved. Pairs with option 8 (contextual scope: dynamic labels catch
 letter-allowed but session-wrong calls; Purpose/DataClasses are
 declared, not per-call enforced context today).
 
-## Current task — real-world gaps: design + exhaustive implementation (2026-12-27)
+## Current task — real-world gaps: design + exhaustive implementation (2026-12-27) — SUPERSEDED by the batch checkpoints below (kept as the dispatch record)
 
 - Task: `docs/REAL-WORLD-GAPS.md` R1–R10 + invariants I1–I10 saved;
   operator directed: design-agent pass over the new fixes/features,

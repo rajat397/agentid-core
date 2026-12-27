@@ -9,6 +9,14 @@ permissions:
   contents: read
 
 jobs:
+  second-verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python second verifier vs P20 vectors (R8)
+        run: |
+          python3 tools/second-verifier/verify.py && exit 0 || test $? -eq 3
+
   optional-spire:
     runs-on: ubuntu-latest
     steps:

@@ -25,11 +25,18 @@ type AlertEvent struct {
 }
 
 func alertEvent(kind, role, subject, detail string, now time.Time) AlertEvent {
+	return alertEventWithDigest(kind, role, subject, detail, detail, now)
+}
+
+// alertEventWithDigest digests digestDetail instead of detail, for
+// events whose human detail carries volatile values (e.g. age) that
+// must not defeat dedupe across runs.
+func alertEventWithDigest(kind, role, subject, detail, digestDetail string, now time.Time) AlertEvent {
 	e := AlertEvent{
 		Kind: kind, Role: role, Subject: subject, Detail: detail,
 		DetectedAt: now.UTC().Format(timeLayout),
 	}
-	e.EvidenceDigest = DigestSHA256([]byte(kind + "|" + role + "|" + subject + "|" + detail))
+	e.EvidenceDigest = DigestSHA256([]byte(kind + "|" + role + "|" + subject + "|" + digestDetail))
 	return e
 }
 
@@ -253,7 +260,8 @@ func AgedPendingAlerts(requests []ApprovalRequest, rules map[string]ApprovalEsca
 			continue
 		}
 		detail := fmt.Sprintf("role=%s deputy=%s age=%s ttl=%s", req.ApproverRole, rule.DeputyRole, age.Round(time.Second), rule.TTL)
-		events = append(events, alertEvent("approval_aged", rule.DeputyRole, req.ID, detail, now))
+		stableDetail := fmt.Sprintf("role=%s deputy=%s ttl=%s", req.ApproverRole, rule.DeputyRole, rule.TTL)
+		events = append(events, alertEventWithDigest("approval_aged", rule.DeputyRole, req.ID, detail, stableDetail, now))
 	}
 	sort.Slice(events, func(i, j int) bool { return events[i].Subject < events[j].Subject })
 	return events

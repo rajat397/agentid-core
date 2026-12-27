@@ -269,20 +269,43 @@ func (b *LeaseBroker) resolveLocked(rec *leaseRecord) (string, error) {
 	if rec.lease.Exchanged && b.Exchange == nil {
 		return "", errors.New("exchanged lease requires an exchange provider to resolve")
 	}
-	if !rec.secretResolved {
-		var secret string
-		var err error
-		if rec.lease.Exchanged {
-			secret, _, err = b.Exchange.ExchangeSecret(context.Background(), rec.credentialEnv)
-		} else {
-			secret, err = b.provider(rec.credentialEnv)
-		}
+	if rec.secretResolved {
+		return rec.secret, nil
+	}
+	if rec.lease.Exchanged {
+		// P3-9: the exchange HTTP call must not run under b.mu (callers
+		// hold it; a slow token endpoint would head-of-line block every
+		// broker op). Drop the lock for the exchange, then re-verify
+		// the record under lock before caching (double-check).
+		leaseID, credentialEnv := rec.lease.ID, rec.credentialEnv
+		b.mu.Unlock()
+		secret, _, err := b.Exchange.ExchangeSecret(context.Background(), credentialEnv)
+		b.mu.Lock()
 		if err != nil {
 			return "", err
 		}
-		rec.secret = secret
-		rec.secretResolved = true
+		current, ok := b.leases[leaseID]
+		if !ok || current == nil {
+			return "", errors.New("lease changed during exchange")
+		}
+		if current.lease.Revoked || b.revoked[current.lease.System] {
+			return "", errors.New("lease revoked")
+		}
+		if !b.now().Before(current.lease.ExpiresAt) {
+			return "", errors.New("lease expired")
+		}
+		if !current.secretResolved {
+			current.secret = secret
+			current.secretResolved = true
+		}
+		return current.secret, nil
 	}
+	secret, err := b.provider(rec.credentialEnv)
+	if err != nil {
+		return "", err
+	}
+	rec.secret = secret
+	rec.secretResolved = true
 	return rec.secret, nil
 }
 
@@ -433,28 +456,64 @@ func (b *LeaseBroker) IssueWithBinding(system, action, credentialEnv string, ttl
 }
 
 // IssueSessionWithBinding is IssueSession with an explicit session binding.
-func (b *LeaseBroker) IssueSessionWithBinding(system string, actions []string, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
+func (b *LeaseBroker) validateSessionLease(actions []string) ([]string, error) {
 	if b.SessionScope == "per_call" {
-		return Lease{}, errors.New("session lease refused: mandate session scope is per_call")
+		return nil, errors.New("session lease refused: mandate session scope is per_call")
 	}
 	if b.SessionScope != "" && b.SessionScope != "session" && b.SessionScope != "task" {
-		return Lease{}, fmt.Errorf("session lease refused: unknown mandate session scope %q", b.SessionScope)
+		return nil, fmt.Errorf("session lease refused: unknown mandate session scope %q", b.SessionScope)
 	}
 	if len(actions) == 0 {
-		return Lease{}, errors.New("session lease needs at least one action")
+		return nil, errors.New("session lease needs at least one action")
 	}
 	seen := map[string]bool{}
 	uniq := make([]string, 0, len(actions))
 	for _, a := range actions {
 		if a == "" {
-			return Lease{}, errors.New("session lease action must be non-empty")
+			return nil, errors.New("session lease action must be non-empty")
 		}
 		if !seen[a] {
 			seen[a] = true
 			uniq = append(uniq, a)
 		}
 	}
+	return uniq, nil
+}
+
+func (b *LeaseBroker) IssueSessionWithBinding(system string, actions []string, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
+	uniq, err := b.validateSessionLease(actions)
+	if err != nil {
+		return Lease{}, err
+	}
 	return b.issueBoundLocked(system, uniq[0], uniq, credentialEnv, ttl, binding)
+}
+
+// IssueSessionWithBindingExchanged is the session form of
+// IssueWithBindingExchanged (R7 slice b wired into the gate): same
+// validation, exchange-first secret resolution, TTL min-cap.
+func (b *LeaseBroker) IssueSessionWithBindingExchanged(ctx context.Context, system string, actions []string, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
+	uniq, err := b.validateSessionLease(actions)
+	if err != nil {
+		return Lease{}, err
+	}
+	if err := b.validateBoundIssue(system, uniq[0], ttl, binding); err != nil {
+		return Lease{}, err
+	}
+	if b.Exchange == nil {
+		return Lease{}, errors.New("exchanged lease refused: no exchange provider configured")
+	}
+	secret, expiresIn, err := b.Exchange.ExchangeSecret(ctx, credentialEnv)
+	if err != nil {
+		return Lease{}, err
+	}
+	if expiresIn > 0 && ttl > expiresIn {
+		ttl = expiresIn
+	}
+	ttl = b.effectiveTTL(ttl)
+	if err := b.checkStatus(); err != nil {
+		return Lease{}, err
+	}
+	return b.mintBoundLocked(system, uniq[0], uniq, credentialEnv, ttl, binding, secret, true)
 }
 
 // IssueSession records one lease covering multiple actions on a system,

@@ -86,7 +86,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   taintLoadErr mutex-guarded + concurrent race test; CLI exit-code
   falsifiers added (steward report/draft, doctor --alerts, refused-
   config scope stamp, digest-binding check). R1b remainders:
-  sign→decide E2E closed 2026-12-27 (`TestStewardDraftCompiles` loads
+  compile→decide E2E closed 2026-12-27 (relabelled per re-review
+  P2-6: the test compiles the unsigned draft through the default
+  path — signed-compile itself is covered by the P1 widening suite;
+  `TestStewardDraftCompiles` loads
   the compiled bundle as a gate and decides a drafted-tool call);
   simulate summary + recert-due closed same day (`steward draft
   --sink` embeds the replay summary via the shared
@@ -119,11 +122,28 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   request/grant/activate/review/close through shipped CLIs with
   per-step elapsed logged (reported, not asserted); fixture operator
   only — stranger-with-a-clock remains external evidence (R10).
+- Batch-2 adversarial fixes 2026-12-27 (PARTIAL review: 2×P1/4×P2/6×P3;
+  operator confirmed fix-all): exchange leases wired through config
+  (`broker_exchange_*`) into both gate issuance paths with gated-call
+  E2E falsifier (downstream sees exchanged token, never static);
+  approval_aged dedupe digest excludes volatile age; startup bindings
+  load/compaction under the cross-process lock (Windows: fail-closed
+  by unsupported lock); reputation exceptions require version pins
+  and entry Kind is enforced at match time; R8 live receipt/bundle
+  modes + CI job + parity README; steward recert-due joins the
+  exit-1 predicate; broker re-exchange runs outside the mutex
+  (double-check); pilot checker confines artifact paths + strict
+  decode + identity fields; reputation decoders reject trailing
+  data; steward draft stages to a temp dir (failures never poison
+  the output dir); stale still-open labels annotated superseded.
+  Still open: R5b operator choice, R4c/R9d stranger drills + R10
+  production pilot (external), steward recert-store view.
 - R1 slice c shipped 2026-12-27: `steward draft --child-window DUR`
   writes `mandate.child.json` — the time-boxed attenuated variant
   (new-tool grants only, one UTC window), lattice-verified against
-  the slice-b draft via `Attenuate` before emission. Still open in
-  R1: simulate summary + recert-due date in the steward report.
+  the slice-b draft via `Attenuate` before emission. (R1 simulate
+  summary + recert-due subsequently closed the same day; see entries
+  above.)
 - R8 slice a shipped 2026-12-27: stdlib-only Python second verifier
   (`tools/second-verifier/verify.py`) independently reproduces all
   four P20 receipt verdicts (canonical JSON mirroring `canon.go`,
@@ -172,9 +192,9 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   `compile --pack-digest sha256:...` (validated shape) stamps
   `pack_digest` into mcp.json; gate carries it onto every receipt
   decision (Act + denial paths). Operator supplies the digest from
-  the applied pack's PACK-DIGEST file at compile time. Still open:
-  R4a projections-from-import, R4c timed cold-start drill (external
-  evidence under R10).
+  the applied pack's PACK-DIGEST file at compile time. (R4a shipped
+  same day, entry above; R4c timed cold-start drill remains external
+  evidence under R10.)
 - R3 slice d shipped 2026-12-27: `approval_escalation` file config
   (per-role `{ttl, deputy_role, webhook_env}`, validated at load:
   positive TTL + deputy required); `doctor --alerts` lists aged
@@ -182,7 +202,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   pushes survivors (post-dedupe) via Slack webhook when the role's
   env var is set (best-effort, stderr on failure). Pull-first only —
   no serve-mode escalation timer (doctor + operator scheduler is the
-  loop, labelled). Still open: R9d timed drills, R1c, R4, R7, R8, R10.
+  loop, labelled). (R9d/R1c/R4/R7/R8 since shipped; R10a shipped,
+  production pilot external — see entries above.)
 - Re-review fixes 2026-12-27 (N1–N4, operator-confirmed): verdict
   rendering fixed (`require_approval` in `hasApprovalObligation` →
   `approval_required`, falsifier asserts ReasonCode); six sub-branch
@@ -191,8 +212,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   normalize, concurrent-persist race); steward draft deep-copies
   Permissions before appending grants; stale D-06/D-19 present-tense
   labels annotated historical in LIMITATIONS/IMPLEMENTATION/
-  REAL-WORLD-GAPS. Still open overall: R1c, R8, R9d, R10 pilot
-  production (external); R1b simulate/recert remainders above.
+  REAL-WORLD-GAPS. (Superseded: R1c/R8/R9d/R1b remainders since
+  shipped; only external-evidence items remain open.)
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product
