@@ -3096,8 +3096,20 @@ func (w *MCPWrapper) appendAttestationBindingsLocked(bindings []AttestationBindi
 	if err != nil {
 		return err
 	}
-	return writeAttestationBatch(f, buf.Bytes(), origSize)
+	if err := writeAttestationBatch(f, buf.Bytes(), origSize); err != nil {
+		return err
+	}
+	// D-05 inline compaction: past the size threshold, run the startup
+	// rewrite-only-live compaction now instead of waiting for restart.
+	if info, err := os.Stat(w.attFile); err == nil && info.Size() > attestationCompactionThreshold {
+		return w.loadAttestationBindings()
+	}
+	return nil
 }
+
+// attestationCompactionThreshold bounds bindings-file growth between
+// restarts (R6/D-05): appends past it trigger inline compaction.
+const attestationCompactionThreshold = 256 << 10
 
 func (w *MCPWrapper) loadAttestationBindings() error {
 	if w.attFile == "" {

@@ -93,8 +93,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   containment — shared attestation bindings serialise across
   processes via OS file lock held across re-read/merge/append in
   `commitAttestations` (two-replica falsifier passes; labelled
-  synthetic/local one-host, multi-host CAS remains D4-deferred).
-  Still open: R6c D-05 inline compaction, R6d D-16 shadow timer.
+  synthetic/local one-host, multi-host CAS remains D4-deferred);
+  D-05 inline compaction past 256KiB reuses the startup
+  rewrite-only-live path at append time (falsifier
+  `TestBindingsCompactionKeepsLive`). Still open: R6d D-16 shadow timer.
 - R9 slice b shipped 2026-12-27: `doctor --alerts --sink DIR
   --deny-spike-threshold N [--deny-spike-tail N]` fires `deny_spike`
   when denied receipts in the sink tail reach the operator threshold

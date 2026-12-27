@@ -62,3 +62,35 @@ func TestTwoReplicaSharedBindings(t *testing.T) {
 		t.Fatal("cross-replica conflicting commit must refuse")
 	}
 }
+
+// R6/D-05 falsifier: appending past the size threshold compacts inline
+// — expired lines are rewritten away, live bindings survive.
+func TestBindingsCompactionKeepsLive(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bindings.jsonl")
+	var sb strings.Builder
+	for i := 0; i < 3000; i++ {
+		sb.WriteString(`{"digest":"old` + strings.Repeat("x", 8) + `","nonce":"oldn","delegation_id":"d","expires_at":"2020-01-01T00:00:00Z"}` + "\n")
+	}
+	if err := os.WriteFile(path, []byte(sb.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Stat(path)
+	w := &MCPWrapper{attFile: path}
+	live := AttestationBinding{Digest: "live1", Nonce: "n1", DelegationID: "dlg1",
+		ExpiresAt: time.Now().Add(time.Hour)}
+	if err := w.appendAttestationBindingsLocked([]AttestationBinding{live}); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(path)
+	if after.Size() >= before.Size() {
+		t.Fatalf("compaction must shrink file: before=%d after=%d", before.Size(), after.Size())
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "live1") {
+		t.Fatalf("live binding lost in compaction:\n%s", data)
+	}
+	if strings.Contains(string(data), "2020-01-01") {
+		t.Fatalf("expired lines must be compacted away:\n%.200s", data)
+	}
+}
