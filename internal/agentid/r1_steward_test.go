@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -126,8 +127,26 @@ func TestStewardDraftCompiles(t *testing.T) {
 	if err := os.WriteFile(toolsPath, td, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := CompileMandate(mandatePath, toolsPath, filepath.Join(dir, "out")); err != nil {
+	outDir := filepath.Join(dir, "out")
+	if _, _, err := CompileMandate(mandatePath, toolsPath, outDir); err != nil {
 		t.Fatalf("steward draft must compile: %v", err)
+	}
+	// Sign→decide half of the R1b falsifier: the compiled draft bundle
+	// loads as a gate and decides a call to the newly granted tool U
+	// (receipt minted; approval-required is a decision, load failure
+	// is not). Signed-mandate compile is covered by the P1 widening
+	// suite; here the draft compiles through the default path.
+	wrapper, err := LoadMCPWrapper(filepath.Join(outDir, "mcp.json"))
+	if err != nil {
+		t.Fatalf("compiled draft must load as a gate: %v", err)
+	}
+	request, _ := DecodeJSON(MCPRequestJSON(1, "U", map[string]any{"ref": "r1"}))
+	resp := wrapper.HandleRPC(context.Background(), AsMap(request))
+	if AsMap(resp["result"]) == nil && AsMap(resp["error"]) == nil {
+		t.Fatalf("gate must decide the drafted tool call: %+v", resp)
+	}
+	if len(wrapper.ledger.Receipts) == 0 {
+		t.Fatal("decided call must mint a receipt")
 	}
 }
 

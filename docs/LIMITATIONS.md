@@ -85,9 +85,11 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   if the same taint_store_dir is reused — by design, labelled here);
   taintLoadErr mutex-guarded + concurrent race test; CLI exit-code
   falsifiers added (steward report/draft, doctor --alerts, refused-
-  config scope stamp, digest-binding check). R1b remainders still
-  open: simulate summary inside steward report, recert-due date in
-  report, sign→decide E2E falsifier.
+  config scope stamp, digest-binding check). R1b remainders:
+  sign→decide E2E closed 2026-12-27 (`TestStewardDraftCompiles` loads
+  the compiled bundle as a gate and decides a drafted-tool call);
+  still open: simulate summary inside steward report, recert-due
+  date in report.
 - R6 slices a–b shipped 2026-12-27: CI gains `optional-spire` job
   (D-13 partially resolved; commit-check still not a CI gate); D-04
   containment — shared attestation bindings serialise across
@@ -166,7 +168,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   normalize, concurrent-persist race); steward draft deep-copies
   Permissions before appending grants; stale D-06/D-19 present-tense
   labels annotated historical in LIMITATIONS/IMPLEMENTATION/
-  REAL-WORLD-GAPS. Still open overall: R9b-d, R1c, R3d, R4, R6–R8, R10.
+  REAL-WORLD-GAPS. Still open overall: R1c, R8, R9d, R10 pilot
+  production (external); R1b simulate/recert remainders above.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product
