@@ -60,6 +60,14 @@ ship are named so gaps are stated as *missing loops*, not missing parts.
 - Acceptance: cold-start falsifier — a non-author, from import-matrix
   drafts only, reaches first correct denial + verified receipt,
   timed, with no repo-source reading.
+- Drill protocol (R4 slice c, 2026-12-27): operator with no repo-source
+  access runs, timed: (1) `doctor --import-matrix` on their harness
+  config, (2) map real tools via tools/list, (3) `pack build
+  --import-dir` + sign, (4) `pack apply` + `compile --pack-digest`,
+  (5) first gated deny + `evidence verify`. Record wall time per step
+  + every point where repo-source reading was needed (each is a bug).
+  Executing this protocol needs an external operator — evidence owed
+  under R10, not manufactured in-repo.
 
 ### R5. Surfaces beyond MCP-wrapped calls
 - Exists: MCP gate/proxy/wrap, HTTP hook-serve (decision-only), Claude

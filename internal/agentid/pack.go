@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -555,4 +556,125 @@ func containsString(items []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// GenerateProjectionsFromImportDir builds one narrowing projection per
+// import-matrix harness draft directory (R4 slice a): systems are the
+// draft tools' systems, unique-sorted; the entry comes from the
+// harness descriptor registry (unknown harnesses default to wrap);
+// the ceiling is side_effect, the drafts' placeholder stage.
+// Directories without a tools.json are skipped; a malformed draft
+// fails loudly instead of projecting nothing.
+func GenerateProjectionsFromImportDir(importDir string) (map[string]PackProjection, error) {
+	entries, err := os.ReadDir(importDir)
+	if err != nil {
+		return nil, err
+	}
+	entryByHarness := map[string]string{}
+	for _, d := range HarnessDescriptors() {
+		entryByHarness[d.Name] = d.Projection
+	}
+	projections := map[string]PackProjection{}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		toolsPath := filepath.Join(importDir, entry.Name(), "tools.json")
+		data, err := os.ReadFile(toolsPath)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var tools []ToolMapping
+		if err := DecodeJSONInto(data, &tools); err != nil {
+			return nil, fmt.Errorf("import draft %s: %w", entry.Name(), err)
+		}
+		seen := map[string]bool{}
+		var systems []string
+		for _, tool := range tools {
+			if tool.System != "" && !seen[tool.System] {
+				seen[tool.System] = true
+				systems = append(systems, tool.System)
+			}
+		}
+		sort.Strings(systems)
+		projEntry := entryByHarness[entry.Name()]
+		if projEntry == "" {
+			projEntry = "wrap"
+		}
+		projections[entry.Name()] = PackProjection{
+			Entry:        projEntry,
+			Systems:      systems,
+			CeilingStage: "side_effect",
+		}
+	}
+	if len(projections) == 0 {
+		return nil, fmt.Errorf("pack build --import-dir: no harness drafts (tools.json) under %s", importDir)
+	}
+	return projections, nil
+}
+
+// BuildMandatePackFromImportDir is BuildMandatePack with projections
+// generated from an import-matrix draft directory (R4 slice a),
+// reusing the existing build+validate path unchanged.
+func BuildMandatePackFromImportDir(mandatePath, toolsPath, profilePath, importDir string) (MandatePack, error) {
+	projections, err := GenerateProjectionsFromImportDir(importDir)
+	if err != nil {
+		return MandatePack{}, err
+	}
+	mandateData, err := os.ReadFile(mandatePath)
+	if err != nil {
+		return MandatePack{}, err
+	}
+	mandate, _, err := readMandateFile(mandatePath, mandateData)
+	if err != nil {
+		return MandatePack{}, err
+	}
+	_, mandateDigest, err := canonicalMandateDigest(&mandate)
+	if err != nil {
+		return MandatePack{}, err
+	}
+	canonicalMandate, err := canonicalMandateMap(&mandate)
+	if err != nil {
+		return MandatePack{}, err
+	}
+	var packTools []ToolMapping
+	if toolsPath != "" {
+		toolsData, err := os.ReadFile(toolsPath)
+		if err != nil {
+			return MandatePack{}, err
+		}
+		if err := DecodeJSONInto(toolsData, &packTools); err != nil {
+			return MandatePack{}, fmt.Errorf("pack tools: %w", err)
+		}
+	}
+	_, _, lineage, err := MandatePack{SchemaVersion: 1, Mandate: canonicalMandate, Tools: packTools}.mandateLineage()
+	if err != nil {
+		return MandatePack{}, err
+	}
+	for name, proj := range projections {
+		proj.MandateVersion = mandate.Version
+		proj.MandateDigest = mandateDigest
+		proj.ProvenanceIndex = lineage
+		projections[name] = proj
+	}
+	data, err := json.Marshal(projections)
+	if err != nil {
+		return MandatePack{}, err
+	}
+	tmp, err := os.CreateTemp("", "agentid-projections-*.json")
+	if err != nil {
+		return MandatePack{}, err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return MandatePack{}, err
+	}
+	if err := tmp.Close(); err != nil {
+		return MandatePack{}, err
+	}
+	return BuildMandatePack(mandatePath, toolsPath, profilePath, tmp.Name())
 }

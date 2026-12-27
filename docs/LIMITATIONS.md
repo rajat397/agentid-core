@@ -109,6 +109,13 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   corrupt state re-emits all + stderr warning, never suppresses
   silently) and `SlackAlertNotifier`/`NotifyAlerts` push surface
   mirroring the approval notifier's escaping.
+- R4 slice a shipped 2026-12-27: `pack build --import-dir DIR`
+  generates per-harness projections from import-matrix drafts
+  (systems from draft tools, entry from descriptor registry, ceiling
+  side_effect, mandate version/digest + provenance lineage stamped),
+  reusing the existing build+validate narrowing path; mutually
+  exclusive with `--projections`. R4c cold-start timed drill remains
+  external evidence (protocol in REAL-WORLD-GAPS R4).
 - R4 slice b shipped 2026-12-27: pack digest binds to evidence —
   `compile --pack-digest sha256:...` (validated shape) stamps
   `pack_digest` into mcp.json; gate carries it onto every receipt

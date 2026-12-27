@@ -3318,7 +3318,7 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 	var rest []string
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
-		case "--mandate", "--tools", "--profile", "--projections", "--signer", "--kid", "--out", "--file", "--trusted-signer", "--harness", "--control-plane", "--agent":
+		case "--mandate", "--tools", "--profile", "--projections", "--import-dir", "--signer", "--kid", "--out", "--file", "--trusted-signer", "--harness", "--control-plane", "--agent":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "pack %s: %s requires a value\n", args[0], args[i])
 				return 2
@@ -3343,7 +3343,16 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "usage: agentid pack build --mandate M --tools T [--profile P] [--projections J] --signer key.pem [--kid K] --out PACK.json")
 			return 2
 		}
-		pack, err := BuildMandatePack(flags["--mandate"], flags["--tools"], flags["--profile"], flags["--projections"])
+		var pack MandatePack
+		var err error
+		if flags["--import-dir"] != "" && flags["--projections"] != "" {
+			fmt.Fprintln(stderr, "usage: agentid pack build --mandate M --tools T [--profile P] (--projections J | --import-dir DIR) --signer key.pem [--kid K] --out PACK.json")
+			return 2
+		} else if flags["--import-dir"] != "" {
+			pack, err = BuildMandatePackFromImportDir(flags["--mandate"], flags["--tools"], flags["--profile"], flags["--import-dir"])
+		} else {
+			pack, err = BuildMandatePack(flags["--mandate"], flags["--tools"], flags["--profile"], flags["--projections"])
+		}
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
