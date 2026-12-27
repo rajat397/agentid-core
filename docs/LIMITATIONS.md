@@ -88,8 +88,11 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   config scope stamp, digest-binding check). R1b remainders:
   sign→decide E2E closed 2026-12-27 (`TestStewardDraftCompiles` loads
   the compiled bundle as a gate and decides a drafted-tool call);
-  still open: simulate summary inside steward report, recert-due
-  date in report.
+  simulate summary + recert-due closed same day (`steward draft
+  --sink` embeds the replay summary via the shared
+  `simulateDraftFiles` core; steward `--config` stamps recert-due
+  from the issuance anchor — no recert-store view, doctor remains
+  authoritative there).
 - R6 slices a–b shipped 2026-12-27: CI gains `optional-spire` job
   (D-13 partially resolved; commit-check still not a CI gate); D-04
   containment — shared attestation bindings serialise across

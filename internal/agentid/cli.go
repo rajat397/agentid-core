@@ -3134,6 +3134,41 @@ func cmdDoctorAlerts(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// stewardRecertAnchor reads mandate_issued_at from a gate config
+// (mcp.json) for the steward recert-due computation.
+func stewardRecertAnchor(configPath string) (time.Time, error) {
+	data, err := readBoundedFile(configPath, maxBundleBytes)
+	if err != nil {
+		return time.Time{}, err
+	}
+	value, err := DecodeJSON(data)
+	if err != nil {
+		return time.Time{}, err
+	}
+	raw := stringField(AsMap(value), "mandate_issued_at")
+	if raw == "" {
+		return time.Time{}, nil
+	}
+	return time.Parse(time.RFC3339, raw)
+}
+
+func applyStewardRecertDue(report *StewardReport, mandate *Mandate, values map[string]string, stderr io.Writer, now time.Time) bool {
+	if values["--config"] == "" || mandate == nil {
+		return true
+	}
+	issuedAt, err := stewardRecertAnchor(values["--config"])
+	if err != nil {
+		fmt.Fprintf(stderr, "steward: config: %v\n", err)
+		return false
+	}
+	every, perr := time.ParseDuration(mandate.RecertifyEvery)
+	if perr != nil {
+		return true // unparseable window: leave recert fields unset (doctor remains authoritative)
+	}
+	report.ApplyRecertDue(issuedAt, every, now)
+	return true
+}
+
 // cmdSteward reports the weekly-change stewardship signals (R1 slice
 // a): registry drift, unmapped new tools, mandate expiry. Report-only:
 // it writes nothing and signs nothing.
@@ -3146,7 +3181,7 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 	values := map[string]string{}
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
-		case "--registrations", "--tools", "--mandate", "--out", "--child-window":
+		case "--registrations", "--tools", "--mandate", "--out", "--child-window", "--sink", "--config":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "steward report: %s requires a value\n", args[i])
 				return 2
@@ -3205,6 +3240,9 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "steward draft: %v\n", err)
 			return 1
 		}
+		if !applyStewardRecertDue(&report, mandate, values, stderr, now) {
+			return 1
+		}
 		if err := os.MkdirAll(outDir, 0o700); err != nil {
 			fmt.Fprintf(stderr, "steward draft: %v\n", err)
 			return 1
@@ -3215,10 +3253,6 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 				return err
 			}
 			return os.WriteFile(filepath.Join(outDir, name), append(data, '\n'), 0o600)
-		}
-		if err := writeDraft("report.json", report); err != nil {
-			fmt.Fprintf(stderr, "steward draft: %v\n", err)
-			return 1
 		}
 		if err := writeDraft("mandate.draft.json", mandateDraft); err != nil {
 			fmt.Fprintf(stderr, "steward draft: %v\n", err)
@@ -3244,10 +3278,36 @@ func cmdSteward(args []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 		}
+		if sinkDir := values["--sink"]; sinkDir != "" {
+			ledger, lerr := LoadLedgerFromSinkDir(sinkDir)
+			if lerr != nil {
+				fmt.Fprintf(stderr, "steward draft: sink: %v\n", lerr)
+				return 1
+			}
+			if problems := ledger.VerifyHashes(); len(problems) > 0 {
+				fmt.Fprintf(stderr, "steward draft: receipt chain invalid: %v\n", problems)
+				return 1
+			}
+			summary, serr := simulateDraftFiles(ledger,
+				filepath.Join(outDir, "mandate.draft.json"),
+				filepath.Join(outDir, "tools.draft.json"))
+			if serr != nil {
+				fmt.Fprintf(stderr, "steward draft: simulate: %v\n", serr)
+				return 1
+			}
+			report.Simulate = stewardSimulateSummary(summary)
+		}
+		if err := writeDraft("report.json", report); err != nil {
+			fmt.Fprintf(stderr, "steward draft: %v\n", err)
+			return 1
+		}
 		fmt.Fprintf(stdout, "steward draft: wrote report.json, mandate.draft.json, tools.draft.json to %s (unsigned)\n", outDir)
 		return 0
 	}
 	report := BuildStewardReport(store, tools, mandate, now)
+	if !applyStewardRecertDue(&report, mandate, values, stderr, now) {
+		return 1
+	}
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		fmt.Fprintf(stderr, "steward report: %v\n", err)
@@ -3803,6 +3863,38 @@ func cmdTemplate(args []string, stdout, stderr io.Writer) int {
 // cmdReceiptsSimulate replays recent sink receipts against a draft
 // mandate (compiled in a temp dir) and reports would-deny diffs. Exit:
 // 0 no breaking diffs, 1 breaking diffs or errors, 2 usage.
+// simulateDraftFiles compiles a draft mandate+tools pair in a temp
+// dir, loads it as a gate, and replays sink receipts against it
+// (shared by receipts simulate and steward draft --sink).
+func simulateDraftFiles(ledger *Ledger, mandatePath, toolsPath string) (SimulateSummary, error) {
+	// The shadow step is forbidden on irreversible effect classes (P8-R06,
+	// conflict C1): refuse the trial before compiling it.
+	mandateData, err := os.ReadFile(mandatePath)
+	if err != nil {
+		return SimulateSummary{}, err
+	}
+	mandate, _, err := readMandateFile(mandatePath, mandateData)
+	if err != nil {
+		return SimulateSummary{}, err
+	}
+	if err := refuseIrreversibleShadow(&mandate, "receipts simulate"); err != nil {
+		return SimulateSummary{}, err
+	}
+	tmpDir, err := os.MkdirTemp("", "agentid-simulate-")
+	if err != nil {
+		return SimulateSummary{}, err
+	}
+	defer os.RemoveAll(tmpDir)
+	if _, _, err := CompileMandateWithOptions(mandatePath, toolsPath, tmpDir, CompileOptions{}); err != nil {
+		return SimulateSummary{}, err
+	}
+	wrapper, err := LoadMCPWrapper(filepath.Join(tmpDir, "mcp.json"))
+	if err != nil {
+		return SimulateSummary{}, err
+	}
+	return SimulateReceipts(ledger, wrapper.config.Chain, wrapper.config.Profile, wrapper.config.RootKeyPEM), nil
+}
+
 func cmdReceiptsSimulate(args []string, stdout, stderr io.Writer) int {
 	sinkDir, mandatePath, toolsPath := "", "", ""
 	for i := 0; i < len(args); i++ {
@@ -3839,38 +3931,11 @@ func cmdReceiptsSimulate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "receipt chain invalid: %v\n", problems)
 		return 1
 	}
-	// The shadow step is forbidden on irreversible effect classes (P8-R06,
-	// conflict C1): refuse the trial before compiling it.
-	mandateData, err := os.ReadFile(mandatePath)
+	summary, err := simulateDraftFiles(ledger, mandatePath, toolsPath)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	mandate, _, err := readMandateFile(mandatePath, mandateData)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if err := refuseIrreversibleShadow(&mandate, "receipts simulate"); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	tmpDir, err := os.MkdirTemp("", "agentid-simulate-")
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	defer os.RemoveAll(tmpDir)
-	if _, _, err := CompileMandateWithOptions(mandatePath, toolsPath, tmpDir, CompileOptions{}); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	wrapper, err := LoadMCPWrapper(filepath.Join(tmpDir, "mcp.json"))
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	summary := SimulateReceipts(ledger, wrapper.config.Chain, wrapper.config.Profile, wrapper.config.RootKeyPEM)
 	fmt.Fprintf(stdout, "replayed %d of %d receipts (%d skipped: envelope not reconstructible, %d result receipts excluded)\n",
 		summary.Replayed, summary.Receipts, summary.Skipped, summary.Excluded)
 	fmt.Fprintf(stdout, "matched %d · would-deny %d · would-allow %d · would-deny (approval-dependent) %d\n",

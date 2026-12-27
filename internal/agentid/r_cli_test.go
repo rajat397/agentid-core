@@ -127,3 +127,59 @@ func TestDoctorAlertsCLIDedupe(t *testing.T) {
 		t.Fatalf("second run must dedupe (exit0, no tool_drift), got code=%d out=%s", code, stdout)
 	}
 }
+
+// R1b remainder: steward draft --sink embeds the simulate summary in
+// the report (draft == current mandate here, so all replayed receipts
+// match and nothing would-deny).
+func TestStewardDraftSimulateSummary(t *testing.T) {
+	sinkDir, mandatePath, toolsPath := simulateSink(t)
+	regDir := t.TempDir()
+	outDir := filepath.Join(t.TempDir(), "drafts")
+	stdout, errOut, code := runCLI(t, "steward", "draft", "--registrations", regDir,
+		"--tools", toolsPath, "--mandate", mandatePath, "--sink", sinkDir, "--out", outDir)
+	if code != 0 {
+		t.Fatalf("steward draft --sink exit = %d, want 0 (stderr=%s out=%s)", code, errOut, stdout)
+	}
+	data, err := os.ReadFile(filepath.Join(outDir, "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"simulate"`) || !strings.Contains(string(data), `"matched"`) {
+		t.Fatalf("report missing simulate summary:\n%s", data)
+	}
+	if strings.Contains(string(data), `"would_deny": 0`) == false && strings.Contains(string(data), `"would_deny":0`) == false {
+		t.Fatalf("same-mandate draft must would-deny 0:\n%s", data)
+	}
+}
+
+// R1b remainder: recert-due is computed in the steward report when a
+// gate config supplies the issuance anchor.
+func TestStewardReportRecertDue(t *testing.T) {
+	dir := stewardFixtureDir(t, `[]`)
+	// mandate.json from the fixture carries no recertify_every; write one.
+	mandate := `{"version":1,"expires_at":"2027-06-01T00:00:00Z","recertify_every":"720h"}`
+	if err := os.WriteFile(filepath.Join(dir, "mandate.json"), []byte(mandate), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dueConfig := filepath.Join(dir, "mcp.json")
+	if err := os.WriteFile(dueConfig, []byte(`{"mandate_issued_at":"2026-11-01T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := runCLI(t, "steward", "report", "--registrations", dir,
+		"--mandate", filepath.Join(dir, "mandate.json"), "--config", dueConfig)
+	if code != 0 && code != 1 {
+		t.Fatalf("steward report exit = %d", code)
+	}
+	if !strings.Contains(out, `"recert_due": true`) || !strings.Contains(out, `"recert_due_at": "2026-12-01T00:00:00Z"`) {
+		t.Fatalf("expected recert due 2026-12-01 in report:\n%s", out)
+	}
+	freshConfig := filepath.Join(dir, "mcp2.json")
+	if err := os.WriteFile(freshConfig, []byte(`{"mandate_issued_at":"2026-12-20T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, _ = runCLI(t, "steward", "report", "--registrations", dir,
+		"--mandate", filepath.Join(dir, "mandate.json"), "--config", freshConfig)
+	if !strings.Contains(out, `"recert_due": false`) {
+		t.Fatalf("expected recert_due false for fresh anchor:\n%s", out)
+	}
+}

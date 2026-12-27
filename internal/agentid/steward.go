@@ -44,6 +44,53 @@ type StewardReport struct {
 	MandateExpired   bool                 `json:"mandate_expired"`
 	MandateVersion   int                  `json:"mandate_version,omitempty"`
 	RecertifyEvery   string               `json:"recertify_every,omitempty"`
+	// RecertDue/RecertDueAt are set when the mandate issuance anchor
+	// is available (--config mandate_issued_at); omitted otherwise.
+	RecertDue   *bool  `json:"recert_due,omitempty"`
+	RecertDueAt string `json:"recert_due_at,omitempty"`
+	// Simulate carries the draft-vs-sink replay summary when the
+	// steward draft was run with --sink (R1b remainder).
+	Simulate *StewardSimulateSummary `json:"simulate,omitempty"`
+}
+
+// StewardSimulateSummary is the SimulateSummary subset persisted in
+// steward reports.
+type StewardSimulateSummary struct {
+	Receipts          int      `json:"receipts"`
+	Replayed          int      `json:"replayed"`
+	Skipped           int      `json:"skipped"`
+	Excluded          int      `json:"excluded"`
+	Matched           int      `json:"matched"`
+	WouldDeny         int      `json:"would_deny"`
+	WouldDenyApproval int      `json:"would_deny_approval"`
+	WouldAllow        int      `json:"would_allow"`
+	Diffs             []string `json:"diffs,omitempty"`
+}
+
+// ApplyRecertDue stamps recert-due state computed from the mandate
+// issuance anchor (gate config mandate_issued_at) and the mandate's
+// recertify_every window, mirroring the wrapper predicate
+// (RecertDue with no later recertification record — the steward CLI
+// has no recert store view; doctor --alerts remains authoritative
+// when a recert store is configured).
+func (r *StewardReport) ApplyRecertDue(issuedAt time.Time, every time.Duration, now time.Time) {
+	if every <= 0 {
+		return
+	}
+	due := RecertDue(issuedAt, time.Time{}, every, now)
+	r.RecertDue = &due
+	if !issuedAt.IsZero() {
+		r.RecertDueAt = issuedAt.Add(every).UTC().Format(timeLayout)
+	}
+}
+
+func stewardSimulateSummary(s SimulateSummary) *StewardSimulateSummary {
+	return &StewardSimulateSummary{
+		Receipts: s.Receipts, Replayed: s.Replayed, Skipped: s.Skipped,
+		Excluded: s.Excluded, Matched: s.Matched, WouldDeny: s.WouldDeny,
+		WouldDenyApproval: s.WouldDenyApproval, WouldAllow: s.WouldAllow,
+		Diffs: s.Diffs,
+	}
 }
 
 // BuildStewardReport aggregates the stewardship signals already
