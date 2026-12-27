@@ -266,6 +266,9 @@ type MCPWrapper struct {
 	attFile      string
 	otelExporter *OTLPExporter
 	httpClient   *http.Client
+	// taints holds per-principal provenance taint (R2 slice a, in-memory).
+	taintMu sync.Mutex
+	taints  map[string]*ProvenanceTracker
 	// sem bounds in-flight calls for overload shedding (P18-R03).
 	sem       chan struct{}
 	mu        sync.RWMutex
@@ -1054,6 +1057,25 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 			return rpcError(id, -32000, "receipt failed: "+err.Error(), receipt.ID)
 		}
 		return rpcError(id, -32000, "blocked: drift_blocked", receipt.ID)
+	}
+	// R2 slice (a): taint. A valid read joins its mapping provenance
+	// into the principal's label set; a valid outward-effect call by a
+	// principal with observed untrusted provenance is blocked before
+	// consumption/downstream (enforce mode; shadow only observes).
+	if result.Outcome == "valid" {
+		effect := mapping.Effect
+		if effect == "" {
+			effect = stringField(action, "effect")
+		}
+		taintKey := w.taintPrincipalKey()
+		if effect == "read" {
+			w.observeTaint(taintKey, mapping.Provenance)
+		} else if effect != "" && !w.shadowActive() && w.taintUntrusted(taintKey) {
+			if err := w.appendDownstreamResult(receipt, "not_executed", "taint_blocked", false, false, "error_code:TN-E001"); err != nil {
+				return rpcError(id, -32000, "receipt failed: "+err.Error(), receipt.ID)
+			}
+			return rpcError(id, -32000, "blocked: taint_untrusted_principal", receipt.ID)
+		}
 	}
 	// Approval consumption: for broker-leased HTTP tools it is deferred
 	// until after credential resolution succeeds, so a lease failure after

@@ -26,7 +26,15 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   with registered effect class) into an absent/empty out dir; the draft
   pair compiles through the unmodified `CompileMandate` path (falsifier
   `TestStewardDraftCompiles`). Signing stays the owner's existing step.
-  Still open: R1c child-mandate variant, R3c D-06, R3d, R2, R4, R6–R10.
+- R2 slice a shipped 2026-12-27: `ProvenanceTracker` wired into the gate
+  path per principal (keyed by principal-ref pseudonymous digest, never
+  session id): valid reads join mapping provenance; a valid
+  outward-effect call by a principal with observed untrusted provenance
+  is blocked pre-consumption/downstream in enforce mode with a
+  `not_executed`/`taint_blocked` receipt suffix (shadow observes only).
+  In-memory only in this slice. Still open: R2b durable taint store +
+  restart replay, R2c DataClasses mismatch + doctor surface, R1c, R3c
+  D-06, R3d, R4, R6–R10.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product
