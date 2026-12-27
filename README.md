@@ -4,13 +4,162 @@
 
 **Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest.**
 
-## The loop (final state)
+Agentid is an authority broker for tool-using agents. A signed mandate
+defines what an agent may do. A gate outside the agent process checks
+every consequential call against that mandate at runtime, brokers the
+real credential only after the check passes, and signs a receipt for
+every verdict — allowed or denied — that anyone can verify offline.
 
-1. **Define once** — one signed mandate per agent in Git: systems, effects, caps, approvers, expiry.
-2. **Broker** — real credentials stay at the gate on routed paths; the agent gets scoped, expiring authority.
-3. **Prove** — every verdict is signed and hash-chained; auditors verify offline, no vendor call.
+No model makes the decision. The decision core is deterministic code:
+same inputs, same verdict, every time. When a call is ambiguous, it
+goes to a human approval bound to the exact action, or it is denied.
 
-Mandate shape (`agentid compile` accepts this as JSON or a YAML subset and emits a loadable bundle; `agentid sign` adds a signed envelope):
+## Prove it in 60 seconds
+
+From a release binary (signed checksums, `sbom.json` included):
+
+```bash
+agentid quickstart --out ./quickstart
+```
+
+or from source (Go 1.27):
+
+```bash
+go run ./cmd/agentid quickstart --out ./quickstart
+```
+
+Expected shape: the over-cap call is blocked before any credential is
+released, the approved call executes exactly once, the evidence bundle
+verifies offline:
+
+```text
+first denied receipt: rcp_…
+activation: method=agentid quickstart environment=in-process quickstart (loopback httptest downstream) time_to_first_denied=7ms …
+blocked calls: 1
+downstream executed: 1 call(s)
+verify: offline VERIFIED
+```
+
+Measured 2026-12-26 on an AMD Ryzen 3 3250U (Linux x86_64), fresh
+HOME, local binary — full record in
+[activation-metric.md](docs/reference/activation-metric.md). Re-measure
+on your machine; do not reuse the number elsewhere.
+
+## How a call is decided
+
+```mermaid
+flowchart LR
+    A[Agent proposes a tool call] --> B[Gate stamps the canonical envelope]
+    B --> C{Deterministic core}
+    C -->|outside mandate| D[Deny + signed receipt]
+    C -->|needs a human| E[Approval bound to this exact action]
+    E -->|approved| F
+    C -->|inside mandate| F[Broker releases a short-lived credential]
+    F --> G[Execute]
+    G --> H[Signed result receipt, hash-chained]
+    H --> I[Anyone verifies offline]
+```
+
+Five steps, repeated for every consequential call:
+
+1. **Define once.** One signed, Git-versioned mandate per agent:
+   systems, effect classes, budgets, approval thresholds, expiry.
+   It compiles into the delegation chain the gate enforces.
+2. **Decide at runtime.** Live status, budgets, and approvals are
+   checked against the exact action envelope — the thing executed is
+   the thing that was decided, byte for byte.
+3. **Broker the credential.** The agent never holds the downstream
+   secret. On allow, the gate issues a short-lived, narrowly-scoped
+   lease (or makes the call itself for connector tools). Leases are
+   revocable and expire in minutes.
+4. **Receipt everything.** Each verdict mints a signed, hash-chained
+   receipt. A crash between deciding and executing recovers as
+   `not_executed` or `unknown` — never as a false success.
+5. **Verify offline.** Bundles verify with pinned keys, no network,
+   no vendor call. Verdicts re-derive from recorded inputs; a
+   re-signed lie still fails.
+
+## Why this shape
+
+Agents act on money, production systems, and other people's data with
+credentials that were built for humans. Three things go wrong at once:
+the authority is ambient (whatever the token can reach), the check —
+if any — happens inside the same process the agent controls, and the
+evidence is the agent's own log.
+
+Agentid removes all three on routed paths: authority is scoped and
+expires, judgment runs outside the agent, and evidence is signed by
+the gate, not written by the actor. This is the same direction Google
+DeepMind's oversight agent and the FORGE project describe publicly —
+deterministic checks first, state kept outside the model, final
+decision in code. Where we differ: no LLM tier at all (ambiguous calls
+go to a bound human approval or a denial), and authority is keyed to
+the principal's mandate rather than the session, so restarts and
+context compaction do not reset what the agent may do.
+
+## What is proven, not asserted
+
+Each mechanism below ships with a falsifier test that fails if the
+mechanism is removed. Run any of them:
+
+```bash
+go test ./internal/agentid -run 'TestP10|TestP12|TestP13|TestP14|TestP15|TestP16|TestP18|TestMutant'
+```
+
+- **Decided = executed.** Any mutation between decision and execution
+  is detected before effects (`EN-E004`); approvals bind the exact
+  envelope digest, so a transplanted approval fails.
+- **Exactly one effect per approval.** 16 parallel calls with one
+  approval execute downstream once — also across two gate replicas
+  sharing durable stores (`TestP12ParallelSameApprovalExactlyOnce`,
+  `TestP18TwoReplicasSharedStoresExactlyOnce`).
+- **Crash-safe.** Kill -9 after execution started recovers as
+  `unknown` with the budget hold retained for reconciliation — never
+  `succeeded`, never silently released
+  (`TestP12Kill9CrashRecovery`).
+- **Overload sheds, never allows.** Past the concurrency bound, calls
+  get explicit receipted `OP-E002` denials at every entrypoint.
+- **Every bound field is tamper-evident.** Flipping any signed field
+  fails verification; `succeeded` without `executed=true` fails both
+  verifiers; unknown schema versions are refused explicitly.
+- **Offline means offline.** Verification against a recording server
+  makes zero network requests (status URIs are never fetched).
+- **Mutants with controls.** Credential-leakage, audit-reconstruction,
+  and erasure mutants each pair a clean pass with a deliberately
+  vulnerable variant the same check must catch.
+
+Full point-by-point status (including what is still partial) lives in
+the [implementation tracker](docs/ideal-state/IMPLEMENTATION.md).
+
+## See it
+
+The narrated walkthrough follows one purchase end to end.
+[Watch the full video](playground/public/flow-demo.mp4), or read the
+[flow page](https://rajat397.github.io/agentid-core/#flow). Recorded
+with [agenttape](https://github.com/rajat397/agenttape).
+
+[![The narrated flow walkthrough](playground/public/flow-preview.gif)](playground/public/flow-demo.mp4)
+
+## Install
+
+Verified releases (signed SHA256SUMS + SBOM, container image,
+Homebrew formula): [v0.5.0](https://github.com/rajat397/agentid-core/releases/tag/v0.5.0).
+
+```bash
+brew install rajat397/tap/agentid
+# or, with cosign installed:
+AGENTID_VERSION=v0.5.0 bash <(curl -fsSL "https://github.com/rajat397/agentid-core/releases/download/v0.5.0/install.sh")
+# or the signed container:
+docker run --rm ghcr.io/rajat397/agentid-core:v0.5.0 version
+# or from source:
+go install github.com/rajat397/agentid-core/cmd/agentid@v0.5.0
+agentid quickstart --out ./quickstart
+```
+
+Details: [reference/install.md](docs/reference/install.md). The npm
+launcher is prepared but not published yet.
+
+## The mandate, in one file
 
 ```yaml
 agent: support-refund-agent
@@ -19,239 +168,74 @@ environment: production
 allow: { systems: [stripe, zendesk], effects: [read, write], refund_usd: 500, monthly_spend_usd: 10000 }
 require_approval:
   - { action: refund, above_usd: 500, approver: finance-lead }
-  - { effect: production_write, approver: on-call-platform }
 deny: [delete_production_data, export_customer_database, grant_admin_access]
 expires: 2026-12-31
 session_scope: ticket-batch
 evidence_retention: 7 years
 ```
 
-|  | Today (proven) | Target (labeled) |
-|---|---|---|
-| Mandate | `agentid compile` (mandate + tools registry → bundle), signed versions via `agentid sign`; `agentid pack build` produces one signed pack with attenuation-checked per-harness projections | One pack enforced across every harness |
-| Credentials | Wrapper-held on routed paths; opt-in lease broker (env/file/command/chain/Vault/AWS Secrets Manager/GCP Secret Manager); gate keys via file, AWS/GCP KMS, or an external signing command | JIT scoped virtual credentials |
-| Approvals | Durable workflow, authenticated HTTP review, Slack paging + interactive buttons, HMAC-signed callbacks, OIDC operator identity (JWKS file or URL) | Channel-native ticket/IdP transports, envelope-bound |
-| Revocation | Expiry structural; signed status lists with live freshness, monotonic versions, pull + authenticated HTTP push; recertification, kill switches, break-glass | Instant revoke bounded by the declared max-age (bundle TTL + status max-age + clock skew); recertification on schedule (periodic mandate review; not certification of the product) |
+`agentid compile` turns this plus a tools registry into the signed
+bundle the gate enforces. Widening a mandate needs two signatures;
+changes simulate against real receipts before they apply.
 
-*Expiry is structural and revocation is bounded by the declared status max-age (pull or authenticated push); anchoring is operator-scheduled. The pilot proves what is real; `docs/ideal-state/IMPLEMENTATION.md` is the point-by-point implementation ledger.*
+## Status, honestly
 
-## See it
+Shipped and falsified end to end: mandate compilation and attenuation,
+attested identity, bound single-use approvals, the canonical envelope,
+deterministic verdicts with stable reason codes, brokered just-in-time
+credentials, crash recovery, receipt verification (external, chain,
+and hashes), tamper-evident evidence with erasure tombstones, tool
+discovery with closed-set effect classification and drift blocking,
+activation/doctor gates, overload shedding, offline verification with
+re-derivation, and the claims gate that keeps this page honest.
 
-The narrated walkthrough follows one purchase end to end and explains each
-step as it happens. The preview below is one frame every three seconds;
-[watch the full video](playground/public/flow-demo.mp4), or see it live on the
-[flow page](https://rajat397.github.io/agentid-core/#flow). Recorded with
-[agenttape](https://github.com/rajat397/agenttape).
+Still partial (tracked, not hidden): multi-host HA beyond one shared
+host, dynamic label propagation across calls (our next design item),
+a second-language verifier, OAuth exchange and sender-constrained
+leases, per-customer key separation, and production-grade evidence
+from a real deployment. The full ledger is
+[docs/LIMITATIONS.md](docs/LIMITATIONS.md) and
+[DEFERRED.md](docs/ideal-state/DEFERRED.md).
 
-[![The narrated flow walkthrough](playground/public/flow-preview.gif)](playground/public/flow-demo.mp4)
-
-## The problem
-
-Agents inherit broad standing credentials. Possessing the token becomes permission to act, so an irreversible production action can execute outside the intended mandate — and afterward nobody can independently prove who authorized it.
-
-## Prove it in 60 seconds
-
-```bash
-go run ./cmd/agentid demo
-go run ./cmd/agentid evidence export --demo --out bundle.json
-go run ./cmd/agentid evidence verify --file bundle.json
-```
-
-A blocked over-cap call, an approved call, and an offline-verified bundle. Demo fixtures only — not production enforcement.
-
-## Start
-
-Install a verified release (requires `cosign`; Homebrew and the container image are described in [reference/install.md](docs/reference/install.md)):
-
-```bash
-brew install rajat397/tap/agentid        # Homebrew tap
-# or, with cosign installed:
-AGENTID_VERSION=<release> bash <(curl -fsSL "https://github.com/rajat397/agentid-core/releases/download/${AGENTID_VERSION}/install.sh")
-# or run the signed container:
-docker run --rm ghcr.io/rajat397/agentid-core:<release> version
-agentid quickstart --out ./quickstart
-```
-
-The npm launcher (`npx @agentid/cli`) is prepared in `packages/npm/agentid` but not published yet.
-
-Or from source (Go 1.27):
-
-```bash
-go install github.com/rajat397/agentid-core/cmd/agentid@latest
-agentid quickstart --out ./quickstart
-```
-
-Expected shape: `blocked calls: 1`, `downstream executed: 1 call(s)`, `verify: offline VERIFIED`.
-Current release: [v0.4.0](https://github.com/rajat397/agentid-core/releases/tag/v0.4.0) (signed binaries, checksums, Homebrew formula, container image).
+Only calls routed through the gate are covered; unwrapped paths are
+out of scope, and receipts in shadow mode say so.
 
 ## Why not just a hook?
 
-Managed hooks can block local commands; hooks are decision-only for mapped tools.
+Managed hooks can block local commands; they are decision-only and
+usually leave evidence in local logs.
 
-|  | Managed hook | Agentid on routed MCP/PEP paths |
+|  | Managed hook | Agentid on routed paths |
 |---|---|---|
-| Credentials | Agent/user environment | Broker holds real credentials at the gate |
-| Scope | One harness | One signed pack per agent (per-harness projections ship); central enforcement across harnesses is the target |
-| Evidence | Local logs/prompts | Signed, portable receipts |
-| Audit | Vendor/harness-dependent | Verify offline without our service |
+| Credentials | Agent/user environment | Broker-held; agent sees scoped leases |
+| Scope | One harness | One signed mandate per agent |
+| Evidence | Local logs | Signed, portable, offline-verifiable |
+| Audit | Vendor-dependent | Verify without our service |
 
-If managed hooks plus PR review plus SIEM already meet your needs, hooks may be enough.
+If hooks plus PR review plus your SIEM already meet your needs, hooks
+may be enough.
 
 **Apache-2.0 core · No vendor call · Your keys, your receipts.**
 
-*Only calls routed through the gate are covered; unwrapped paths are out of scope.*
-
-> Status: open-core early access. Apache-2.0 interface; commercial operator layer by contact.
-
-`agentid` replaces ambient authority with scoped delegated authority on routed paths. It brokers credentials outside the agent on MCP/PEP paths, binds a signed, narrow envelope to each consequential tool call, gates execution before downstream, and emits receipts an auditor can verify offline without trusting a hosted service.
-
-Go 1.27 standard-library core. The root module has no external Go modules; optional adapters such as `optional/spire` are separate modules. Dual-signed by default with ES256 plus ML-DSA-65.
-
-Verify the checkout with `go test ./...` after the quickstart.
-
-## Why?
-
-Agents are a new kind of principal. They act on behalf of someone, inherit limited authority, call tools with side effects, and leave records that are normally just their own logs. `agentid` gives that problem four small primitives:
-
-| You want to... | agentid gives you |
-|---|---|
-| Decide an action from canonical facts | `agentid` action envelope: `action`, `system`, `resource`, typed attributes |
-| Keep downstream credentials away from the agent | `agentid wrap` MCP stdio proxy and the MCP wrapper PEP |
-| Bound what the agent may do | delegation chains, seven typed predicates, budgets, stage ceilings, provenance taint |
-| Prove a decision months later | signed, hash-chained receipts, status lists, anchors, portable evidence bundles |
-| Revoke authority when a person leaves | signed status lists; commercial SCIM ingestion in `agentid-enterprise` |
-| Answer erasure and retention questions | commercial erasure executor, deletion receipts, and archive-before-prune retention in `agentid-enterprise`; public `VerifyArchive`, `IsTombstoned`, and `DetectAnchorGaps` |
-| Wire an existing harness | 8 adapters and one CLI decision service |
-
-Everything is expressed as a signed profile plus command-line workflows. There is no hosted verification path.
-
-## Quick start
-
-### 1. Install Go 1.27
-
-Go 1.27 is required for `crypto/mldsa` in the standard library. The root core module has no external Go modules.
-
-```bash
-go version
-```
-
-### 2. Get to the first verified receipt
-
-```bash
-git clone https://github.com/rajat397/agentid-core.git
-cd agentid-core
-go run ./cmd/agentid quickstart --out ./quickstart
-```
-
-The quickstart runs a real MCP HTTP path: a credential-holding PEP blocks an over-cap tool call, allows an approved tool call, exports both receipts into a bundle and verifies them offline. `go run ./cmd/agentid demo` shows the full lifecycle including tamper detection.
-
-### 3. Export and verify evidence
-
-```bash
-go run ./cmd/agentid evidence export --demo --out bundle.json
-go run ./cmd/agentid evidence verify --file bundle.json
-go run ./cmd/agentid verify-signed --artifact /path/to/cross-artifact.json
-```
-
-The bundle contains receipts, chains, the validation profile, status tokens, anchors and signer keys. The verifier checks the math, not our service.
-
-### 4. Wrap a live MCP path
-
-```bash
-go run ./cmd/agentid wrap --config spec/validation-profile.example.json -- <your-mcp-server>
-```
-
-The agent sees ordinary JSON-RPC tools. The wrapper holds downstream credentials, maps `tools/call` into action envelopes, validates before execution, and receipts every decision.
-
-## CLI usage
-
-```bash
-# Inspect and verify
-go run ./cmd/agentid profile
-go run ./cmd/agentid evidence export --demo --out bundle.json
-go run ./cmd/agentid evidence verify --file bundle.json
-go run ./cmd/agentid evidence provision-bucket --bucket NAME --object-lock   # S3 backend
-go run ./cmd/agentid verify-signed --artifact <file>
-go run ./cmd/agentid verify-tsa --resp RESP.der --cacert ROOT.pem [--head HEX]
-
-# Author and sign
-go run ./cmd/agentid mint-dev --out ./dev
-go run ./cmd/agentid compile --mandate mandate.yaml --tools tools.json --out ./bundle
-go run ./cmd/agentid sign --mandate mandate.json --signer signer.pem --out signed.json
-go run ./cmd/agentid template sign|verify|use|fetch ...
-go run ./cmd/agentid pack build|verify|apply|fetch ...
-go run ./cmd/agentid classify propose|sign|apply ...
-
-# Operate
-go run ./cmd/agentid doctor [--config mcp.json | --import settings.json | --import-mcp client.json | --import-matrix --root DIR | --discover tools.json | --discover-live --command CMD|--url URL] --out DIR
-go run ./cmd/agentid receipts summary|promote|monitor|simulate ...
-go run ./cmd/agentid anchor --sink DIR --signer signer.pem --out anchors.jsonl [--interval 1h]
-go run ./cmd/agentid rotate [status|request|approve] ...   # dual-control request/approve
-go run ./cmd/agentid pq drain --queue DIR --key SEEDFILE
-
-# Lifecycle and public verification
-go run ./cmd/agentid demo
-go run ./cmd/agentid w5-demo --out ./w5-artifact
-go run ./cmd/agentid serve --bundle bundle.json --addr 127.0.0.1:8080
-go run ./cmd/agentid mcp-serve --config mcp.json --addr 127.0.0.1:8090 --auth-token-env TOKEN
-go run ./cmd/agentid hook-serve --config mcp.json --addr 127.0.0.1:8099
-
-# Adapters
-go run ./cmd/agentid wrap --config <profile> -- <mcp-server>
-go run ./cmd/agentid claude-hook
-```
-
-`w5-demo` writes `evidence-bundle.json` and `receipt.json` showing a tool schema change after approval denied before downstream credential use, with an offline-verifiable signed receipt.
-
-The commercial operator layer lives in the private `agentid-enterprise` module and is available only under a written license. See [reference/licensing.md](docs/reference/licensing.md).
-
-## Adapters
-
-| Harness | Entry point | Reference |
-|---|---|---|
-| MCP stdio | `agentid wrap` | [mcp-transport-adapter.md](docs/reference/mcp-transport-adapter.md) |
-| Claude Code | `PreToolUse` hook | [claude-code-hook.md](docs/reference/claude-code-hook.md) |
-| Any other framework | HTTP gate (`hook-serve`, `POST /v1/pre-tool`) | [http-gate.md](docs/reference/http-gate.md) |
-
-## Docs
+## Docs map
 
 | Guide | Read it to... |
 |---|---|
 | [reference/quickstart.md](docs/reference/quickstart.md) | Get from cold clone to an offline-verified receipt |
-| [reference/install.md](docs/reference/install.md) | Install a verified release (Homebrew tap, installer, container, go install) |
-| [architecture/overview.md](docs/architecture/overview.md) | Understand components, constraints, flows and open questions |
-| [architecture/ideal-state-design.md](docs/architecture/ideal-state-design.md) | Read the exhaustive design, decision records and the §9 today/target ledger |
-| [architecture/target-completion-design.md](docs/architecture/target-completion-design.md) | Read the design for the remaining target items (pack, control plane, regions, HSM, import matrix, classification) |
-| [market/ecosystem-fit-research.md](docs/market/ecosystem-fit-research.md) | See the sourced evidence of the problem, the ecosystem we integrate with, and where agentid does not fit |
-| [TRY-IT.md](docs/TRY-IT.md) | Follow the executed Go-only getting-started guide |
-| [ops/anchoring.md](docs/ops/anchoring.md) | Schedule the anchoring loop (systemd/cron) |
-| [ops/otel-collector.md](docs/ops/otel-collector.md) | Wire OTLP spans into a collector |
-| [ops/tsa.md](docs/ops/tsa.md) | Provision, pin and rotate an RFC 3161 TSA root |
-| [reference/standards-matrix.md](docs/reference/standards-matrix.md) | Check every NIST/IETF claim against the normative text |
-| [reference/constraints.md](docs/reference/constraints.md) | Write action envelopes, predicates and stage ceilings |
-| [reference/mcp-wrapper.md](docs/reference/mcp-wrapper.md) | Understand where credentials are held and how denial is returned |
-| [reference/policy-combining.md](docs/reference/policy-combining.md) | See deny-overrides, implicit deny and obligation union |
+| [reference/install.md](docs/reference/install.md) | Install a verified release |
+| [architecture/overview.md](docs/architecture/overview.md) | Components, constraints, flows |
+| [ideal-state/IMPLEMENTATION.md](docs/ideal-state/IMPLEMENTATION.md) | Point-by-point implementation status (P1–P21) |
+| [reference/formats.md](docs/reference/formats.md) | Published format registry + conformance vectors |
+| [reference/conformance-p20.md](docs/reference/conformance-p20.md) · [conformance-p21.md](docs/reference/conformance-p21.md) | What is claimed, pinned to which evidence |
 | [reference/evidence-bundle.md](docs/reference/evidence-bundle.md) | Verify a bundle offline |
-| [reference/verification-api.md](docs/reference/verification-api.md) | Mount `/receipts/verify` and `/v1/keys` for third parties |
-| [reference/otel-evidence.md](docs/reference/otel-evidence.md) | Correlate five spans with receipts and raise `agentid.mismatch` |
-| [reference/long-horizon-evidence.md](docs/reference/long-horizon-evidence.md) | Anchor the ledger head with RFC 3161 or customer keys |
-| [reference/hardening.md](docs/reference/hardening.md) | Read coverage gaps and unresolved verification limits |
+| [reference/verification-api.md](docs/reference/verification-api.md) | Mount `/receipts/verify` for third parties |
+| [reference/claims-register.md](docs/reference/claims-register.md) | What we must not claim, enforced in CI |
+| [security/threat-model.md](docs/security/threat-model.md) | Threats T1–T15 and mutant conditions |
+| [LIMITATIONS.md](docs/LIMITATIONS.md) | Full honest ledger of limits |
 
-Operator guides (config, key lifecycle, control plane, registry, erasure, retention and observability) live in the private `agentid-enterprise` module.
-
-| [reference/install.md](docs/reference/install.md) | Verify and install signed release binaries |
-| [reference/releases.md](docs/reference/releases.md) | Semver, release checklist and security release process |
-| [UPGRADING.md](UPGRADING.md) | Compatibility matrix, upgrade and rollback procedure |
-
-## Evidence, not adjectives
-
-Delegations and receipts carry ES256 and ML-DSA-65 signatures; the Go verifier checks both offline. The Go test suite is the conformance check; no second-language implementation is shipped.
-
-Every claim about a standard is checked against the normative text in [reference/standards-matrix.md](docs/reference/standards-matrix.md), with the audit trail and our own corrections in [reference/verification-log.md](docs/reference/verification-log.md).
-
-## Limits
-
-Not tamper-proof storage: receipts are tamper-evident. Not a certified product. Not a substitute for your own threat model: see [security/threat-model.md](docs/security/threat-model.md). RFC 3161 responses verify in-process against pinned roots (`verify-tsa`); TSA contracting and rotation are operator-run. No second-language PQ verifier is shipped; see [reference/hardening.md](docs/reference/hardening.md) and [LIMITATIONS.md](docs/LIMITATIONS.md) for the full ledger.
+Operator guides (config, key lifecycle, control plane, erasure
+execution, retention) live in the private `agentid-enterprise` module.
+The boundary is documented in [reference/licensing.md](docs/reference/licensing.md).
 
 ## Contact
 
@@ -261,4 +245,6 @@ Not tamper-proof storage: receipts are tamper-evident. Not a certified product. 
 
 ## License
 
-This repository is Apache-2.0 open core. The commercial operator layer lives in a separate private module under its own license. The boundary is documented in [reference/licensing.md](docs/reference/licensing.md). Contributions require DCO sign-off.
+This repository is Apache-2.0 open core. The commercial operator
+layer lives in a separate private module under its own license.
+Contributions require DCO sign-off.
