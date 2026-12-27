@@ -1516,7 +1516,7 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 	attestationPath := ""
 	trustedApproverKeysPath, trustedApproverRolesPath, approverRegistrySourcePath := "", "", ""
 	var keyPathsOpt []string
-	brokerSecretDirOpt, statusFileOpt, shadowReportPathOpt := "", "", ""
+	brokerSecretDirOpt, statusFileOpt, shadowReportPathOpt, packDigestOpt := "", "", "", ""
 	requireSigned := false
 	draft := false
 	var trustedSignerPaths []string
@@ -1620,6 +1620,13 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			shadowReportPathOpt = v
+		case "--pack-digest":
+			v, ok := next()
+			if !ok {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			packDigestOpt = v
 		case "--status-file":
 			v, ok := next()
 			if !ok {
@@ -1681,7 +1688,7 @@ func cmdCompile(args []string, stdout, stderr io.Writer) int {
 	opts := CompileOptions{RequireSigned: requireSigned, PredecessorPath: predecessorPath, Draft: draft,
 		KillSwitchDir: killSwitchDir, BreakGlassDir: breakGlassDir,
 		RecertificationDir: recertificationDir, LifecycleTrustedKeys: lifecycleTrustedKeys, AttestationPath: attestationPath, TrustedApproverKeysPath: trustedApproverKeysPath,
-		TrustedApproverRolesPath: trustedApproverRolesPath, ApproverRegistrySource: approverRegistrySourcePath, KeyPaths: keyPathsOpt, BrokerSecretDir: brokerSecretDirOpt, StatusFilePath: statusFileOpt, ShadowReportPath: shadowReportPathOpt}
+		TrustedApproverRolesPath: trustedApproverRolesPath, ApproverRegistrySource: approverRegistrySourcePath, KeyPaths: keyPathsOpt, BrokerSecretDir: brokerSecretDirOpt, StatusFilePath: statusFileOpt, ShadowReportPath: shadowReportPathOpt, PackDigest: packDigestOpt}
 	if trustBaselinePath != "" {
 		data, err := os.ReadFile(trustBaselinePath)
 		if err != nil {

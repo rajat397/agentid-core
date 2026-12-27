@@ -251,6 +251,9 @@ func CompileMandate(mandatePath, toolsPath, outDir string) (string, []string, er
 }
 
 func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts CompileOptions) (string, []string, error) {
+	if opts.PackDigest != "" && !validEvidenceDigest(opts.PackDigest) {
+		return "", nil, fmt.Errorf("compile: pack_digest %q is not a sha256 evidence digest", opts.PackDigest)
+	}
 	mandateData, err := os.ReadFile(mandatePath)
 	if err != nil {
 		return "", nil, err
@@ -490,6 +493,7 @@ func CompileMandateWithOptions(mandatePath, toolsPath, outDir string, opts Compi
 	config.MandateVersion = mandate.Version
 	config.SessionScope = mandate.SessionScope
 	config.MandateDigest = mandateHash
+	config.PackDigest = opts.PackDigest
 	// The projection lineage travels to the gate: the deployed digest and
 	// provenance index must equal the signed bundle's and satisfy the floor
 	// before the gate serves (P1-R09).

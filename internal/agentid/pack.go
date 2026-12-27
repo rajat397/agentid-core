@@ -13,9 +13,8 @@ import (
 // target-completion-design.md §4.1): one signed artifact carrying the
 // mandate, tool registry, validation profile and per-harness projections.
 // Its digest is stamped into the applied harness descriptor and the
-// PACK-DIGEST file; binding it into mcp.json and receipts is target (design
-// open question 1), so "which authority was in force" is only partially
-// answerable from evidence today.
+// PACK-DIGEST file; compile --pack-digest stamps it into mcp.json and
+// receipts carry it (R4 slice b).
 type MandatePack struct {
 	SchemaVersion int                       `json:"schema_version"`
 	Mandate       map[string]any            `json:"mandate"`

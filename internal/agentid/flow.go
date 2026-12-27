@@ -22,6 +22,7 @@ type ActOptions struct {
 	TrustedApproverKeys       map[string]string
 	ApproverRoles             map[string]string
 	MandateHead               string
+	PackDigest                string
 	ConfigDigest              string
 	AllowLegacyAmountApproval bool
 	ReservedKeyAttempts       []string
@@ -248,6 +249,9 @@ func Act(ledger *Ledger, chain []Delegation, action map[string]any,
 	decision["verdict"] = result.Verdict.ToMap()
 	if opts.MandateHead != "" {
 		decision["mandate_digest"] = opts.MandateHead
+	}
+	if opts.PackDigest != "" {
+		decision["pack_digest"] = opts.PackDigest
 	}
 	if opts.Approval != nil {
 		approvalData, aerr := CanonicalJSON(opts.Approval)

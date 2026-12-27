@@ -109,6 +109,13 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   corrupt state re-emits all + stderr warning, never suppresses
   silently) and `SlackAlertNotifier`/`NotifyAlerts` push surface
   mirroring the approval notifier's escaping.
+- R4 slice b shipped 2026-12-27: pack digest binds to evidence —
+  `compile --pack-digest sha256:...` (validated shape) stamps
+  `pack_digest` into mcp.json; gate carries it onto every receipt
+  decision (Act + denial paths). Operator supplies the digest from
+  the applied pack's PACK-DIGEST file at compile time. Still open:
+  R4a projections-from-import, R4c timed cold-start drill (external
+  evidence under R10).
 - R3 slice d shipped 2026-12-27: `approval_escalation` file config
   (per-role `{ttl, deputy_role, webhook_env}`, validated at load:
   positive TTL + deputy required); `doctor --alerts` lists aged

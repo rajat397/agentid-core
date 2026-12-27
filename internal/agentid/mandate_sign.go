@@ -28,6 +28,11 @@ type MandateSignature struct {
 // CompileOptions carries signing and version-chain policy into CompileMandate.
 type CompileOptions struct {
 	RequireSigned bool
+	// PackDigest, when set, is stamped into the emitted gate config
+	// (mcp.json pack_digest) and onto every receipt decision (R4
+	// slice b). Operator supplies it from the applied pack's
+	// PACK-DIGEST file; malformed shapes refuse compile.
+	PackDigest string
 	// TrustedSignerPubs is the ordered list of trusted signer public keys
 	// (PEM). One is enough for a single-signature mandate; a widening change
 	// needs two distinct ones (P1-R07).
