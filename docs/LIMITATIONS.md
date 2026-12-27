@@ -88,6 +88,11 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   config scope stamp, digest-binding check). R1b remainders still
   open: simulate summary inside steward report, recert-due date in
   report, sign→decide E2E falsifier.
+- R9 slice b shipped 2026-12-27: `doctor --alerts --sink DIR
+  --deny-spike-threshold N [--deny-spike-tail N]` fires `deny_spike`
+  when denied receipts in the sink tail reach the operator threshold
+  (0/absent = disabled; no threshold invented). Still open: R9c
+  dedupe/push, R9d drills, R1c, R3d, R4, R6–R8, R10.
 - Re-review fixes 2026-12-27 (N1–N4, operator-confirmed): verdict
   rendering fixed (`require_approval` in `hasApprovalObligation` →
   `approval_required`, falsifier asserts ReasonCode); six sub-branch

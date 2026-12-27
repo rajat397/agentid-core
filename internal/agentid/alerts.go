@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"fmt"
 	"sort"
 	"time"
 )
@@ -59,4 +60,28 @@ func ComputeAlerts(report StewardReport, recertDue bool, role string, now time.T
 		return events[i].Subject < events[j].Subject
 	})
 	return events
+}
+
+// DenySpikeEvent implements R9 slice (b): an operator-thresholded
+// deny-spike over the sink tail. threshold <= 0 disables (no invented
+// thresholds); tail <= 0 falls back to the whole ledger.
+func DenySpikeEvent(ledger *Ledger, tail, threshold int, role string, now time.Time) (AlertEvent, bool) {
+	if ledger == nil || threshold <= 0 {
+		return AlertEvent{}, false
+	}
+	receipts := ledger.Receipts
+	if tail > 0 && tail < len(receipts) {
+		receipts = receipts[len(receipts)-tail:]
+	}
+	denied := 0
+	for _, r := range receipts {
+		if stringField(r.Decision, "result") == "denied" {
+			denied++
+		}
+	}
+	if denied < threshold {
+		return AlertEvent{}, false
+	}
+	return alertEvent("deny_spike", role, "sink",
+		fmt.Sprintf("%d denied in last %d receipts (threshold %d)", denied, len(receipts), threshold), now), true
 }

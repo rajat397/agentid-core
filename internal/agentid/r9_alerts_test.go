@@ -43,3 +43,41 @@ func TestDoctorAlertsFireOnDriftExpiryRecert(t *testing.T) {
 		t.Fatalf("quiet state must emit no alerts, got %+v", got)
 	}
 }
+
+// R9 slice (b): deny-spike over the sink tail fires only at/above an
+// operator-supplied threshold; below it stays silent.
+func TestDenySpikeThreshold(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	mk := func(denied, allowed int) *Ledger {
+		l := &Ledger{}
+		for i := 0; i < denied; i++ {
+			l.Receipts = append(l.Receipts, &Receipt{Decision: map[string]any{"result": "denied"}})
+		}
+		for i := 0; i < allowed; i++ {
+			l.Receipts = append(l.Receipts, &Receipt{Decision: map[string]any{"result": "allowed"}})
+		}
+		return l
+	}
+	if _, fired := DenySpikeEvent(mk(3, 7), 10, 5, "policy-owner", now); fired {
+		t.Fatal("3 denied in tail of 10 must not fire at threshold 5")
+	}
+	event, fired := DenySpikeEvent(mk(5, 5), 10, 5, "policy-owner", now)
+	if !fired || event.Kind != "deny_spike" {
+		t.Fatalf("5 denied in tail of 10 must fire deny_spike: %+v fired=%v", event, fired)
+	}
+	if event.EvidenceDigest == "" || event.Role != "policy-owner" {
+		t.Fatalf("spike event incomplete: %+v", event)
+	}
+	// Old denials outside the tail window do not count.
+	l := mk(0, 5)
+	for i := 0; i < 5; i++ {
+		l.Receipts = append([]*Receipt{{Decision: map[string]any{"result": "denied"}}}, l.Receipts...)
+	}
+	if _, fired := DenySpikeEvent(l, 5, 5, "policy-owner", now); fired {
+		t.Fatal("denials outside the tail window must not fire")
+	}
+	// Threshold 0 disables (operator choice not yet made).
+	if _, fired := DenySpikeEvent(mk(9, 1), 10, 0, "policy-owner", now); fired {
+		t.Fatal("threshold 0 must disable deny-spike")
+	}
+}

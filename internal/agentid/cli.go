@@ -2863,7 +2863,7 @@ func cmdDoctorAlerts(args []string, stdout, stderr io.Writer) int {
 	values := map[string]string{}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case "--config", "--registrations", "--mandate", "--role", "--out":
+		case "--config", "--registrations", "--mandate", "--role", "--out", "--sink", "--deny-spike-threshold", "--deny-spike-tail":
 			if i+1 >= len(args) {
 				fmt.Fprintf(stderr, "doctor --alerts: %s requires a value\n", args[i])
 				return 2
@@ -2876,7 +2876,7 @@ func cmdDoctorAlerts(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if values["--config"] == "" {
-		fmt.Fprintln(stderr, "usage: agentid doctor --alerts --config mcp.json [--registrations DIR] [--mandate mandate.json] [--role NAME] [--out FILE]")
+		fmt.Fprintln(stderr, "usage: agentid doctor --alerts --config mcp.json [--registrations DIR] [--mandate mandate.json] [--role NAME] [--out FILE] [--sink DIR --deny-spike-threshold N [--deny-spike-tail N]]")
 		return 2
 	}
 	wrapper, err := LoadMCPWrapper(values["--config"])
@@ -2909,6 +2909,34 @@ func cmdDoctorAlerts(args []string, stdout, stderr io.Writer) int {
 	now := time.Now()
 	report := BuildStewardReport(store, tools, mandate, now)
 	events := ComputeAlerts(report, wrapper.recertificationDue(), values["--role"], now)
+	if thresholdStr := values["--deny-spike-threshold"]; thresholdStr != "" {
+		threshold, terr := strconv.Atoi(thresholdStr)
+		if terr != nil || threshold < 0 {
+			fmt.Fprintf(stderr, "doctor --alerts: invalid --deny-spike-threshold %q\n", thresholdStr)
+			return 2
+		}
+		tail := 100
+		if tailStr := values["--deny-spike-tail"]; tailStr != "" {
+			parsed, terr := strconv.Atoi(tailStr)
+			if terr != nil || parsed <= 0 {
+				fmt.Fprintf(stderr, "doctor --alerts: invalid --deny-spike-tail %q\n", tailStr)
+				return 2
+			}
+			tail = parsed
+		}
+		if values["--sink"] == "" {
+			fmt.Fprintln(stderr, "doctor --alerts: --deny-spike-threshold requires --sink DIR")
+			return 2
+		}
+		ledger, lerr := LoadLedgerFromSinkDir(values["--sink"])
+		if lerr != nil {
+			fmt.Fprintf(stderr, "doctor --alerts: sink: %v\n", lerr)
+			return 1
+		}
+		if event, fired := DenySpikeEvent(ledger, tail, threshold, values["--role"], now); fired {
+			events = append(events, event)
+		}
+	}
 	if events == nil {
 		events = []AlertEvent{}
 	}
