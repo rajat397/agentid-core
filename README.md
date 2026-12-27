@@ -90,9 +90,9 @@ evidence is the agent's own log.
 Agentid removes all three on routed paths: authority is scoped and
 expires, judgment runs outside the agent, and evidence is signed by
 the gate, not written by the actor. This is the same direction Google
-DeepMind's oversight agent and the FORGE project describe publicly —
-deterministic checks first, state kept outside the model, final
-decision in code. Where we differ: no LLM tier at all (ambiguous calls
+DeepMind's [oversight agent](https://deepmind.google/blog/bringing-real-time-security-oversight-to-ai-agents/)
+and the FORGE project describe publicly — deterministic checks first,
+state kept outside the model, final decision in code. Where we differ: no LLM tier at all (ambiguous calls
 go to a bound human approval or a denial), and authority is keyed to
 the principal's mandate rather than the session, so restarts and
 context compaction do not reset what the agent may do.
