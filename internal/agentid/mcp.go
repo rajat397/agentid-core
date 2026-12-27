@@ -1070,19 +1070,43 @@ func (w *MCPWrapper) handleRPC(ctx context.Context, request map[string]any) (res
 		if result.Outcome != "valid" {
 			return nil
 		}
+		type replayKey struct {
+			key   string
+			nonce bool
+		}
+		var keys []replayKey
+		if policy.RequireApprovalForSideEffect && stringField(action, "stage") == StageSideEffect && !policy.AllowUnapprovedSideEffect {
+			if appr := firstApproval(approval, w.config.Approval); appr != nil {
+				if rk := approvalReplayKey(appr); rk != "" {
+					keys = append(keys, replayKey{key: rk})
+				}
+				if nk := approvalNonceKey(appr); nk != "" {
+					keys = append(keys, replayKey{key: nk, nonce: true})
+				}
+			}
+		}
 		if approvalRequestID != "" && w.config.ApprovalWorkflow != nil {
-			if _, err := w.config.ApprovalWorkflow.Consume(approvalRequestID); err != nil {
+			wf := w.config.ApprovalWorkflow
+			if wf.durable != nil {
+				// R3 slice b / D-19: workflow consume + replay claims in
+				// one durable transaction — a replay failure cannot burn
+				// the workflow approval.
+				strKeys := make([]string, 0, len(keys))
+				for _, k := range keys {
+					strKeys = append(strKeys, k.key)
+				}
+				return wf.ConsumeWithKeys(approvalRequestID, strKeys)
+			}
+			if _, err := wf.Consume(approvalRequestID); err != nil {
 				return err
 			}
 		}
-		if policy.RequireApprovalForSideEffect && stringField(action, "stage") == StageSideEffect && !policy.AllowUnapprovedSideEffect {
-			if appr := firstApproval(approval, w.config.Approval); appr != nil {
-				if rk := approvalReplayKey(appr); rk != "" && !w.claimReplayKey(rk) {
-					return errors.New("approval replay: already used")
-				}
-				if nk := approvalNonceKey(appr); nk != "" && !w.claimReplayKey(nk) {
+		for _, k := range keys {
+			if !w.claimReplayKey(k.key) {
+				if k.nonce {
 					return errors.New("approval replay: nonce already used")
 				}
+				return errors.New("approval replay: already used")
 			}
 		}
 		return nil

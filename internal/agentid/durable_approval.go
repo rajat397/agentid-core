@@ -3,6 +3,7 @@ package agentid
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
@@ -138,6 +139,52 @@ func (s *DurableApprovalStore) ConsumeKey(key string) bool {
 		return false
 	}
 	return n == 1
+}
+
+// ConsumeApprovalAtomic marks every key used and stores the request
+// snapshot in ONE transaction (R3 slice b / D-19): if any key was
+// already used, nothing is written — the workflow approval is not
+// burned by a replay-key failure. req must carry its final status.
+func (s *DurableApprovalStore) ConsumeApprovalAtomic(req *ApprovalRequest, keys []string) error {
+	if s == nil || req == nil || req.ID == "" {
+		return os.ErrInvalid
+	}
+	data, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	db, err := s.open()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		res, err := tx.Exec(`INSERT OR IGNORE INTO used_approval (key) VALUES (?)`, DigestSHA256([]byte(key)))
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errors.New("approval replay: already used")
+		}
+	}
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO approval_request (id, blob) VALUES (?, ?)`, req.ID, string(data)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *DurableApprovalStore) Used(key string) bool {

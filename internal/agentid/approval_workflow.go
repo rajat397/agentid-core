@@ -117,12 +117,14 @@ func requestIDNumber(id string) int {
 }
 
 // persistLocked snapshots a request to the durable store when configured.
-// Callers hold w.mu; persistence failure is non-fatal to the in-memory
-// workflow (the durable used-key still guards replay on Consume).
-func (w *ApprovalWorkflow) persistLocked(req *ApprovalRequest) {
+// Callers hold w.mu. When a durable store is configured, a persistence
+// failure is returned so the caller fails closed instead of proceeding
+// in-memory only (R3 slice a); with no store configured it is a no-op.
+func (w *ApprovalWorkflow) persistLocked(req *ApprovalRequest) error {
 	if w.durable != nil && req != nil {
-		_ = w.durable.SaveRequest(req)
+		return w.durable.SaveRequest(req)
 	}
+	return nil
 }
 
 func NewApprovalWorkflow() *ApprovalWorkflow {
@@ -239,7 +241,10 @@ func (w *ApprovalWorkflow) createRequest(action, system, delegationID, envelopeD
 		w.requests = map[string]*ApprovalRequest{}
 	}
 	w.requests[id] = request
-	w.persistLocked(request)
+	if err := w.persistLocked(request); err != nil {
+		delete(w.requests, id)
+		return nil, false, fmt.Errorf("persist approval request: %w", err)
+	}
 	if w.Metrics != nil {
 		w.Metrics.RecordApprovalRequest(true)
 	}
@@ -369,7 +374,9 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 	if !approve {
 		request.Status = "rejected"
 		request.Notes = notes
-		w.persistLocked(request)
+		if err := w.persistLocked(request); err != nil {
+			return nil, fmt.Errorf("persist rejection: %w", err)
+		}
 		if w.OnReject != nil {
 			if err := w.OnReject(cloneApprovalRequest(request)); err != nil {
 				return cloneApprovalRequest(request), fmt.Errorf("record rejection receipt: %w", err)
@@ -428,7 +435,9 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 		if len(request.Approvals) == 0 {
 			request.Approvals = []map[string]any{signed}
 			request.Notes = notes
-			w.persistLocked(request)
+			if err := w.persistLocked(request); err != nil {
+				return nil, fmt.Errorf("persist first approval: %w", err)
+			}
 			return cloneApprovalRequest(request), nil
 		}
 		first := request.Approvals[0]
@@ -457,7 +466,9 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 	}
 	request.Status = "approved"
 	request.Notes = notes
-	w.persistLocked(request)
+	if err := w.persistLocked(request); err != nil {
+		return nil, fmt.Errorf("persist approval: %w", err)
+	}
 	return cloneApprovalRequest(request), nil
 }
 
@@ -492,7 +503,51 @@ func (w *ApprovalWorkflow) Consume(id string) (*ApprovalRequest, error) {
 		return nil, errors.New("approval replay: already used")
 	}
 	request.Status = "used"
-	w.persistLocked(request)
+	if err := w.persistLocked(request); err != nil {
+		request.Status = "approved"
+		return nil, fmt.Errorf("persist consumption: %w", err)
+	}
+	return cloneApprovalRequest(request), nil
+}
+
+// ConsumeWithKeys transitions an approved request to used and claims
+// the given replay keys atomically when a durable store is configured
+// (R3 slice b / D-19): a replay-key failure leaves the request
+// approved and reusable. Without a durable store it falls back to the
+// in-memory consume only (keys are the caller's to claim, sequential —
+// labelled limitation of the in-memory path).
+func (w *ApprovalWorkflow) ConsumeWithKeys(id string, keys []string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	request, ok := w.lookupLocked(id)
+	if !ok {
+		return errors.New("approval request not found")
+	}
+	if request.Status != "approved" {
+		return errors.New("approval request is not approved or already used")
+	}
+	if w.durable != nil {
+		snapshot := cloneApprovalRequest(request)
+		snapshot.Status = "used"
+		atomicKeys := append([]string{"approval_request_id:" + id}, keys...)
+		if err := w.durable.ConsumeApprovalAtomic(snapshot, atomicKeys); err != nil {
+			return err
+		}
+		request.Status = "used"
+		return nil
+	}
+	_, err := w.consumeLocked(request)
+	return err
+}
+
+// consumeLocked is the in-memory Consume transition for callers already
+// holding w.mu and the request pointer.
+func (w *ApprovalWorkflow) consumeLocked(request *ApprovalRequest) (*ApprovalRequest, error) {
+	request.Status = "used"
+	if err := w.persistLocked(request); err != nil {
+		request.Status = "approved"
+		return nil, fmt.Errorf("persist consumption: %w", err)
+	}
 	return cloneApprovalRequest(request), nil
 }
 
@@ -509,7 +564,10 @@ func (w *ApprovalWorkflow) Reject(id string, notes string) (*ApprovalRequest, er
 	}
 	request.Status = "rejected"
 	request.Notes = notes
-	w.persistLocked(request)
+	if err := w.persistLocked(request); err != nil {
+		request.Status = "pending"
+		return nil, fmt.Errorf("persist rejection: %w", err)
+	}
 	if w.OnReject != nil {
 		if err := w.OnReject(cloneApprovalRequest(request)); err != nil {
 			return cloneApprovalRequest(request), fmt.Errorf("record rejection receipt: %w", err)

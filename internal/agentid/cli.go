@@ -4158,7 +4158,7 @@ func cmdDoctorCoverage(path, owner, egressDigest, osDigest string, stdout, stder
 	if err != nil {
 		// P8-R05: a refused config still yields a generated UNCOVERED record.
 		report := CoverageReport{
-			Grade: "UNCOVERED", GradeBasis: "gate config refused to load",
+			Grade: "UNCOVERED", Scope: CoverageScopeStatement, GradeBasis: "gate config refused to load",
 			Paths: []PathCoverage{}, Uncovered: []UncoveredPath{{
 				Harness: "mcp", Tool: "(config)", Owner: owner,
 				Reason: sanitizeApprovalReason(err.Error()), Missing: []string{"config_integrity"},

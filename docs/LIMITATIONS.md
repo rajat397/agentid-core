@@ -6,6 +6,16 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   (R1 stewardship loop → R10 pilot evidence + invariants I1–I10): documentation
   of open gaps only — no capability changed, no claim added; each R-item traces
   to limits/deferred/options already recorded here.
+- R3 slices a–b + R5 slice a shipped 2026-12-27 (design:
+  `docs/architecture/real-world-gaps-design.md`): (a) approval persistence
+  failure now fails Request/Review/Consume closed when a durable store is
+  configured (was swallowed); (b) D-19 atomic consume — workflow consume +
+  replay/nonce claims in one durable SQLite transaction via
+  `ConsumeApprovalAtomic`, gate wires it when the workflow has a durable
+  store (in-memory workflow path remains sequential, labelled);
+  R5a: every coverage report (incl. refused-config) stamps the mechanical
+  scope statement (`CoverageScopeStatement`). Still open: R3c D-06
+  non-amount projection, R3d escalation/doctor queue, R1, R2, R4, R6–R10.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

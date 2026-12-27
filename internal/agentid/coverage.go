@@ -48,8 +48,14 @@ type ExcludedPath struct {
 	Reason  string `json:"reason"`
 }
 
+// CoverageScopeStatement is the mechanical scope line stamped on every
+// coverage report (R5 slice a): gated paths are MCP-wrapped calls only;
+// unwrapped paths are out of scope by design.
+const CoverageScopeStatement = "gated paths: MCP-wrapped calls only; unwrapped paths are out of scope by design"
+
 type CoverageReport struct {
 	Grade                string          `json:"grade"`
+	Scope                string          `json:"scope,omitempty"`
 	EgressEvidenceDigest string          `json:"egress_evidence_digest,omitempty"`
 	OSConfEvidenceDigest string          `json:"os_conf_evidence_digest,omitempty"`
 	AlternateFindings    []string        `json:"alternate_findings,omitempty"`
@@ -374,7 +380,7 @@ func GenerateCoverageReport(cfg MCPWrapperConfig, evidence CoverageEvidence) Cov
 		alternate[name] = true
 	}
 	report := CoverageReport{
-		Grade: "G0", GeneratedAt: generatedAt,
+		Grade: "G0", Scope: CoverageScopeStatement, GeneratedAt: generatedAt,
 		EgressEvidenceDigest: evidence.EgressDigest, OSConfEvidenceDigest: evidence.OSConfDigest,
 		AlternateFindings: evidence.AlternateFindings,
 		Paths:             []PathCoverage{}, Uncovered: []UncoveredPath{}, Excluded: []ExcludedPath{},
