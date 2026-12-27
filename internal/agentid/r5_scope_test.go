@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -20,8 +21,20 @@ func TestCoverageScopeStatement(t *testing.T) {
 	if report.EvidenceDigest == "" {
 		t.Fatal("report missing evidence digest")
 	}
-	// Digest must still verify over the report including the scope field:
-	// recomputing on the same report is stable.
-	again := GenerateCoverageReport(cfg, CoverageEvidence{Owner: "ops", ResolvedCredentialNames: []string{"META_ADS_SECRET"}})
-	_ = again
+	// The evidence digest binds the scope field: recomputation over the
+	// same report (digest zeroed) reproduces it exactly.
+	if coverageEvidenceDigest(report) != report.EvidenceDigest {
+		t.Fatal("evidence digest does not bind the scope-stamped report")
+	}
+}
+
+// The refused-config coverage record carries the scope statement too.
+func TestCoverageScopeStatementOnRefusedConfig(t *testing.T) {
+	stdout, _, code := runCLI(t, "doctor", "coverage", "--config", filepath.Join(t.TempDir(), "missing.json"))
+	if code != 1 {
+		t.Fatalf("refused-config coverage exit = %d, want 1", code)
+	}
+	if !strings.Contains(stdout, "MCP-wrapped") {
+		t.Fatalf("refused-config report missing scope statement: %s", stdout)
+	}
 }

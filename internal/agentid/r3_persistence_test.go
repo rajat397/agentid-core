@@ -76,3 +76,54 @@ func TestApprovalConsumeAtomicOnReplayFailure(t *testing.T) {
 		t.Fatal("second consume must fail")
 	}
 }
+
+// F3: a failed Review persistence must roll back in-memory mutation —
+// status/approvals unchanged, request still pending and retryable.
+func TestApprovalReviewPersistFailureRollsBack(t *testing.T) {
+	dir := t.TempDir()
+	dev, _ := newSigner(t, "k3")
+	w := NewDurableApprovalWorkflow(dir)
+	req, err := w.Request("x.do", "sys", "dlg", "sha256:x", "cosign_above", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filePath := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(filePath, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.durable = NewDurableApprovalStore(filePath)
+	if _, err := w.Review(req.ID, true, dev, "ok"); err == nil {
+		t.Fatal("approve with broken store must fail")
+	}
+	got, err := w.Get(req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "pending" || got.Approval != nil {
+		t.Fatalf("approve mutation not rolled back: status=%q approval=%v", got.Status, got.Approval)
+	}
+	if _, err := w.Review(req.ID, false, dev, "no"); err == nil {
+		t.Fatal("reject with broken store must fail")
+	}
+	got, _ = w.Get(req.ID)
+	if got.Status != "pending" {
+		t.Fatalf("reject mutation not rolled back: status=%q", got.Status)
+	}
+	// Dual-first rollback: no partial approval may remain.
+	w.durable = NewDurableApprovalWorkflow(dir).durable
+	req2, err := w.Request("y.do", "sys", "dlg", "sha256:y", "dual", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	w.requests[req2.ID].Dual = true
+	w.mu.Unlock()
+	w.durable = NewDurableApprovalStore(filePath)
+	if _, err := w.Review(req2.ID, true, dev, "first"); err == nil {
+		t.Fatal("dual-first with broken store must fail")
+	}
+	got2, _ := w.Get(req2.ID)
+	if got2.Status != "pending" || len(got2.Approvals) != 0 {
+		t.Fatalf("dual-first mutation not rolled back: status=%q approvals=%d", got2.Status, len(got2.Approvals))
+	}
+}

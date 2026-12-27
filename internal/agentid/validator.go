@@ -747,6 +747,64 @@ func validateInner(chain []Delegation, action map[string]any, profile Profile,
 			obligations = append(obligations, cosignObligation(atom, observed, "discharged", approvalID))
 			results = append(results, evalTrue())
 			continue
+
+		case "require_approval":
+			// R3 slice c discharge branch (mirrors cosign_above): the
+			// projected non-amount rule always needs approval when
+			// scoped in (action scope checked above, effect scope
+			// here); approval evidence settles it, role/dual/trusted
+			// checks included, and absence yields an obligation the
+			// gate turns into an approver request.
+			effect := stringField(action, "effect")
+			if effect == "" {
+				effect = stringField(envelope.Attributes, "effect")
+			}
+			if atom.Effect != "" && effect != "" && effect != atom.Effect {
+				evaluated = append(evaluated, map[string]any{
+					"constraint": "require_approval", "path": atom.Path,
+					"satisfied": true, "scoped_out": effect,
+				})
+				results = append(results, evalTrue())
+				continue
+			}
+			observed := big.NewRat(0, 1)
+			if amt, err := atomAmountMajor(view, atom.Path); err == nil && amt != nil {
+				observed = amt
+			}
+			ok, why := checkApproval(opts.Approval, leaf, action, atom, observed, now,
+				profile.RequireSignedApprovals, opts.MandateHead, "")
+			if ok && atom.ApproverRole != "" {
+				ok, why = checkApproverRole(opts.Approval, atom.ApproverRole, opts.ApproverRoles)
+			}
+			if ok && opts.RequireTrustedApprover {
+				ok, why = checkTrustedApprover(opts.Approval, leaf, opts.TrustedApproverKeys)
+			}
+			if ok && atom.Dual {
+				ok, why = checkDualApproval(opts.Approval, leaf, atom.ApproverRole, opts)
+			}
+			approvalID := ""
+			if opts.Approval != nil {
+				approvalID = stringField(opts.Approval, "id")
+			}
+			evaluated = append(evaluated, map[string]any{
+				"constraint": "require_approval", "effect": atom.Effect,
+				"approval_id": approvalID, "satisfied": ok, "reason": why,
+			})
+			if !ok {
+				if opts.Approval == nil {
+					return ValidationResult{Outcome: "indeterminate",
+						Reason:               "approval is required for this action; no approval supplied",
+						Obligations:          []any{requireApprovalObligation(atom, "required", approvalID)},
+						ConstraintsEvaluated: evaluated}
+				}
+				return ValidationResult{Outcome: "invalid",
+					Reason: fmt.Sprintf(
+						"approval does not satisfy the require_approval obligation (%s)", why),
+					ConstraintsEvaluated: evaluated}
+			}
+			obligations = append(obligations, requireApprovalObligation(atom, "discharged", approvalID))
+			results = append(results, evalTrue())
+			continue
 		}
 
 		// The normative typed evaluator decides the local kinds (P3-R01):
@@ -1200,6 +1258,30 @@ func approvalNonceKey(approval map[string]any) string {
 
 // cosignObligation builds the cosign_above receipt obligation, carrying the
 // mandate rule's approver_role/dual so the gate can create a faithful request.
+// requireApprovalObligation is the obligation form of a projected
+// non-amount approval rule (R3 slice c); the gate creates an approver
+// request from its type/effect/role/dual fields.
+func requireApprovalObligation(atom Atom, status, approvalID string) map[string]any {
+	out := map[string]any{
+		"type":   "require_approval",
+		"path":   atom.Path,
+		"status": status,
+	}
+	if atom.Effect != "" {
+		out["effect"] = atom.Effect
+	}
+	if atom.ApproverRole != "" {
+		out["approver_role"] = atom.ApproverRole
+	}
+	if atom.Dual {
+		out["dual"] = true
+	}
+	if approvalID != "" {
+		out["approval_id"] = approvalID
+	}
+	return out
+}
+
 func cosignObligation(atom Atom, observed *big.Rat, status, approvalID string) map[string]any {
 	out := map[string]any{
 		"type": "cosign_above", "path": atom.Path, "value": atom.Value,
@@ -1431,6 +1513,7 @@ var registeredObligationKinds = map[string]bool{
 	"reserved_key_ignored": true, "status_unavailable_read": true,
 	"agent_version_drift": true, "break_glass": true,
 	"require_approval_for_side_effect": true,
+	"require_approval":                 true,
 }
 
 func registeredObligationKind(kind string) bool { return registeredObligationKinds[kind] }

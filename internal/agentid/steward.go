@@ -134,6 +134,23 @@ func GenerateStewardDraft(store *RegistrationStore, tools []ToolMapping, mandate
 	draft := *mandate
 	draft.PrevVersionHash = prevHash
 	draft.Version++
+	// Permission grants for new tools (F5): a staged tool with no grant
+	// stays denied even after sign-off, forcing the hand-edit the draft
+	// exists to remove. Grants mirror the tools-draft triples exactly.
+	haveGrant := map[Grant]bool{}
+	for _, g := range draft.Allow.Permissions {
+		haveGrant[g] = true
+	}
+	for _, nt := range report.NewTools {
+		if nt.EffectClass == "" {
+			continue // unclassified stays grantless (fail-closed) until classified
+		}
+		grant := Grant{Effect: nt.EffectClass, Action: nt.ToolName, System: nt.Server}
+		if !haveGrant[grant] {
+			draft.Allow.Permissions = append(draft.Allow.Permissions, grant)
+			haveGrant[grant] = true
+		}
+	}
 	toolsDraft := append([]ToolMapping{}, tools...)
 	for _, nt := range report.NewTools {
 		toolsDraft = append(toolsDraft, ToolMapping{

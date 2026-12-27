@@ -372,9 +372,11 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 		return nil, errors.New("approval request is not pending")
 	}
 	if !approve {
+		prevStatus, prevNotes := request.Status, request.Notes
 		request.Status = "rejected"
 		request.Notes = notes
 		if err := w.persistLocked(request); err != nil {
+			request.Status, request.Notes = prevStatus, prevNotes
 			return nil, fmt.Errorf("persist rejection: %w", err)
 		}
 		if w.OnReject != nil {
@@ -428,14 +430,19 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 	if err != nil {
 		return nil, err
 	}
+	// Snapshot before any mutation so a persistence failure below can
+	// roll the request back to its exact pre-review state (F3).
+	snapStatus, snapNotes, snapApproval, snapApprovals := request.Status, request.Notes, request.Approval, request.Approvals
 	// P7-R06 dual control: the first distinct approver leaves the request
 	// pending with one signed artifact; a second distinct approver (distinct
 	// subject AND distinct key material) completes it.
 	if request.Dual {
 		if len(request.Approvals) == 0 {
+			prevApprovals, prevNotes := request.Approvals, request.Notes
 			request.Approvals = []map[string]any{signed}
 			request.Notes = notes
 			if err := w.persistLocked(request); err != nil {
+				request.Approvals, request.Notes = prevApprovals, prevNotes
 				return nil, fmt.Errorf("persist first approval: %w", err)
 			}
 			return cloneApprovalRequest(request), nil
@@ -467,6 +474,7 @@ func (w *ApprovalWorkflow) ReviewWithAssertion(id string, approve bool,
 	request.Status = "approved"
 	request.Notes = notes
 	if err := w.persistLocked(request); err != nil {
+		request.Status, request.Notes, request.Approval, request.Approvals = snapStatus, snapNotes, snapApproval, snapApprovals
 		return nil, fmt.Errorf("persist approval: %w", err)
 	}
 	return cloneApprovalRequest(request), nil

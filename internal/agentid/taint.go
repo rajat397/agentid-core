@@ -29,6 +29,15 @@ func (w *MCPWrapper) taintPrincipalKey() string {
 	return PseudonymousID(id)
 }
 
+// normalizeProvenance applies the lattice doctrine at the gate edge:
+// missing provenance is untrusted, never silently clean (F4).
+func normalizeProvenance(p string) string {
+	if p == "" {
+		return ProvenanceUntrusted
+	}
+	return p
+}
+
 func (w *MCPWrapper) observeTaint(key, provenance, tier string) {
 	if key == "" {
 		return
@@ -43,7 +52,7 @@ func (w *MCPWrapper) observeTaint(key, provenance, tier string) {
 		tracker = NewProvenanceTracker()
 		w.taints[key] = tracker
 	}
-	tracker.Observe(provenance)
+	tracker.Observe(normalizeProvenance(provenance))
 	if tier != "" {
 		if w.taintTiers == nil {
 			w.taintTiers = map[string]map[string]bool{}
@@ -59,14 +68,14 @@ func (w *MCPWrapper) observeTaint(key, provenance, tier string) {
 // taintUntrusted reports whether the principal has observed untrusted
 // provenance. No observations -> false (trusted-only sequence passes).
 func (w *MCPWrapper) taintUntrusted(key string) bool {
+	w.taintMu.Lock()
+	defer w.taintMu.Unlock()
 	if w.taintLoadErr {
 		return true // corrupt/unwritable store: fail closed (R2 slice b)
 	}
 	if key == "" {
 		return false
 	}
-	w.taintMu.Lock()
-	defer w.taintMu.Unlock()
 	tracker, ok := w.taints[key]
 	if !ok || tracker == nil || !tracker.observed {
 		return false
@@ -119,7 +128,7 @@ func (w *MCPWrapper) loadTaintStore() {
 	for key, rec := range records {
 		tracker := NewProvenanceTracker()
 		if rec.Observed {
-			tracker.Observe(rec.Provenance)
+			tracker.Observe(normalizeProvenance(rec.Provenance))
 		}
 		w.taints[key] = tracker
 		if len(rec.Tiers) > 0 {
@@ -174,6 +183,8 @@ func (w *MCPWrapper) persistTaintLocked() {
 // No configured classes -> no tier constraint. A corrupt store fails
 // closed here too (taintLoadErr).
 func (w *MCPWrapper) taintTierOutsideClasses(key string) bool {
+	w.taintMu.Lock()
+	defer w.taintMu.Unlock()
 	if w.taintLoadErr {
 		return true
 	}
@@ -184,8 +195,6 @@ func (w *MCPWrapper) taintTierOutsideClasses(key string) bool {
 	for _, class := range w.config.DataClasses {
 		allowed[class] = true
 	}
-	w.taintMu.Lock()
-	defer w.taintMu.Unlock()
 	for tier := range w.taintTiers[key] {
 		if !allowed[tier] {
 			return true

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -220,5 +221,69 @@ func TestTaintSensitivityTierOutsideDataClassesBlocks(t *testing.T) {
 	}
 	if calls.Load() != 3 {
 		t.Fatalf("downstream calls = %d, want 3", calls.Load())
+	}
+}
+
+// F4: a read tool whose mapping omits provenance taints as untrusted
+// (missing = untrusted, per the lattice doctrine) — never silently clean.
+func TestTaintEmptyProvenanceReadBlocksExport(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	t.Setenv("TAINT_TEST_CREDENTIAL", "x")
+	signer, pub := newSigner(t, "taint_key4")
+	grant := map[string]any{"permissions": []any{
+		map[string]any{"action": "data.fetch", "system": "docs"},
+		map[string]any{"action": "data.send", "system": "out"},
+	}}
+	delegation, err := CreateDelegation(nil, map[string]any{"type": "human", "id": "u1"}, "agent",
+		grant, "2030-01-01T00:00:00Z", DelegationOptions{Signer: signer, NoPQ: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := []ToolMapping{
+		{Name: "fetch_doc", Action: "data.fetch", System: "docs", Stage: StageRead,
+			Effect: "read", Provenance: "", DownstreamURL: server.URL, CredentialEnv: "TAINT_TEST_CREDENTIAL"},
+		{Name: "send_out", Action: "data.send", System: "out", Stage: StageSideEffect,
+			Effect: "export", Provenance: ProvenanceTrusted, DownstreamURL: server.URL, CredentialEnv: "TAINT_TEST_CREDENTIAL"},
+	}
+	wrapper, err := NewMCPWrapper(MCPWrapperConfig{
+		Tools: tools, Chain: []Delegation{delegation}, Profile: mcpTestProfile(),
+		RootKeyPEM: pub, Signer: signer, Mode: OperatorModeEnforce,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp := taintCall(wrapper, 1, "fetch_doc"); AsMap(resp["result"]) == nil {
+		t.Fatalf("read denied: %+v", resp)
+	}
+	if resp := taintCall(wrapper, 2, "send_out"); AsMap(resp["error"]) == nil {
+		t.Fatalf("export after undeclared-provenance read must block (missing=untrusted), got %+v", resp)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("downstream calls = %d, want 1", calls.Load())
+	}
+}
+
+// F6b: concurrent observe/check must be race-free under -race (the
+// gate serves concurrent calls; taintLoadErr is mutex-guarded).
+func TestTaintConcurrentObserveRace(t *testing.T) {
+	w := &MCPWrapper{}
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			w.observeTaint("k", ProvenanceUntrusted, "confidential")
+			_ = w.taintUntrusted("k")
+			_ = w.taintTierOutsideClasses("k")
+		}(i)
+	}
+	wg.Wait()
+	if !w.taintUntrusted("k") {
+		t.Fatal("concurrent untrusted observes must taint")
 	}
 }

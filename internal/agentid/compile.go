@@ -1034,6 +1034,9 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 			predicateSources = append(predicateSources, mandate.Allow.Caps.listPointer(i))
 		}
 		for i, entry := range mandate.RequireApproval {
+			if _, projected := nonAmountActions[i]; projected {
+				continue // emitted as require_approval below, never as empty cosign_above
+			}
 			value := entry.AboveUSD
 			if entry.AmountAbove != nil && entry.AmountAbove.Value != "" {
 				value = entry.AmountAbove.Value
@@ -1098,6 +1101,7 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 	} else if mandate.Allow.Caps.MaxAmount != nil || mandate.Allow.Caps.MonthlySpendUSD != "" {
 		warnings = append(warnings, "mandate caps ignored: no amount-bearing tools in allow.systems")
 	}
+	var predicateSources []string
 	if len(nonAmountActions) > 0 {
 		var predicates []any
 		for i, entry := range mandate.RequireApproval {
@@ -1123,6 +1127,7 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 				predicate["dual"] = true
 			}
 			predicates = append(predicates, predicate)
+			predicateSources = append(predicateSources, fmt.Sprintf("/require_approval/%d", i))
 		}
 		if len(predicates) > 0 {
 			constraints["predicates"] = predicates
@@ -1131,7 +1136,7 @@ func mandateConstraints(mandate *Mandate, tools []ToolMapping) ([]string, map[st
 	if len(constraints) == 1 && len(permissions) == 0 {
 		warnings = append(warnings, "mandate compiles to zero permissions — every call will deny")
 	}
-	return warnings, constraints, nil, nil, nil
+	return warnings, constraints, predicateSources, nil, nil
 }
 
 func validateMandate(m *Mandate) error {
@@ -1484,7 +1489,7 @@ func rejectUnknownV1MandateKeys(raw map[string]any) error {
 	if err := checkList("allow.windows", allow["windows"], map[string]bool{"from": true, "until": true, "tz": true}); err != nil {
 		return err
 	}
-	if err := checkList("require_approval", raw["require_approval"], map[string]bool{"effect": true, "amount_above": true, "system": true, "approver_role": true, "dual": true}); err != nil {
+	if err := checkList("require_approval", raw["require_approval"], map[string]bool{"effect": true, "action": true, "amount_above": true, "system": true, "approver_role": true, "dual": true}); err != nil {
 		return err
 	}
 	if err := checkKeys("approver_registry", raw["approver_registry"], map[string]bool{"id": true, "version": true, "digest": true}); err != nil {

@@ -130,3 +130,34 @@ func TestStewardDraftCompiles(t *testing.T) {
 		t.Fatalf("steward draft must compile: %v", err)
 	}
 }
+
+// F5: the draft carries a permission grant for each classified new
+// tool (effect/action/system triple mirroring the tools draft), so
+// sign-off alone — no hand-edit — makes the staged tool decidable.
+func TestStewardDraftGrantsNewToolPermission(t *testing.T) {
+	dir := t.TempDir()
+	regs := `[
+  {"harness_id":"h","server":"s","tool_name":"U","schema_digest":"sha256:ccc","manifest_digest":"m3","effect_class":"write","stage":"side_effect","source":"discovery","provenance":"untrusted","discovered_at":"2026-12-27T00:00:00Z"}
+]`
+	if err := os.WriteFile(filepath.Join(dir, "registrations.json"), []byte(regs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	mandate := &Mandate{ExpiresAt: "2027-01-01T00:00:00Z", Version: 1}
+	_, mandateDraft, _, err := GenerateStewardDraft(NewRegistrationStore(dir), nil, mandate, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, g := range mandateDraft.Allow.Permissions {
+		if g.Effect == "write" && g.Action == "U" && g.System == "s" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("draft missing grant for U: %+v", mandateDraft.Allow.Permissions)
+	}
+	if mandateDraft.Version != 2 || len(mandateDraft.PrevVersionHash) != 64 {
+		t.Fatalf("draft chaining wrong: version=%d prev=%q", mandateDraft.Version, mandateDraft.PrevVersionHash)
+	}
+}

@@ -54,7 +54,9 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   fires only once expired); no dedupe state or push notifier yet
   (slice c); CLI happy path covered by library falsifier
   `TestDoctorAlertsFireOnDriftExpiryRecert` + usage-path smoke, not a
-  compiled-config E2E.
+  compiled-config E2E now covered by `TestDoctorAlertsCLIHappyPath`.
+  P1R05 golden regenerated for the profile change (bundle_digest only,
+  mandate_digest unchanged — profile now admits `require_approval`).
 - R3 slice c shipped 2026-12-27 (D-06): new `require_approval` predicate
   kind (evaluator = always approval-required when scoped in; role/dual
   via existing obligation path; attenuation meet preserves
@@ -63,8 +65,29 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   non-amount `require_approval` rules with effect/action selectors onto
   it (emission works with and without spend tools); selector-less or
   tool-less rules still refuse loudly. (Follow-up style commit gofmt'd
-  `profile.go`; no behaviour change.) Still open: R9b-d, R1c, R3d,
-  R4, R6–R8, R10.
+  `profile.go`; no behaviour change.)
+- Adversarial-review fixes 2026-12-27 (batch FAILed 2×P1/3×P2/3×P3;
+  operator confirmed fix-all): R3c now compiles end-to-end in both
+  branches (spend branch skips cosign emission for projected rules;
+  no-spend branch returns predicate sources for MD-E008; strict v1
+  keys admit `action`) with `CompileMandate` falsifiers for
+  no-spend/mixed/amount-only shapes; `require_approval` discharges in
+  the validator (approval/role/dual/trusted checks, obligation kind
+  registered, effect mismatch scoped out, unknown effect fail-closed)
+  with with-approval/wrong-role/dual falsifiers; R3a Review paths roll
+  back in-memory mutation on persistence failure (approve/reject/
+  dual-first falsifier); R2 empty provenance taints as untrusted
+  (observe + replay, falsifier); R1b draft now carries permission
+  grants for classified new tools. P3 labels: tier enforcement is
+  inert when mandate DataClasses is empty (the common default);
+  shadow-mode reads DO persist taint (observations carry into enforce
+  if the same taint_store_dir is reused — by design, labelled here);
+  taintLoadErr mutex-guarded + concurrent race test; CLI exit-code
+  falsifiers added (steward report/draft, doctor --alerts, refused-
+  config scope stamp, digest-binding check). R1b remainders still
+  open: simulate summary inside steward report, recert-due date in
+  report, sign→decide E2E falsifier. Still open overall: R9b-d, R1c,
+  R3d, R4, R6–R8, R10.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

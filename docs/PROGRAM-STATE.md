@@ -224,3 +224,23 @@ declared, not per-call enforced context today).
   R8 real-TSA provisioning + R10 pilot evidence are external-evidence
   items — build code-verifiable parts, record external evidence owed).
 - Next move: dispatch design-agent with R1–R10 + code pointers.
+
+## Real-world gaps batch checkpoint (2026-12-27, post-adversarial-fix)
+
+- Landed + committed: gaps doc (1c155ec); R3a/R3b/R5a (1d15f8a); R1a
+  (7b4c03d); R1b (5a21d6f); R2a–c (ed2170e..a2a63da); R9a (9befe6a);
+  R3c (31dbb42). Adversarial review FAILed that batch (2 P1, 3 P2,
+  3 P3); operator confirmed fix-all. Fixes landed in the follow-up
+  commit(s): R3c compile branches (cosign skip + non-spend sources +
+  action key) + validator discharge branch + obligation registry;
+  R3a Review rollback; R2 empty-provenance=untrusted; R1b draft
+  permission grants; P3 race guard, CLI tests, DEFERRED/D-06+D-19
+  resolved. LIMITATIONS carries the per-slice labels + remainders.
+- Still open (design in docs/architecture/real-world-gaps-design.md):
+  R1c child-mandate variant; R1b remainders (simulate summary in
+  report, recert-due date, sign-to-decide E2E); R3d escalation/doctor
+  queue; R4 authoring; R6 HA containments (D-04/D-05/D-13/D-16);
+  R7 broker depth (D-17/D-18/reputation); R8 second verifier;
+  R9b–d; R10 pilot checker (evidence external).
+- Next move: re-run adversarial review on the fix batch; then
+  continue down the design order (R9b/c, R3d, R1c, R6 D-13 first).
