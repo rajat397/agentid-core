@@ -11,7 +11,7 @@ full suite via `bash scripts/commit-check.sh`.
 
 | Req | Status | Evidence |
 |---|---|---|
-| R01 formats versioned/open, Apache-2.0 verifier | partial | LICENSE (Apache-2.0) + `docs/reference/formats.md` registry; receipt/mandate/pack/bundle versions above. No second-language verifier exists (admitted). |
+| R01 formats versioned/open, Apache-2.0 verifier | partial | LICENSE (Apache-2.0) + `docs/reference/formats.md` registry; receipt/mandate/pack/bundle versions above. A stdlib-only Python second verifier ships at tools/second-verifier/verify.py and reproduces all P20 verdicts (pending-PQ reported, exit 3); ML-DSA-65 leg unverifiable there by design. |
 | R02 language-neutral vectors | partial | `testdata/p20-receipt-vectors.json` is pure data (receipts + keys + expected verdicts) verified as data; no second-language consumer yet. Internal goldens remain Go-consumed. |
 | R03 standards mapping honesty | partial | `docs/reference/standards-matrix.md` §7 "Where we are behind" + `standards-conformance.md` gaps; P20 rows added there. |
 | R04 verification without hosted service | shipped | Zero-network falsifier `TestP14ZeroNetworkVerification` + offline CLI/HTTP verifiers. |

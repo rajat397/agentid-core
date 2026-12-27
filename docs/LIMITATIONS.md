@@ -111,6 +111,16 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   corrupt state re-emits all + stderr warning, never suppresses
   silently) and `SlackAlertNotifier`/`NotifyAlerts` push surface
   mirroring the approval notifier's escaping.
+- R8 slice a shipped 2026-12-27: stdlib-only Python second verifier
+  (`tools/second-verifier/verify.py`) independently reproduces all
+  four P20 receipt verdicts (canonical JSON mirroring `canon.go`,
+  pure-Python P-256 ECDSA; pending-PQ reported with exit 3, tampered
+  copy exits 1 — falsifier `TestSecondVerifierPythonVectors`).
+  Interop test artifact, not a runtime adapter: the Go binary remains
+  the sole runtime (Go-only decision stands for shipped surfaces).
+  ML-DSA-65 verification in the second verifier remains unimplemented
+  (labelled pending, never valid). Supersedes the dated
+  "no second-language verifier" lines above.
 - R7 slice a shipped 2026-12-27 (D-18): sender-constrained lease
   bindings — closed kind set (legacy/legacy-session/session/envelope
   + `dpop_thumbprint`/`mtls_cert_digest`), issue refuses unknown
