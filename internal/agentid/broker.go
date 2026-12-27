@@ -1,6 +1,7 @@
 package agentid
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -30,8 +31,11 @@ type LeaseBroker struct {
 	MaxTTL time.Duration
 	// Dir, when set, persists lease *metadata* (never secrets) to
 	// <Dir>/leases.json so leases survive restart (§4.4 session leases).
-	Dir     string
-	loadErr error
+	Dir string
+	// Exchange, when set, enables IssueWithBindingExchanged (D-17);
+	// nil refuses exchanged issue (fail closed, no static fallback).
+	Exchange ExchangeSecretProvider
+	loadErr  error
 	// StatusCheck, when set, is the uniform live-status contract consulted
 	// before every lease issue/resolve. An error fails closed.
 	StatusCheck func() error
@@ -88,6 +92,17 @@ type Lease struct {
 	ExpiresAt    time.Time  `json:"expires_at"`
 	Revoked      bool       `json:"revoked"`
 	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
+	// Exchanged marks leases minted through token exchange (R7 slice
+	// b / D-17): their secret is an exchanged token, never the static
+	// provider secret, and re-resolution re-exchanges.
+	Exchanged bool `json:"exchanged,omitempty"`
+}
+
+// ExchangeSecretProvider mints a scoped credential via token
+// exchange (R7 slice b / D-17), returning the token and its lifetime
+// so the broker can cap lease TTL at min(requested, token expiry).
+type ExchangeSecretProvider interface {
+	ExchangeSecret(ctx context.Context, credentialEnv string) (secret string, expiresIn time.Duration, err error)
 }
 
 // SecretProvider resolves a credential value for a named env slot.
@@ -251,8 +266,17 @@ func (b *LeaseBroker) resolveLocked(rec *leaseRecord) (string, error) {
 	if !b.now().Before(rec.lease.ExpiresAt) {
 		return "", errors.New("lease expired")
 	}
+	if rec.lease.Exchanged && b.Exchange == nil {
+		return "", errors.New("exchanged lease requires an exchange provider to resolve")
+	}
 	if !rec.secretResolved {
-		secret, err := b.provider(rec.credentialEnv)
+		var secret string
+		var err error
+		if rec.lease.Exchanged {
+			secret, _, err = b.Exchange.ExchangeSecret(context.Background(), rec.credentialEnv)
+		} else {
+			secret, err = b.provider(rec.credentialEnv)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -299,34 +323,73 @@ func (b *LeaseBroker) effectiveTTL(requested time.Duration) time.Duration {
 	return ttl
 }
 
-func (b *LeaseBroker) issueBoundLocked(system, action string, actions []string, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
+func (b *LeaseBroker) validateBoundIssue(system, action string, ttl time.Duration, binding LeaseBinding) error {
 	if b.loadErr != nil {
-		return Lease{}, b.loadErr
+		return b.loadErr
 	}
 	if binding.Kind == "" || binding.Value == "" {
-		return Lease{}, errors.New("lease binding required (envelope digest or session id)")
+		return errors.New("lease binding required (envelope digest or session id)")
 	}
 	if !leaseBindingKinds[binding.Kind] {
-		return Lease{}, fmt.Errorf("lease binding kind %q not recognised (closed set)", binding.Kind)
+		return fmt.Errorf("lease binding kind %q not recognised (closed set)", binding.Kind)
 	}
 	if system == "" || action == "" {
-		return Lease{}, errors.New("lease needs system and action")
+		return errors.New("lease needs system and action")
 	}
 	if ttl <= 0 {
-		return Lease{}, errors.New("lease TTL must be positive")
+		return errors.New("lease TTL must be positive")
+	}
+	return nil
+}
+
+func (b *LeaseBroker) issueBoundLocked(system, action string, actions []string, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
+	if err := b.validateBoundIssue(system, action, ttl, binding); err != nil {
+		return Lease{}, err
 	}
 	ttl = b.effectiveTTL(ttl)
 	if err := b.checkStatus(); err != nil {
 		return Lease{}, err
 	}
+	secret, err := b.provider(credentialEnv)
+	if err != nil {
+		return Lease{}, err
+	}
+	return b.mintBoundLocked(system, action, actions, credentialEnv, ttl, binding, secret, false)
+}
+
+// IssueWithBindingExchanged mints a lease whose secret is an exchanged
+// token (R7 slice b / D-17): the exchange runs first, lease TTL is
+// capped at min(requested, token expiry) then by effectiveTTL scope
+// caps, and any exchange failure refuses issue — there is no static
+// fallback. Requires b.Exchange to be configured.
+func (b *LeaseBroker) IssueWithBindingExchanged(ctx context.Context, system, action, credentialEnv string, ttl time.Duration, binding LeaseBinding) (Lease, error) {
+	if err := b.validateBoundIssue(system, action, ttl, binding); err != nil {
+		return Lease{}, err
+	}
+	if b.Exchange == nil {
+		return Lease{}, errors.New("exchanged lease refused: no exchange provider configured")
+	}
+	secret, expiresIn, err := b.Exchange.ExchangeSecret(ctx, credentialEnv)
+	if err != nil {
+		return Lease{}, err
+	}
+	if expiresIn > 0 && ttl > expiresIn {
+		ttl = expiresIn
+	}
+	ttl = b.effectiveTTL(ttl)
+	if err := b.checkStatus(); err != nil {
+		return Lease{}, err
+	}
+	return b.mintBoundLocked(system, action, nil, credentialEnv, ttl, binding, secret, true)
+}
+
+// mintBoundLocked records a lease under the broker lock. Caller has
+// already validated inputs, capped TTL, and checked status.
+func (b *LeaseBroker) mintBoundLocked(system, action string, actions []string, credentialEnv string, ttl time.Duration, binding LeaseBinding, secret string, exchanged bool) (Lease, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.revoked[system] {
 		return Lease{}, fmt.Errorf("system %s is revoked by broker", system)
-	}
-	secret, err := b.provider(credentialEnv)
-	if err != nil {
-		return Lease{}, err
 	}
 	if secret == "" {
 		return Lease{}, fmt.Errorf("no credential resolved for system %s", system)
@@ -345,6 +408,7 @@ func (b *LeaseBroker) issueBoundLocked(system, action string, actions []string, 
 		ID: id, System: system, Action: action, Actions: actions, Scopes: scopes,
 		BindingKind: binding.Kind, BindingValue: binding.Value,
 		IssuedAt: now, TTLSeconds: ttlSecondsMin1(ttl), ExpiresAt: now.Add(ttl),
+		Exchanged: exchanged,
 	}
 	b.leases[id] = &leaseRecord{lease: lease, secret: secret, credentialEnv: credentialEnv, secretResolved: true}
 	if err := b.persistLocked(); err != nil {

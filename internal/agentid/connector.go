@@ -92,41 +92,9 @@ func (c *OAuthConnector) exchange(ctx context.Context) (string, error) {
 	if secret == "" {
 		return "", fmt.Errorf("connector credential %s is not configured", c.config.SecretEnv)
 	}
-	form := url.Values{}
-	form.Set("grant_type", "client_credentials")
-	form.Set("client_id", c.config.ClientID)
-	form.Set("client_secret", secret)
-	if c.config.Scope != "" {
-		form.Set("scope", c.config.Scope)
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.config.TokenURL, strings.NewReader(form.Encode()))
+	token, err := postTokenGrant(ctx, c.client, c.config.TokenURL, c.config.ClientID, secret, c.config.Scope)
 	if err != nil {
 		return "", err
-	}
-	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	request.Header.Set("Accept", "application/json")
-	response, err := c.client.Do(request)
-	if err != nil {
-		return "", err
-	}
-	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<16))
-	if err != nil {
-		return "", err
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return "", fmt.Errorf("token endpoint HTTP %d", response.StatusCode)
-	}
-	var token oauthToken
-	if err := DecodeJSONInto(body, &token); err != nil {
-		return "", errors.New("token endpoint returned invalid JSON")
-	}
-	if token.AccessToken == "" {
-		return "", errors.New("token endpoint returned no access token")
-	}
-	if token.ExpiresIn <= 0 {
-		token.ExpiresIn = 300
 	}
 	c.mu.Lock()
 	c.accessToken = token.AccessToken

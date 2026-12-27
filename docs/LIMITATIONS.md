@@ -115,7 +115,13 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   kinds, resolution requires exact kind+proof-digest equality,
   plain `SecretFor` refuses sender-bound leases. Transport proof
   possession is the caller transport duty (broker compares digests).
-  Still open: R7b D-17 exchange provider, R7c/d reputation+appeals.
+- R7 slice b shipped 2026-12-27 (D-17): `IssueWithBindingExchanged`
+  mints leases over freshly exchanged tokens (shared `postTokenGrant`
+  transport with the connector), TTL = min(requested, token expiry,
+  scope caps), fail-closed with no static fallback; `Lease.Exchanged`
+  persists and resolution re-exchanges (refuses without a provider).
+  RFC 8693 subject-token minting is still downstream work. Still
+  open: R7c/d reputation+appeals.
 - R10 slice a shipped 2026-12-27: pilot evidence format
   `agentid-pilot-evidence/v1` + `doctor pilot --bundle DIR` checker
   (digests, denominators, label/denominator agreement — synthetic
