@@ -86,6 +86,9 @@ type MCPWrapperConfig struct {
 	// ApprovalStoreDir persists durable approval-consumption markers;
 	// production consequential paths require it or a durable workflow (P12-R08).
 	ApprovalStoreDir string
+	// TaintStoreDir persists per-principal provenance taint across
+	// restarts (R2 slice b; empty = in-memory only).
+	TaintStoreDir string
 	// SinkMaxBytes bounds the local receipt spool (RC-E004 fail-closed);
 	// 0 = unbounded.
 	SinkMaxBytes int64
@@ -266,9 +269,11 @@ type MCPWrapper struct {
 	attFile      string
 	otelExporter *OTLPExporter
 	httpClient   *http.Client
-	// taints holds per-principal provenance taint (R2 slice a, in-memory).
-	taintMu sync.Mutex
-	taints  map[string]*ProvenanceTracker
+	// taints holds per-principal provenance taint (R2; persisted when
+	// config.TaintStoreDir is set, fail-closed on load error).
+	taintMu      sync.Mutex
+	taints       map[string]*ProvenanceTracker
+	taintLoadErr bool
 	// sem bounds in-flight calls for overload shedding (P18-R03).
 	sem       chan struct{}
 	mu        sync.RWMutex
@@ -662,6 +667,7 @@ func NewMCPWrapper(config MCPWrapperConfig) (*MCPWrapper, error) {
 		// contract before approving.
 		config.ApprovalWorkflow.StatusCheck = func() error { return wrapper.checkChainStatus() }
 	}
+	wrapper.loadTaintStore()
 	return wrapper, nil
 }
 
@@ -1838,6 +1844,8 @@ type MCPConfigFile struct {
 	// ApprovalStoreDir persists durable approval-consumption markers
 	// (ApprovalStoreDir on the ledger; required with fleet production).
 	ApprovalStoreDir string `json:"approval_store_dir,omitempty"`
+	// TaintStoreDir persists per-principal provenance taint (R2 slice b).
+	TaintStoreDir string `json:"taint_store_dir,omitempty"`
 	// EvidenceRetention is the retention horizon the object lock must cover.
 	EvidenceRetention string `json:"evidence_retention,omitempty"`
 	// SinkMaxBytes bounds the local receipt spool (0 = unbounded).
@@ -2086,7 +2094,7 @@ func LoadMCPWrapper(path string) (*MCPWrapper, error) {
 		}
 		mandateIssuedAt = parsed
 	}
-	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, SinkMaxBytes: file.SinkMaxBytes, MaxConcurrentCalls: file.MaxConcurrentCalls}
+	config := MCPWrapperConfig{Mode: mode, SessionScope: file.SessionScope, ConfigPath: path, ConfigDigestPin: file.ConfigDigestPin, HookBinary: file.HookBinary, ShadowExpiresAt: file.ShadowExpiresAt, ShadowReportPath: file.ShadowReportPath, Tools: file.Tools, ApproverRegistrySource: file.ApproverRegistrySource, LifecycleDirs: []string{file.KillSwitchDir, file.BreakGlassDir, file.RecertificationDir}, Fleet: file.Fleet, StrictUnmapped: file.StrictUnmapped, AllowUnmapped: file.AllowUnmapped, OTelEndpoint: file.OTelEndpoint, PQAsync: file.PQAsync, PQQueueDir: file.PQQueueDir, AutoRegisterTools: file.AutoRegisterTools, AutoRegisterSystem: file.AutoRegisterSystem, AutoRegisterTrustAnnotations: file.AutoRegisterTrustAnnotations, BundleIssuedAt: issuedAt, BundleTTL: bundleTTL, UnknownEffectRule: file.UnknownEffectRule, MandateDigest: file.MandateDigest, MandateVersion: file.MandateVersion, MandateIssuedAt: mandateIssuedAt, BreakGlassRule: file.BreakGlass, RequireTrustedApprover: file.RequireTrustedApprover, TrustDomainAllowlist: file.TrustDomainAllowlist, RequireAttestation: file.RequireAttestation, MaxAttestationAgeSeconds: file.MaxAttestationAgeSeconds, AttestationBindingsFile: file.AttestationBindingsFile, ApprovalStoreDir: file.ApprovalStoreDir, TaintStoreDir: file.TaintStoreDir, SinkMaxBytes: file.SinkMaxBytes, MaxConcurrentCalls: file.MaxConcurrentCalls}
 	if file.DownstreamTimeout != "" {
 		parsed, perr := time.ParseDuration(file.DownstreamTimeout)
 		if perr != nil {

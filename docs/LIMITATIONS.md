@@ -32,8 +32,14 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   outward-effect call by a principal with observed untrusted provenance
   is blocked pre-consumption/downstream in enforce mode with a
   `not_executed`/`taint_blocked` receipt suffix (shadow observes only).
-  In-memory only in this slice. Still open: R2b durable taint store +
-  restart replay, R2c DataClasses mismatch + doctor surface, R1c, R3c
+  In-memory only in this slice.
+- R2 slice b shipped 2026-12-27: durable taint store (`taint_store_dir`
+  config, atomic tmp+rename `taint.json`, replay at wrapper
+  construction; split-session-across-restart falsifier
+  `TestTaintSurvivesRestart`). A corrupt/unwritable store fails closed:
+  every outward effect denies until repaired
+  (`TestTaintCorruptStoreFailsClosed`). Empty dir = in-memory only.
+  Still open: R2c DataClasses mismatch + doctor surface, R1c, R3c
   D-06, R3d, R4, R6–R10.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
