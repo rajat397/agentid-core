@@ -122,6 +122,12 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   request/grant/activate/review/close through shipped CLIs with
   per-step elapsed logged (reported, not asserted); fixture operator
   only — stranger-with-a-clock remains external evidence (R10).
+- Cage vision documented 2026-12-27 (`docs/architecture/cage-vision.md`):
+  process confinement + universal effect surfaces defined as the
+  ideal-state direction (operator-chosen). **Not shipped, no claim
+  added** — current protection remains MCP-boundary enforcement for
+  routed calls only; shell/network/filesystem surfaces are ungated
+  today outside the gate (see Scope note at top of this file).
 - Batch-2 adversarial fixes 2026-12-27 (PARTIAL review: 2×P1/4×P2/6×P3;
   operator confirmed fix-all): exchange leases wired through config
   (`broker_exchange_*`) into both gate issuance paths with gated-call

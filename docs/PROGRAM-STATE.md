@@ -265,3 +265,17 @@ declared, not per-call enforced context today).
   CLI future work).
 - Next move: adversarial re-review of batch 2; then operator choices
   on R5b and pilot recruitment.
+
+## Cage vision decision (2026-12-27, operator-directed)
+
+- Operator chose direction B: define ideal-state vision first, then
+  build toward complete encapsulation (not MCP-only). Vision doc:
+  docs/architecture/cage-vision.md (invariants C1-C6, layers L0-L5,
+  supervisor + gate socket + exec service + egress proxy, Linux
+  Phase 1). MCP securing stays the shipped hero feature; cage is
+  the product-level vision. Nothing in cage-vision is shipped.
+- Open operator choices recorded in the doc: exec strictness,
+  network default, macOS/Windows timing, cage binary vs library.
+- Next move: operator answers open decisions (or accepts defaults);
+  then design-agent spec for cage Phase 1 slices (supervisor,
+  confinement primitives, gate socket, exec service) before code.
