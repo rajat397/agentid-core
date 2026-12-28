@@ -122,6 +122,14 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   request/grant/activate/review/close through shipped CLIs with
   per-step elapsed logged (reported, not asserted); fixture operator
   only — stranger-with-a-clock remains external evidence (R10).
+- Landing page adversarial fixes 2026-12-27 (review FAIL: exactly-once
+  paraphrase F1 + scope/wording items): all "executes once" claims
+  reworded to at-most-once semantics (crash window = zero executions
+  recorded unknown), P12 tripwire strengthened against paraphrases,
+  playground visible H1 qualified, taint/broker/steward/status
+  caveats added inline (durable-store + enforce-mode conditions,
+  gate-presents-credential flow, --sink/predecessor conditions,
+  PQ-pending/tier-inert/pull-first qualifiers).
 - Landing page updated 2026-12-27: hero scoped to routed calls,
   concrete benefit bullets added, Status section corrected to
   shipped reality (taint, second verifier, exchange/sender leases,

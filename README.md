@@ -2,7 +2,7 @@
 
 *An agent acted. Prove who authorized it.*
 
-**Give agents scoped authority, not your credentials — on every call routed through the gate. Deny what exceeds it; prove the rest.**
+**Give agents scoped authority, not your credentials — on every call routed through the gate. Deny what exceeds it (enforce mode); prove the rest.**
 
 Agentid is an authority broker for tool-using agents. A signed mandate
 defines what an agent may do. A gate outside the agent process checks
@@ -17,21 +17,28 @@ approval bound to that exact action, or it is denied.
 
 ## What you get
 
-- Your production keys stay at the gate. On an allowed call the agent
-  receives a short-lived, narrowly scoped lease (or an exchanged,
-  sender-bound token) — never the real credential.
+- Your production keys stay at the gate. The agent never receives a
+  credential: on an allowed call the gate presents a short-lived,
+  narrowly scoped lease downstream itself (exchange-minted where
+  configured).
 - Money and destructive actions have ceilings written in the mandate:
   budgets, approval thresholds, deny lists. A refund over the limit
-  stops *before* execution and waits for a named approver.
+  stops *before* execution and waits for approval from the mandate's
+  approver role.
 - Weekly changes stay reviewable. `agentid steward draft` shows what
-  drifted, replays real receipts against the proposed mandate, and
-  widening needs two signatures.
+  drifted, replays real receipts against the proposed mandate (with
+  `--sink`), and widening needs two signatures in a
+  predecessor-supplied signed compile.
 - After an incident you get proof, not the agent's own log. Every
-  verdict — allowed or denied — is a signed, hash-chained receipt
-  anyone can verify offline with pinned keys.
-- A crash mid-call never becomes a false success. Recovery lands on
-  `not_executed` or `unknown`, and one approval executes downstream
-  once, even across restarts and replicas sharing durable stores.
+  verdict lands in a hash-chained receipt signed by the gate (the one
+  exception is a signer outage, receipted unsigned and labelled as
+  such); anyone can verify offline with pinned keys.
+- A crash mid-call never becomes a false success: startup recovery
+  reconciles budget holds and lands other orphans as `not_executed`
+  or `unknown`. A second call carrying the same approval never
+  reaches downstream — across restarts and same-host replicas sharing
+  durable stores. (At-most-once, not exactly-once: a crash in the
+  consumption window can leave zero executions.)
 
 ## Prove it in 60 seconds
 
@@ -48,7 +55,8 @@ go run ./cmd/agentid quickstart --out ./quickstart
 ```
 
 Expected shape: the over-cap call is blocked before any credential is
-released, the approved call executes a single time, never twice, the evidence bundle
+released, the approved call executes at most once — a repeat call with
+the same approval never reaches downstream — the evidence bundle
 verifies offline:
 
 ```text
@@ -111,12 +119,13 @@ expires, judgment runs outside the agent, and evidence is signed by
 the gate, not written by the actor. This is the same direction Google
 DeepMind's [oversight agent](https://deepmind.google/blog/bringing-real-time-security-oversight-to-ai-agents/)
 and the FORGE project describe publicly — deterministic checks first,
-state kept outside the model, final decision in code. Where we differ: no LLM tier at all (ambiguous calls go to a bound
+state kept outside the model, most decisions in code. Where we differ: no LLM tier at all (ambiguous calls go to a bound
 human approval or a denial), and authority plus taint labels are
 keyed to the principal rather than the session, so restarts and
 context compaction do not reset what the agent may do — a read from
 an untrusted source in one session still blocks the export in the
-next.
+next (with a durable taint store configured, in enforce mode; tier
+checks apply when the mandate declares data classes).
 
 ## What is proven, not asserted
 
@@ -130,9 +139,10 @@ go test ./internal/agentid -run 'TestP10|TestP12|TestP13|TestP14|TestP15|TestP16
 - **Decided = executed.** Any mutation between decision and execution
   is detected before effects (`EN-E004`); approvals bind the exact
   envelope digest, so a transplanted approval fails.
-- **Exactly one effect per approval.** 16 parallel calls with one
-  approval execute downstream once — also across two gate replicas
-  sharing durable stores (`TestP12ParallelSameApprovalExactlyOnce`,
+- **At most one effect per approval.** 16 parallel calls with one
+  approval reach downstream at most once; the same holds across two
+  same-host gate replicas sharing durable stores
+  (`TestP12ParallelSameApprovalExactlyOnce`,
   `TestP18TwoReplicasSharedStoresExactlyOnce`).
 - **Crash-safe.** Kill -9 after execution started recovers as
   `unknown` with the budget hold retained for reconciliation — never
@@ -205,13 +215,17 @@ Shipped and falsified end to end: mandate compilation and attenuation,
 attested identity, bound single-use approvals (including non-amount
 effect rules), the canonical envelope, deterministic verdicts with
 stable reason codes, brokered just-in-time credentials (including
-exchange-minted and sender-bound DPoP/mTLS leases), crash recovery,
-receipt verification (external, chain, and hashes, plus a stdlib
-Python second verifier), tamper-evident evidence with erasure
+exchange-minted leases; sender-bound DPoP/mTLS bindings exist at
+broker-library level with transport proof as the caller's duty),
+crash recovery, receipt verification (external, chain, and hashes,
+plus a stdlib Python second verifier — ES256 legs; the ML-DSA-65 leg
+reports pending there), tamper-evident evidence with erasure
 tombstones, tool discovery with closed-set effect classification and
-drift blocking, external-source taint and sensitivity-tier checks,
+drift blocking, external-source taint and sensitivity-tier checks
+(tier checks inert unless the mandate declares data classes),
 signed reputation denials with scoped exceptions, steward drafts for
-weekly mandate changes, doctor alerts with deputy escalation,
+weekly mandate changes, doctor alerts with deputy escalation
+(pull-first via `doctor --alerts`),
 activation/doctor gates, overload shedding, offline verification with
 re-derivation, the pilot-evidence checker, and the claims gate that
 keeps this page honest.

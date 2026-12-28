@@ -289,7 +289,9 @@ func scanExactlyOnceClaims(t *testing.T) []string {
 				lines := strings.Split(string(data), "\n")
 				for lineNo, line := range lines {
 					lower := strings.ToLower(line)
-					if !strings.Contains(lower, "exactly-once") && !strings.Contains(lower, "exactly once") {
+					if !strings.Contains(lower, "exactly-once") && !strings.Contains(lower, "exactly once") &&
+						!strings.Contains(lower, "exactly one effect") && !strings.Contains(lower, "executes downstream once") &&
+						!strings.Contains(lower, "execute downstream once") && !strings.Contains(lower, "executes a single time") {
 						continue
 					}
 					window := lower
@@ -300,7 +302,7 @@ func scanExactlyOnceClaims(t *testing.T) []string {
 						window += "\n" + strings.ToLower(lines[lineNo+1])
 					}
 					negated := false
-					for _, tok := range []string{"not ", "no exactly", "no `exactly", "not\n", "remains p12", "cannot", "can't", "never", "unproven", "impossible", "must not", "not claimed", "not claimable", "idempotency over", "fails the", "rejected: not"} {
+					for _, tok := range []string{"not ", "no exactly", "no `exactly", "not\n", "remains p12", "cannot", "can't", "never", "unproven", "impossible", "must not", "not claimed", "not claimable", "idempotency over", "fails the", "rejected: not", "at-most", "at most"} {
 						if strings.Contains(window, tok) {
 							negated = true
 							break
@@ -317,10 +319,13 @@ func scanExactlyOnceClaims(t *testing.T) []string {
 		if readme, err := os.ReadFile(filepath.Join(root, "README.md")); err == nil {
 			for lineNo, line := range strings.Split(string(readme), "\n") {
 				lower := strings.ToLower(line)
-				if !strings.Contains(lower, "exactly-once") && !strings.Contains(lower, "exactly once") {
+				if !strings.Contains(lower, "exactly-once") && !strings.Contains(lower, "exactly once") &&
+					!strings.Contains(lower, "exactly one effect") && !strings.Contains(lower, "executes downstream once") &&
+					!strings.Contains(lower, "execute downstream once") && !strings.Contains(lower, "executes a single time") {
 					continue
 				}
-				if strings.Contains(lower, "not ") || strings.Contains(lower, "no ") || strings.Contains(lower, "never") {
+				if strings.Contains(lower, "not ") || strings.Contains(lower, "no ") || strings.Contains(lower, "never") ||
+					strings.Contains(lower, "at-most") || strings.Contains(lower, "at most") {
 					continue
 				}
 				violations = append(violations, filepath.Join(root, "README.md")+":"+itoaForLine(lineNo+1)+": "+line)
