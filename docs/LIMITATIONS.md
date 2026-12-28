@@ -122,7 +122,7 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   request/grant/activate/review/close through shipped CLIs with
   per-step elapsed logged (reported, not asserted); fixture operator
   only — stranger-with-a-clock remains external evidence (R10).
-- Landing page adversarial fixes 2026-12-27 (review FAIL: exactly-once
+- Landing page adversarial fixes 2026-12-27 (review FAIL: once-only
   paraphrase F1 + scope/wording items): all "executes once" claims
   reworded to at-most-once semantics (crash window = zero executions
   recorded unknown), P12 tripwire strengthened against paraphrases,
