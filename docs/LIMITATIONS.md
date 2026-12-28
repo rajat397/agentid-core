@@ -122,7 +122,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   request/grant/activate/review/close through shipped CLIs with
   per-step elapsed logged (reported, not asserted); fixture operator
   only — stranger-with-a-clock remains external evidence (R10).
-- Cage vision documented 2026-12-27 (`docs/architecture/cage-vision.md`):
+- Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
+  versioned folder rule in `docs/vision/README.md` — never overwrite,
+  supersede by new versions; operator defaults approved incl.
+  universal-surface scope for CLI/CI/embedded agents):
   process confinement + universal effect surfaces defined as the
   ideal-state direction (operator-chosen). **Not shipped, no claim
   added** — current protection remains MCP-boundary enforcement for

@@ -279,3 +279,12 @@ declared, not per-call enforced context today).
 - Next move: operator answers open decisions (or accepts defaults);
   then design-agent spec for cage Phase 1 slices (supervisor,
   confinement primitives, gate socket, exec service) before code.
+- Vision docs relocated to docs/vision/ (README versioning rule:
+  never overwrite; new vN per revision). v1 = pre-cage scope record;
+  v2 = cage (current). Operator decisions recorded in v2 header:
+  defaults approved (allowlist exec, deny-all egress, cage binary
+  first); decision 3 amended — universal agent surface (CLI + CI +
+  embedded hosts, one supervisor/gate-socket contract, no per-product
+  adapters), Linux Phase-1 proof behind that contract.
+- Next move: design-agent spec for cage Phase 1 (supervisor +
+  confinement primitives + gate socket + exec service) against v2.
