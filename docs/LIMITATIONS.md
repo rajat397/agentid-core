@@ -122,6 +122,12 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   request/grant/activate/review/close through shipped CLIs with
   per-step elapsed logged (reported, not asserted); fixture operator
   only — stranger-with-a-clock remains external evidence (R10).
+- Landing page updated 2026-12-27: hero scoped to routed calls,
+  concrete benefit bullets added, Status section corrected to
+  shipped reality (taint, second verifier, exchange/sender leases,
+  reputation, steward, alerts now listed shipped; cage labelled
+  TARGET not shipped). No capability or claim-scope change;
+  claims gate green on the new copy.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

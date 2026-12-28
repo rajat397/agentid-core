@@ -2,7 +2,7 @@
 
 *An agent acted. Prove who authorized it.*
 
-**Give agents scoped authority, not your credentials. Deny what exceeds it; prove the rest.**
+**Give agents scoped authority, not your credentials — on every call routed through the gate. Deny what exceeds it; prove the rest.**
 
 Agentid is an authority broker for tool-using agents. A signed mandate
 defines what an agent may do. A gate outside the agent process checks
@@ -10,9 +10,28 @@ every consequential call against that mandate at runtime, brokers the
 real credential only after the check passes, and signs a receipt for
 every verdict — allowed or denied — that anyone can verify offline.
 
-No model makes the decision. The decision core is deterministic code:
-same inputs, same verdict, every time. When a call is ambiguous, it
-goes to a human approval bound to the exact action, or it is denied.
+No model makes the decision. Deterministic code checks the exact
+action against the mandate and answers the same way every time the
+inputs are the same. When a call is ambiguous, it goes to a human
+approval bound to that exact action, or it is denied.
+
+## What you get
+
+- Your production keys stay at the gate. On an allowed call the agent
+  receives a short-lived, narrowly scoped lease (or an exchanged,
+  sender-bound token) — never the real credential.
+- Money and destructive actions have ceilings written in the mandate:
+  budgets, approval thresholds, deny lists. A refund over the limit
+  stops *before* execution and waits for a named approver.
+- Weekly changes stay reviewable. `agentid steward draft` shows what
+  drifted, replays real receipts against the proposed mandate, and
+  widening needs two signatures.
+- After an incident you get proof, not the agent's own log. Every
+  verdict — allowed or denied — is a signed, hash-chained receipt
+  anyone can verify offline with pinned keys.
+- A crash mid-call never becomes a false success. Recovery lands on
+  `not_executed` or `unknown`, and one approval executes downstream
+  once, even across restarts and replicas sharing durable stores.
 
 ## Prove it in 60 seconds
 
@@ -92,10 +111,12 @@ expires, judgment runs outside the agent, and evidence is signed by
 the gate, not written by the actor. This is the same direction Google
 DeepMind's [oversight agent](https://deepmind.google/blog/bringing-real-time-security-oversight-to-ai-agents/)
 and the FORGE project describe publicly — deterministic checks first,
-state kept outside the model, final decision in code. Where we differ: no LLM tier at all (ambiguous calls
-go to a bound human approval or a denial), and authority is keyed to
-the principal's mandate rather than the session, so restarts and
-context compaction do not reset what the agent may do.
+state kept outside the model, final decision in code. Where we differ: no LLM tier at all (ambiguous calls go to a bound
+human approval or a denial), and authority plus taint labels are
+keyed to the principal rather than the session, so restarts and
+context compaction do not reset what the agent may do — a read from
+an untrusted source in one session still blocks the export in the
+next.
 
 ## What is proven, not asserted
 
@@ -181,19 +202,32 @@ changes simulate against real receipts before they apply.
 ## Status, honestly
 
 Shipped and falsified end to end: mandate compilation and attenuation,
-attested identity, bound single-use approvals, the canonical envelope,
-deterministic verdicts with stable reason codes, brokered just-in-time
-credentials, crash recovery, receipt verification (external, chain,
-and hashes), tamper-evident evidence with erasure tombstones, tool
-discovery with closed-set effect classification and drift blocking,
+attested identity, bound single-use approvals (including non-amount
+effect rules), the canonical envelope, deterministic verdicts with
+stable reason codes, brokered just-in-time credentials (including
+exchange-minted and sender-bound DPoP/mTLS leases), crash recovery,
+receipt verification (external, chain, and hashes, plus a stdlib
+Python second verifier), tamper-evident evidence with erasure
+tombstones, tool discovery with closed-set effect classification and
+drift blocking, external-source taint and sensitivity-tier checks,
+signed reputation denials with scoped exceptions, steward drafts for
+weekly mandate changes, doctor alerts with deputy escalation,
 activation/doctor gates, overload shedding, offline verification with
-re-derivation, and the claims gate that keeps this page honest.
+re-derivation, the pilot-evidence checker, and the claims gate that
+keeps this page honest.
 
-Still partial (tracked, not hidden): multi-host HA beyond one shared
-host, dynamic label propagation across calls (our next design item),
-a second-language verifier, OAuth exchange and sender-constrained
-leases, per-customer key separation, and production-grade evidence
-from a real deployment. The full ledger is
+**Next (target, not shipped): the cage.** Today the gate protects
+calls routed through it; an agent with direct shell or network paths
+bypasses it. The v2 vision confines the agent process itself —
+scrubbed credentials, jailed filesystem, no direct egress, gated
+shell — so excess reach is physically absent, not just denied.
+See [docs/vision/v2-cage-confinement.md](docs/vision/v2-cage-confinement.md).
+
+Still partial (tracked, not hidden): process confinement (the cage
+above), multi-host HA beyond shared-host locking, a real external
+timestamping trust root, per-customer key separation, RFC 8693
+subject-token minting, and production-grade evidence from a real
+deployment. The full ledger is
 [docs/LIMITATIONS.md](docs/LIMITATIONS.md) and
 [DEFERRED.md](docs/ideal-state/DEFERRED.md).
 
