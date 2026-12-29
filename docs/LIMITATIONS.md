@@ -175,7 +175,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   break-glass grant had a 1s activate window that full-suite load
   could miss (LC-E005 expired-on-activate, captured in log);
   fixed with a 5s window + 6s expiry wait, verified ×2 plus full
-  suite. Owner: parent.
+  suite. Owner: parent. The CI smoke step had the same exit-3 trap
+  in `evidence verify` — fixed with `--self-consistent`.
   Re-review-3 P3s (steward publish cleanup, otherwise-valid
   duplicate-key falsifier asserting PR-E002, ExchangeSecret client
   cloning, timer interval guard) fixed same day. Tripwire follow-up:

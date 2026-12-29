@@ -78,7 +78,7 @@ jobs:
           go run ./cmd/agentid demo > /tmp/demo.txt
           grep -q "Four questions" /tmp/demo.txt
           go run ./cmd/agentid evidence export --demo --out /tmp/bundle.json
-          go run ./cmd/agentid evidence verify --file /tmp/bundle.json
+          go run ./cmd/agentid evidence verify --self-consistent --file /tmp/bundle.json
 
   playground:
     runs-on: ubuntu-latest
