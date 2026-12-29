@@ -95,7 +95,9 @@ func TestIncidentDrillTimed(t *testing.T) {
 		}
 	})
 	// (5) Break-glass request→grant→activate→(expiry)→review→close.
-	expires := time.Now().Add(time.Second).UTC().Format(time.RFC3339)
+	// 5s grant window: activate must land inside it even under full-suite
+	// load (a 1s window flaked with LC-E005 expired-on-activate).
+	expires := time.Now().Add(5 * time.Second).UTC().Format(time.RFC3339)
 	drill := func(name string, args ...string) {
 		step(name, func() {
 			_, errOut, code := runCLI(t, args...)
@@ -114,7 +116,9 @@ func TestIncidentDrillTimed(t *testing.T) {
 		"--signer", signers[1].privPath, "--signer-kid", signers[1].kid, "--identity", "bob")
 	drill("break-glass activate", "lifecycle", "break-glass", "activate", "--dir", storeDir, "--id", "drill-bg",
 		"--trusted-keys", trustedPath)
-	time.Sleep(1200 * time.Millisecond)
+	// BeginReview transitions expired lazily itself; wait past the 5s
+	// expiry (activate above landed well inside the window).
+	time.Sleep(6 * time.Second)
 	drill("break-glass begin-review", "lifecycle", "break-glass", "begin-review", "--dir", storeDir, "--id", "drill-bg",
 		"--trusted-keys", trustedPath)
 	drill("break-glass close", "lifecycle", "break-glass", "close", "--dir", storeDir, "--id", "drill-bg",
