@@ -104,12 +104,12 @@
       <article class="value-card">
         <span class="mono">02 · BROKER</span>
         <h3>Credentials stay outside the agent</h3>
-        <p>On routed paths the gate holds the real credential. The agent gets scoped authority; possession stops meaning permission.</p>
+        <p>On routed paths the gate holds the real credential and presents a short-lived lease downstream itself. The agent never receives it; possession stops meaning permission.</p>
       </article>
       <article class="value-card">
         <span class="mono">03 · PROVE</span>
         <h3>Evidence your auditor keeps</h3>
-        <p>Every verdict is signed and hash-chained. Verification runs offline from artifacts — no vendor call, ever.</p>
+        <p>Every verdict is receipted and hash-chained (signed by the gate; a signer outage receipts unsigned, labelled). Verification runs offline from artifacts.</p>
       </article>
     </div>
     <div class="quickstart-bar mono"><span>yaml · mandate shape (compile accepts this)</span><button type="button" class="copy-btn" data-copy-source="mandate-code" aria-label="Copy mandate example">copy</button></div>
@@ -147,7 +147,7 @@ evidence_retention: 7 years</pre>
       <article class="value-card">
         <span class="mono">03 · THE PROOF</span>
         <h3>Evidence that survives the agent</h3>
-        <p>Every verdict is signed and chained. An auditor verifies it offline, without calling us.</p>
+        <p>Every verdict is receipted and chained. An auditor verifies it offline, without calling us.</p>
       </article>
     </div>
     <p class="value-note mono">Definitions. Consequential: effects outside the agent's own reasoning, not trivially undoable — money, production, non-public data, speaking as the principal. Agent: software that perceives through tools, decides, and acts for a principal over multiple steps. July 2025: a coding agent wiped a production database (Replit). 2024: an airline was bound by its chatbot's unauthorized fares (Air Canada).</p>
@@ -177,6 +177,8 @@ evidence_retention: 7 years</pre>
       <article class="value-card"><span class="mono">SALES &amp; CRM</span><h3>Outreach inside consent</h3><p>CRM writes and outreach inside domain and spend limits; spending beyond them escalates.</p></article>
       <article class="value-card"><span class="mono">BROWSER PURCHASING</span><h3>Transactions inside mandate</h3><p>Routine purchases proceed; payments, contracts, and irreversible submissions escalate first.</p></article>
       <article class="value-card"><span class="mono">SUBAGENT CHAINS</span><h3>Authority only narrows</h3><p>Planner to subagent: each hop provably equal-or-narrower. Blame becomes mechanical, not forensic.</p></article>
+      <article class="value-card"><span class="mono">WEEKLY CHANGE</span><h3>Steward draft, not hand edits</h3><p>New tool? Drift is reported, the update simulates against real receipts, widening takes two signatures.</p></article>
+      <article class="value-card"><span class="mono">UNTRUSTED READ</span><h3>Taint follows the data</h3><p>Read from an untrusted source, then try to export? Blocked, across sessions — with a durable taint store.</p></article>
     </div>
     <p class="value-note mono">The pattern: no awake human, someone else's money or data, or proof owed to a third party. Already unattended in production: support agents (Intercom Fin, Salesforce Agentforce), voice agents (Vapi, Retell), coding builders (Devin, Replit Agent), enterprise IT (ServiceNow, Copilot Studio).</p>
   </div>
@@ -211,7 +213,7 @@ agentid quickstart --out ./quickstart</pre>
       <article class="value-card">
         <span class="mono">04 · WHAT DO YOU GET</span>
                 <h3>Autonomy you can hand over</h3>
-                <p>Inside the mandate, agents act without asking. Outside it, they stop before downstream. Every verdict leaves a signed receipt your auditor verifies offline, without our service.</p>
+                <p>Inside the mandate, agents act without asking. Outside it, they stop before downstream. Every verdict leaves a signed receipt your auditor verifies offline, without our service. A repeat call with the same approval never reaches downstream.</p>
       </article>
       <article class="value-card">
         <span class="mono">05 · WHAT IS THE CATCH</span>
@@ -221,7 +223,7 @@ agentid quickstart --out ./quickstart</pre>
       <article class="value-card">
         <span class="mono">06 · HOW DO YOU TRY IT</span>
                 <h3>First denial in minutes</h3>
-                <p>Run the local demo — no account, no card. Then gate one harness or gateway in shadow for a week, and enforce when verdicts match intent. Consequential calls still block in shadow.</p>
+                <p>Run the local demo — no account, no card. Then gate one harness, simulate the mandate against real receipts, and enforce when verdicts match intent. Consequential calls still block in shadow.</p>
       </article>
     </div>
     <p class="value-note mono">Why not hooks alone? Managed hooks can block local commands; hooks are decision-only for mapped tools. On routed MCP/PEP paths, Agentid adds brokered credentials and portable offline evidence; one signed pack per agent ships with per-harness projections, and central enforcement across harnesses is the target. If hooks plus PR review plus SIEM already suffice, hooks may be enough.</p>
@@ -333,7 +335,7 @@ PII: subject refs pseudonymous by default
       <article class="moat-item"><span class="mono">HARNESS SURFACE</span><h3>Already in your stack</h3><p>Paste-in gates for the harnesses teams already run. A follower must rebuild that surface harness by harness.</p></article>
       <article class="moat-item"><span class="mono">PORTABLE EVIDENCE</span><h3>Your receipts outlive us</h3><p>Signed bundles verify offline with your keys, and corrections stay public. Evidence portability compounds as fleets grow.</p></article>
     </div>
-    <p class="value-note mono">TARGET · FINAL STATE — one signed pack with per-harness projections ships; central control-plane distribution is the remaining moat step (Stage-1 roadmap). Dual signatures and offline verification are table stakes, not the moat.</p>
+    <p class="value-note mono">TARGET · FINAL STATE — one signed pack with per-harness projections ships; central control-plane distribution is the remaining moat step (Stage-1 roadmap). Dual signatures and offline verification are table stakes, not the moat. Next layer (target, not shipped): process confinement — the cage makes excess reach physically absent.</p>
     <div class="thesis-links">
       <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-log.md">Verification log →</a>
       <a href="#flow">Follow one action →</a>
@@ -464,7 +466,7 @@ docker pull ghcr.io/rajat397/agentid-core:v0.4.0
     <div class="evidence-grid">
       <a class="ev-card" href="https://github.com/rajat397/agentid-core"><div class="ev-k mono">REPOSITORY</div><div class="ev-t">github.com/rajat397/agentid-core</div><div class="ev-d">Apache-2.0 interface. Go 1.27 standard-library core, signed receipts, offline verification, no external Go modules.</div><div class="ev-arrow mono">→</div></a>
       <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md"><div class="ev-k mono">STANDARDS</div><div class="ev-t">Claim → source → code</div><div class="ev-d">Every NIST/IETF statement mapped to what is implemented and what is not, with our own corrections recorded.</div><div class="ev-arrow mono">→</div></a>
-      <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/hardening.md"><div class="ev-k mono">HONEST LIMITS</div><div class="ev-t">Hardening report</div><div class="ev-d">Coverage gaps, the remaining external-TSA operator steps and the absence of a second-language PQ verifier, stated plainly.</div><div class="ev-arrow mono">→</div></a>
+      <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/hardening.md"><div class="ev-k mono">HONEST LIMITS</div><div class="ev-t">Hardening report</div><div class="ev-d">Coverage gaps, the remaining external-TSA operator steps, and the Python second verifier's pending PQ leg, stated plainly.</div><div class="ev-arrow mono">→</div></a>
       <a class="ev-card" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md"><div class="ev-k mono">VERIFICATION API</div><div class="ev-t">Check it yourself</div><div class="ev-d">Mount /receipts/verify and /v1/keys so a third party can verify decisions without calling us.</div><div class="ev-arrow mono">→</div></a>
     </div>
     <div class="limits-band">

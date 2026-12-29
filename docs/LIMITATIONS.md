@@ -140,6 +140,11 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   Full CI gate step replayed locally green (sync/build/impeccable/
   screenshots). This also resolves the uncharacterised transient
   FAIL recorded above.
+- Landing page body rewritten 2026-12-29 to match README value
+  framing (broker flow, signer-outage receipt honesty, weekly-change
+  and taint scenario cards, de-shadowed onboarding, cage-as-target
+  in moat note, PQ-verifier caveat in hardening card); copy-only, no
+  capability claim change. Playground tests/detector/screenshots green.
 - Landing page updated 2026-12-27: hero scoped to routed calls,
   concrete benefit bullets added, Status section corrected to
   shipped reality (taint, second verifier, exchange/sender leases,

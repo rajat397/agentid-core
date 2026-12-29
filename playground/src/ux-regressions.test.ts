@@ -92,7 +92,7 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("Every verdict leaves a signed receipt your auditor verifies offline");
     expect(sourceHtml).toContain("Only gated paths are covered");
     expect(sourceHtml).toContain("Run the local demo — no account, no card");
-    expect(sourceHtml).toContain("gate one harness or gateway in shadow for a week");
+    expect(sourceHtml).toContain("simulate the mandate against real receipts");
     expect(sourceHtml).toContain("Consequential calls still block in shadow");
     expect(sourceHtml).toContain("enterprise agent policy is being set");
     expect(sourceHtml).toContain("bundle an auditor re-derives offline");
