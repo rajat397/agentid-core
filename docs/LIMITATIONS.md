@@ -123,13 +123,23 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   per-step elapsed logged (reported, not asserted); fixture operator
   only — stranger-with-a-clock remains external evidence (R10).
 - Landing page adversarial fixes 2026-12-27 (review FAIL: once-only
-  paraphrase F1 + scope/wording items): all "executes once" claims
+  paraphrase F1 + scope/wording items): all once-only claims
   reworded to at-most-once semantics (crash window = zero executions
   recorded unknown), P12 tripwire strengthened against paraphrases,
   playground visible H1 qualified, taint/broker/steward/status
   caveats added inline (durable-store + enforce-mode conditions,
   gate-presents-credential flow, --sink/predecessor conditions,
   PQ-pending/tier-inert/pull-first qualifiers).
+- CI pipeline fixes 2026-12-29 (all recent runs failing): (1) P8
+  writability tests assumed `WriteFile(…, 0666)` stays writable —
+  CI umask 022 strips it to 0644; tests now Chmod explicitly
+  (verified under umask 022). (2) `sync-playground-captures.sh`
+  died silently under `set -euo pipefail`: captured `evidence
+  verify` exits 3 by design (UNVERIFIED demo bundle) with stderr
+  suppressed; script now tolerates exactly exit ≤3 and fails above.
+  Full CI gate step replayed locally green (sync/build/impeccable/
+  screenshots). This also resolves the uncharacterised transient
+  FAIL recorded above.
 - Landing page updated 2026-12-27: hero scoped to routed calls,
   concrete benefit bullets added, Status section corrected to
   shipped reality (taint, second verifier, exchange/sender leases,
@@ -167,7 +177,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   reproduce on recurrence — also recorded in PROGRAM-STATE).
   Re-review-3 P3s (steward publish cleanup, otherwise-valid
   duplicate-key falsifier asserting PR-E002, ExchangeSecret client
-  cloning, timer interval guard) fixed same day.
+  cloning, timer interval guard) fixed same day. Tripwire follow-up:
+  same-line negation only + bare paraphrase triggers + playground
+  scan; nine previously-whitelisted doc lines reworded to carry
+  their negation on the claim line.
   Still open: R5b operator choice, R4c/R9d stranger drills + R10
   production pilot (external), steward recert-store view.
 - R1 slice c shipped 2026-12-27: `steward draft --child-window DUR`
@@ -301,7 +314,7 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
   no unwrapped path; **not** global no-unapproved; not KMS.
 
 ## F3 shadow
-- shadow = forward-with-verdict trial; denied **non-S2-01** can execute once;
+- shadow = forward-with-verdict trial; denied **non-S2-01** can still reach downstream in shadow (annotated);
   operational errors blocked; **S2-01 unapproved consequential blocked in shadow**;
   shadow is **not production-safe enforcement**; `Fleet=="production"` + `Mode=="shadow"` not forbidden;
   `Mode=="shadow"` != `Fleet=="production"`. **S2-08 production `mcp` rejects `Mode==shadow`**; no-shadow remains.

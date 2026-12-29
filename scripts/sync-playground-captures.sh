@@ -17,7 +17,16 @@ escape() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
 
 demo_html="$("$GO_BIN" run ./cmd/agentid demo 2>/dev/null | escape)"
 "$GO_BIN" run ./cmd/agentid evidence export --demo --out "$TMP/bundle.json" >/dev/null 2>&1
+# evidence verify exits 3 for UNVERIFIED (demo bundle, keys not pinned)
+# by design (P14 exit semantics); tolerate exactly that, fail on others.
+set +e
 evidence_html="$("$GO_BIN" run ./cmd/agentid evidence verify --file "$TMP/bundle.json" 2>/dev/null | escape)"
+evidence_status=$?
+set -e
+if [ "$evidence_status" -gt 3 ]; then
+  echo "evidence verify capture failed with exit $evidence_status" >&2
+  exit "$evidence_status"
+fi
 "$GO_BIN" run ./tools/crosstest > "$TMP/cross.json" 2>/dev/null
 pq_html="$("$GO_BIN" run ./cmd/agentid verify-signed --artifact "$TMP/cross.json" 2>/dev/null | escape)"
 flow_allow="$("$GO_BIN" run ./cmd/agentid flow-demo --mode allow 2>/dev/null)"

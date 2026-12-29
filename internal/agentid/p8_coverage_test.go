@@ -105,6 +105,11 @@ func TestP8StartupRefusals(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte("{}"), 0666); err != nil {
 		t.Fatal(err)
 	}
+	// Force the writable bits regardless of process umask (CI runners
+	// use 022, which would strip WriteFile's 0666 to 0644).
+	if err := os.Chmod(cfgPath, 0666); err != nil {
+		t.Fatal(err)
+	}
 	cfg := p8TestConfig()
 	cfg.ConfigPath = cfgPath
 	if _, err := NewMCPWrapper(cfg); err == nil || !strings.Contains(err.Error(), "NB-E003") {
@@ -604,6 +609,9 @@ func TestP8AgentUIDAndKeyPathWritability(t *testing.T) {
 	if err := os.WriteFile(keyPath, []byte("key"), 0666); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(keyPath, 0666); err != nil {
+		t.Fatal(err)
+	}
 	cfg := p8TestConfig()
 	cfg.ConfigPath = cfgPath
 	cfg.KeyPaths = []string{keyPath}
@@ -752,6 +760,9 @@ func TestP8LoaderRefusesWritableTrustedKeysFile(t *testing.T) {
 	if err := os.WriteFile(keysPath, []byte(`{"carol":"k"}`), 0666); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(keysPath, 0666); err != nil {
+		t.Fatal(err)
+	}
 	patchMCPConfig(t, dir, func(cfg map[string]any) {
 		cfg["trusted_approver_keys"] = keysPath
 		delete(cfg, "config_digest_pin")
@@ -880,6 +891,9 @@ func TestP8LoaderKeyPathsFieldAndCompileFlag(t *testing.T) {
 	dir := compileBundleDir(t)
 	binaryPath := filepath.Join(t.TempDir(), "agentid")
 	if err := os.WriteFile(binaryPath, []byte("bin"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(binaryPath, 0666); err != nil {
 		t.Fatal(err)
 	}
 	patchMCPConfig(t, dir, func(cfg map[string]any) {
