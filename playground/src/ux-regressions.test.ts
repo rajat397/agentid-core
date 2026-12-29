@@ -66,6 +66,12 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("Give agents scoped authority, not your credentials");
     expect(sourceHtml).toContain("Deny what exceeds it (enforce mode); prove the rest");
     expect(sourceHtml).toContain("on every call routed through the gate");
+    const visibleHero = sourceHtml.slice(
+      sourceHtml.indexOf('<h1'),
+      sourceHtml.indexOf('</h1>'),
+    );
+    expect(visibleHero).toContain("on every call routed through the gate");
+    expect(visibleHero).toContain("Deny what exceeds it (enforce mode); prove the rest");
     expect(sourceHtml).toContain("Target: one mandate per agent");
     expect(sourceHtml).not.toContain("one mandate for every routed tool");
     expect(sourceHtml).toContain("compiled mandate bundle, a credential-holding gate and signed receipts");

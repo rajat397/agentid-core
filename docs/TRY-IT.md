@@ -33,7 +33,7 @@ verify: offline VERIFIED
 ```
 
 What happened: an over-cap `$4,500` call was denied with zero downstream
-calls; an approved `$2,000` call executed once; both receipts exported and
+calls; an approved `$2,000` call executed at most once; both receipts exported and
 verified offline.
 
 ```bash

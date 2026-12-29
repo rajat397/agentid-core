@@ -76,7 +76,7 @@ b68358654d2173a7f55b048efe4d59edbd9fe5fee35a3b52adf570106797b3c2  internal/agent
 - `ToolMapping.Connector` is JSON-ignored (`json:"-"`) and not serialized
   into any config, receipt or evidence bundle.
 - The gate still decides before delivery: denied calls never reach the
-  connector; shadow trials still execute exactly once.
+  connector; shadow trials still reach downstream (at most once).
 
 ## Residual gaps
 

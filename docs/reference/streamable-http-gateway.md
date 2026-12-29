@@ -38,8 +38,8 @@ HTTP path enforced end to end. No downstream credential exposed.
 ## Falsifier
 
 - In **enforce** mode (the default for `agentid gateway`): denied
-  `tools/call` reaches downstream, or allowed call reaches downstream not
-  exactly once, or downstream credential appears in gateway response, or
+  `tools/call` reaches downstream, or allowed call reaches downstream
+  not exactly once, or downstream credential appears in gateway response, or
   `/mcp` without bearer succeeds when token set, a non-`/healthz` route
   (including `/status/push`) succeeds with no auth token configured, or
   `/healthz` requires auth — `streamable_http_gateway_test.go` and

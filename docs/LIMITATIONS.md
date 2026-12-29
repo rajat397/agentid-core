@@ -180,7 +180,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   cloning, timer interval guard) fixed same day. Tripwire follow-up:
   same-line negation only + bare paraphrase triggers + playground
   scan; nine previously-whitelisted doc lines reworded to carry
-  their negation on the claim line.
+  their negation on the claim line. Tightening landed and verified
+  green 2026-12-29 (`TestP12NoExactlyOnceDownstreamClaims`).
   Still open: R5b operator choice, R4c/R9d stranger drills + R10
   production pilot (external), steward recert-store view.
 - R1 slice c shipped 2026-12-27: `steward draft --child-window DUR`

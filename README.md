@@ -206,8 +206,9 @@ evidence_retention: 7 years
 ```
 
 `agentid compile` turns this plus a tools registry into the signed
-bundle the gate enforces. Widening a mandate needs two signatures;
-changes simulate against real receipts before they apply.
+bundle the gate enforces. Widening a mandate needs two signatures in
+a predecessor-supplied signed compile; changes simulate against real
+receipts (with `--sink`) before they apply.
 
 ## Status, honestly
 

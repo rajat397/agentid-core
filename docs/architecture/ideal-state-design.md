@@ -10,7 +10,7 @@ non-functional requirements first, capacity math only where it changes a
 design decision, simple high-level design built endpoint-by-endpoint, then
 deep dives that harden against the non-functional requirements. Blended with
 the Alex Xu step skeleton and DDIA reliability discipline (idempotency over
-exactly-once claims).
+no exactly-once claims; idempotency over delivery guarantees).
 **Vision source:** `intent-work/agentid-page-revamp/PRODUCT-MEMO.md` §1–§4.
 **Product form assumed:** self-hosted Go core + optional operator control
 plane (see `docs/architecture/overview.md` for the shipped-slice split).
@@ -1077,9 +1077,9 @@ from these entries on approval, per `doc/adr` convention.)
   Rejected: today's 3-file drift (R17). Consequence: golden-vector tests,
   digest invariant (§4.13). Confidence: high. Reversibility: two-way
   door (compiler internals; digest invariant is the contract).
-- **D9 At-least-once + downstream idempotency.** Alternative: exactly-once
-  framing. Rejected: not achievable cross-system (DDIA); claiming it
-  would be false. Consequence: `unknown` outcome state (target, §4.6);
+- **D9 At-least-once + downstream idempotency.** Alternative exactly-once framing was **not adopted**:
+  not achievable cross-system (DDIA); claiming it would be false.
+  Consequence: `unknown` outcome state (target, §4.6);
   receipt-derived idempotency-key forwarding is target — none is sent
   today (§4.6). Confidence: high. Reversibility: one-way door (the
   honesty boundary is a customer-facing semantic; relaxing claims later

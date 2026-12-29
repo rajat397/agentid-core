@@ -3,7 +3,7 @@
 The agent talks JSON-RPC to this wrapper. The wrapper holds the downstream
 credential and mints a receipt either way. The agent has no API to obtain
 the credential. In enforce (default) the tool is called only on allow; in
-shadow mode policy-denied calls still execute once with `agentid_shadow`
+shadow mode policy-denied calls still reach downstream (at most once) with `agentid_shadow`
 (see Shadow mode).
 
 ## Trust boundary
@@ -56,7 +56,7 @@ makes no network calls and writes nothing.
 ## Shadow mode
 
 In **enforce** (default), only allowed calls reach downstream. In **shadow**,
-policy-denied `tools/call` still executes downstream exactly once (see below);
+policy-denied `tools/call` still reaches downstream in shadow (at most once; see below);
 unknown tools, malformed calls, and operational errors never do.
 
 `mode: "shadow"` wires the gate without blocking **non-S2-01** production traffic. **S2-01 consequential-approval failures are always blocked, even in shadow.** The

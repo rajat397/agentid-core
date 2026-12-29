@@ -256,8 +256,24 @@ func TestP12NoExactlyOnceDownstreamClaims(t *testing.T) {
 	}
 }
 
-// scanExactlyOnceClaims is a lint tripwire for unqualified exactly-once
-// downstream claims in docs (window negation; P12-R06).
+// exactlyOnceTrigger reports whether a lowercased line makes a
+// once-only downstream claim (literal or paraphrase).
+func exactlyOnceTrigger(lower string) bool {
+	for _, phrase := range []string{
+		"exactly-once", "exactly once", "exactly one effect",
+		"executes downstream once", "execute downstream once",
+		"executes a single time", "executes once", "execute once", "executed once",
+	} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// scanExactlyOnceClaims is a lint tripwire for unqualified once-only
+// downstream claims in docs + README + playground hero (same-line
+// negation only since the batch-2 re-review; P12-R06).
 func scanExactlyOnceClaims(t *testing.T) []string {
 	t.Helper()
 	var violations []string
@@ -289,21 +305,12 @@ func scanExactlyOnceClaims(t *testing.T) []string {
 				lines := strings.Split(string(data), "\n")
 				for lineNo, line := range lines {
 					lower := strings.ToLower(line)
-					if !strings.Contains(lower, "exactly-once") && !strings.Contains(lower, "exactly once") &&
-						!strings.Contains(lower, "exactly one effect") && !strings.Contains(lower, "executes downstream once") &&
-						!strings.Contains(lower, "execute downstream once") && !strings.Contains(lower, "executes a single time") {
+					if !exactlyOnceTrigger(lower) {
 						continue
 					}
-					window := lower
-					if lineNo > 0 {
-						window += "\n" + strings.ToLower(lines[lineNo-1])
-					}
-					if lineNo+1 < len(lines) {
-						window += "\n" + strings.ToLower(lines[lineNo+1])
-					}
 					negated := false
-					for _, tok := range []string{"not ", "no exactly", "no `exactly", "not\n", "remains p12", "cannot", "can't", "never", "unproven", "impossible", "must not", "not claimed", "not claimable", "idempotency over", "fails the", "rejected: not", "at-most", "at most"} {
-						if strings.Contains(window, tok) {
+					for _, tok := range []string{"not ", "no exactly", "no `exactly", "remains p12", "cannot", "can't", "never", "unproven", "impossible", "must not", "not claimed", "not claimable", "idempotency over", "fails the", "rejected: not", "at-most", "at most"} {
+						if strings.Contains(lower, tok) {
 							negated = true
 							break
 						}
@@ -316,19 +323,21 @@ func scanExactlyOnceClaims(t *testing.T) []string {
 			}
 		}
 		walk(docsDir)
-		if readme, err := os.ReadFile(filepath.Join(root, "README.md")); err == nil {
-			for lineNo, line := range strings.Split(string(readme), "\n") {
+		for _, rel := range []string{"README.md", filepath.Join("playground", "index.html")} {
+			content, err := os.ReadFile(filepath.Join(root, rel))
+			if err != nil {
+				continue
+			}
+			for lineNo, line := range strings.Split(string(content), "\n") {
 				lower := strings.ToLower(line)
-				if !strings.Contains(lower, "exactly-once") && !strings.Contains(lower, "exactly once") &&
-					!strings.Contains(lower, "exactly one effect") && !strings.Contains(lower, "executes downstream once") &&
-					!strings.Contains(lower, "execute downstream once") && !strings.Contains(lower, "executes a single time") {
+				if !exactlyOnceTrigger(lower) {
 					continue
 				}
 				if strings.Contains(lower, "not ") || strings.Contains(lower, "no ") || strings.Contains(lower, "never") ||
 					strings.Contains(lower, "at-most") || strings.Contains(lower, "at most") {
 					continue
 				}
-				violations = append(violations, filepath.Join(root, "README.md")+":"+itoaForLine(lineNo+1)+": "+line)
+				violations = append(violations, filepath.Join(root, rel)+":"+itoaForLine(lineNo+1)+": "+line)
 			}
 		}
 		if len(violations) > 0 {
