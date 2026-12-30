@@ -53,10 +53,10 @@ detail.
   `succeeded` (SHIPPED honesty, LIMITATIONS:323–326). Cage result receipts inherit that scope.
 - Shadow mode is a trial: denied non-S2-01 calls can still reach downstream in shadow
   (SHIPPED, LIMITATIONS:329–333). Cage Phase 1 is **enforce-only**; there is no shadow cage
-  that runs an unconfined agent and annotates it (ADR-CAGE-013). A shadow *gate* inside a
+  that runs an unconfined agent and annotates it (ADR-CAGE-012). A shadow *gate* inside a
   real cage remains possible and is labelled as shadow wherever it appears.
 - Linux Phase 1 only. macOS/Windows are later phases behind the same socket contract
-  (operator decision 3). One release binary shape: Apache-2.0 core (README:295–299).
+  (operator decision 3). Two binaries, one release: Apache-2.0 core (README:295–299).
 
 ### 0.3 Customer experience (working backwards; invariant 18)
 
@@ -148,8 +148,7 @@ Rejected alternative and its price are in ADR-CAGE-002.
 | L4 Universal effect surfaces | Exec service, HTTP egress, FS policy — all gated | **TARGET-NOT-SHIPPED** (§3.2–3.4) |
 | L5 Evidence | Receipts for allowed and denied effects incl. cage denials | SHIPPED for gate; cage denials **partial Phase 1** (§7, honest limit vs vision C4) |
 
-Effect-surface matrix (vision) landing: MCP unchanged (shim-wired, §6.4 honesty); shell becomes
-exec service; direct API/SDK calls only via egress proxy + injection; HTTP fetch via proxy;
+Effect-surface matrix (vision) landing: MCP unchanged (shim-wired, §6.4 honesty); shell exec via exec service, direct exec EXECUTE-bounded (§20.1); direct API/SDK calls only via egress proxy + injection; HTTP fetch via proxy;
 FS writes workspace-only; credential files/env absent; metadata endpoint unreachable in empty
 netns; children inherit cage and die with it.
 
@@ -250,8 +249,7 @@ The agent dies with the cage. Mechanism, in order of reliance:
 
 1. **Primary:** supervisor is pidns-init parent outside; on exit (any path) it sends
    `SIGKILL` to the pidns init host-PID *process group*, then waits for the pidns to empty
-   (kernel SIGKILLs remaining pidns members when init dies — a pidns invariant, verified in
-   S1 falsifier, not assumed).
+   (kernel SIGKILLs remaining pidns members when init dies — a pidns invariant, S6-falsifier-gated, not assumed; §20.9).
 2. **Backstop:** in-cage processes also die when their cgroup is removed/`memory.max` hit
    only if cgroup backend is delegated; not relied on alone.
 3. **Gate side:** gate observes gate-socket EOF per cage session, marks the cage session
@@ -277,7 +275,7 @@ unconfined).
 
 ### 3.1 Transport, peer authentication, framing
 
-- **Transport:** one filesystem unix-dgram→stream socket per cage at
+- **Transport:** one filesystem SOCK_STREAM unix socket per cage at
   `<cage-runtime-dir>/gate.sock`, created by the gate process in a supervisor-owned tmpdir
   (mode 0700), bind-mounted read-write into the cage at `/run/agentid/gate.sock` (§4).
   Abstract sockets rejected (netns-scoped, S1; also invisible to mount masking). Inherited-fd
@@ -459,7 +457,7 @@ New optional `cage` section on the mandate compiled by `CompileMandate` (`compil
                          "inject":{"header":"Authorization","placeholder_env":"EXAMPLE_TOKEN"}}],
              "allow_private_hosts": []},
   "env":    {"allow": ["CI", "LANG"]},
-  "limits": {"memory_max_bytes": 1073741824, "pids_max": 512, "require_limits": false},
+  "limits": {"memory_max_bytes": 1073741824, "pids_max": 512, "require_limits": true, "limits_waiver": ""},
   "network":{"loopback_tcp": false}
 }
 ```
@@ -623,7 +621,7 @@ MCP client command. Unshimmed = confined-but-unreceipted, labelled.
 
 Vision C4 asks receipts for blocked effects "by policy, kernel, or network — including
 cage-level denials". Phase 1 delivers a **split** (honest limit, deviation from vision C4
-recorded here and in ADR-CAGE-014):
+recorded here and in ADR-CAGE-013):
 
 **Receipted Phase 1 (gate-observed, gate-signed, hash-chained — SHIPPED machinery):**
 every `mcp.forward` verdict (existing receipts), every `exec.request` allow/deny + result
@@ -688,6 +686,7 @@ row fails closed (deny/refuse) unless stated "degrade labelled".
 | Landlock ABI < mandate needs (P2) | refuse start (no BestEffort degrade, S1) | `CG-E102` | `cage.start` denied |
 | seccomp load fails (P3) | refuse start | `CG-E103` | `cage.start` denied |
 | cgroup unwritable, limits required (P4/R4) | refuse start | `CG-E104` | `cage.start` denied |
+| CPU limit required but cpu controller undelegated, no waiver (R3) | refuse start | `CG-E107` stderr | `cage.start` denied (supervisor-attested, §20.7) |
 | cgroup unwritable, limits optional | degrade to R2/R3 labelled | stderr warning + rung in start receipt | `cage.start` allowed (rung recorded) |
 | netns unavailable (P5) | refuse start | `CG-E105` | `cage.start` denied |
 | companion version mismatch (P6) | refuse start | `CG-E106` | none possible (gate not started) — stderr only, labelled |
@@ -732,7 +731,7 @@ where load-bearing.
 | Symlink race in workspace jail | Landlock resolved-path evaluation per open + mask overmounts + dirfd cwd (§3.3, §4) | host-side racer out of model (above) |
 | Argv injection into exec service | argv array, no shell anywhere, exact-token prefix, fixed PATH resolution (§3.3) | per-binary flag semantics = mandate template responsibility |
 | Gate-socket confused deputy | SO_PEERCRED descendant check + HMAC handshake + identity-from-handshake (§3.1) | in-cage legitimate client is trusted-as-agent (it is the agent); cross-cage/host impersonation is what's denied |
-| Supervisor compromise | no secrets/keys/provider in supervisor; cannot mint receipts (gate signs); can DoS its own cage only (§1.1) | confinement-setup tampering for its cage = kill/DoS, not secret disclosure — labelled |
+| Supervisor compromise | TCB: runs as host operator uid, constructs binds/namespaces, spawns gate — compromise = confinement failure for its cage (§20.6); still holds no broker secrets (gate is separate) | blast radius labelled; mitigation is supervisor minimalism + review, not denial |
 | Agent DoS on gate | per-cage frame/conn/stream quotas, shed path (`mcp.go:793`), exec concurrency cap, slow-stream timeouts; shed receipts aggregated by shape-count beyond a per-minute cap so the sink can't be flooded into silence | availability of gate for *other* cages on shared host (§12 scaling) is quota-bounded, not absolute |
 | `io_uring`/`bpf`/`mount`/`perf_event` inside | seccomp deny Phase 1 (§10 seccomp set) | runtimes needing io_uring fall back or fail — task suite arbiter, labelled breaker risk |
 | Model-API special lane abuse | none exists: model API is an ordinary exact-host allowlisted egress destination through the gate (§15) | mandate author must scope it exactly (S2 CVE lesson) |
@@ -754,7 +753,7 @@ taint/budgets/reputation (SHIPPED layers), labelled wherever §3 touches them.
   release gate (falsifier in S3). The thin `agentid cage run` launcher is core-binary code
   (cgo-free) that locates the companion by release-manifest digest (§2 P6) and refuses on
   mismatch/absent — no silent in-process fallback.
-- **Landlock.** Adopt `github.com/landlock-lsm/go-landlock` (MIT, official-track per S1),
+- **Landlock.** Adopt `github.com/landlock-lsm/go-landlock` (license OPEN CHECK — S0; §20.9),
   feature-detect ABI at probe P2, restrict-before-agent-files per §2.2. **OPEN CHECK:** whether
   go-landlock is pure-Go syscalls or cgo could not be verified during writing (upstream fetch
   timed out). Default taken: design is invariant either way — if pure Go, it links into the
@@ -1027,7 +1026,7 @@ re-evaluation trigger / reversibility. Status: operator Decisions from the visio
 | Claim surface | Today (SHIPPED) | With cage Phase 1 (TARGET) |
 |---|---|---|
 | MCP calls via gate | checked + receipted (`mcp.go:811`) | unchanged + shim/ipc wiring inside cage |
-| Shell | ungated outside gate | exec service only, allowlist+receipts (§3.3) |
+| Shell | ungated outside gate | exec service (allowlist+receipts, §3.3) + direct exec of allowlisted binaries confined-but-unreceipted (§20.1) |
 | Network | direct egress possible | empty netns; gate proxy only (§3.4) |
 | FS | anywhere process can write | workspace rw, rest ro/masked (§4) |
 | Credentials | routed-tool leases only; agent env ambient | scrubbed env, placeholders, gate-held keys (§5) |
@@ -1217,7 +1216,8 @@ structure; exact tables are S0/S1 deliverables with falsifiers:
   unreachable without waiver.
 - Session timeout: supervisor flag `--timeout` gains default
   `30m` and mandate `max_session_seconds` cap; expiry = SIGKILL to
-  pidns (tree dead by construction) + receipt. CG-E107 gets its §9
+  pidns (pidns-init SIGKILL, S6-falsifier-gated; death-fd fallback) +
+  supervisor-log entry (§20.11-N5). CG-E107 gets its §9
   row (CPU rung unavailable and no waiver → refuse start).
 - Workspace disk: supervisor watchdog polls workspace usage every
   10s; exceeding mandate `workspace_max_bytes` → kill tree +
@@ -1289,7 +1289,7 @@ receipts = ADR-CAGE-013 (was swapped in §0.2/§7).
 - **Falsifier map (normative):** every §9 CG-E row and §10 checklist
   row gains (slice, test name, host precondition, injection seam) in
   the S1 deliverable tables (§20.3). CG-E305 timeout / CG-E306
-  truncation / CG-E402 TLS / one-shot permit rows map to S4/S5 tests
+  truncation / CG-E402 TLS / placeholder-injection rows map to S5 tests
   named at their slice exits; S0 scope expands to probes P1–P7
   (adds P7 systemd-run scope smoke). Probe-failure seam for
   `TestCageLimitsLadderRefuses…`: supervisor honours
@@ -1416,6 +1416,178 @@ receipts = ADR-CAGE-013 (was swapped in §0.2/§7).
   propagation falsifiers (§20.9).
 - **S4** gains: §20.5 redirect/SNI/header falsifiers, frame-cap
   boundary tests (§20.8).
-- **S5** gains: shipped-suite-greenpost-extraction gate (§20.9).
+- **S5** gains: shipped-suite-green post-extraction gate (§20.9).
 - **S6** gains-or-fallbacks: pidns-collapse falsifier decides
   death-fd path (no assertion either way until run).
+
+### 20.11 Re-review amendments (2026-12-29, fix-all round)
+
+Resolves re-review findings N1–N10 and the partial dispositions of
+findings 3–9, 13–16, 20–21. Where §20.11 conflicts with §20.1–20.10
+or §0–§19, §20.11 governs; §20.11.9 lists in-place errata applied
+to the base text in the same commit.
+
+**N1 — `clone3` denied outright Phase 1.** Classic seccomp cannot
+inspect `clone_args` (pointer argument; no dereference allowed), so
+flag-mask filtering applies to `clone` only (scalar flags word,
+mask excludes `CLONE_NEWUSER|NEWNS|NEWNET|NEWUTS|NEWIPC|NEWCGROUP`).
+`clone3` is denied with `EPERM` for agent/shim profiles in Phase 1
+(runtime breakage risk is OQ7-tracked at S1: Go runtime clone3
+fallback to `clone` must be measured; if a required runtime cannot
+fall back, that runtime is out of cage scope until seccomp-notify
+lands). Falsifier: `clone3` with namespace flags and plain `clone3`
+both denied; `clone` with `CLONE_NEWNET` denied, plain `clone`
+allowed. Errata: §10 clone3 row and OQ7 updated to match (deny, not
+"denied Phase 1 (no errata)" ambiguity resolved toward deny).
+
+**N2 — Credential flow unified; permit deleted everywhere.**
+§20.8's "one-shot permit rows map to S4/S5 tests" is superseded:
+there is no permit mechanism. Normative flow (only): placeholder
+substitution at the egress proxy — agent sends placeholder value
+upstream through gate; gate replaces it per-request with a freshly
+exchanged/attested real credential for the exact (scheme, host,
+header) binding. Captured upstream requests carry the *real* credential
+only between gate and destination; replay value outside that hop is
+the destination's bearer-token risk, labelled. `credential.acquire`
+channel is **removed** as an agent-facing channel; credential
+acquisition is gate-internal during proxy forwarding. DPoP: gate
+signs per-request DPoP proofs with gate-held keys when the
+destination requires it (proof bound to htm/htu/iat/jti; jti single
+use tracked by gate). S5 scope amended: placeholder injection +
+per-request exchange/DPoP signing (no permit issuance).
+
+**N3 — Egress shim destination extraction specified.**
+The shim is not a dumb byte bridge for CONNECT: it parses the
+proxy request line. `CONNECT host:port HTTP/1.1` → opens gate
+stream with `http.connect{host, port}`, replies `200` to client
+only after gate accepts, then tunnels bytes. Absolute-form
+requests (`GET http://host/path`) → one `http.request` frame per
+request (method, url, headers array, body) — shim never invents a
+destination. Raw TCP with no proxy handshake → `502` close (fail
+closed, labelled: proxy-ignorant agents unsupported Phase 1).
+Loopback correction: lo is netns-wide once up; the agent can reach
+the shim listener (intended) and nothing else listens on lo inside
+the cage (gate socket is a filesystem path, not TCP). "Shim only"
+wording withdrawn.
+
+**N4 — SNI peek state machine + honest residual.**
+Gate-side peek for blind tunnels: buffer ClientHello bytes across
+stream frames up to 16KiB / 10s deadline, reassembling fragments;
+parse SNI from the reassembled hello **before forwarding any
+bytes**. Dispositions: SNI present → must equal allowlisted exact
+host for the CONNECT destination IP/port pair, else close+receipt.
+ECH extension present → deny tunnel (cannot verify; buffered path
+remains available). First byte ≠ 0x16 (non-TLS) → deny blind
+tunnel. Residual (rewritten honestly): SNI is agent-controlled
+plaintext; a compliant-but-malicious agent can CONNECT to an
+allowlisted IP with honest SNI then speak a different vhost inside
+TLS — invisible to blind gate. Mitigation labelled: sensitive
+destinations MUST use gate-terminated buffered path
+(injectHosts), where Host is gate-verified; blind tunnels are for
+allowlisted IP:port pairs where IP-level trust is acceptable.
+Falsifiers: fragmented hello, ECH hello, non-TLS bytes, SNI
+mismatch — each close+receipt.
+
+**N5 — One rule for receipts when the gate is absent.**
+Supervisor-attested local log is the single mechanism: append-only
+file outside the workspace (`<cage-run-dir>/supervisor.log`,
+fsync per entry), entries HMAC'd with the per-cage key (§20.11-N6
+distribution). Timeout/watchdog/handshake/spawn failures write
+there at occurrence; gate countersigns + anchors the log digest
+into the receipt chain on next contact (`cage.start` receipt
+references log head digest — until then it is labelled
+`supervisor_attested`, never "signed"). §20.4's "+ receipt" and
+§9 CG-E106/CG-E109 rows are amended to this rule. No actor ever
+claims a gate signature it cannot produce.
+
+**N6 — Exec matching: any matching deny wins.**
+Evaluation order (normative): (1) collect all rules whose prefix
+matches argv (after argv0 basename normalisation + binary-path
+directory check); (2) if any matching rule decides `deny` → deny,
+regardless of prefix length; (3) else longest matching `allow`
+wins; ties among allows → smallest timeout, gate_access deny wins,
+env = winner's additions only. `prompt` decision **removed** for
+Phase 1 (no prompt surface exists; ADR-CAGE-001 allowlist-only
+stands). Interpreter entries (`interpreter:true`) are receipted
+with a warning flag and run in the stricter sub-cage variant;
+direct-exec'd interpreters remain confined-but-unreceipted per
+§20.1 residual. Falsifier: short deny prefix + long allow prefix on
+same argv → denied.
+
+**N7 — Slice deltas completed.** §20.10 gains: **S3 delta** —
+handshake transcript (§20.11-N10), fd lifecycle table, 16MiB frame
+cap, shim↔gate channel, dependency pins frozen. **S7 delta** —
+fd3 launch-channel topology, local-equivalent labelling (green
+local run ≠ ephemeral-runner proof; external run owed at pilot).
+§20.5 egress falsifiers move S4→**S5** (egress slice). §20.8
+handshake/framing falsifiers owned by S3.
+
+**N8 — Errata applied in place (this commit).** §3.6 sketch
+`require_limits` default true + `limits_waiver` field; §10
+supervisor row relabelled TCB; §0.2/§7 ADR citations corrected
+(012=enforce-only shadow, 013=receipts); §9 gains CG-E107 row
+(CPU rung unavailable + no waiver → refuse start); §0.2 "one
+release binary" → "two binaries, one release"; §3.1 transport →
+SOCK_STREAM only; §11 go-landlock "(MIT, official-track)" →
+"license OPEN CHECK (S0)"; §2.4 pidns-collapse tense →
+falsifier-gated wording; §20.8 permit-reference sentence deleted
+(per N2). §20 claims of the form "added/corrected" below refer
+only to these applied edits.
+
+**N9 — Setup-order cluster resolved.**
+- Actor per step (normative): supervisor pre-exec child does
+  userns → **cgroup join** → mounts (root `make-rprivate|MS_REC`
+  FIRST mount step, then binds) → pidns → netns+lo-up → Landlock →
+  seccomp → dumpable=0 → scrubbed exec. Shim (pid1) duties: reap,
+  forward SIGINT/SIGTERM it receives from **supervisor directly**
+  (host pid kill to ns-init pid — no gate channel involvement),
+  propagate exit code. Agent is never pid1 (shim always is);
+  `--agent-is-pid1` flag deleted — supervisor verifies shim==pid1
+  by construction (it exec'd it as ns init), no post-exec probe.
+  Atomicity restored: all verification happens pre-agent-exec on
+  the shim readiness handshake (shim signals ready only after its
+  own checks), so "no agent ever runs on failed setup" (v2.0 §2.5)
+  holds as amended.
+- devpts: mount with `gid=0` (single-id userns mapping — gid 5
+  unmapped would fail/weird; labelled deviation), `ptmxmode=0666`,
+  `newinstance`; pty smoke in task suite.
+
+**N10 — Editorial + leftover resolutions.**
+- Loader enumeration: S0 probe enumerates concrete loader paths
+  from `ldconfig -p` on the host (no globs in rules); list frozen
+  into §20.1 at S1 exit.
+- ptmx xref in §20.3 corrected to §20.9 (FS jail); phantom "§3.1
+  values table" replaced by explicit timeout table in §20.8/N3
+  (connect 30s, idle stream 120s, hello-peek 10s/16KiB).
+- Handshake directionality: two HKDF subkeys from per-cage key
+  (info=`cage-client` / `cage-gate`); symmetric same-key proof
+  withdrawn. Key delivery: sealed memfd passed **only to shim
+  processes** (supervisor→shim fd inheritance pre-exec, shim reads
+  once and closes before spawning agent); agent never holds key
+  material (§3.1:294-297 amended accordingly). fd table gains the
+  memfd row with close-before-agent-exec assertion in S2's exact-set
+  falsifier (probe agent; real-runtime fd sets measured, not
+  asserted exact — labelled).
+- Env patterns anchored: `*REDIS*` → `*_REDIS_URL, *REDIS_PASSWORD*,
+  *REDIS_USER*`; match semantics: exact names case-sensitive,
+  patterns are suffix/prefix globs as written, deny always wins
+  over allowlist (allowlist may only drop entries). Proxy vars:
+  scrub builder appends shim proxy vars **after** deny filtering
+  (single writer, stated order).
+- `greenpost` typo fixed (§20.10 S5 line). tty warning assigned to
+  S1 (supervisor prints one line when stdout is a tty); exec-child
+  workspace-write residual widened: direct agent writes are equally
+  content-unreceipted — stated in §10 additions here, hashing
+  remains Phase-2 candidate.
+
+## 20.12 Slice delta corrections (from N7)
+
+- **S3 gains:** handshake transcript + HKDF subkeys, fd lifecycle
+  table + exact-set falsifier, 16MiB/B64 cap boundary tests,
+  shim↔gate channel, dependency pins frozen.
+- **S5 gains:** unified credential flow (§20.11-N2), redirect/SNI/
+  header falsifiers (§20.5 as amended by N4), shipped MCP suite
+  green post-`decide()`-extraction (already §20.9, restated as exit
+  gate), SNI state-machine falsifiers.
+- **S7 gains:** fd3 launch topology, local-equivalent labelling
+  until an ephemeral-runner run exists (external evidence owed).
