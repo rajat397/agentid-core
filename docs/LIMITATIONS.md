@@ -220,7 +220,11 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   applied in place (thread-pinned confinement + self-check,
   authenticated fail fd, mask split/order, seccomp layout
   locked by test); distinct CG-E105/E106/E107 preflight probes
-  deferred to S2 (fail-closed behaviour unchanged).
+  deferred to S2 (fail-closed behaviour unchanged). Landlock
+  EXECUTE allowlist (Sec.20.1) also lands at S2-exit: S1 grants
+  read+execute on the ro root (agent/loader binaries) with
+  noexec mounts on /tmp, /home and workspace (default) as the
+  interim generated-code barrier.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

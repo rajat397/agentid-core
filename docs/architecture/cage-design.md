@@ -1459,9 +1459,12 @@ receipts = ADR-CAGE-013 (was swapped in §0.2/§7).
 - **S0** gains: schema freeze (§20.9 fields), systemd-run probe P7,
   libseccomp linking spike, go-landlock trial build (cgo shape
   answered), license verification for any vendored dep.
-- **S1** gains: Landlock EXECUTE allowlist (§20.1), normative
-  seccomp/Landlock tables (§20.3), dumpable step, named real-agent
-  task falsifier (§20.2 — binary+version pinned here).
+- **S1** gains: dumpable step, named real-agent task falsifier
+  (§20.2 — binary+version pinned here). Landlock EXECUTE
+  allowlist (§20.1) + normative seccomp/Landlock tables (§20.3)
+  are **S2-exit** deliverables per §20.1/§20.3 falsifiers (S1
+  measured: ro-root EXECUTE for agent/loader only; errata to the
+  earlier S1-gains line recorded at S1 review).
 - **S2** gains: fd-set exactness assert (§20.8), `/run` mask +
   propagation falsifiers (§20.9).
 - **S4** gains: CG-E305/CG-E306 exec timeout/truncation falsifiers (§20.8 map as corrected).

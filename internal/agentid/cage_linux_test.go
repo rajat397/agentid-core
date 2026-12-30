@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -67,21 +68,23 @@ func TestCageCloneProbeEntry(t *testing.T) {
 // --- smoke agent (runs inside the cage) ------------------------------------
 
 type cageSmokeReport struct {
-	Env            map[string]string
-	LoFlags        string
-	Uid            int
-	MetadataErr    string
-	WorkspaceWrite string
-	OutsideWrite   string
-	MaskedReadErr  string
-	MaskFileSize   int64
-	ShadowSize     int64
-	Zombies        int
-	OrphanPid      int
-	OrphanPresent  bool
-	DevNullWrite   string
-	CloneProbe     string
-	MountTargets   []string
+	Env              map[string]string
+	LoFlags          string
+	Uid              int
+	MetadataErr      string
+	WorkspaceWrite   string
+	OutsideWrite     string
+	MaskedReadErr    string
+	MaskFileSize     int64
+	ShadowSize       int64
+	Zombies          int
+	OrphanPid        int
+	OrphanPresent    bool
+	DevNullWrite     string
+	FailFdWriteErrno int
+	ExecHome         string
+	CloneProbe       string
+	MountTargets     []string
 }
 
 func cageSmokeAgentMain() int {
@@ -155,6 +158,23 @@ func cageSmokeAgentMain() int {
 	if rep.OrphanPid > 0 {
 		_, err := os.Stat(filepath.Join("/proc", strconv.Itoa(rep.OrphanPid)))
 		rep.OrphanPresent = err == nil
+	}
+	// Forge probe: fd 3 must NOT be open in the agent (fail-fd
+	// CLOEXEC sweep in the shim). A successful write here would
+	// also forge a supervisor CageError and fail the harness run.
+	forgeMsg := []byte("CAGE_FAIL code=CG-E104 forged-by-agent\n")
+	_, _, werrno := unix.Syscall(unix.SYS_WRITE, 3, uintptr(unsafe.Pointer(&forgeMsg[0])), uintptr(len(forgeMsg)))
+	rep.FailFdWriteErrno = int(werrno)
+	// Exec-from-home probe: generated binary in /home/cage must
+	// not execute (noexec mount + no Landlock EXECUTE rule there).
+	if err := os.WriteFile("/home/cage/probe-exec.sh", []byte("#!/bin/sh\necho hi\n"), 0o755); err == nil {
+		if _, err := exec.Command("/home/cage/probe-exec.sh").Output(); err != nil {
+			rep.ExecHome = "err:" + err.Error()
+		} else {
+			rep.ExecHome = "EXECUTED"
+		}
+	} else {
+		rep.ExecHome = "err:write:" + err.Error()
 	}
 	// Clone probes via a throwaway helper re-exec.
 	helper := exec.Command(os.Args[0], "-test.run=^TestCageCloneProbeEntry$", "-test.v=false")
@@ -360,6 +380,12 @@ func TestCageSmokeMetadataUnreachable(t *testing.T) {
 		if !strings.Contains(rep.CloneProbe, frag) {
 			t.Fatalf("%s not EPERM(1) in cage: %s", frag, rep.CloneProbe)
 		}
+	}
+	if rep.FailFdWriteErrno != 9 {
+		t.Fatalf("agent write to fd3 errno=%d, want EBADF(9) — authenticated fail fd leaked into agent", rep.FailFdWriteErrno)
+	}
+	if rep.ExecHome == "EXECUTED" || !strings.Contains(rep.ExecHome, "permission denied") {
+		t.Fatalf("exec from /home/cage = %q, want permission denied (noexec + no EXECUTE rule)", rep.ExecHome)
 	}
 	if !strings.Contains(rep.CloneProbe, "clone3Errno=22") {
 		t.Fatalf("clone3 zero-args errno != EINVAL(22) (clone3 allowed, kernel validates): %s", rep.CloneProbe)

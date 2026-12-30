@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -93,8 +94,17 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	if wsAbs == string(filepath.Separator) {
 		return 0, &CageError{"CG-E108", "workspace must not be /"}
 	}
-	if home, herr := os.UserHomeDir(); herr == nil && home != "" && wsAbs == home {
-		return 0, &CageError{"CG-E108", "workspace must not be the home directory (credential masks); choose a subdirectory"}
+	if resolved, err := filepath.EvalSymlinks(wsAbs); err == nil {
+		wsAbs = resolved
+	}
+	if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+		homeCmp := home
+		if r, err := filepath.EvalSymlinks(home); err == nil {
+			homeCmp = r
+		}
+		if wsAbs == homeCmp {
+			return 0, &CageError{"CG-E108", "workspace must not be the home directory (credential masks); choose a subdirectory"}
+		}
 	}
 	env := append(CageScrubEnv(cageHostEnv(spec), spec.EnvAllow),
 		envCageSpec+"="+specJSON,
@@ -217,10 +227,21 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		return cageInfraExit, fmt.Errorf("cage cancelled: %w", ctx.Err())
 	case waitErr = <-waitCh:
 	}
-	pr.Close()
-	failR.Close()
-	<-doneCh
-	<-failDoneCh
+	// Drain to natural EOF first (write ends close at child exit);
+	// closing read ends early can discard a buffered fail marker.
+	// Bounded grace covers a daemon descendant holding the pipes.
+	select {
+	case <-doneCh:
+	case <-time.After(2 * time.Second):
+		pr.Close()
+		<-doneCh
+	}
+	select {
+	case <-failDoneCh:
+	case <-time.After(2 * time.Second):
+		failR.Close()
+		<-failDoneCh
+	}
 
 	select {
 	case ce := <-failCh:
@@ -529,11 +550,33 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 
 // --- shim (pid1) --------------------------------------------------------------
 
+// cageCloexecInheritedFds sets FD_CLOEXEC on every inherited fd
+// >2 (including the fail fd) so nothing leaks into the agent exec.
+func cageCloexecInheritedFds() {
+	ents, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		n, err := strconv.Atoi(e.Name())
+		if err != nil || n <= 2 {
+			continue
+		}
+		_, _, _ = unix.Syscall(unix.SYS_FCNTL, uintptr(n), unix.F_SETFD, unix.FD_CLOEXEC)
+	}
+}
+
 func cageShimMain() int {
 	// Landlock/seccomp/no_new_privs are PER-THREAD: pin to this OS
 	// thread for the whole shim lifetime so the agent fork below
 	// cannot inherit an unrestrained thread (S1 review P1).
 	runtime.LockOSThread()
+	// Inherited-fd hygiene: Go's ExtraFiles dup is NOT
+	// close-on-exec, so the authenticated fail fd (and any other
+	// inherited fd >2) would otherwise leak into the agent across
+	// exec — the agent could forge CAGE_FAIL markers (S1 review
+	// P1). Mark every inherited fd >2 close-on-exec pre-fork.
+	cageCloexecInheritedFds()
 	// Death backstop (§2.4): if the bootstrap/supervisor chain dies,
 	// SIGKILL pid1 → kernel collapses the pid namespace.
 	_ = unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(syscall.SIGKILL), 0, 0, 0)
@@ -788,7 +831,10 @@ func cageSeccompInstall() error {
 // cageSelfCheckConfined verifies THIS thread carries the seccomp
 // filter and no_new_privs (structural check before agent fork).
 func cageSelfCheckConfined() bool {
-	b, err := os.ReadFile("/proc/self/status")
+	b, err := os.ReadFile("/proc/thread-self/status")
+	if err != nil {
+		b, err = os.ReadFile("/proc/self/status")
+	}
 	if err != nil {
 		return false
 	}

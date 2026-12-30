@@ -305,6 +305,11 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
+	if *limits != "required" && *limits != "optional" {
+		fmt.Fprintf(stderr, "cage: --limits must be required|optional, got %q\n", *limits)
+		fs.Usage()
+		return 2
+	}
 	argv := fs.Args()
 	if len(argv) == 0 {
 		fmt.Fprintln(stderr, "cage: agent argv required after --")

@@ -374,4 +374,7 @@ declared, not per-call enforced context today).
   (locked) → per-node binds; cover tmpfs hides /tmp binaries +
   workspace source → /proc/self/fd staged binds. Q4 resolved:
   clone3 allowed (glibc pthread_create measured; design errata).
-- Next: adversarial S1 review → S2 FS jail completion.
+- S1 review fixes round 2 applied (fail-fd CLOEXEC sweep +
+  in-agent forge falsifier, thread-self check, symlink guard,
+  drain-before-close, --limits validation, EXECUTE-allowlist
+  deferral recorded S2). Next: re-review, then S2 FS jail.
