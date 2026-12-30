@@ -33,10 +33,11 @@ gaps and measured the rest.
 ## Honest residual gaps
 
 - **Post-quantum verification**: `agentid verify-signed --artifact <file>`
-  verifies all signatures (ES256 + ML-DSA-65) in Go 1.27+. No second-language
-  verifier is shipped; cross-language PQ claims were withdrawn with the
-  Python oracle (removed 2026-12-12).
-  A true second-language PQ verifier needs an ML-DSA implementation there.
+  verifies all signatures (ES256 + ML-DSA-65) in Go 1.27+. A stdlib-only
+  Python second verifier ships (`tools/second-verifier/`, R8) covering the
+  ES256 legs incl. live receipt/bundle modes; its ML-DSA-65 leg reports
+  pending (unverifiable in stdlib Python), so cross-language PQ
+  verification remains open.
 - **No fuzzing of external vendor adapters**; connector auth/pagination are
   deployment adapters, not tested here.
 - **CMS TSA chain-of-trust** still requires external `openssl ts -verify --ca`.

@@ -104,7 +104,7 @@
       <article class="value-card">
         <span class="mono">02 · BROKER</span>
         <h3>Credentials stay outside the agent</h3>
-        <p>On routed paths the gate holds the real credential and presents a short-lived lease downstream itself. The agent never receives it; possession stops meaning permission.</p>
+        <p>On routed paths the gate holds the real credential and, where a broker is configured, presents a short-lived lease downstream itself. The agent never receives it; possession stops meaning permission.</p>
       </article>
       <article class="value-card">
         <span class="mono">03 · PROVE</span>
@@ -177,8 +177,8 @@ evidence_retention: 7 years</pre>
       <article class="value-card"><span class="mono">SALES &amp; CRM</span><h3>Outreach inside consent</h3><p>CRM writes and outreach inside domain and spend limits; spending beyond them escalates.</p></article>
       <article class="value-card"><span class="mono">BROWSER PURCHASING</span><h3>Transactions inside mandate</h3><p>Routine purchases proceed; payments, contracts, and irreversible submissions escalate first.</p></article>
       <article class="value-card"><span class="mono">SUBAGENT CHAINS</span><h3>Authority only narrows</h3><p>Planner to subagent: each hop provably equal-or-narrower. Blame becomes mechanical, not forensic.</p></article>
-      <article class="value-card"><span class="mono">WEEKLY CHANGE</span><h3>Steward draft, not hand edits</h3><p>New tool? Drift is reported, the update simulates against real receipts, widening takes two signatures.</p></article>
-      <article class="value-card"><span class="mono">UNTRUSTED READ</span><h3>Taint follows the data</h3><p>Read from an untrusted source, then try to export? Blocked, across sessions — with a durable taint store.</p></article>
+      <article class="value-card"><span class="mono">WEEKLY CHANGE</span><h3>Steward draft, not hand edits</h3><p>New tool? Drift is reported, the update simulates against real receipts (with <code>--sink</code>), widening takes two signatures in a predecessor-supplied signed compile.</p></article>
+      <article class="value-card"><span class="mono">UNTRUSTED READ</span><h3>Taint follows the data</h3><p>Read from an untrusted source, then try to export? Blocked in enforce mode, across sessions for the same principal — with a durable taint store.</p></article>
     </div>
     <p class="value-note mono">The pattern: no awake human, someone else's money or data, or proof owed to a third party. Already unattended in production: support agents (Intercom Fin, Salesforce Agentforce), voice agents (Vapi, Retell), coding builders (Devin, Replit Agent), enterprise IT (ServiceNow, Copilot Studio).</p>
   </div>
@@ -213,7 +213,7 @@ agentid quickstart --out ./quickstart</pre>
       <article class="value-card">
         <span class="mono">04 · WHAT DO YOU GET</span>
                 <h3>Autonomy you can hand over</h3>
-                <p>Inside the mandate, agents act without asking. Outside it, they stop before downstream. Every verdict leaves a signed receipt your auditor verifies offline, without our service. A repeat call with the same approval never reaches downstream.</p>
+                <p>Inside the mandate, agents act without asking. Outside it, they stop before downstream. Every verdict leaves a signed receipt your auditor verifies offline, without our service. A repeat call with the same approval never reaches downstream — across restarts and same-host replicas sharing durable stores.</p>
       </article>
       <article class="value-card">
         <span class="mono">05 · WHAT IS THE CATCH</span>
@@ -223,7 +223,7 @@ agentid quickstart --out ./quickstart</pre>
       <article class="value-card">
         <span class="mono">06 · HOW DO YOU TRY IT</span>
                 <h3>First denial in minutes</h3>
-                <p>Run the local demo — no account, no card. Then gate one harness, simulate the mandate against real receipts, and enforce when verdicts match intent. Consequential calls still block in shadow.</p>
+                <p>Run the local demo — no account, no card. Then gate one harness, simulate the mandate against real receipts (with <code>--sink</code>; irreversible classes skip simulation and enforce directly), and enforce when verdicts match intent. Consequential calls still block in shadow.</p>
       </article>
     </div>
     <p class="value-note mono">Why not hooks alone? Managed hooks can block local commands; hooks are decision-only for mapped tools. On routed MCP/PEP paths, Agentid adds brokered credentials and portable offline evidence; one signed pack per agent ships with per-harness projections, and central enforcement across harnesses is the target. If hooks plus PR review plus SIEM already suffice, hooks may be enough.</p>

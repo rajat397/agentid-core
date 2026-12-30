@@ -79,6 +79,17 @@ describe("live-page critique regressions", () => {
     expect(sourceHtml).toContain("Human approval, bound to the exact action");
     expect(sourceHtml).toContain("We invent no customers, claim no certification");
     expect(sourceHtml).not.toContain("SOC 2 certified");
+    // Batch-2 body claims stay pinned with their qualifiers.
+    expect(sourceHtml).toContain("short-lived lease downstream itself");
+    expect(sourceHtml).toContain("signer outage receipts unsigned");
+    expect(sourceHtml).toContain("WEEKLY CHANGE");
+    expect(sourceHtml).toContain("widening takes two signatures in a predecessor-supplied signed compile");
+    expect(sourceHtml).toContain("UNTRUSTED READ");
+    expect(sourceHtml).toContain("Blocked in enforce mode, across sessions for the same principal");
+    expect(sourceHtml).toContain("repeat call with the same approval never reaches downstream");
+    expect(sourceHtml).toContain("sharing durable stores");
+    expect(sourceHtml).toContain("makes excess reach physically absent");
+    expect(sourceHtml).toContain("pending PQ leg");
   });
 
   it("keeps the start-here answers present and honest", () => {

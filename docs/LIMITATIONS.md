@@ -140,6 +140,11 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   Full CI gate step replayed locally green (sync/build/impeccable/
   screenshots). This also resolves the uncharacterised transient
   FAIL recorded above.
+- Pages body qualifier fixes 2026-12-29 (adversarial PARTIAL):
+  enforce-mode/--sink/predecessor/broker-config/durable-store
+  conditions restored in cards, new claims pinned in
+  ux-regressions tests, stale hardening PQ-verifier line corrected.
+  Playground tests/detector/screenshots green locally.
 - Landing page body rewritten 2026-12-29 to match README value
   framing (broker flow, signer-outage receipt honesty, weekly-change
   and taint scenario cards, de-shadowed onboarding, cage-as-target
