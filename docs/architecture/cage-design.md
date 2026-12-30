@@ -1094,3 +1094,328 @@ labelled narrowings, both with falsifiers and Phase-2 paths.
   invariant on this host (§2.4/S6), clone3/io_uring runtime breakage (OQ7) — each has a
   named slice falsifier that resolves it before dependent code ships. Nothing feasible is
   skipped; anything the falsifier breaks triggers ADR supersession, not a silent label change.
+
+---
+
+## 20. Review amendments (v2.1, 2026-12-29)
+
+Added after adversarial review of v2.0 (verdict FAIL: 2×P0, 7×P1,
+10×P2, 2×P3). Operator decisions: **(i)** restrict direct execve in
+Phase 1 via Landlock EXECUTE allowlist; **(ii)** specify an in-cage
+egress shim so stock TCP/TLS agents work; **(iii)** resolve every
+remaining finding below in this section. Where §20 conflicts with
+§0–§19, §20 governs (errata table §20.9). Nothing here is shipped.
+
+### 20.1 [P0-1] Direct execve is capability-bounded in Phase 1
+
+The base text's "shell becomes exec service" (§1.3/§19) is
+**withdrawn**. Phase-1 truth, stated plainly:
+
+- Landlock FS ruleset grants `EXECUTE` **only** on: the agent binary
+  path, the cage shim paths, the dynamic loader paths
+  (`/usr/lib64/ld-linux-*.so*`, musl `ld-musl-*.so*` as present),
+  and every binary named in the mandate's exec allowlist. All other
+  paths get no EXECUTE right → direct `execve` fails `EACCES`.
+  Rules are applied pre-exec irreversible (pres-restrict fds are
+  unrestricted by Landlock semantics — supervisor opens nothing for
+  the agent before restricting).
+- Seccomp profile (§20.3) denies `unshare`/`clone3` flag escapes and
+  `ptrace` family, so in-cage processes cannot widen their own
+  EXECUTE surface (new userns inside would reset Landlock? No —
+  Landlock ruleset is inherited and irreversible across exec and
+  namespace creation by the same thread; userns creation itself is
+  seccomp-denied for agent/shim processes so the question cannot
+  arise in Phase 1).
+- **Residual (labelled, not hidden):** the agent may directly exec
+  *allowlisted* binaries (e.g. `/usr/bin/git`, `/usr/bin/python3`)
+  without a gate receipt. That path is confined (FS jail, netns,
+  scrubbed env) and capability-bounded (only allowlisted binaries
+  exist as executable), but unreceipted and untainted-joined.
+  Full execve mediation (receipt every exec) arrives with
+  seccomp-notify in Phase 2 (§7/§12 S8). Allowlisted interpreters
+  (`python3`, `sh` if ever allowlisted) equal arbitrary in-cage code
+  execution — mandate authors must treat interpreter allowlist
+  entries as such (see §20.6).
+- Falsifier (S2 exit): in-cage direct `execve` of a non-allowlisted
+  binary fails; of an allowlisted binary succeeds confined;
+  `unshare` attempt fails (seccomp). Errata: §1.3 L3/L4 rows and
+  §19 shell row read "direct exec bounded by EXECUTE allowlist;
+  gate-mediated exec receipted; direct exec of allowlisted
+  binaries confined-but-unreceipted (Phase-2 notify)".
+
+### 20.2 [P0-2] In-cage egress shim for stock TCP/TLS agents
+
+New component: **`cage-egress-shim`** (small static binary, part of
+the supervisor payload, EXECUTE-allowlisted, runs as the pidns
+init's child before the agent):
+
+- Supervisor brings **loopback up inside the netns** (own userns
+  CAP_NET_ADMIN) before exec; no other interface exists.
+- Shim listens on `127.0.0.1:<ephemeral>` (port chosen by supervisor,
+  passed via scrubbed env builder below), accepts TCP, and for each
+  connection opens one `http.connect` stream channel to the gate
+  (§20.8 framing), forwarding bytes bidirectionally. It performs
+  **no TLS termination and no policy logic** — it is a dumb bridge
+  stock SDKs can reach via `HTTP_PROXY`/`HTTPS_PROXY`.
+- Supervisor env builder injects `HTTP_PROXY`/`HTTPS_PROXY=
+  http://127.0.0.1:<port>`, `NO_PROXY=` (empty), and removes every
+  ambient proxy var first. Agents that ignore proxy env and dial
+  directly still fail closed (netns has no route) — labelled
+  residual: proxy-ignorant raw-socket agents cannot use the cage
+  until Phase-2 seccomp-notify connect mediation.
+- §0.3's Claude Code fetch promise is conditioned on this shim;
+  §5.2's "SDK calls send placeholder upstream through gate socket"
+  is corrected to "…through the egress shim to the gate socket".
+- Falsifiers: named real-agent task (binary + version pinned at S1
+  exit, e.g. Claude Code `<ver>` completing one allowlisted model
+  fetch inside cage with egress receipts; direct external dial
+  attempt denied by netns). Slices S1/S3 gain these gates.
+
+### 20.3 [P1-3] Normative Landlock + seccomp lists are S0/S1 exit deliverables
+
+v2.0's example lists are not implementable as written. v2.1 pins the
+structure; exact tables are S0/S1 deliverables with falsifiers:
+
+- **Landlock FS table (normative shape):** rows = (path, rights)
+  for: `/` (READ_DIR/READ_FILE, no EXECUTE except §20.1 paths),
+  `/usr`+`/lib*` (READ+EXECUTE per §20.1 list only), workspace
+  (READ/WRITE/REMOVE/CREATE on mandate subdirs), `/tmp` tmpfs
+  (capped, nosuid/nodev/noexec), `/run/agentid` (gate socket dir,
+  WRITE only for supervisor-created socket), masked credential
+  dirs (no rights), `/proc` (fresh procfs for pidns, hidepid=2),
+  `/dev` (null/zero/full/random/urandom/tty + `ptmx` with fresh
+  devpts instance — §20.4). Rights evaluated via go-landlock
+  feature-detect; mandate-critical rights unavailable → refuse.
+- **Seccomp profile (allowlist-first):** default action
+  `ERRNO(EPERM)`; allow groups enumerated in S1 deliverable table
+  (read/write/fstat/mmap/brk/exit/execve-with-Landlock, socket only
+  via shim port connect is denied at netns layer — seccomp still
+  permits `connect` syscall, netns enforces); always-deny list
+  regardless of allow groups: `ptrace`, `process_vm_*`,
+  `pidfd_getfd`, `setns`, `unshare` (agent/shim profiles; supervisor
+  profile separate), `mount`, `umount2`, `pivot_root`, `move_mount`,
+  `fsopen`/`fsmount`/`open_tree`/`mount_setattr`, `bpf`,
+  `userfaultfd`, `io_uring_setup` (Phase 1), `keyctl`, `personality`
+  (non-READ_IMPLIES_EXEC), `kexec_load`, `init_module`/`finit_module`,
+  `open_by_handle_at`. `clone`/`clone3` allowed only with flag mask
+  excluding `CLONE_NEWUSER|NEWNS|NEWNET|NEWUTS|NEWIPC|NEWCGROUP`
+  (seccomp arg filtering on flags word — value matching, no pointer
+  deref). Arch check mandatory (host arch only; foreign-personality
+  starts denied via `personality` deny).
+- §2.2 setup gains explicit step: `prctl(PR_SET_DUMPABLE, 0)`
+  before exec (core dumps/foreign ptrace attach surface closed).
+- Falsifiers (S1): table-driven probe program attempts each denied
+  syscall family + `pidfd_getfd` on shim fd + `setns` to host netns;
+  all fail; allowed-path smoke (agent reads workspace, execs
+  allowlisted binary) succeeds.
+
+### 20.4 [P1-4] Resources fail closed by default
+
+- Mandate sketch (§3.6) changes: `require_limits` defaults **true**;
+  waiver requires an explicit `limits_waiver` string field on the
+  mandate (receipted in cage.start). Ladder rung R3 (unbounded)
+  unreachable without waiver.
+- Session timeout: supervisor flag `--timeout` gains default
+  `30m` and mandate `max_session_seconds` cap; expiry = SIGKILL to
+  pidns (tree dead by construction) + receipt. CG-E107 gets its §9
+  row (CPU rung unavailable and no waiver → refuse start).
+- Workspace disk: supervisor watchdog polls workspace usage every
+  10s; exceeding mandate `workspace_max_bytes` → kill tree +
+  receipt (detective, labelled; Landlock has no byte quota).
+  `/tmp` tmpfs size-capped at mandate `tmp_max_bytes` (default
+  256MiB) — hard bound.
+- Falsifiers: disk-fill (write past cap → killed + receipt),
+  CPU-spin (timeout kills), fork-bomb (`pids.max` via RLIMIT_NPROC
+  fallback where delegated cgroup unavailable — labelled weaker).
+
+### 20.5 [P1-5] Egress pinning completed
+
+- **Buffered `http.request`:** gate never follows redirects. 3xx
+  responses return to the agent verbatim (status+headers+body); any
+  follow-up request re-enters the full pipeline (fresh resolve,
+  allowlist, injection) as its own receipted call.
+- **Blind `http.connect`:** gate peeks TLS ClientHello SNI (parses
+  header only, no decryption) and binds tunnel to that SNI host;
+  SNI must equal an allowlisted exact host or connection closes +
+  receipt. Labelled residual: SNI is agent-controlled plaintext —
+  binding stops *accidental/misdirected* vhost selection and CDN
+  IP-sharing abuse to the extent SNI is honest; a malicious agent
+  can lie about SNI, but cannot use the tunnel to a non-allowlisted
+  *IP* — content to a lying SNI reaches only that IP's vhost, which
+  the allowlist already trusts by IP. Falsifier: SNI mismatch →
+  close + receipt; redirect-to-unallowlisted → re-check denies.
+- **Header rules:** injection headers built only by gate (agent-
+  supplied duplicates of injected names rejected; CRLF in any agent
+  header value rejected; header names canonicalised lowercase for
+  compare). Injection **forbidden on plain `http`** scheme
+  (placeholder substitution only over https to exact host).
+
+### 20.6 [P1-6] Supervisor is trusted TCB; control channel authenticated
+
+- §10 row and §1.1 corrected: supervisor runs as host operator uid
+  and constructs binds/namespaces — **supervisor compromise =
+  confinement failure for its cage** (still no broker secrets: gate
+  is a separate process). Blast radius stated honestly.
+- Supervisor↔gate control channel (§3.5): per-cage 32-byte HMAC key
+  generated by launcher, passed to both via sealed memfd (never
+  env, never argv, never logged); every control message carries
+  HMAC over (cage_id ‖ seq ‖ payload). Exec tokens are gate-signed
+  and bind **argv ‖ canonical cwd ‖ env-hash ‖ expiry ‖ nonce**;
+  supervisor verifies signature + all bindings + expiry before
+  spawning sub-cage (shape-only check deleted).
+- Spawn env for gate and supervisor built by the same deny-by-default
+  scrubber as §5.1 (launcher env is operator input, still scrubbed
+  for secret-shaped names so a leaked launcher env cannot ride in).
+
+### 20.7 [P1-7] C4 receiptability matrix (normative)
+
+| Event | Signed by | When gate absent/down |
+|---|---|---|
+| Gate allow/deny verdict | gate | n/a (gate is the decider) |
+| Approval consumed/discharged | gate | n/a |
+| `cage.start` probe/setup outcome | supervisor-attested statement, countersigned by gate when reachable; **unsigned + labelled `supervisor_attested` when gate unreachable at spawn** | startup fails closed regardless (no gate → no start) |
+| Exec/http via gate channels | gate | channel dead → agent IO fails, no receipt possible (labelled gap) |
+| Kernel/netns denials (direct dial, denied syscall) | **none Phase 1** (silent by construction) | seccomp-notify receipts Phase 2 |
+| Overload shed | gate, **aggregated** per-minute count receipt beyond cap (not per-call) | — |
+| Signer outage denial | unsigned denial receipt with `signer_unavailable` marker (existing behaviour) | — |
+
+Errata: §0.3 "every denied attempt… signed receipt" and §2.5
+"failure yields a cage.start denial receipt" are superseded by this
+matrix. ADR citations corrected: enforce-only shadow = ADR-CAGE-012,
+receipts = ADR-CAGE-013 (was swapped in §0.2/§7).
+
+### 20.8 [P1-8][P2-10/11/18] Slice falsifier mapping, handshake, framing
+
+- **Falsifier map (normative):** every §9 CG-E row and §10 checklist
+  row gains (slice, test name, host precondition, injection seam) in
+  the S1 deliverable tables (§20.3). CG-E305 timeout / CG-E306
+  truncation / CG-E402 TLS / one-shot permit rows map to S4/S5 tests
+  named at their slice exits; S0 scope expands to probes P1–P7
+  (adds P7 systemd-run scope smoke). Probe-failure seam for
+  `TestCageLimitsLadderRefuses…`: supervisor honours
+  `AGENTID_CAGE_FORCE_PROBE_FAIL=<probe-id>` (test-only env, refused
+  in release builds by build tag) — named here so the falsifier is
+  implementable. CI-binding falsifier becomes local: cage-in-container
+  equivalent (rootless container via bwrap host) labelled
+  `synthetic/local` until a real ephemeral-runner run exists.
+- **Handshake (§3.1 corrected):** transport is `SOCK_STREAM` unix
+  socket only (dgram wording deleted). `SO_PEERCRED` returns creds
+  in the **listener's** pid namespace (gate/host pids) — no ancestry
+  walk (pid-reuse race); authentication = accept-time creds snapshot
+  recorded on the connection + HMAC handshake transcript:
+  `client_hello(cage_id, nonce_c)` → `gate_challenge(nonce_g)` →
+  `client_proof=HMAC(key, cage_id‖nonce_c‖nonce_g)` →
+  `gate_proof=HMAC(key, nonce_g‖nonce_c‖cage_id)` → session key.
+  Replay impossible: fresh nonces per connection, key per cage.
+- **fd lifecycle (normative table):** pre-exec supervisor fds
+  (gate socket listener, memfd key) are close-on-exec except: stdio
+  (0,1,2 to agent), gate-socket *path* (bind-mounted, §4 — agent
+  opens it fresh post-Landlock), shim listener fd introduced by
+  shim itself. Embedded stub fd 3 is the **launch channel**
+  (stub↔supervisor), consumed and closed by supervisor before agent
+  exec; the agent never inherits a pre-Landlock fd. Ledger of fds
+  at exec asserted by S2 falsifier (exact fd set in /proc/self/fd).
+- **Framing (§3.1/§3.4 reconciled):** max frame 16MiB wire;
+  `body_b64` cap 8MiB (≤10.7MiB encoded — fits); stream frames =
+  `u32be len ‖ u8 type ‖ payload`, types DATA/FIN/RST; idle timeout
+  120s default, connect timeout 30s (§3.1 values table).
+
+### 20.9 [P1-9][P2-12..17,19][P3-20/21] Fidelity downgrades + remaining resolutions
+
+- **Evidence errata (downgrades to OPEN CHECK, resolving slice in
+  brackets):** systemd-run load-bearing use (§8 R2) → OPEN CHECK
+  [S0 P7 probe]; go-landlock license "(MIT, official-track)" →
+  license text OPEN CHECK [S0, blocks vendoring]; CVE-2026-54316
+  attribution → "S2-reported (verify at S5)"; seccomp-notify latency
+  → TARGET-UNMEASURED [S4]; `bwrap` SPDX already gated (§11) ✓.
+  pidns-collapse tense fixed: unproven until S6 falsifier, death-fd
+  fallback pre-stated (no assertion anywhere else).
+- **Credential flow unified (§3.4/§5):** permit concept **deleted**.
+  One normative flow: placeholder substitution at egress proxy —
+  per-request, exact (scheme,host,header) match, header names
+  compared lowercase-canonicalised, real credential fetched/exchanged
+  fresh by gate per request (no replayable token in cage), expiry =
+  min(injected credential TTL, mandate). §3.6 sketch gains fields:
+  `effect_class`, `ci_oidc` (audience/issuer), placeholder bindings;
+  full schema deliverable moves to **S0 exit** (pre-S1).
+- **Exec matching (§3.3 pseudocode, normative):** request argv[0]
+  normalised by basename for prefix matching, but binary path must
+  resolve inside the allowlist entry's directory; winner = longest
+  matching prefix; ties → most restrictive decision
+  (deny > prompt > allow), timeout = min, gate_access deny wins,
+  env additions = winner's only (no merging). Shell-operator scan:
+  reject if any arg contains unquoted metachars `;|&><\`$` newline
+  (substring scan, specified) unless rule explicitly sets
+  `interpreter: true` (receipt flags interpreter equivalence +
+  sub-cage gets stricter FS rules). `effect_class` comes from the
+  winning rule, required field.
+- **Env scrub (§5.1 canonical):** always-deny exact names:
+  `LD_PRELOAD, LD_AUDIT, LD_LIBRARY_PATH, LD_DEBUG, DYLD_*,
+  PYTHONSTARTUP, PYTHONPATH, PYTHONHOME, NODE_OPTIONS, BASH_ENV,
+  ENV, ZDOTDIR, GIT_SSH, GIT_SSH_COMMAND, GIT_CONFIG, GIT_DIR,
+  GIT_WORK_TREE, SSL_CERT_FILE, SSL_CERT_DIR` + patterns
+  `*_TOKEN, *_SECRET, *_PASSWORD, *_PASSWD, *_API_KEY, *_APIKEY,
+  AWS_*, GOOGLE_*, AZURE_*, KUBERNETES_*, *_SID_TOKEN_REQUEST*,
+  *REDIS*, *DATABASE_URL*` (deny wins over allowlist; mandate may
+  only *remove* allowlist entries, never un-deny patterns).
+  Separate env builders: agent env, exec-child env (scrubbed +
+  rule-approved additions only), supervisor/gate spawn env (§20.6).
+- **FS jail (§4 additions):** mount flags normative: propagation
+  `MS_PRIVATE|MS_REC` on all binds (locked), `nosuid,nodev` on rw
+  binds + tmpfs, `ro` root still honours nosuid. `/run` and
+  `/var/run`: tmpfs overmount (empty) except agentid socket dir
+  bind — host sockets unreachable, falsifier connects to
+  `/run/host-service.sock` etc. `/dev`: null/zero/full/random/
+  urandom/tty + `ptmx`→fresh devpts (gid=tty, ptmxmode=0666
+  labelled; pty allocation smoke in task suite).
+- **Setup order (§2.2 corrected):** userns → cgroup join (via
+  delegated subtree path kept reachable pre-pivot; cgroup2 not
+  mounted in cage) → mount ns binds/tmpfs → pidns (shim pid1 with
+  signal handlers: SIGINT/SIGTERM forwarded to supervisor over
+  gate control channel, exit code propagated) → netns (lo up for
+  shim only, §20.2) → Landlock (§20.1/20.3) → seccomp (§20.3) →
+  dumpable=0 → scrubbed exec. `--agent-is-pid1` relabelled
+  operator-asserted; supervisor verifies post-exec
+  `/proc/<pid>/status` NSpid depth as probe, mismatch = cage.start
+  failure.
+- **Packaging (§11 completed):** linking decision at S0 (prefer
+  static libseccomp; else documented runtime `.so` dependency +
+  glibc floor in release notes); version pins table required at S3
+  exit (go-landlock, libseccomp-golang, bwrap if used) + SBOM entry;
+  companion discovery = executable-dir relative paths only (never
+  PATH), supervisor binary digest verified against launcher-pinned
+  manifest before exec; license gate precedes any bwrap vendoring,
+  replicate-in-Go fallback triggers at S1 start if unverified;
+  oracle diff covers propagation + signal semantics checklist, not
+  mount table only.
+- **decide() extraction guard (§3.4/§14):** S5 exit requires shipped
+  MCP regression suite (P11/P12 truth tables + gate falsifiers)
+  green post-extraction, in addition to §3.2 parity falsifier.
+- **Xref/wording errata:** ADR-012/013 swap fixed (§20.7); CG-E107
+  row added to §9 (CPU rung unavailable + no waiver → refuse start,
+  `require_limits` sketch field per §20.4); §0.2 "one release binary
+  shape" → "two binaries, one release"; single authoritative
+  transport = SOCK_STREAM (§20.8).
+- **Residuals labelled (§10 additions):** exec-service child side
+  effects via workspace writes are shape-tainted but content-
+  unreceipted (Phase-2 candidate: workspace diff hashing);
+  agent stdio forwarded unchanged — terminal escape/prompt
+  spoofing toward the operator is a labelled residual (optional
+  sanitizer Phase 2; `cage run` prints a one-line warning when
+  attached to a tty).
+
+### 20.10 Slice exit deltas from v2.0 §12
+
+- **S0** gains: schema freeze (§20.9 fields), systemd-run probe P7,
+  libseccomp linking spike, go-landlock trial build (cgo shape
+  answered), license verification for any vendored dep.
+- **S1** gains: Landlock EXECUTE allowlist (§20.1), normative
+  seccomp/Landlock tables (§20.3), dumpable step, named real-agent
+  task falsifier (§20.2 — binary+version pinned here).
+- **S2** gains: fd-set exactness assert (§20.8), `/run` mask +
+  propagation falsifiers (§20.9).
+- **S4** gains: §20.5 redirect/SNI/header falsifiers, frame-cap
+  boundary tests (§20.8).
+- **S5** gains: shipped-suite-greenpost-extraction gate (§20.9).
+- **S6** gains-or-fallbacks: pidns-collapse falsifier decides
+  death-fd path (no assertion either way until run).

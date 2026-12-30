@@ -166,6 +166,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   slices S0–S8 with falsifiers. **Design only — nothing cage-related
   is shipped.** Open checks carried in-doc: go-landlock cgo shape,
   pidns-collapse falsifier-gated in S6, perf TARGET-UNMEASURED.
+  Adversarial review FAILed v2.0 (2×P0 execve-bypass + no-TCP-egress
+  path, 7×P1, 10×P2, 2×P3); §20 v2.1 amendments resolve each
+  (operator decisions: Landlock EXECUTE restriction Phase-1 +
+  egress shim spec + full fix pass), pending re-review.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.
