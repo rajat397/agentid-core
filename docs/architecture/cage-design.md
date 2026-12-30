@@ -273,7 +273,8 @@ The agent dies with the cage. Mechanism, in order of reliance:
 
 Any step in §2.1–2.2 failing aborts the launch: child exits before `execve`, supervisor
 reaps the pre-exec child, no agent process ever runs. There is no partial cage. The operator
-sees the `CG-Exxx` code on stderr and the `cage.start` denial receipt (§7) — fail closed
+sees the `CG-Exxx` code on stderr and a supervisor-attested `cage.start` log entry
+(§7/§20.11-N5 — unsigned at occurrence, anchored on gate contact) — fail closed
 (invariant 7), with the failure *named* (S1: unavailable userns → named error; never
 unconfined).
 
@@ -401,9 +402,10 @@ env_add:{NAME:value}, timeout_s, max_output_bytes}`. Rules, each a falsifier row
    `max_output_bytes` (default TARGET 1 MiB, excess truncated *and receipted as truncated*,
    never silently). Timeout → supervisor SIGTERM→SIGKILL ladder on the sub-cage tree only.
 9. **Sub-cage, no gate socket:** exec children get the same FS jail + Landlock (stricter:
-   rw scope = same workspace) + seccomp + empty netns, but **no gate socket bind** — an
-   exec'd process cannot call the gate unless the mandate entry explicitly grants
-   `gate_access:true` (default false). This kills the "exec `curl` to the gate socket with a
+   rw scope = same workspace) + seccomp + empty netns, but **no gate socket** by
+   default — an exec'd process receives the gate socket only as a supervisor-passed
+   inherited fd when the mandate entry explicitly grants `gate_access:true`
+   (default false; mechanism §20.15/§20.16, not socket-path access). This kills the "exec `curl` to the gate socket with a
    forged frame" road; the remaining road is the agent's own socket, already authenticated.
 
 ### 3.4 Channel `http.*` — egress proxy + injection (no acquire channel)
@@ -1603,7 +1605,7 @@ only to these applied edits.
   withdrawn. Key delivery: sealed memfd passed **only to shim
   processes** (supervisor→shim fd inheritance pre-exec, shim reads
   once and closes before spawning agent); agent never holds key
-  material (§3.1:294-297 amended accordingly). fd table gains the
+  material (§3.1 handshake as amended §20.14). fd table gains the
   memfd row with close-before-agent-exec assertion in S2's exact-set
   falsifier (probe agent; real-runtime fd sets measured, not
   asserted exact — labelled).
@@ -1639,7 +1641,8 @@ only to these applied edits.
 **Process topology (normative).** Three processes, one shim binary
 in two roles played by *separate processes*: (a) **pid1-shim** —
 ns-init, reaper, readiness signalling, forks (b) **egress-shim**
-(loopback listener bridge, §20.2) and (c) the **agent**. The
+(loopback listener bridge, §20.2), (c) **mcp-shim** (stdio↔gate-socket
+bridge, §6.4 custody), and (d) the **agent**. The
 egress-shim is pid1-shim's child, never pid1 itself. Readiness:
 pid1-shim writes one byte to the launch pipe (fd inherited from
 supervisor, closed on agent exec) only after its own checks pass;
@@ -1650,8 +1653,9 @@ host pid (kill(2) from host ns); pid1-shim forwards to agent
 process group, escalates SIGKILL after 5s grace, propagates exit
 code. Operator signals never traverse the gate socket.
 
-**Key taxonomy (normative).** One per-cage **master key** (launcher
-generated, 32B random): HKDF-SHA256 derived subkeys —
+**Key taxonomy (normative).** One per-cage **master key** (supervisor-
+generated, 32B random; retained supervisor-side for cage lifetime,
+zeroized at cage end, §20.14): HKDF-SHA256 derived subkeys —
 `cage-client` (shim→gate handshake), `cage-gate` (gate→shim),
 `cage-control` (supervisor↔gate channel HMAC), `cage-log`
 (supervisor.log HMAC). Distribution (least-privilege, §20.14 governs): supervisor derives
@@ -1762,7 +1766,7 @@ replay (jti reuse) denied at gate.
 > §20.11 > §20.10 > §20.1–20.9 > §§0–19).
 
 **Shim topology (normative, resolves two-shim ambiguity).** One
-shim binary, two processes: supervisor forks **pid1-shim** (ns
+shim binary, three shim processes plus the agent: supervisor forks **pid1-shim** (ns
 init: reaper, readiness signalling, signal forwarding) which forks
 the **egress-shim** (loopback listener bridge), the **mcp-shim**
 (stdio↔gate-socket bridge, §6.4 custody), and the **agent**.
@@ -1930,7 +1934,7 @@ never widens the binary list.
 to S5 (not S4); CG-E305/CG-E306 (exec timeout/truncation) belong
 to S4; shim channel + handshake falsifiers belong to S3; S3 delta
 already at §20.12 stands, S7 delta stands. §20.10 S4 bullet
-corrected in place (see errata in §20.11-N8 list above as amended
+corrected in place (see §20.12)
 by this section where they conflict).
 
 ### 20.15 Channel custody + CONNECT disposition (2026-12-29, re-review-4 fixes)
@@ -1941,7 +1945,7 @@ by this section where they conflict).
 **Who handshakes, per channel (normative).** Only shim processes
 ever hold key material or speak the gate protocol as clients:
 
-- **mcp-shim** (supervisor-spawned bridge, §6.4): pid1-shim forks it
+- **mcp-shim** (pid1-shim-forked bridge, §6.4): pid1-shim forks it
   and passes the `cage-client` subkey over a post-fork pipe (same
   delivery as egress-shim below); mcp-shim handshakes as the MCP
   client and bridges agent stdio ↔ gate socket. The agent itself
@@ -2026,14 +2030,14 @@ header names (any case) → reject request. DPoP proofs (gate-signed
 per §20.14 CONNECT disposition) bind `ath` = base64url SHA-256 of
 the access token actually presented upstream.
 
-**S6 receipt wording errata.** §12 S6 scope reads "relayed
+**S6 receipt wording errata.** §12 S6 scope read (since corrected) "relayed
 cage.start denials" — superseded: cage.start entries are
 supervisor-attested supervisor.log records anchored by the gate on
 contact (§20.15 receipt rule); S6 exit requires the anchoring
 falsifier (log head digest appears in a signed cage.start receipt
 after gate contact), not relayed signing.
 
-### 20.16 Response framing + exec-child fd mechanism (2026-12-29, re-review-5 fixes)
+### 20.16 Response framing + exec-child fd mechanism (2026-12-29, re-review-6 consolidation)
 
 > Precedence: later section governs on conflict (§20.16 > §20.15 >
 > §20.14 > §20.13 > §20.11 > §20.10 > §20.1–20.9 > §§0–19).
@@ -2045,7 +2049,11 @@ Transfer-Encoding both present → reject response (close + receipt,
 DATA frames (shim re-chunks to client, §20.14). No-body statuses
 (1xx final, 204, 304, HEAD responses): HEAD passes its
 Content-Length header through untouched with zero DATA frames;
-204/304/1xx synthesize `content_length: 0` in response_head;
+204/304/1xx synthesize `content_length: 0` in response_head (an
+upstream `Content-Length > 0` on those statuses is protocol-invalid
+→ reject response, close + receipt); HEAD without Content-Length
+synthesizes `content_length: 0` (HEAD has no body by definition, so
+keepalive stays determinate);
 keepalive reuse is allowed only when the response length was
 determinate (CL present or synthesized-0) — close-delimited
 responses (no CL, not chunked, not no-body status) are read to EOF

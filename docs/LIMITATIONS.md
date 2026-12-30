@@ -182,7 +182,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
     consolidation + in-place
   errata applied in base sections; §20.16 consolidation + in-place errata applied, re-review pending. Re-review-4 PARTIALed §20.14 (key custody
   contradiction, shim framing gaps); §20.15 consolidation + applied
-  in-place errata resolve them, re-review pending.
+  in-place errata resolve them; §20.16 consolidation round applied
+  in place, re-review pending.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.
