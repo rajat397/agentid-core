@@ -373,8 +373,9 @@ env_add:{NAME:value}, timeout_s, max_output_bytes}`. Rules, each a falsifier row
    `PATH` — agent env `PATH` is ignored for resolution. No match → `CG-E302 not_allowlisted`.
 3. **Argv-prefix rules, most-restrictive-wins** (S2 Codex execpolicy pattern, adopted):
    each entry may carry `argv_prefix:[…]` exact-token prefixes. All matching entries are
-   collected; the **longest matching prefix wins**; on tie, deny beats allow; a
-   `deny_argv` exact/prefix list beats any allow. Prefix match is whole-token string
+   collected; the **longest matching prefix wins** among allows; on tie, deny beats allow; a
+   `deny_argv` exact/prefix list beats any allow; and any matching
+   `gate_access:false` wins globally (§20.14/§20.15). Prefix match is whole-token string
    equality (a rule `["git","status"]` does not match `["git","statusx"]`; flag values with
    `=` compare as whole tokens). No glob in Phase 1 (globs are where prefix policies rot).
 4. **Dangerous-flag deny rules per binary** (mandate templates, TARGET): e.g. `git` rules
@@ -705,8 +706,9 @@ never pretend.
 
 ## 9. Failure semantics table
 
-Chosen behaviour per failure (invariant 7). "Receipt" = signed gate/cage receipt kind; every
-row fails closed (deny/refuse) unless stated "degrade labelled".
+Chosen behaviour per failure (invariant 7). "Receipt" column = signed gate receipt where
+the gate could sign; supervisor.log rows are unsigned attested entries (§20.11-N5);
+every row fails closed (deny/refuse) unless stated "degrade labelled".
 
 | Failure | Behaviour | Operator-visible | Receipt |
 |---|---|---|---|
@@ -1337,8 +1339,9 @@ receipts = ADR-CAGE-013 (was swapped in §0.2/§7).
   walk (pid-reuse race); authentication = accept-time creds snapshot
   recorded on the connection + HMAC handshake transcript:
   `client_hello(cage_id, nonce_c)` → `gate_challenge(nonce_g)` →
-  `client_proof=HMAC(key, cage_id‖nonce_c‖nonce_g)` →
-  `gate_proof=HMAC(key, nonce_g‖nonce_c‖cage_id)` → session key.
+  `client_proof=HMAC(K_client, cage_id‖nonce_c‖nonce_g‖mandate_digest)` →
+  `gate_proof=HMAC(K_gate, nonce_g‖nonce_c‖cage_id)` → session key
+  (HKDF subkeys, §3.1).
   Replay impossible: fresh nonces per connection, key per cage.
 - **fd lifecycle (normative table):** pre-exec supervisor fds
   (gate socket listener, memfd key) are close-on-exec except: stdio
@@ -2016,3 +2019,58 @@ supervisor-attested supervisor.log records anchored by the gate on
 contact (§20.15 receipt rule); S6 exit requires the anchoring
 falsifier (log head digest appears in a signed cage.start receipt
 after gate contact), not relayed signing.
+
+### 20.16 Response framing + exec-child fd mechanism (2026-12-29, re-review-5 fixes)
+
+> Precedence: later section governs on conflict (§20.16 > §20.15 >
+> §20.14 > §20.13 > §20.11 > §20.10 > §20.1–20.9 > §§0–19).
+
+**Response framing (absolute-form buffered path).** Gate reads the
+upstream response head first: Content-Length and
+Transfer-Encoding both present → reject response (close + receipt,
+`CG-E402` family). Chunked upstream is de-chunked by the gate into
+DATA frames (shim re-chunks to client, §20.14). No-body statuses
+(1xx final, 204, 304, HEAD responses): HEAD passes its
+Content-Length header through untouched with zero DATA frames;
+204/304/1xx synthesize `content_length: 0` in response_head;
+keepalive reuse is allowed only when the response length was
+determinate (CL present or synthesized-0) — close-delimited
+responses (no CL, not chunked, not no-body status) are read to EOF
+by the gate, buffered under the 16MiB cap, and the connection
+closes after FIN (labelled `close_delimited:true` in receipt).
+Trailers are dropped, counted in `trailers_dropped:N` on the
+response_head frame (carrier defined here). Truncation at cap sets
+`truncated:true` on response_head AND adds client-visible
+`x-agentid-truncated: 1` header when the gateway still owns the
+response head (buffered path only; mid-stream CONNECT truncation
+is impossible by construction — no cap on tunnel bytes, totals
+receipted).
+
+**Exec-child gate fd (normative mechanism).** For `gate_access:true`
+exec children the supervisor creates a socketpair at spawn: one end
+inherited by the exec child (fd ≥3, the child's only gate road),
+the other end passed to the gate over the supervisor↔gate control
+channel via SCM_RIGHTS in an `exec.fd_register{exec_token, fd}`
+frame before spawn proceeds. The gate registers fd↔exec-token
+binding; authentication on that fd is spawn possession + token
+binding recorded at registration — no handshake is performed or
+needed on it, and the false "gate created it" phrasing is withdrawn.
+Agent-spawned processes never receive this fd (only supervisor
+spawns exec children).
+
+**DPoP jti retention.** Gate-side jti cache: entries retained for
+proof validity window + 60s clock-skew allowance, pruned lazily on
+insert; replayed jti → deny + receipt. (Normative values; the
+falsifier asserts second use within window denied.)
+
+**CA delivery into cage.** Cage CA cert (gate-generated per cage,
+private key gate-side only, destroyed at cage teardown) is bind-
+mounted ro at `/run/agentid/cage-ca.pem` (§4 table amended by
+inclusion here). Supervisor env builder appends
+`SSL_CERT_FILE=/run/agentid/cage-ca.pem` (plus
+`NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` same path) **after**
+deny filtering as builder-appended exceptions — the §5.1 deny list
+strips operator-supplied values for these names, the builder-owned
+paths are then set. Runtimes ignoring env CA vars fail closed on
+MITM hosts (labelled residual, falsifier: env-ignoring static
+client denied at TLS).
