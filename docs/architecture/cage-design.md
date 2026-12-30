@@ -230,7 +230,8 @@ Whys, step by step:
   exit status, and on supervisor signal kills its subtree. When the agent *is* pid1-capable
   (Phase 1: shim is always pid1 — `--agent-is-pid1` mode deleted, §20.11-N9).
 - **`/proc` remount or host PIDs leak** (S1): a fresh procfs mounted for the new pidns shows
-  only in-cage PIDs. Mounted at step 2, `hidepid=2` (§4).
+  only in-cage PIDs. Mounted by the supervisor bootstrap child after
+  pidns entry (§20.15 actor order step 5), `hidepid=2` (§4).
 - **Netns deny-all by construction** (S1): an empty netns has no route to
   169.254.169.254, so metadata exfiltration is absent, not filtered. Landlock NET is
   port-only with no IP/CIDR (S1) and is **dead as a metadata defence** — netns is the control;
@@ -474,7 +475,9 @@ New optional `cage` section on the mandate compiled by `CompileMandate` (`compil
   "exec":   {"allowlist": [{"binary":"/usr/bin/git","argv_prefix":["git","status"],
                              "deny_argv_prefix":[…], "timeout_s":30, "effect_class":"write",
                              "gate_access":false, "interpreter":false}]},
-  // deny entries may also be objects: {"prefix":[…], "effect_class":"exec"} (§20.14);
+  // deny_argv_prefix entries are strings (e.g. "rm -rf") or objects
+  // {"prefix":["rm","-rf"],"effect_class":"delete"}; string entries fall back
+  // to the allow winner's effect_class, else "exec" (§20.14);
   // effect_class closed set = mandate effects (read|write|spend|deploy|delete|export|privilege)
   "egress": {"allow": [{"scheme":"https","host":"api.example.com","port":443,
                          "inject":{"header":"Authorization","placeholder_env":"EXAMPLE_TOKEN"}}],
@@ -729,6 +732,7 @@ every row fails closed (deny/refuse) unless stated "degrade labelled".
 | mount setup fails mid-sequence | abort pre-exec, teardown child mounts | `CG-E108` | supervisor.log entry (unsigned, §20.11-N5) |
 | gate unreachable at handshake | supervisor kills pre-exec child; agent never runs | `CG-E109` | supervisor.log entry (unsigned, §20.11-N5); falsifier asserts no agent side-effect file |
 | handshake MAC/version mismatch | gate closes connection, supervisor kills tree | `CG-E202` | `cage.session_end` cause=handshake |
+| agent-originated connect from non-shim pid | gate closes connection | `CG-E203` | `cage.session_end` cause=unexpected_peer |
 | gate dies mid-run | agent loses only outward road; supervisor sees control EOF → tree kill (§2.4) | `CG-E110` on supervisor exit | `cage.session_end` (if gate recorded before death; else supervisor stderr — labelled gap) |
 | supervisor dies (any cause) | pidns collapses (§2.4 falsifier-gated) | host-visible process exit | gate `cage.session_end` cause=control_eof |
 | agent exits non-zero | supervisor propagates exit code; shim forwards status | exit code | `cage.session_end` cause=agent_exit |
@@ -1412,15 +1416,14 @@ receipts = ADR-CAGE-013 (was swapped in §0.2/§7).
   labelled; pty allocation smoke in task suite).
 - **Setup order (§2.2 corrected):** userns → cgroup join (via
   delegated subtree path kept reachable pre-pivot; cgroup2 not
-  mounted in cage) → mount ns binds/tmpfs → pidns (shim pid1 with
-  SUPERSEDED sentence — signals go supervisor→pid1-shim host pid
-  directly, never over the gate channel (§20.14)) → netns (lo up
-  for shim, §20.2) → Landlock (§20.1/20.3) → seccomp (§20.3) →
-  dumpable=0 → scrubbed exec. SUPERSEDED — `--agent-is-pid1` flag
-  deleted (§20.11-N9); readiness verified pre-exec by shim
-  handshake (§20.14)
-  `/proc/<pid>/status` NSpid depth as probe, mismatch = cage.start
-  failure.
+  mounted in cage) → mount ns binds/tmpfs → pidns (shim pid1; signals
+  supervisor→pid1-shim host pid directly, never over the gate
+  channel, §20.14) → netns (lo up for shim, §20.2) → Landlock
+  (§20.1/20.3) → seccomp (§20.3) → dumpable=0 → scrubbed exec.
+  `--agent-is-pid1` flag deleted (§20.11-N9); readiness verified
+  pre-exec by shim handshake (§20.14); `/proc/<pid>/status` NSpid
+  depth as probe, mismatch = cage.start failure (pre-exec, §20.15
+  actor order governs).
 - **Packaging (§11 completed):** linking decision at S0 (prefer
   static libseccomp; else documented runtime `.so` dependency +
   glibc floor in release notes); version pins table required at S3
@@ -1828,7 +1831,8 @@ the sole parser/validator**: CONNECT authority or absolute-URI
 extraction, userinfo rejection, missing-port defaults (443/80),
 CRLF and bare-LF rejection, Content-Length+Transfer-Encoding both
 present → reject, Host header ≠ absolute-URI host → reject,
-duplicate single-value headers → reject, header names compared
+duplicate single-value headers (incl. duplicate Content-Length or
+duplicate Host) → reject, header names compared
 lowercase-canonicalised. Differential closed by construction: the
 shim's boundary scan is framing only, and any head the gate's
 parser rejects is denied regardless of shim interpretation. Gate
@@ -2091,6 +2095,10 @@ frame before spawn proceeds. The gate registers fd↔exec-token
 binding; authentication on that fd is spawn possession + token
 binding recorded at registration — no handshake is performed or
 needed on it, and the false "gate created it" phrasing is withdrawn.
+Synchronization: supervisor waits for gate
+`exec.fd_registered{exec_token}` ack over the control channel before
+allowing the child to exec; frames arriving on a not-yet-registered
+fd are closed with `CG-E203`.
 Agent-spawned processes never receive this fd (only supervisor
 spawns exec children).
 

@@ -184,6 +184,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   contradiction, shim framing gaps); §20.15 consolidation + applied
   in-place errata resolve them; §20.16 consolidation round applied
   in place, re-review pending. Final in-place errata round (unified
+  key custody, exec-fd ack sync, shim/SNI/framing completions,
+  sketch shapes) applied; re-review pending at time of writing. Final in-place errata round (unified
   key custody, exec-fd mechanism, mcp-shim plumbing, framing
   completions) applied, re-review pending.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
