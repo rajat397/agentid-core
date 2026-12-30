@@ -722,14 +722,14 @@ every row fails closed (deny/refuse) unless stated "degrade labelled".
 | Failure | Behaviour | Operator-visible | Receipt |
 |---|---|---|---|
 | userns unavailable (P1) | refuse start, agent never execs | `CG-E101` stderr | supervisor.log entry (unsigned, §20.11-N5); anchored on gate contact |
-| Landlock ABI < mandate needs (P2) | refuse start (no BestEffort degrade, S1) | `CG-E102` | supervisor.log entry (unsigned, §20.11-N5) |
-| seccomp load fails (P3) | refuse start | `CG-E103` | supervisor.log entry (unsigned, §20.11-N5) |
-| cgroup unwritable, limits required (P4/R4) | refuse start | `CG-E104` | supervisor.log entry (unsigned, §20.11-N5) |
+| Landlock ABI < mandate needs (P2) | refuse start (no BestEffort degrade, S1) | `CG-E102` | supervisor.log entry (unsigned, §20.11-N5); anchored on gate contact |
+| seccomp load fails (P3) | refuse start | `CG-E103` | supervisor.log entry (unsigned, §20.11-N5); anchored on gate contact |
+| cgroup unwritable, limits required (P4/R4) | refuse start | `CG-E104` | supervisor.log entry (unsigned, §20.11-N5); anchored on gate contact |
 | CPU limit required but cpu controller undelegated, no waiver (R3) | refuse start | `CG-E107` stderr | supervisor.log entry (unsigned, §20.11-N5); anchored on gate contact |
 | cgroup unwritable, limits optional | degrade to R2/R3 labelled | stderr warning + rung in start receipt | `cage.start` allowed (rung recorded) |
-| netns unavailable (P5) | refuse start | `CG-E105` | supervisor.log entry (unsigned, §20.11-N5) |
-| companion version mismatch (P6) | refuse start | `CG-E106` | supervisor.log entry (unsigned, §20.11-N5) |
-| mount setup fails mid-sequence | abort pre-exec, teardown child mounts | `CG-E108` | supervisor.log entry (unsigned, §20.11-N5) |
+| netns unavailable (P5) | refuse start | `CG-E105` | supervisor.log entry (unsigned, §20.11-N5); anchored on gate contact |
+| companion version mismatch (P6) | refuse start | `CG-E106` | supervisor.log entry (unsigned, §20.11-N5); anchored on gate contact |
+| mount setup fails mid-sequence | abort pre-exec, teardown child mounts | `CG-E108` | supervisor.log entry (unsigned, §20.11-N5); anchored on gate contact |
 | gate unreachable at handshake | supervisor kills pre-exec child; agent never runs | `CG-E109` | supervisor.log entry (unsigned, §20.11-N5); falsifier asserts no agent side-effect file |
 | handshake MAC/version mismatch | gate closes connection, supervisor kills tree | `CG-E202` | `cage.session_end` cause=handshake |
 | agent-originated connect from non-shim pid | gate closes connection | `CG-E203` | `cage.session_end` cause=unexpected_peer |
@@ -1502,7 +1502,8 @@ destination requires it (proof bound to htm/htu/iat/jti; jti single
 use tracked by gate). S5 scope amended: placeholder injection +
 per-request exchange/DPoP signing (no permit issuance).
 
-**N3 — Egress shim destination extraction specified.**
+**N3 — Egress shim destination extraction specified.** (SUPERSEDED actor model by
+§20.14: gate parses raw head, shim forwards uninterpreted.)
 The shim is not a dumb byte bridge for CONNECT: it parses the
 proxy request line. `CONNECT host:port HTTP/1.1` → opens gate
 stream with `http.connect{host, port}`, replies `200` to client
@@ -1644,7 +1645,7 @@ only to these applied edits.
 > §20.11 > §20.10 > §20.1–20.9 > §§0–19).
 
 **Process topology (normative).** Three processes, one shim binary
-in two roles played by *separate processes*: (a) **pid1-shim** —
+in three roles played by *separate processes*: (a) **pid1-shim** —
 ns-init, reaper, readiness signalling, forks (b) **egress-shim**
 (loopback listener bridge, §20.2), (c) **mcp-shim** (stdio↔gate-socket
 bridge, §6.4 custody), and (d) the **agent**. The
@@ -1809,8 +1810,8 @@ created by supervisor before gate spawn, both ends inherited fds,
 never a path); pid1-shim ← {cage-client} only, via sealed memfd;
 egress-shim ← {cage-client} only, forwarded by pid1-shim (supervisor-
 derived; pid1-shim holds no master to derive from) via post-fork pipe
-(pid1-shim closes its memfd copy and zeroizes its in-memory copy
-before forking the agent); supervisor keeps {cage-control, cage-log};
+(pid1-shim closes its memfd copy after reading the subkey; the subkey itself is
+retained in pid1-shim memory for cage lifetime for respawn re-delivery, §20.15); supervisor keeps {cage-control, cage-log};
 agent gets nothing. No pid1 keypair exists: memfd possession at fork
 is the authentication (supervisor forks pid1-shim; the read end dies
 with the shim), so there is no long-term pid1 private key to protect
@@ -1985,9 +1986,8 @@ confined-but-unreceipted, labelled §6.4). The agent itself
   agent-visible; agent shares no address space with pid1-shim) so a
   respawned shim can be re-delivered a fresh copy over the fork pipe
   without involving the supervisor. Shim respawn = egress/mcp child
-  only (pid1-shim death = cage death, §2.4). Supervisor master
-  retention is the backup path if pid1-shim itself must restart a
-  shim with a rotated subkey (new HKDF delivery, old subkey dead).
+  only (pid1-shim death = cage death, §2.4; no supervisor rotation
+  path exists — subkey rotation requires a new cage).
 
 **CONNECT to injectHosts (normative disposition).** CONNECT
 destinations split by mandate inject map: (a) host in injectHosts
@@ -2027,7 +2027,9 @@ sequence, actor named per step: **supervisor pre-exec child**
 (1) unshare userns+mountns+ipc+uts+cgroup (+pid+net entered by the
 same clone flags word after uid/gid maps are written by the
 parent); (2) join delegated cgroup; (3) make-rprivate + binds +
-tmpfs masks; (4) netns lo-up (entered at step 1's unshare; no
+tmpfs masks; (3.5) CA step: wait for gate CA cert on control
+channel, bind-mount ro at `/run/agentid/cage-ca.pem` (barrier:
+agent fork blocked until mounted); (4) netns lo-up (entered at step 1's unshare; no
 addresses added); (5) fork → child enters new pidns and, **still
 running supervisor bootstrap code, remounts /proc** (mount must
 precede seccomp — shim profiles deny `mount` thereafter);
@@ -2068,7 +2070,8 @@ Content-Length header through untouched with zero DATA frames;
 upstream `Content-Length > 0` on 204/1xx-final is protocol-invalid
 → reject response, close + receipt); 304 passes its Content-Length
 through untouched with zero DATA frames (304 CL describes the
-selected representation, not a body — RFC 9110); HEAD without Content-Length
+selected representation, not a body — RFC 9110; absent CL on 304
+synthesizes `content_length: 0`, keepalive determinate); HEAD without Content-Length
 synthesizes `content_length: 0` (HEAD has no body by definition, so
 keepalive stays determinate); interim 1xx (non-final) responses are
 consumed by the gate internally (counted in the receipt as
