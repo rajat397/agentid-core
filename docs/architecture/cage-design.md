@@ -102,7 +102,7 @@ dies mid-run?* Agent loses its only outward channel and the supervisor kills the
  │        ▼                                                                 │
  │  agentid-cage-supervisor (separate binary, cgo allowed, TARGET)          │
  │    probes · builds namespaces/mounts · pid1 reaper monitor · tree kill   │
- │    holds no broker/signing (token) keys; holds cage HMAC subkeys as TCB (§20.11-N6) │
+ │    holds no broker/signing (token) keys; holds cage HMAC subkeys as TCB (§20.14) │
  │        │  internal control socketpair (not agent-visible, §3.5)           │
  │        ▼                                                                 │
  │  agentid gate process (existing core binary mode, cgo-free, SHIPPED code │
@@ -114,7 +114,7 @@ dies mid-run?* Agent loses its only outward channel and the supervisor kills the
  │                                                                  ▼       │
  │   CAGE (user+mount+pid+ipc+uts+net+cgroup ns, Landlock, seccomp)│       │
  │   ┌──────────────────────────────────────────────────────────────┴───┐   │
- │   │ agent process tree (pid1 = shim or agent)    stdio ── operator  │   │
+ │   │ agent process tree (pid1 = shim)              stdio ── operator  │   │
  │   │  - scrubbed env, placeholder credentials only (never raw)       │   │
  │   │  - ro system root · rw workspace · masked credential paths       │   │
  │   │  - empty netns: no route, no DNS, lo up for shim only (§20.11)   │   │
@@ -125,7 +125,7 @@ dies mid-run?* Agent loses its only outward channel and the supervisor kills the
 
 Components, single purpose each (invariant 12/32): supervisor *confines*, gate *decides and
 brokers*, agent *works*. The supervisor never decides policy and never sees a broker
-secret or token key (it holds cage HMAC subkeys as TCB, §20.11-N6); the gate
+secret or token key (it holds cage HMAC subkeys as TCB, §20.14); the gate
 never creates a namespace. That split is what bounds supervisor compromise (§10) and keeps the
 core gate binary cgo-free (§11).
 
@@ -202,7 +202,7 @@ confidently wrong implementations.
  6. seccomp: install classic filter, no_new_privs    (S1: nr/args only)
  7. scrub env (§5.1), close inherited fds (§10), set cwd=jail,
     signal mask reset
- 8. execve(agent argv[0] resolved in ro root)  — or execve(pid1 shim)
+ 8. execve(pid1 shim) — agent is forked by the shim after readiness (§20.14), never exec'd directly
  ──────────────────                ─────────────────────────────────────────
  supervisor (outside, continued): monitor pid1; forward stdio;
  reap nothing inside pidns (pid1's job, §2.3); on any exit path
@@ -242,7 +242,7 @@ Whys, step by step:
 
 ### 2.3 Process-tree and pid1 semantics
 
-- In-cage: pid1 (shim or agent) is parent of all in-cage processes by pidns construction.
+- In-cage: pid1 (shim; the agent is never pid1) is parent of all in-cage processes by pidns construction.
 - Supervisor (outside) holds the pidns init's host-namespace PID. It does **not** reap
   in-cage zombies (it cannot see them as its children); pid1 does. `pids.max` bounds the tree.
 - Stdio: supervisor pipes agent stdio to operator terminal/file per CLI flags; shim forwards
@@ -451,7 +451,7 @@ MCP-routed calls keep the existing downstream-side presentation
 Socketpair established by the supervisor when it spawns the gate subprocess (inherited fds,
 never a path inside the cage). Carries: cage manifest (mandate digest, jail layout, limits
 ladder rung), `exec.spawn`/`exec.result` (decision token = gate-signed envelope digest —
-supervisor verifies the gate signature + full token binding (argv/cwd/env-hash/expiry/nonce, §20.11-N1/N6), executes, returns exit/bytes; supervisor cannot mint
+supervisor verifies the gate signature + full token binding (§20.14 token encoding), executes, returns exit/bytes; supervisor cannot mint
 decisions, gate cannot create namespaces), `cage.shutdown`, probe results. Framing mirrors
 §3.1. If this channel dies, supervisor kills the cage (§2.4 cause=control_eof) and gate
 receives agent-socket EOF independently — two observations, one conclusion, both receipted.
@@ -608,7 +608,7 @@ runs in-CI in S7; a red CI escape test blocks the slice exactly as a local red d
 
 Contract: an embedded host does **not** link cage code. Its launcher stub (a few hundred lines,
 per §11 packaging) spawns `agentid-cage-supervisor` as a subprocess with a socketpair inherited
-as fd 3; the supervisor performs §2 setup and execs the agent with the gate socket available.
+as fd 3; the supervisor performs §2 setup, forks pid1-shim, which execs the agent after readiness with the gate socket available.
 Result parity with CLI: same probes, same errors, same receipts. **In-process agents are
 explicitly out of contract**, falsifier rationale: an in-process supervisor shares the agent's
 address space, so a compromised agent can ptrace/`process_vm_writev` the supervisor, re-open
@@ -707,7 +707,7 @@ row fails closed (deny/refuse) unless stated "degrade labelled".
 | Landlock ABI < mandate needs (P2) | refuse start (no BestEffort degrade, S1) | `CG-E102` | supervisor.log entry (unsigned, §20.11-N5) |
 | seccomp load fails (P3) | refuse start | `CG-E103` | supervisor.log entry (unsigned, §20.11-N5) |
 | cgroup unwritable, limits required (P4/R4) | refuse start | `CG-E104` | supervisor.log entry (unsigned, §20.11-N5) |
-| CPU limit required but cpu controller undelegated, no waiver (R3) | refuse start | `CG-E107` stderr | `cage.start` denied (supervisor-attested, §20.7) |
+| CPU limit required but cpu controller undelegated, no waiver (R3) | refuse start | `CG-E107` stderr | supervisor.log entry (unsigned, §20.11-N5); anchored on gate contact |
 | cgroup unwritable, limits optional | degrade to R2/R3 labelled | stderr warning + rung in start receipt | `cage.start` allowed (rung recorded) |
 | netns unavailable (P5) | refuse start | `CG-E105` | supervisor.log entry (unsigned, §20.11-N5) |
 | companion version mismatch (P6) | refuse start | `CG-E106` | supervisor.log entry (unsigned, §20.11-N5) |
@@ -739,7 +739,7 @@ where load-bearing.
 
 | Vector | Control | Residual / label |
 |---|---|---|
-| Direct egress / metadata 169.254 | empty netns, no route (S1); lo down default | none scoped to netns; falsifier probes route table + connect |
+| Direct egress / metadata 169.254 | empty netns, no route (S1); lo up for shim listener only, no external route | none scoped to netns; falsifier probes route table + connect |
 | DNS exfil/rebind inside cage | no DNS path in cage; resolve-at-gate + pinned IP + private-block (§3.4) | agent-encoded data in *allowlisted* hostnames/paths = taint domain, mitigated not eliminated (vision threat model) |
 | Credential file/env read | env scrub (§5.1) + masked overmounts + Landlock deny (§4) | workspace-committed secrets = taint domain (§5.1) |
 | Write outside workspace | ro root + Landlock rw scope + masks (§4) | host-side workspace swapper out of threat model |
@@ -980,7 +980,7 @@ re-evaluation trigger / reversibility. Status: operator Decisions from the visio
   Alternatives §16. *Two-way door* until first release ships the dependency choice; trigger
   in §11. Confidence: medium — S1 falsifiers decide.
 - **ADR-CAGE-004 (accepted, operator D2) Network deny-all except gate socket.** Empty netns;
-  lo down default (OQ2); DNS gate-resolved only (OQ3). *Two-way door* via mandate flags.
+  lo up for shim only, netns-wide residual labelled (OQ2 as amended §20.14); DNS gate-resolved only (OQ3). *Two-way door* via mandate flags.
 - **ADR-CAGE-005 (accepted, operator D3) Universal surface, Linux-first.** One supervisor+
   socket contract for CLI/CI/embedded; no per-product adapters; macOS/Windows later phases.
   *One-way door* (contract ossifies once hosts embed against it) — hence this doc before code.
@@ -1133,11 +1133,12 @@ The base text's "shell becomes exec service" (§1.3/§19) is
 **withdrawn**. Phase-1 truth, stated plainly:
 
 - Landlock FS ruleset grants `EXECUTE` **only** on: the agent binary
-  path, the cage shim paths, the dynamic loader paths
-  (`/usr/lib64/ld-linux-*.so*`, musl `ld-musl-*.so*` as present),
+  path, the cage shim paths, the dynamic loader paths enumerated
+  at the S0 probe from `ldconfig -p` on the host (no globs — the
+  frozen list lands in the S1 ruleset table),
   and every binary named in the mandate's exec allowlist. All other
   paths get no EXECUTE right → direct `execve` fails `EACCES`.
-  Rules are applied pre-exec irreversible (pres-restrict fds are
+  Rules are applied pre-exec irreversible (fds opened before restriction are
   unrestricted by Landlock semantics — supervisor opens nothing for
   the agent before restricting).
 - Seccomp profile (§20.3) denies `unshare`/`clone3` flag escapes and
@@ -1380,7 +1381,7 @@ receipts = ADR-CAGE-013 (was swapped in §0.2/§7).
   GIT_WORK_TREE, SSL_CERT_FILE, SSL_CERT_DIR` + patterns
   `*_TOKEN, *_SECRET, *_PASSWORD, *_PASSWD, *_API_KEY, *_APIKEY,
   AWS_*, GOOGLE_*, AZURE_*, KUBERNETES_*, *_SID_TOKEN_REQUEST*,
-  *REDIS*, *DATABASE_URL*` (deny wins over allowlist; mandate may
+  `*_REDIS_URL`, `REDIS_URL`, `*_REDIS_PASSWORD*`, `REDIS_PASSWORD`, `*REDIS_USER*`, `*DATABASE_URL*` (deny wins over allowlist; mandate may
   only *remove* allowlist entries, never un-deny patterns).
   Separate env builders: agent env, exec-child env (scrubbed +
   rule-approved additions only), supervisor/gate spawn env (§20.6).
@@ -1749,11 +1750,14 @@ replay (jti reuse) denied at gate.
 shim binary, two processes: supervisor forks **pid1-shim** (ns
 init: reaper, readiness signalling, signal forwarding) which forks
 the **egress-shim** (loopback listener bridge) and the **agent**.
-Key custody: supervisor passes the sealed memfd only to pid1-shim
-(pre-exec, read-once, closed by pid1-shim before forking agent);
-pid1-shim derives HKDF subkeys and hands the egress-shim only its
-`cage-client` subkey via pipe created after fork (egress-shim
-closes all other fds). Agent inherits stdio only. Readiness: pid1-
+Key custody (least-privilege, normative): supervisor derives all
+HKDF subkeys from the master and zeroizes the master in its own
+memory; pid1-shim receives **only** the `cage-client` subkey via
+sealed memfd (pre-exec, read-once, closed by pid1-shim before
+forking agent) and forwards that same subkey to the egress-shim via
+post-fork pipe (egress-shim closes all other fds). No holder can
+derive another holder's subkey; the master never leaves the
+supervisor. Agent inherits stdio only. Readiness: pid1-
 shim writes one byte on the launch pipe (supervisor↔shim fd,
 inherited by shim only, closed before agent exec) after its own
 checks; supervisor execs nothing until that byte (agent forked by
@@ -1802,7 +1806,12 @@ replies `http.head_decision{stream_id, accept}`; shim then replies
 ways) or streams the request body (absolute-form: shim de-chunks
 client chunked bodies into DATA frames; gate de-chunks upstream
 chunked responses into DATA frames; shim re-chunks to client —
-streaming CONNECT is verbatim bytes after accept). `Expect:
+streaming CONNECT is verbatim bytes after accept). Absolute-form
+responses travel as gate `http.response_head{stream_id, status,
+headers}` frames followed by DATA frames; the gate builds the
+upstream request from the validated head + DATA body (hop-by-hop
+headers stripped, injected credential applied) so request framing
+is gate-authoritative end to end. `Expect:
 100-continue`: shim waits for head_decision, then emits `100
 Continue` itself. Keepalive: sequential requests per connection,
 each independently gate-decided on its own stream_id. Raw TCP with
@@ -1860,8 +1869,9 @@ else literal `"exec"`. Sketch deny entries may be strings or that
 object form; both shapes in §3.6 amended accordingly.
 
 **Actor order (normative, §2.2 errata).** Supervisor pre-exec
-child, in order: (1) unshare userns+mountns; (2) write uid/gid
-maps (setgroups deny first); (3) join delegated cgroup;
+child, in order: (1) unshare userns+mountns+ipc+uts+cgroup (pid/net
+enter after maps, per §20.14 order); (2) write uid/gid maps
+(setgroups deny first); (3) join delegated cgroup;
 (4) `MS_PRIVATE|MS_REC` on `/`; (5) binds + tmpfs masks (§4 table
 as amended); (6) fork pidns child (shim) → proc remount inside
 pidns (never before — host PIDs would show); (7) netns + lo up
