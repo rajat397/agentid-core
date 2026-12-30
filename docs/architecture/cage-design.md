@@ -1144,7 +1144,10 @@ labelled narrowings, both with falsifiers and Phase-2 paths.
 
 Added after adversarial review of v2.0 (verdict FAIL: 2×P0, 7×P1,
 10×P2, 2×P3). Operator decisions: **(i)** restrict direct execve in
-Phase 1 via Landlock EXECUTE allowlist; **(ii)** specify an in-cage
+Phase 1 via Landlock EXECUTE allowlist (S1 INTERIM, measured:
+EXECUTE is granted layer-wide via the `/` rule by union
+semantics and noexec mounts are the barrier; per-path allowlist
+is S2-exit per §20.10 errata — read §20.1/§20.3 with that); **(ii)** specify an in-cage
 egress shim so stock TCP/TLS agents work; **(iii)** resolve every
 remaining finding below in this section. Where §20 conflicts with
 §0–§19, §20 governs (errata table §20.9). Nothing here is shipped.
@@ -1218,6 +1221,8 @@ init's child before the agent):
   attempt denied by netns). Slices S1/S3 gain these gates.
 
 ### 20.3 [P1-3] Normative Landlock + seccomp lists are S0/S1 exit deliverables
+(S1 errata pointer: exact tables land at S2-exit; S1 interim
+seccomp deny set + Landlock rules are in code/tests — see §20.10.)
 
 v2.0's example lists are not implementable as written. v2.1 pins the
 structure; exact tables are S0/S1 deliverables with falsifiers:

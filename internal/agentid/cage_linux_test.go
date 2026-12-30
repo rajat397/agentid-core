@@ -14,10 +14,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -560,6 +562,114 @@ func TestCageCLIBadLimits(t *testing.T) {
 		t.Fatalf("bad --limits code=%d, want 2 (stderr=%q)", code, errBuf.String())
 	}
 }
+
+// TestCageSmokeMaskAliasWorkspace: workspace given as a SYMLINK
+// to a directory containing a masked secret file. Supervisor
+// resolves before marshaling, so bootstrap binds the RESOLVED
+// path and the after-bind file mask covers it (pre-fix the
+// alias bind evaded the mask and the agent read real content).
+func TestCageSmokeMaskAliasWorkspace(t *testing.T) {
+	rep, _ := runCageSmoke(t, func(spec *CageSpec) {
+		dir := t.TempDir()
+		secret := filepath.Join(dir, "id_rsa")
+		if err := os.WriteFile(secret, []byte("ALIASSECRET"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(t.TempDir(), "wslink")
+		if err := os.Symlink(dir, link); err != nil {
+			t.Fatal(err)
+		}
+		spec.Workspace = link
+		spec.MaskPaths = append(spec.MaskPaths, secret)
+		spec.HostEnv = append(spec.HostEnv, "CAGE_TEST_MASKFILE="+secret)
+		spec.EnvAllow = append(spec.EnvAllow, "CAGE_TEST_MASKFILE")
+	})
+	if rep.MaskFileSize != 0 {
+		t.Fatalf("alias-workspace masked file size=%d, want 0 (resolved bind + mask; 11=alias evasion, -1=absent)", rep.MaskFileSize)
+	}
+}
+
+type cageBlockingWriter struct{ release chan struct{} }
+
+func (w *cageBlockingWriter) Write(p []byte) (int, error) {
+	<-w.release
+	return len(p), nil
+}
+
+// TestCageDrainBounded: a stderr consumer blocked forever must
+// not hang the supervisor after the agent exits (bounded drain
+// grace + abandon on both normal and cancel paths).
+func TestCageDrainBounded(t *testing.T) {
+	w := &cageBlockingWriter{release: make(chan struct{})}
+	defer close(w.release)
+	var stdout bytes.Buffer
+	spec := CageSpec{
+		Workspace:      t.TempDir(),
+		AgentArgv:      []string{"/bin/sh", "-c", "echo boom >&2"},
+		LimitsOptional: true,
+		Stdout:         &stdout,
+		Stderr:         w,
+	}
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		_, err := RunCage(context.Background(), spec)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunCage err=%v, want nil (agent exit 0, drain abandon)", err)
+		}
+		if el := time.Since(start); el > 20*time.Second {
+			t.Fatalf("RunCage took %v with blocked stderr writer, want bounded (<20s)", el)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("RunCage hung >30s with blocked stderr writer (drain unbounded)")
+	}
+}
+
+func TestCageSelfCheckEntry(t *testing.T) {
+	if os.Getenv("CAGE_SELFCHECK") != "1" {
+		return
+	}
+	runtime.LockOSThread()
+	if os.Getenv("CAGE_SELFCHECK_MODE") == "installed" {
+		if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+			fmt.Println("SC_ERR=prctl")
+			os.Exit(2)
+		}
+		if err := cageSeccompInstall(); err != nil {
+			fmt.Println("SC_ERR=install")
+			os.Exit(2)
+		}
+	}
+	fmt.Printf("SC_CONF=%v\n", cageSelfCheckConfined())
+	os.Exit(0)
+}
+
+// TestCageSelfCheckConfined: child-process falsifier — pinned
+// thread WITH filter installed reports confined; without install
+// it must report false (negative control).
+func TestCageSelfCheckConfined(t *testing.T) {
+	run := func(mode string) string {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestCageSelfCheckEntry$", "-test.v=false")
+		cmd.Env = append(os.Environ(), "CAGE_SELFCHECK=1", "CAGE_SELFCHECK_MODE="+mode)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("selfcheck child mode=%s: %v\n%s", mode, err, out)
+		}
+		return string(out)
+	}
+	if out := run("none"); !strings.Contains(out, "SC_CONF=false") {
+		t.Fatalf("uninstalled child: got %q, want SC_CONF=false", out)
+	}
+	if out := run("installed"); !strings.Contains(out, "SC_CONF=true") {
+		t.Fatalf("installed+pinned child: got %q, want SC_CONF=true", out)
+	}
+}
+
+var _ = sync.Once{}
 
 func TestCageMountTableMatchesOracle(t *testing.T) {
 	rep, _ := runCageSmoke(t, nil)

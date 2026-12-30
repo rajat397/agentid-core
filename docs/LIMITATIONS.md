@@ -222,10 +222,12 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   locked by test); distinct CG-E105/E106/E107 preflight probes
   deferred to S2 (fail-closed behaviour unchanged). Landlock
   EXECUTE allowlist (Sec.20.1) also lands at S2-exit: S1 grants
-  read+execute on the ro root (agent/loader binaries) with
+  read+execute on the ro root (any binary on exec mounts; the
+  EXECUTE allowlist is S2) with
   noexec mounts on /tmp, /home and workspace (default) as the
   interim generated-code barrier; memfd_create is
-  seccomp-denied (measured fexecve bypass of noexec mounts).
+  seccomp-denied (measured fexecve bypass of noexec mounts;
+  agents lose memfd_create in Phase 1).
   Round-3 review fixes: resolved-workspace guard, fail-closed
   fd sweep, unified drain.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;

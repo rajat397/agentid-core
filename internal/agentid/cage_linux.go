@@ -79,21 +79,14 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	if st, err := os.Stat(wsAbs); err != nil || !st.IsDir() {
 		return 0, &CageError{"CG-E108", fmt.Sprintf("workspace %s not a directory", wsAbs)}
 	}
-	spec.Workspace = wsAbs
-
-	binPath := cageBinPath(spec)
-	if binPath == "" {
-		return 0, &CageError{"CG-E101", "cannot locate own executable for bootstrap re-exec"}
-	}
-	testMode := cageIsTestBinary(binPath)
-
-	specJSON, err := cageSpecJSON(spec)
+	// Resolve symlinks BEFORE guards and BEFORE spec marshaling:
+	// bootstrap must bind the resolved path or an alias spelling
+	// evades masks keyed to resolved host paths (S1 review P2).
+	resolved, err := filepath.EvalSymlinks(wsAbs)
 	if err != nil {
-		return 0, &CageError{"CG-E108", err.Error()}
+		return 0, &CageError{"CG-E108", fmt.Sprintf("workspace resolve: %v", err)}
 	}
-	if resolved, err := filepath.EvalSymlinks(wsAbs); err == nil {
-		wsAbs = resolved
-	}
+	wsAbs = resolved
 	spec.Workspace = wsAbs
 	if wsAbs == string(filepath.Separator) {
 		return 0, &CageError{"CG-E108", "workspace must not be /"}
@@ -106,6 +99,17 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		if wsAbs == homeCmp {
 			return 0, &CageError{"CG-E108", "workspace must not be the home directory (credential masks); choose a subdirectory"}
 		}
+	}
+
+	binPath := cageBinPath(spec)
+	if binPath == "" {
+		return 0, &CageError{"CG-E101", "cannot locate own executable for bootstrap re-exec"}
+	}
+	testMode := cageIsTestBinary(binPath)
+
+	specJSON, err := cageSpecJSON(spec)
+	if err != nil {
+		return 0, &CageError{"CG-E108", err.Error()}
 	}
 	env := append(CageScrubEnv(cageHostEnv(spec), spec.EnvAllow),
 		envCageSpec+"="+specJSON,
@@ -175,6 +179,21 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		}
 	}()
 
+	// Bounded drain shared by all exits: natural EOF first, then
+	// close, then abandon (daemon descendants / blocked writers
+	// must not hang the supervisor).
+	drain := func(done chan struct{}, closeFn func() error) {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			_ = closeFn()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+
 	cmd := exec.Command(binPath, cageEntryArgs("__cage-bootstrap", "TestCageBootstrapEntry", testMode)...)
 	cmd.Env = env
 	cmd.Stdin = stdin
@@ -199,10 +218,8 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	if err := cmd.Start(); err != nil {
 		pw.Close()
 		failW.Close()
-		pr.Close()
-		failR.Close()
-		<-doneCh
-		<-failDoneCh
+		drain(doneCh, pr.Close)
+		drain(failDoneCh, failR.Close)
 		eno := errnoOf(err)
 		if eno == int(unix.EPERM) || eno == int(unix.EINVAL) {
 			return 0, &CageError{"CG-E101", fmt.Sprintf("userns spawn refused (errno %d): %v", eno, err)}
@@ -229,17 +246,6 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	// Bounded grace (then close, then bounded abandon) covers a
 	// daemon descendant holding the pipes or a reader blocked in
 	// Write — identical on cancel and normal paths.
-	drain := func(done chan struct{}, closeFn func() error) {
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			_ = closeFn()
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-			}
-		}
-	}
 	drain(doneCh, pr.Close)
 	drain(failDoneCh, failR.Close)
 
