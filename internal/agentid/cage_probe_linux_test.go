@@ -44,9 +44,11 @@ func runCageProbeChild(t *testing.T, testName string, extraEnv ...string) string
 	out, err := cmd.CombinedOutput()
 	// Children signal kernel-feature absence with a dedicated
 	// *_UNAVAILABLE=<errno> marker (numeric) and exit nonzero;
-	// the parent turns the marker into a loud Skip. Any other
-	// nonzero exit is a real probe failure.
-	if err != nil && !strings.Contains(string(out), "_UNAVAILABLE=") {
+	// the parent turns it into a loud Skip. *_ERROR= markers are
+	// likewise passed through so the parent's specific branches
+	// (e.g. PROBE_ABI_ERROR) classify them — the helper fatals
+	// only on UNMARKED nonzero exits (a real probe failure).
+	if err != nil && !strings.Contains(string(out), "_UNAVAILABLE=") && !strings.Contains(string(out), "_ERROR=") {
 		t.Fatalf("probe child %s failed: %v\noutput:\n%s", testName, err, out)
 	}
 	return string(out)
