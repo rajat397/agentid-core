@@ -16,7 +16,7 @@ Host: kernel `6.8.0-163-generic` (x86_64), Ubuntu user session
 | P2 | Landlock ABI ≥ mandate needs | `PROBE_ABI=4`; handled READ_FILE\|WRITE_FILE\|EXECUTE accepted; allowed read OK, `/etc/hostname` read denied, wider re-stack still denied (irreversible) | **OK (ABI4)** |
 | P3 | seccomp filter loads, no_new_privs settable | Raw BPF filter installed via SYS_SECCOMP; `getuid` denied with EPERM, other syscalls allowed | **OK** |
 | P4 | cgroup v2 delegation writable rootless | `mkdir /sys/fs/cgroup/user.slice/user-1000.slice/agentid-probe-<pid>` → EACCES | **REFUSED here** → §8 ladder: refuse when mandate requires cgroup limits (CG-E104), else degrade loudly. systemd-run backend (P7) is the viable limits path on this host. |
-| P5 | netns-in-userns, loopback DOWN | Child lo flags `0x8` (IFF_LOOPBACK, no IFF_UP); parent control `IFF_UP` set; netns inodes differ (4026531840 vs 4026532656) | **OK** |
+| P5 | netns-in-userns, loopback DOWN | Child lo flags `0x8` (IFF_LOOPBACK, no IFF_UP); parent control `IFF_UP` set; netns inodes differ (parent 4026531840; child inode varies per run) | **OK** |
 | P6 | companion/gate version pin | Spike comparator falsifier built (`TestCageProbeVersionPair`): match / mismatch / absent→loud refuse (CG-E106, never silent ok); dev-host truth = absent (unconfigured). Production digest-pair wiring is S1 packaging | **SPIKE OK; production S1** |
 | P7 | systemd-run scope backend | `systemd-run --user --scope -- /bin/true` exit 0 (launch probe only; R2 limits properties MemoryMax/TasksMax via `-p` UNPROBED — S2 entry condition) | **OK (launch)** |
 
@@ -83,7 +83,10 @@ below. Committing the capture as a test is S1's
 `TestCageMountTableMatchesOracle`.)
 
 `bwrap --ro-bind / / --proc /proc --dev /dev --unshare-all
---die-with-parent -- /bin/sh -c '...'` → exit 0:
+--die-with-parent -- /bin/sh -c 'echo BWRAP_OK;
+readlink /proc/self/ns/net; ls / | head -5;
+wc -l /proc/self/mountinfo;
+grep -c agentid /proc/self/mountinfo || true'` → exit 0:
 `BWRAP_OK`, fresh netns `net:[4026532664]`, 71-line mountinfo
 inside, no agentid mounts. Oracle viable for S1's
 `TestCageMountTableMatchesOracle` diff.
@@ -103,10 +106,14 @@ now.
   rejected. Same framing either way (universal contract).
 - **Framing:** `[u32be payload_len][type byte][payload]`;
   `payload_len` includes the type byte, excludes the 4-byte
-  header. Wire cap 16 MiB (`body_b64` cap 8 MiB); oversize →
-  connection-close + `CG-E201` receipt. JSON control frames:
-  type `0x01`, UTF-8 JSON. Stream frames (DATA/FIN/RST):
-  type byte ‖ u64be `stream_id` ‖ body.
+  header. Wire cap 16 MiB (`body_b64` cap 8 MiB). Oversize →
+  client→gate: close + `CG-E201`; gate→upstream buffered
+  response over cap: truncate at cap with `truncated:true`
+  receipt flag (no continuation Phase 1). JSON control frames:
+  type `0x01`, UTF-8 JSON (`stream_id` in payload where
+  applicable). Stream frames: DATA `0x02` / FIN `0x03` /
+  RST `0x04`, each carrying `u64be stream_id` immediately
+  after the type byte, before payload.
 - **Handshake (§3.1 canonical; §20.8 conformed by S3):**
   `client_hello{cage_id, mandate_digest, protocol_version,
   nonce_c}` → `gate_challenge{nonce_g}` →
@@ -115,7 +122,7 @@ now.
   `gate_proof = Sign_gate(SHA256(nonce_g‖nonce_c‖cage_id‖
   mandate_digest))`. `K_client` is the ONLY handshake HKDF
   subkey (info=`cage-client`); no `cage-gate` subkey exists.
-  Session keys: HKDF, IKM = `cage-client` ‖ both nonces.
+  Session keys: HKDF, IKM = `cage-client` subkey ‖ both nonces.
   `protocol_version` mismatch → `CG-E202` + close.
 - **Request envelope:** `channel`, monotonic per-connection
   `req_id` (uint64); responses echo both. HTTP streams add
@@ -133,8 +140,10 @@ now.
 - **Channels:** `mcp.forward` (§3.2 pass-through to
   `HandleRPC`), `exec.*` (§3.3, token above), `http.connect/
   request/response_head` + DATA/FIN/RST (§3.4, §20.16 framing:
-  HEAD/304 CL passthrough, interim-1xx counted,
-  `trailers_dropped:N` in response_head,
+  HEAD/304 CL passthrough untouched; absent CL on HEAD/304
+  synthesizes `content_length: 0`; interim 1xx (non-final)
+  consumed internally, receipted `interim_1xx:N`, never
+  forwarded; `trailers_dropped:N` in response_head,
   `x-agentid-truncated: 1`), credential exchange/DPoP
   (§20.11-N2 unified flow at gate).
 
@@ -142,7 +151,8 @@ now.
 
 - Cgroup limits rootless: unavailable at user.slice on this
   host → S2 ladder must receipt CG-E104 degrade or use the P7
-  systemd-run backend as R2 (proven working above).
+  systemd-run backend as R2 (launch-probed above; limits
+  properties MemoryMax/TasksMax unprobed — S2 entry condition).
 - Landlock supervisor: strict config, ABI4 baseline confirmed;
   EXECUTE handling accepted by kernel at ABI4.
 - pidns-collapse remains falsifier-gated at S6 (not probed in

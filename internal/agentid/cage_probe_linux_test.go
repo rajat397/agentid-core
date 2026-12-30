@@ -76,8 +76,12 @@ func cageProbeLandlockChild() int {
 	runtime.LockOSThread() // Landlock is per-thread; pin before restrict.
 	r1, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
 	if errno != 0 {
-		fmt.Printf("PROBE_ABI_UNAVAILABLE=%d\n", int(errno))
-		return 3
+		if errno == unix.ENOSYS || errno == unix.EINVAL || errno == unix.EPERM {
+			fmt.Printf("PROBE_ABI_UNAVAILABLE=%d\n", int(errno))
+			return 3
+		}
+		fmt.Printf("PROBE_ABI_ERROR=%d\n", int(errno))
+		return 2
 	}
 	fmt.Printf("PROBE_ABI=%d\n", int(r1))
 
@@ -192,6 +196,9 @@ func TestCageProbeLandlockEnforcesOnThisHost(t *testing.T) {
 	t.Logf("landlock probe output:\n%s", out)
 	if v, ok := probeMarker(out, "PROBE_ABI_UNAVAILABLE"); ok {
 		t.Skipf("landlock unavailable on this host (errno %s)", v)
+	}
+	if v, ok := probeMarker(out, "PROBE_ABI_ERROR"); ok {
+		t.Fatalf("landlock ABI query failed with unexpected errno %s", v)
 	}
 	abiStr, ok := probeMarker(out, "PROBE_ABI")
 	if !ok {
@@ -378,7 +385,7 @@ func cageProbeSeccompChild() int {
 	case "arm64":
 		archConst = 0xC00000B7 // AUDIT_ARCH_AARCH64
 	default:
-		fmt.Printf("PROBE_SECCOMP_UNAVAILABLE=arch:%s\n", runtime.GOARCH)
+		fmt.Printf("PROBE_SECCOMP_UNAVAILABLE=%d\n", int(unix.ENOTSUP))
 		return 3
 	}
 	eprem := uint32(unix.SECCOMP_RET_ERRNO | unix.EPERM)
@@ -456,10 +463,19 @@ func TestCageProbeCgroupDelegation(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(got)) != "16" {
 		t.Fatalf("PROBE_P4 pids.max readback = %q err=%v, want 16", string(got), err)
 	}
-	ctrlsB, _ := os.ReadFile(filepath.Join(dir, "cgroup.controllers"))
+	ctrlsB, err := os.ReadFile(filepath.Join(dir, "cgroup.controllers"))
+	if err != nil {
+		t.Fatalf("PROBE_P4 controllers read failed (half-broken delegation): %v", err)
+	}
 	ctrls := strings.TrimSpace(string(ctrlsB))
+	memoryListed := false
+	for _, tok := range strings.Fields(ctrls) {
+		if tok == "memory" {
+			memoryListed = true
+		}
+	}
 	if err := os.WriteFile(filepath.Join(dir, "memory.max"), []byte("16777216"), 0o600); err != nil {
-		if strings.Contains(ctrls, "memory") {
+		if memoryListed {
 			t.Fatalf("PROBE_P4 memory controller listed (%q) but memory.max write failed (delegation half-broken): %v", ctrls, err)
 		}
 		t.Logf("PROBE_P4 cgroup_delegation=partial pids.max=ok memory=not-enabled controllers=%q", ctrls)

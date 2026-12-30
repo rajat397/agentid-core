@@ -197,7 +197,14 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   actor-table CA step). Operator froze the design PARTIAL
   2026-12-31; residuals recorded as design debt in
   docs/PROGRAM-STATE.md, owned by S1/S3/S4/S5 slice owners
-  (precedence-banner hygiene: S1).
+  (precedence-banner hygiene: S1). Cage S0 spike shipped
+  2026-12-31: probes P1–P7 measured on kernel 6.8 (ABI4
+  enforced+irreversible, userns/netns lo DOWN, seccomp EPERM,
+  cgroup refused rootless EACCES → CG-E104 path, systemd-run
+  launch ok, P6 comparator loud-refuse); go-landlock v0.11.3
+  MIT + pure-Go (CGO 0/1) answered; gate schema frozen in
+  `docs/architecture/cage-s0-probe-report.md` appendix.
+  **Design/spike only — no cage confinement shipped.**
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.
