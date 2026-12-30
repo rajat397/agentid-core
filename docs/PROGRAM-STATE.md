@@ -337,6 +337,15 @@ declared, not per-call enforced context today).
 - S0 scope (design §12): probes P1–P7 + Landlock enforce test +
   go-landlock cgo/license answer + bwrap oracle capture. Report:
   docs/architecture/cage-s0-probe-report.md.
-- Next move: run S0 probe tests on this host (kernel 6.8), trial
-  go-landlock build/license, write report, commit-check, push;
-  then adversarial-reviewer on the spike before S1.
+- S0 DONE 2026-12-31 (2230465 + review-fix commits 9ed3007,
+  4233f4a, 59a8e97; final spot re-review PASS): probes P1–P7
+  measured (ABI4 enforce+irreversible with same-file positive
+  control; userns+netns+mntns lo DOWN; seccomp EPERM; cgroup
+  REFUSED EACCES rootless → CG-E104/systemd-run path; P6
+  comparator loud-refuse; P7 launch ok), go-landlock v0.11.3
+  MIT/pure-Go answered, schema frozen in S0 report appendix.
+- Next move: S1 entry conditions — strict-config (non-BestEffort)
+  go-landlock enforce trial; §20.13/§20.14 precedence-banner
+  hygiene (S1-owned); systemd-run R2 limits properties probe
+  (MemoryMax/TasksMax) gates S2 ladder. Then S1 supervisor +
+  namespaces + stdio smoke per design §12.

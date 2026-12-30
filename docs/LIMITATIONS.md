@@ -204,7 +204,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   launch ok, P6 comparator loud-refuse); go-landlock v0.11.3
   MIT + pure-Go (CGO 0/1) answered; gate schema frozen in
   `docs/architecture/cage-s0-probe-report.md` appendix.
-  Re-review tails closed incl. dead-branch helper fix.
+  Re-review tails closed incl. dead-branch helper fix
+  (final spot re-review PASS at 59a8e97).
   **Design/spike only — no cage confinement shipped.**
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
