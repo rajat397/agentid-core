@@ -117,7 +117,7 @@ dies mid-run?* Agent loses its only outward channel and the supervisor kills the
  │   │ agent process tree (pid1 = shim)              stdio ── operator  │   │
  │   │  - scrubbed env, placeholder credentials only (never raw)       │   │
  │   │  - ro system root · rw workspace · masked credential paths       │   │
- │   │  - empty netns: no route, no DNS, lo up for shim only (§20.11)   │   │
+ │   │  - empty netns: no route, no DNS, lo up (shim listener; netns-wide residual §20.14) │
  │   │  - only outward road: gate socket channels (§3)                  │   │
  │   └──────────────────────────────────────────────────────────────────┘   │
  └──────────────────────────────────────────────────────────────────────────┘
@@ -466,7 +466,8 @@ New optional `cage` section on the mandate compiled by `CompileMandate` (`compil
   "exec":   {"allowlist": [{"binary":"/usr/bin/git","argv_prefix":["git","status"],
                              "deny_argv_prefix":[…], "timeout_s":30, "effect_class":"write",
                              "gate_access":false, "interpreter":false}]},
-  // deny entries may also be objects: {"prefix":[…], "effect_class":"exec"} (§20.14)
+  // deny entries may also be objects: {"prefix":[…], "effect_class":"exec"} (§20.14);
+  // effect_class closed set = mandate effects (read|write|spend|deploy|delete|export|privilege)
   "egress": {"allow": [{"scheme":"https","host":"api.example.com","port":443,
                          "inject":{"header":"Authorization","placeholder_env":"EXAMPLE_TOKEN"}}],
              "allow_private_hosts": []},
@@ -535,7 +536,9 @@ deterministic and receipted by *names only*:
    `AWS_*`, `*_TOKEN`, `*_SECRET`, `*_API_KEY`, `TOKEN`, `SECRET`, `API_KEY`,
    `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`, `LD_DEBUG`, `DYLD_*`, `PYTHONSTARTUP`,
    `PYTHONPATH`, `NODE_OPTIONS`, `BASH_ENV`, `GIT_SSH_COMMAND`, `GIT_CONFIG_*`,
-   `SSL_CERT_FILE`, `SSL_CERT_DIR`, `*_REDIS_URL`, `REDIS_URL`, `*_REDIS_PASSWORD*`, `REDIS_PASSWORD`, `*REDIS_USER*`, `GH_TOKEN`, `GITHUB_TOKEN`,
+   `SSL_CERT_FILE`, `SSL_CERT_DIR`, `PYTHONHOME`, `ENV`, `ZDOTDIR`, `GIT_SSH`, `GIT_CONFIG`,
+   `GIT_DIR`, `GIT_WORK_TREE`, `*_PASSWD`, `*_APIKEY`, `GOOGLE_*`, `KUBERNETES_*`,
+   `*_SID_TOKEN_REQUEST*`, `*_REDIS_URL`, `REDIS_URL`, `*_REDIS_PASSWORD*`, `REDIS_PASSWORD`, `*REDIS_USER*`, `GH_TOKEN`, `GITHUB_TOKEN`,
    `NODE_AUTH_TOKEN`, `SSH_AUTH_SOCK`, `KUBECONFIG`, `DOCKER_CONFIG` (replaced by masked
    path, not copied), `ACTIONS_ID_TOKEN_REQUEST_URL`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`,
    `AZURE_*`, `GOOGLE_APPLICATION_CREDENTIALS`, and any name matching the deny patterns —
@@ -632,7 +635,8 @@ backtest discipline, invariant 48).
 
 Plus the shim honesty from §3.2: CLI agents that spawn their own MCP servers get confinement
 for those servers but receipted MCP only via `agentid cage mcp-shim` (stdio↔socket bridge,
-cgo-free, runs *inside* the cage as a ro-root binary, holds no secrets) wired as the agent's
+cgo-free, runs *inside* the cage as a ro-root binary, holds only the derived `cage-client`
+subkey — §20.15 channel custody) wired as the agent's
 MCP client command. Unshimmed = confined-but-unreceipted, labelled.
 
 ---
@@ -846,7 +850,7 @@ placeholder never leaves as a usable credential upstream. Falsifiers:
 `TestCagePlaceholderInjectedOnlyOnExactHost`, `TestCageDPoPKeyNeverInCage` (asserts key material
 absent from cage-visible surfaces — env, FS, frames).
 
-**S6 — cage receipts + kill semantics.** Scope: §7 receipt kinds end-to-end (incl. relayed
+**S6 — cage receipts + kill semantics.** Scope: §7 receipt kinds end-to-end (incl. supervisor-attested cage.start log anchored on gate contact, §20.15 — not relayed signing; older wording superseded)
 `cage.start` denials), §2.4 supervisor-death collapse + tree kill, kill-switch interplay.
 Exit: supervisor `kill -9` collapses tree (falsifier-gated per §2.4 — if pidns invariant fails
 on this host, slice does not exit and ADR supersession adds death-fd backstop). Falsifiers:
@@ -1314,8 +1318,8 @@ receipts = ADR-CAGE-013 (was swapped in §0.2/§7).
 - **Falsifier map (normative):** every §9 CG-E row and §10 checklist
   row gains (slice, test name, host precondition, injection seam) in
   the S1 deliverable tables (§20.3). CG-E305 timeout / CG-E306
-  truncation / CG-E402 TLS / placeholder-injection rows map to S5 tests
-  named at their slice exits (CG-E305/CG-E306 exec belong to S4; CG-E402/placeholder to S5); S0 scope expands to probes P1–P7
+  truncation (exec) map to S4 tests; CG-E402 TLS / placeholder-injection
+  rows map to S5 tests — each named at its slice exit; S0 scope expands to probes P1–P7
   (adds P7 systemd-run scope smoke). Probe-failure seam for
   `TestCageLimitsLadderRefuses…`: supervisor honours
   `AGENTID_CAGE_FORCE_PROBE_FAIL=<probe-id>` (test-only env, refused
@@ -1894,3 +1898,98 @@ to S4; shim channel + handshake falsifiers belong to S3; S3 delta
 already at §20.12 stands, S7 delta stands. §20.10 S4 bullet
 corrected in place (see errata in §20.11-N8 list above as amended
 by this section where they conflict).
+
+### 20.15 Channel custody + CONNECT disposition (2026-12-29, re-review-4 fixes)
+
+> Precedence: later section governs on conflict (§20.15 > §20.14 >
+> §20.13 > §20.11 > §20.10 > §20.1–20.9 > §§0–19).
+
+**Who handshakes, per channel (normative).** Only shim processes
+ever hold key material or speak the gate protocol as clients:
+
+- **mcp-shim** (supervisor-spawned bridge, §6.4): pid1-shim forks it
+  and passes the `cage-client` subkey over a post-fork pipe (same
+  delivery as egress-shim below); mcp-shim handshakes as the MCP
+  client and bridges agent stdio ↔ gate socket. The agent itself
+  never handshakes and never dials the gate socket directly —
+  agent-originated connections to the gate path are closed by the
+  gate (`CG-E203` unexpected_peer) — the stdio bridge is the only
+  respectable road, which is also what makes receipting exhaustive
+  for MCP.
+- **Egress-shim**: holds `cage-client` only (above); handshakes
+  once per connection.
+- **Exec children with `gate_access:true`**: receive the gate socket
+  as an **inherited fd at spawn** from the supervisor (spawn-time
+  possession is the authentication; no handshake possible or
+  needed on that fd because the gate created it in the exec token
+  decision). Children spawned by the agent itself never inherit it.
+- **pid1-shim retention:** after forking egress-shim and mcp-shim
+  and handing each its subkey copy, pid1-shim zeroizes its memfd
+  copy and the derived material it no longer needs; pid1-shim
+  retains no key material for cage life (it handshakes nothing —
+  gate channels are shim-owned). If a shim dies and must respawn,
+  the supervisor re-derives and re-delivers a fresh `cage-client`
+  copy (master still supervisor-side until cage end; zeroize-at-end
+  is about agent exposure, not supervisor custody).
+
+**CONNECT to injectHosts (normative disposition).** CONNECT
+destinations split by mandate inject map: (a) host in injectHosts
+→ gate **MITM-terminates** that tunnel: cage CA (generated by gate
+per cage, private key gate-side only) issues a cert for the exact
+SNI host; supervisor env builder adds the cage CA cert file path to
+`SSL_CERT_FILE`/`REQUESTS_CA_BUNDLE`/`NODE_EXTRA_CA_CERTS` (best
+effort per runtime, labelled — runtimes with pinned stores fail
+closed, a labelled residual); gate injects credentials inside the
+terminated TLS session per §3.4 step 4. (b) Host allowlisted but
+not inject → blind tunnel (verbatim bytes, §20.14 SNI binding
+applies). (c) Host neither → deny at head_decision. Bearer-only
+APIs therefore work only via (a); clients that refuse the cage CA
+fail closed with a receipted denial, never a silent bypass.
+
+**Response framing completion (absolute-form).** Gate→shim
+responses are `http.response_head{stream_id, status, headers}`
+frames (headers as validated array, hop-by-hop stripped,
+Content-Length recomputed after truncation decision) followed by
+DATA frames and FIN. Body-length determination: Content-Length
+from upstream head if present and valid; chunked upstream is
+de-chunked by the gate into DATA frames (shim re-chunks to client
+only for HTTP/1.1 chunked requests; otherwise Content-Length).
+No-body statuses (1xx final, 204, 304, HEAD responses) synthesize
+length 0. Trailers from upstream are dropped and receipted as
+`trailers_dropped:N`. Keepalive reuse: a connection may carry the
+next request only after FIN of the prior response; shim enforces
+sequential stream_ids per connection.
+
+**Clone mask completion.** `CLONE_NEWPID` joins the denied flag
+mask for `clone` (§20.3 errata applied in place); `clone3` remains
+denied outright (§20.11-N1). Falsifier extended: `clone(NEWPID)`
+and `clone3(any)` denied in-cage.
+
+**Actor order (normative, §2.2/§20.14 errata).** Supervisor
+pre-exec child performs steps 1–5 and 7–10 (userns+all-ns unshare
+incl. IPC/UTS/CGROUP/PID/NET in one `clone` flags word after maps;
+cgroup; make-rprivate; binds; netns lo-up — entered via that same
+unshare, lo configured by supervisor child before fork); step 6
+fork = pid1-shim exec (becomes pid1, remounts /proc, forks
+egress-shim + mcp-shim, signals readiness, then forks agent);
+steps 7–10 (netns lo already up from step 1's unshare — shim
+relies on it, no second netns entry) performed by supervisor child
+pre-fork so shim+agent inherit Landlock/seccomp/dumpable. `/proc`
+remount happens inside pid1-shim immediately after exec (first
+shim action, before any agent fork). §2.2's earlier step order is
+superseded by this table.
+
+**Header placeholder extraction (normative).** Placeholder match:
+header name compared lowercase-canonicalised; value trimmed of
+optional whitespace; `Bearer` scheme matched case-insensitively;
+exact placeholder digest compare after trim. Duplicate injected
+header names (any case) → reject request. DPoP proofs (gate-signed
+per §20.14 CONNECT disposition) bind `ath` = base64url SHA-256 of
+the access token actually presented upstream.
+
+**S6 receipt wording errata.** §12 S6 scope reads "relayed
+cage.start denials" — superseded: cage.start entries are
+supervisor-attested supervisor.log records anchored by the gate on
+contact (§20.15 receipt rule); S6 exit requires the anchoring
+falsifier (log head digest appears in a signed cage.start receipt
+after gate contact), not relayed signing.
