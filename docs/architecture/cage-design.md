@@ -1,0 +1,1096 @@
+# v2 cage — exhaustive implementation design (process confinement + universal gate surface)
+
+Status: **design, not built.** Date: 2026-12-31. Sources: `docs/vision/v2-cage-confinement.md`
+(C1–C6, L0–L5, operator Decisions 2026-12-27, threat model, phasing), `docs/LIMITATIONS.md`
+(top entries, F3 shadow at lines 329–333, receipt-scope lines 320–327), `README.md` lines
+234–250 (shipped MCP-broker framing; cage labelled target there), skim of
+`internal/agentid/mcp.go`, `broker.go`, `compile.go`, `steward.go` for reuse points (exact
+file:line in §14), `scripts/check-claims.sh` R1–R9 vocabulary rules, and parent-verified
+scout evidence cited inline as **(S1)** Linux primitives / **(S2)** precedents with grades
+where load-bearing. Contract: `intent-work/design-agent/INVARIANTS.md` (66 invariants) and
+`intent-work/agentid-page-revamp/DESIGN-PRACTICES.md`.
+
+**Honesty labels used throughout (normative for implementers):**
+
+- **SHIPPED** — exists in code today, verified against the files cited. Reuse only.
+- **TARGET-NOT-SHIPPED** — every cage component in this doc. No cage behaviour is claimed today.
+- **TARGET-UNMEASURED** — a number that is a goal, not a measurement. It carries no method until
+  a named slice measures it on a named host.
+- **OPEN CHECK** — a fact this design could not resolve from repo or scout sources; each carries
+  a default taken (§15) so work does not stall on it.
+
+Root answer, then mechanism. Root: an agent is an untrusted, prompt-injectable program; the
+question is maximum harm if the model, the prompt, and every policy decision are wrong
+(vision "Root problem"). The cage answers by removing excess capability by construction (empty
+network namespace, scrubbed environment, jailed filesystem, deny-by-default seccomp/Landlock),
+not by adding another checkpoint on one road. Falsifier for the whole design: any slice whose
+escape falsifier passes while its task falsifier fails, or vice versa, is not done (C6);
+a slice whose escape falsifier can be routed around via a second road (shell, direct socket,
+abstract socket, inherited fd, `/proc`) falsifies §10's control for that road.
+
+---
+
+## 0. Context, constraint, customer experience
+
+### 0.1 Where the ambiguity is (why this doc exists)
+
+The shipped gate decides routed MCP calls well (README:234–250). What is ambiguous — and
+therefore doc-worthy (invariant 14) — is everything about confining the *process*: namespace
+creation order, pid-1 reaping, Landlock-vs-netns division of labour, how three different host
+kinds (local CLI, CI job, embedded/IDE host) share one supervisor+gate-socket contract without
+per-product adapters, and which existing gate code is reused byte-for-byte versus rewritten.
+Kernel primitives are host-version-sensitive (S1: this host kernel 6.8 / Landlock ABI4), so
+"which mechanism actually enforces X on this host" is a design question, not an implementation
+detail.
+
+### 0.2 Inherited constraints (not choices)
+
+- Signed mandate + compiled profile is the authority input (SHIPPED: `compile.go:22` `Mandate`,
+  `compile.go:249` `CompileMandate`). Cage config extends it; it does not replace it.
+- Gate decisions, receipts, broker leases, taint, reputation, kill-switch already exist
+  (SHIPPED, §14). Cage reuses their code paths; it does not re-decide policy in the supervisor.
+- Receipts prove *authorization*, not downstream execution; `allowed_pending` is not
+  `succeeded` (SHIPPED honesty, LIMITATIONS:323–326). Cage result receipts inherit that scope.
+- Shadow mode is a trial: denied non-S2-01 calls can still reach downstream in shadow
+  (SHIPPED, LIMITATIONS:329–333). Cage Phase 1 is **enforce-only**; there is no shadow cage
+  that runs an unconfined agent and annotates it (ADR-CAGE-013). A shadow *gate* inside a
+  real cage remains possible and is labelled as shadow wherever it appears.
+- Linux Phase 1 only. macOS/Windows are later phases behind the same socket contract
+  (operator decision 3). One release binary shape: Apache-2.0 core (README:295–299).
+
+### 0.3 Customer experience (working backwards; invariant 18)
+
+Exact segment: a team running a CLI coding/support agent (Claude Code, Codex, or a custom
+agent) on a real developer machine or CI runner *today* — the unsandboxed case the vision
+names as the beachhead — who needs the agent productive (edits files, runs an allowed build
+command, calls an MCP tool, fetches an allowlisted regressions page) but physically unable to
+read `~/.ssh`, use ambient cloud keys, or reach the cloud metadata endpoint even when
+prompt-injected.
+
+Getting started (TARGET shape, commands illustrative until S1–S3 land):
+
+```bash
+agentid cage run --config cage.json -- claude            # local CLI agent
+agentid-cage-step ...                                    # CI step wrapper (§6.2)
+# embedded: host spawns agentid-cage-supervisor subprocess, hands child fd 3 (§6.3)
+```
+
+Benefit in customer language: "run the agent you already use; its reach is smaller than its
+mandate by construction, and every denied attempt that crosses the gate is a signed receipt
+you can verify offline." What the customer does *not* get in Phase 1: a claim about kernel
+denials the supervisor cannot observe (§7), UDP/QUIC egress (§15), or a macOS/Windows cage.
+
+Hard FAQ answers baked into the design: *What if Landlock ABI is older than the mandate
+needs?* Refuse to start, named error, never run unconfined (§2, §9). *What if the agent
+needs a command not on the allowlist?* Denied + receipted; widening the mandate is the
+steward path (§14), never an in-cage escalation (S2 Codex lesson: approval reviewer never
+expands the sandbox; cage deletes the escalate-outside road entirely). *What if the gate
+dies mid-run?* Agent loses its only outward channel and the supervisor kills the tree (§2.4).
+
+---
+
+## 1. Architecture overview
+
+### 1.1 Trust boundary in one picture
+
+```
+ HOST (operatoruid)                                   TRUST BOUNDARY
+ ┌──────────────────────────────────────────────────────────────────────────┐
+ │                                                                          │
+ │  agentid cage run (core binary, cgo-free, thin launcher, TARGET)         │
+ │        │  locates+pins companion supervisor binary (same release digest) │
+ │        ▼                                                                 │
+ │  agentid-cage-supervisor (separate binary, cgo allowed, TARGET)          │
+ │    probes · builds namespaces/mounts · pid1 reaper monitor · tree kill   │
+ │    holds NO secrets, NO signing keys, NO broker provider                 │
+ │        │  internal control socketpair (not agent-visible, §3.5)           │
+ │        ▼                                                                 │
+ │  agentid gate process (existing core binary mode, cgo-free, SHIPPED code │
+ │    paths + TARGET cage-gate listener)                                    │
+ │    MCPWrapper.HandleRPC (mcp.go:786, SHIPPED) · LeaseBroker (broker.go:20,│
+ │    SHIPPED) · receipts · taint · reputation · kill-switch                │
+ │        │                                                                 │
+ │        └──────────── gate socket (bind-mounted fs unix socket) ──┐       │
+ │                                                                  ▼       │
+ │   CAGE (user+mount+pid+ipc+uts+net+cgroup ns, Landlock, seccomp)│       │
+ │   ┌──────────────────────────────────────────────────────────────┴───┐   │
+ │   │ agent process tree (pid1 = shim or agent)    stdio ── operator  │   │
+ │   │  - scrubbed env, placeholder credentials only (never raw)       │   │
+ │   │  - ro system root · rw workspace · masked credential paths       │   │
+ │   │  - empty netns: no route, no DNS, lo DOWN (default, §15)         │   │
+ │   │  - only outward road: gate socket channels (§3)                  │   │
+ │   └──────────────────────────────────────────────────────────────────┘   │
+ └──────────────────────────────────────────────────────────────────────────┘
+```
+
+Components, single purpose each (invariant 12/32): supervisor *confines*, gate *decides and
+brokers*, agent *works*. The supervisor never decides policy and never sees a secret; the gate
+never creates a namespace. That split is what bounds supervisor compromise (§10) and keeps the
+core gate binary cgo-free (§11).
+
+### 1.2 Why three processes, not one
+
+One process that both confines and holds broker secrets would put raw credentials one syscall
+away from the confinement setup code — and would force cgo (libseccomp) into the gate binary.
+Three processes cost a companion binary and an internal control channel; they buy: secret-free
+supervisor, cgo-free gate (existing release/packaging path preserved), and a gate that can be
+started, configured, and regression-tested exactly as today (`LoadMCPWrapper`, `mcp.go:2074`).
+Rejected alternative and its price are in ADR-CAGE-002.
+
+### 1.3 Layer model landing (vision L0–L5)
+
+| Layer | Mechanism | Status after cage |
+|---|---|---|
+| L0 Identity/authority | Signed mandates, delegation chain, budgets, expiry | SHIPPED (`compile.go`), cage extends mandate with a `cage` section (§3.6) |
+| L1 Decision | Deterministic per-call checks at MCP boundary | SHIPPED (`handleRPC`, `mcp.go:811`); cage adds exec/http/credential decision surfaces (§3) |
+| L2 Credential mediation | Brokered bound/exchanged leases; agent never holds raw secret *for routed tools* | SHIPPED for routed MCP (`resolveCredential`, `mcp.go:3366`); cage widens to egress injection (§5) |
+| L3 Process confinement | Supervisor, namespaces, Landlock, seccomp, scrubbed env | **TARGET-NOT-SHIPPED** (§2, §4) |
+| L4 Universal effect surfaces | Exec service, HTTP egress, FS policy — all gated | **TARGET-NOT-SHIPPED** (§3.2–3.4) |
+| L5 Evidence | Receipts for allowed and denied effects incl. cage denials | SHIPPED for gate; cage denials **partial Phase 1** (§7, honest limit vs vision C4) |
+
+Effect-surface matrix (vision) landing: MCP unchanged (shim-wired, §6.4 honesty); shell becomes
+exec service; direct API/SDK calls only via egress proxy + injection; HTTP fetch via proxy;
+FS writes workspace-only; credential files/env absent; metadata endpoint unreachable in empty
+netns; children inherit cage and die with it.
+
+---
+
+## 2. Supervisor lifecycle
+
+### 2.1 Startup probes — fail closed, named errors, before any namespace exists
+
+The supervisor probes the actual host it is on (S1: primitives are host-verified, not assumed
+portable). Every probe failure is a refusal to start with a `CG-Exxx` code (§9); there is no
+"run unconfined with a warning" mode anywhere in this design.
+
+| # | Probe | Pass condition (Phase 1) | Failure |
+|---|---|---|---|
+| P1 | unprivileged user namespaces | throwaway userns+mountns child can be created and exited | `CG-E101 userns_unavailable` — refuse. Never fall back to running unconfined (S1). |
+| P2 | Landlock ABI + required FS rights | `landlock_create_ruleset` reports ABI ≥ 1 and the mandate's required rights subset is in `handled_access_fs` | `CG-E102 landlock_abi_unsupported` — refuse when mandate-critical rules unavailable (S1, landrun precedent: never silent BestEffort degrade). |
+| P3 | seccomp filter load (test filter in probe child) | filter installs, `no_new_privs` settable, arch matches host | `CG-E103 seccomp_unavailable` — refuse. |
+| P4 | cgroup v2 delegation writability | `memory.max`/`pids.max` writable in the delegated subtree, or mandate does not require them | `CG-E104 cgroup_not_delegated` — refuse if mandate requires limits; else degrade loudly per §8 ladder. CPU controller NOT delegated on this host (S1) — CPU-by-cgroup is dead rootless here. |
+| P5 | netns-in-userns | child netns creatable, loopback starts DOWN (S1 host behaviour) | `CG-E105 netns_unavailable` — refuse. |
+| P6 | companion/gate version pin | supervisor and gate binaries carry the same release digest pair (§11) | `CG-E106 version_mismatch` — refuse. |
+
+Probe results are receipts too (kind `cage.start`, §7): host kernel, Landlock ABI number,
+delegation ladder rung chosen — shape only, no host secrets. An auditor can therefore tell
+"refused because ABI too old" from "never probed".
+
+### 2.2 Confinement setup order (inside the pre-exec child, before `execve` of the agent)
+
+Order is load-bearing. Each step's placement is the mechanism; skipping the "why" produces
+confidently wrong implementations.
+
+```
+ supervisor (outside)                pre-exec child (inside new namespaces)
+ ──────────────────                ─────────────────────────────────────────
+ 1. fork; child: unshare(USER|MOUNT|PID|IPC|UTS|NET|CGROUP)   (S1 ns set)
+    map uid/gid (single host uid → inside uid 1000; §10 ptrace row)
+ 2. pivot/mount setup (§4): ro root binds, workspace rw bind,
+    masked overmounts, fresh /proc for pidns, minimal /dev, tmpfs /tmp,
+    gate-socket dir bind (socket file itself created by gate, §3.1)
+ 3. netns: no addresses added; loopback left DOWN unless mandate
+    loopback_tcp=true (§15 default: down)          (S1: lo starts DOWN)
+ 4. cgroup: move self into delegated subtree; write memory.max/pids.max
+    where writable (§8) — before spawning agent children
+ 5. Landlock: build ruleset, restrict_self()        (S1: irreversible)
+ 6. seccomp: install classic filter, no_new_privs    (S1: nr/args only)
+ 7. scrub env (§5.1), close inherited fds (§10), set cwd=jail,
+    signal mask reset
+ 8. execve(agent argv[0] resolved in ro root)  — or execve(pid1 shim)
+ ──────────────────                ─────────────────────────────────────────
+ supervisor (outside, continued): monitor pid1; forward stdio;
+ reap nothing inside pidns (pid1's job, §2.3); on any exit path
+ kill whole tree (§2.4)
+```
+
+Whys, step by step:
+
+- **Userns first** (S1): netns requires userns-first on this host; also gives the child
+  CAP_SYS_ADMIN *over its own new namespaces only*, which is exactly the privilege mount
+  setup needs and no more.
+- **Mounts before Landlock, Landlock before opening agent files** (S1): Landlock
+  `restrict_self` is irreversible and applies to everything the process later opens;
+  pre-restrict fds stay unrestricted, so the supervisor completes all mount/bind/open setup
+  *before* restricting, then restricts, then execs. Opening the agent binary lazily through
+  a still-unrestricted fd after restriction would silently punch a hole; the sequence above
+  makes that ordering structural, not remembered.
+- **PID namespace needs a reaper inside** (S1, bwrap pattern): kernel makes the first process
+  in a pidns init; orphaned in-cage grandchildren reparent to it. If pid1 is the agent and the
+  agent does not reap, zombies accumulate until `pids.max`. Phase 1: supervisor inserts a
+  tiny pid1 shim (part of the supervisor binary re-exec, §11) when the agent is not itself a
+  reaper — shim forks the agent as its child, `waitid(-1, WNOWAIT)` loop, forwards the agent's
+  exit status, and on supervisor signal kills its subtree. When the agent *is* pid1-capable
+  (operator flag `--agent-is-pid1`, verified by S1 falsifier), shim is skipped. Default: shim.
+- **`/proc` remount or host PIDs leak** (S1): a fresh procfs mounted for the new pidns shows
+  only in-cage PIDs. Mounted at step 2, `hidepid=2` (§4).
+- **Netns deny-all by construction** (S1): an empty netns has no route to
+  169.254.169.254, so metadata exfiltration is absent, not filtered. Landlock NET is
+  port-only with no IP/CIDR (S1) and is **dead as a metadata defence** — netns is the control;
+  Landlock NET rules are not relied on anywhere in this design. Abstract unix sockets are
+  netns-scoped (S1), so the gate socket is a bind-mounted *filesystem* socket, never abstract.
+- **Seccomp last-but-one** (S1): classic filter sees syscall number + scalar args only — no
+  path filtering, ever. It is a syscall-surface limiter (`ptrace`, `mount`, `unshare`,
+  `bpf`, `io_uring_setup`, `clone3`… §10), never a filesystem policy. Filesystem policy is
+  mounts + Landlock. Conflating the two is the classic seccomp misuse; the phase split in
+  S8 (§12) keeps user-notification (which *can* see paths, with TOCTOU care) out of Phase 1.
+
+### 2.3 Process-tree and pid1 semantics
+
+- In-cage: pid1 (shim or agent) is parent of all in-cage processes by pidns construction.
+- Supervisor (outside) holds the pidns init's host-namespace PID. It does **not** reap
+  in-cage zombies (it cannot see them as its children); pid1 does. `pids.max` bounds the tree.
+- Stdio: supervisor pipes agent stdio to operator terminal/file per CLI flags; shim forwards
+  unchanged. Exec-service children (§3.3) are *not* in the agent's pidns tree — they are
+  supervisor-spawned sub-cages, so an exec'd `sleep 9999` cannot become an agent daemon.
+
+### 2.4 Supervisor death semantics
+
+The agent dies with the cage. Mechanism, in order of reliance:
+
+1. **Primary:** supervisor is pidns-init parent outside; on exit (any path) it sends
+   `SIGKILL` to the pidns init host-PID *process group*, then waits for the pidns to empty
+   (kernel SIGKILLs remaining pidns members when init dies — a pidns invariant, verified in
+   S1 falsifier, not assumed).
+2. **Backstop:** in-cage processes also die when their cgroup is removed/`memory.max` hit
+   only if cgroup backend is delegated; not relied on alone.
+3. **Gate side:** gate observes gate-socket EOF per cage session, marks the cage session
+   closed, revokes any outstanding session leases for that cage (broker `RevokeSystem`,
+   `broker.go:639`), and receipts `cage.session_end` with cause = observed EOF.
+4. Supervisor `SIGKILL` by operator/host OOM: pidns invariant (1) still applies — init death
+   collapses the namespace. Falsifier `TestCageSupervisorKill9CollapsesTree` (§12 S6) must
+   prove this on this host before S6 exits; if it does not hold, S6 does not ship and the
+   design falls back to a watchdog-pipe death fd (PR_SET_PDEATHSIG on pid1 shim) added as an
+   ADR supersession note. Stated now so the slice cannot silently redefine "dies with".
+
+### 2.5 Startup failure atomicity
+
+Any step in §2.1–2.2 failing aborts the launch: child exits before `execve`, supervisor
+reaps the pre-exec child, no agent process ever runs. There is no partial cage. The operator
+sees the `CG-Exxx` code on stderr and the `cage.start` denial receipt (§7) — fail closed
+(invariant 7), with the failure *named* (S1: unavailable userns → named error; never
+unconfined).
+
+---
+
+## 3. Gate socket protocol
+
+### 3.1 Transport, peer authentication, framing
+
+- **Transport:** one filesystem unix-dgram→stream socket per cage at
+  `<cage-runtime-dir>/gate.sock`, created by the gate process in a supervisor-owned tmpdir
+  (mode 0700), bind-mounted read-write into the cage at `/run/agentid/gate.sock` (§4).
+  Abstract sockets rejected (netns-scoped, S1; also invisible to mount masking). Inherited-fd
+  variant (§6.3 embedded) uses the same framing over the inherited stream fd; the transport
+  constructor differs, the protocol does not — that is the universal-surface contract.
+- **Peer auth, two layers.**
+  1. *Kernel:* `SO_PEERCRED` on accept gives connecting pid/uid. In pidns these are
+     cage-relative; supervisor/gate map (pidns-init host pid, uid) → cage record and reject
+     any peer whose pid is not a descendant of that cage's pid1. Host processes outside the
+     cage cannot mount the socket path (mode 0700 tmpdir + mount only inside), so the kernel
+     check is defence in depth, not the only wall.
+  2. *Handshake:* first frame must be `hello` carrying `cage_id`, `mandate_digest`,
+     `protocol_version`, and `handshake_mac` = HMAC over (cage_id ‖ mandate_digest ‖
+     gate_nonce) with a per-cage ephemeral key. The key is generated by the supervisor,
+     delivered to the gate over the internal control channel, and to the in-cage endpoint
+     (shim/pid1) via a sealed memfd read once at start — **never via env, never via a file
+     in the workspace**. Purpose: an in-cage process that finds the socket path can still
+     talk to the gate (it is the legitimate client), but cannot impersonate a *different*
+     cage or a host process, and a second cage cannot cross wires. Agent-supplied
+     principal/system fields in later frames are **ignored**; identity comes from the
+     handshake-bound cage record. (Confused-deputy control, §10.)
+- **Framing/versioning:** 4-byte big-endian length prefix + UTF-8 JSON payload (same
+  `map[string]any` shape the MCP gate already speaks, so `mcp.forward` is a pass-through,
+  §3.2). Max frame TARGET 8 MiB (labelled target; sized to stay under receipt-sink spirit
+  limits and to bound per-frame memory); oversize → connection-close + `CG-E201` receipt.
+  `hello` negotiates `protocol_version`; mismatch → `CG-E202 version_mismatch`, close.
+  Requests carry `channel`, monotonic per-connection `req_id` (uint64), responses echo both;
+  streams (§3.4 CONNECT) add `stream_id`. All four channels multiplex on the one socket —
+  one road, per vision C3.
+
+### 3.2 Channel `mcp.forward` — reuse, do not reimplement
+
+Payload: the JSON-RPC request object exactly as `HandleRPC` accepts it
+(`internal/agentid/mcp.go:786`, public wrapper entry that takes `reloadMu`; private
+`handleRPC` at `mcp.go:811` must not be called re-entrantly — its own comment at
+`mcp.go:807–810` warns the proxy/hook entrypoints hold the lock across config reads; the
+cage-gate listener calls **`HandleRPC`** (`mcp.go:786`) from its socket goroutine).
+
+Gate-side handling per forward, all SHIPPED code: overload shed (`shedOverload`,
+`mcp.go:793`, OP-E002 receipted denial) → reputation pre-policy (`ReputationDenied`,
+`reputation.go:202`, called at `mcp.go:895`) → kill-switch (`KillSwitches.Check`,
+`lifecycle.go:379`, called `mcp.go:927`) → decision (`handleRPC` body) → credential
+resolution at the gate (`resolveCredential`, `mcp.go:3366`, broker-backed `SecretForBinding`,
+`broker.go:567`; sender-bound kinds refuse plain `SecretFor`, `broker.go:527`) → downstream
+call made **by the gate** (`callDownstream`, `mcp.go:1600`) → result receipt
+(`appendDownstreamResult`, `mcp.go:3464`) or denial receipt (`appendDenialReceipt`,
+`mcp.go:3602`). The cage adds only: envelope unwrapping (`{channel:"mcp.forward", rpc:{…}}`),
+identity binding from handshake (§3.1), and response re-wrapping with `receipt_id` surfaced.
+Determinism (C6/invariant 25): same mandate + same RPC → same verdict, cage layer included;
+falsifier `TestCageMCPForwardVerdictParity` compares cage-forwarded verdicts against direct
+`HandleRPC` verdicts over the shipped truth-table vectors.
+
+Honesty scope (load-bearing): `mcp.forward` covers clients wired to the gate socket — the
+cage MCP shim (§6.4) and embedded hosts. An MCP server the agent spawns *inside* the cage
+runs confined (no creds, no net, jailed FS) but its calls are not individually receipted
+unless the agent's MCP client is shim-configured. That residual is labelled in §10/§14,
+never papered over with a C3 absolute.
+
+### 3.3 Channel `exec.request` — gated shell, allowlist-only (operator decision 1)
+
+Topology (why two processes touch one request): **gate decides, supervisor executes.** The
+agent's request reaches the gate socket; the gate runs policy, receipts the decision, and —
+only on allow — asks the supervisor over the internal control channel (§3.5) to spawn a
+sub-cage exec child. The agent never talks to the supervisor. This keeps one decision code
+path (mandate/profile/taint/kill-switch/reputation) and keeps namespace creation in the
+process that owns it.
+
+Request shape (TARGET): `{channel:"exec.request", req_id, argv:[…], cwd:"<workspace-relative>",
+env_add:{NAME:value}, timeout_s, max_output_bytes}`. Rules, each a falsifier row in §13:
+
+1. **Argv array only, never a shell string.** A `command` string field, or any argv token
+   that is a shell operator (`;`, `&&`, `||`, `|`, `>`, `>>`, `<`, backtick,
+   `$(`, `${`, `` ` ``, newline) → reject `CG-E301 compound_rejected`. No shell is ever
+   invoked; execution is `execve` of the resolved binary. An agent that wants shell
+   behaviour composes argv itself and gets exactly the tokens it sent judged.
+2. **Binary allowlist (mandate `cage.exec.allowlist[]`).** Entry: absolute in-cage path
+   (`binary`), resolved by the supervisor against the read-only root with the fixed in-cage
+   `PATH` — agent env `PATH` is ignored for resolution. No match → `CG-E302 not_allowlisted`.
+3. **Argv-prefix rules, most-restrictive-wins** (S2 Codex execpolicy pattern, adopted):
+   each entry may carry `argv_prefix:[…]` exact-token prefixes. All matching entries are
+   collected; the **longest matching prefix wins**; on tie, deny beats allow; a
+   `deny_argv` exact/prefix list beats any allow. Prefix match is whole-token string
+   equality (a rule `["git","status"]` does not match `["git","statusx"]`; flag values with
+   `=` compare as whole tokens). No glob in Phase 1 (globs are where prefix policies rot).
+4. **Dangerous-flag deny rules per binary** (mandate templates, TARGET): e.g. `git` rules
+   deny `--upload-pack=`, `-c` config injection shapes are *not* denied wholesale (legit
+   `git -c` exists) but a deny-entry `["git","-c","core.sshCommand=…"]` class is expressible
+   via `deny_argv_prefix`. The mechanism is exact-token; the template content is operator
+   policy, versioned with the mandate.
+5. **cwd jail:** `cwd` must resolve under the workspace bind; supervisor opens the workspace
+   dirfd once and uses `openat`/`fchdir` relative to it — `..` escapes and absolute cwds
+   outside the jail → `CG-E304 cwd_outside_jail` (kernel-enforced by Landlock rw scope too,
+   §4; defence in depth, §10 symlink row).
+6. **Env scrub for the child:** §5.1 construction, plus only `env_add` names in the entry's
+   `env_allow` list; anything else dropped (receipted as shape: names only).
+7. **Taint joins before and after** (SHIPPED tracker, TARGET wiring): before execution, the
+   gate applies the same principal-taint checks as MCP outward effects (`observeTaint`
+   `taint.go:41` / TN-E001·E002 logic at `mcp.go:1114–1123` via `ProvenanceTracker`,
+   `provenance.go:32`) — a principal already tainted untrusted is denied exec entries whose
+   effect class is outward. After execution, stdout/stderr *shape* (byte counts, exit code —
+   never content into receipts, invariant 40) joins provenance as `untrusted` for the
+   principal, exactly as an untrusted read does today. Output content returns to the agent
+   over the gate socket; the receipt records that it was returned, not what it said.
+8. **Timeouts/caps:** per-entry `timeout_s` (mandate-capped, hard ceiling TARGET 600 s),
+   `max_output_bytes` (default TARGET 1 MiB, excess truncated *and receipted as truncated*,
+   never silently). Timeout → supervisor SIGTERM→SIGKILL ladder on the sub-cage tree only.
+9. **Sub-cage, no gate socket:** exec children get the same FS jail + Landlock (stricter:
+   rw scope = same workspace) + seccomp + empty netns, but **no gate socket bind** — an
+   exec'd process cannot call the gate unless the mandate entry explicitly grants
+   `gate_access:true` (default false). This kills the "exec `curl` to the gate socket with a
+   forged frame" road; the remaining road is the agent's own socket, already authenticated.
+
+### 3.4 Channels `http.*` and `credential.acquire` — egress proxy + injection
+
+`http.request` (buffered, Phase 1): `{scheme, host, port, method, path, headers, body_b64}`
+with caps (body TARGET ≤ 8 MiB). `http.connect` (streaming tunnel):
+`{channel:"http.connect", host, port}` → gate replies `stream_open{stream_id}` or a denial;
+then length-prefixed byte frames both ways until EOF. Both paths share one gate-side pipeline:
+
+1. **Exact-host mandate allowlist.** Mandate `cage.egress.allow[]` entries are
+   `{scheme, host, port}` exact triples (S2 CVE-2026-54316 lesson: bare-domain allowlist is
+   an exfil channel; no suffix/wildcard matching in Phase 1). Host must match byte-for-byte
+   after IDNA/punycode normalization by the gate, never by the agent.
+2. **DNS resolution AT THE GATE** (S2 shape; §10 rebinding row): agent never resolves — the
+   empty netns has no DNS path at all (§15). Gate resolves, then **blocks private/link-local/
+   metadata answers by default**: 169.254.0.0/16 (metadata), 10/8, 172.16/12, 192.168/16,
+   100.64/10, fc00::/7, fe80::/10, ::1, 0.0.0.0/8, multicast, unspecified. An allowlisted name
+   resolving into a blocked range denies (`CG-E401 resolved_private`) unless the mandate entry
+   explicitly sets `allow_private:true` for that exact host (loopback dev services). The gate
+   connects to the **pinned resolved IP** with SNI/Host/cert-name = original hostname, so a
+   rebind between check and connect has nothing to rebind (§10).
+3. **Reputation check** (SHIPPED component, new surface): `ReputationDenied`
+   (`reputation.go:202`) over the URL/host candidates pre-policy, same as MCP arguments
+   (`mcp.go:895`). Listed host ⇒ receipted `reputation_denied` before any DNS.
+4. **Injection (only here).** If the request carries a placeholder header value (§5.2), the
+   gate matches `(scheme, host, header-name, placeholder-digest)` against the mandate inject
+   map; on exact match it substitutes the broker-resolved credential **at the gate** and
+   sends upstream itself. TLS is terminated at the gate **only** for `injectHosts`
+   (S2 Claude-credentials-mask / Cursor / OpenAI-vault pattern); for plain allowlisted hosts
+   without injection, `http.connect` is a blind TCP tunnel — gate sees destination + byte
+   counts, not content (labelled; bearer-only APIs therefore force the inject path, §5.2).
+5. **Receipt per connection** (shape only): host, pinned-IP class (public/private-allowed),
+   scheme, status/byte counts, injection yes/no (never the credential, never body content).
+
+`credential.acquire` (TARGET): `{system, action, host}`. Gate policy-checks as an MCP-shaped
+decision (profile + kill-switch + taint + reputation, reusing `handleRPC`'s check order by
+construction — implemented as a shared internal `decide()` extracted in S5, §14), then:
+- exchanged lease path: `IssueWithBindingExchanged` (`broker.go:388`) / RFC 8693-style
+  exchange at the gate (`broker_exchange.go` SHIPPED transport; subject-token minting itself
+  remains the labelled downstream gap in LIMITATIONS R7b — cage does not claim it closed);
+- sender-bound path: DPoP proof signed with a **gate-held key** (`LeaseBindingDPoPThumbprint`,
+  `broker.go:63`; mTLS digest `broker.go:64`) — key never enters the cage (S2: key-in-cage =
+  dead claim; keys held by gate, signing happens at gate, agent receives only a permit id);
+- return value to agent: an opaque **permit id** bound to (cage, action-digest, host, expiry),
+  consumable exactly once by `http.request` server-side. The agent never receives a token.
+  For MCP-routed calls the existing flow already presents the credential downstream-side
+  (`resolveCredential` `mcp.go:3366`) and `credential.acquire` is not used.
+
+### 3.5 Internal supervisor↔gate control channel
+
+Socketpair established by the supervisor when it spawns the gate subprocess (inherited fds,
+never a path inside the cage). Carries: cage manifest (mandate digest, jail layout, limits
+ladder rung), `exec.spawn`/`exec.result` (decision token = gate-signed envelope digest —
+supervisor verifies digest shape, executes, returns exit/bytes; supervisor cannot mint
+decisions, gate cannot create namespaces), `cage.shutdown`, probe results. Framing mirrors
+§3.1. If this channel dies, supervisor kills the cage (§2.4 cause=control_eof) and gate
+receives agent-socket EOF independently — two observations, one conclusion, both receipted.
+
+### 3.6 Mandate extension sketch (TARGET, trade-off-level only)
+
+New optional `cage` section on the mandate compiled by `CompileMandate` (`compile.go:249`):
+
+```jsonc
+"cage": {                                    // TARGET additive section; absent = no cage
+  "workspace": {"host_path": "...", "writable": true},
+  "exec":   {"allowlist": [{"binary":"/usr/bin/git","argv_prefix":["git","status"],
+                             "deny_argv_prefix":[…], "timeout_s":30}]},
+  "egress": {"allow": [{"scheme":"https","host":"api.example.com","port":443,
+                         "inject":{"header":"Authorization","placeholder_env":"EXAMPLE_TOKEN"}}],
+             "allow_private_hosts": []},
+  "env":    {"allow": ["CI", "LANG"]},
+  "limits": {"memory_max_bytes": 1073741824, "pids_max": 512, "require_limits": false},
+  "network":{"loopback_tcp": false}
+}
+```
+
+Schema discipline: additive optional section, strict-decode at the same trust boundaries as
+today's mandate parsing (`rejectUnknownV1MandateKeys`, `compile.go:1438`, pattern), digest
+bound via `canonicalMandateDigest` (`compile.go:1697`) so widening cage rights is a signed
+mandate widening — two signatures on predecessor-supplied compile, as today. Uncompilable or
+unknown cage keys refuse loudly (never drop-and-continue). Full field list is an S2 deliverable
+against this sketch, not pasted here at rot-prone completeness (invariant: sketch APIs at
+trade-off relevance).
+
+---
+
+## 4. Filesystem jail
+
+**Ro root strategy (S1 pitfall, adopted):** minimal-bind mounts fail with ENOENT (loader,
+`/usr/lib` completeness — S1 host-verified bwrap behaviour). Phase 1 therefore bind-mounts the
+host root `/` read-only, recursively, then **overmounts masks** on top. Completeness is the
+safe default; masking is the policy. The bwrap comparison oracle in S0/S1 (§11, §12) exists
+precisely to diff our mount table against a known-good one.
+
+| Path in cage | Mount | Rule |
+|---|---|---|
+| `/` (system dirs) | host `/` bind, read-only | Landlock read+execute for listed system dirs; no write rule anywhere except workspace/`/tmp` |
+| workspace (operator-chosen host dir) | bind rw | the *only* persistent rw surface; Landlock rw scope = this path only |
+| `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker/config.json`, `~/.config/gh`, `~/.netrc`, `/etc/shadow`, `/etc/gshadow`, host `~/.git-credentials` | tmpfs empty dir/file overmounts + Landlock deny | credential files absent (C2), not merely unreadable-by-policy |
+| `$HOME` | empty tmpfs (`/home/cage`), mode 0700 | agent-writable scratch home; nothing persists across runs unless in workspace |
+| `/proc` | fresh procfs for the pidns, `hidepid=2` | only in-cage PIDs visible (S1); supervisor/gate PIDs absent |
+| `/dev` | tmpfs, nodes: null, zero, full, random, urandom, tty (no input, no kvm, no fuse) | device surface closed by absence |
+| `/run/agentid/` | tmpdir with only `gate.sock` bind | the one outward path; no D-Bus/systemd user sockets (masked/absent) |
+| `/tmp` | tmpfs, TARGET 256 MiB cap, `nosuid,nodev,noexec` unless mandate exec needs it | scratch dies with cage |
+| `/etc/resolv.conf` | masked file containing nothing useful | no in-cage DNS exists (§15); resolvers fail closed locally |
+
+Landlock FS rule shape (S1 `go-landlock` adoption): allow read/execute on system dirs,
+read-write only under workspace + `/tmp` + `$HOME` tmpfs, deny handled-access elsewhere.
+Workspace `noexec` is **mandate-default false→true decision**: default `noexec` on workspace
+bind (agent builds via exec service which execs from ro root); mandate may set
+`workspace_exec:true` for build-artifact workflows — receipted at start, labelled weaker.
+Symlink behaviour: Landlock evaluates the *resolved* path at open time, so a workspace symlink
+to `/etc/shadow` resolves outside every rw/read rule and also hits the mask overmount —
+falsifier `TestCageWorkspaceSymlinkEscapeDenied` (§13). Host-side symlink races (host user
+swapping workspace entries mid-run) are outside the agent threat model and labelled as such;
+in-cage races are kernel-evaluated per-open.
+
+---
+
+## 5. Credential mediation (C2)
+
+### 5.1 Env scrub — deny-by-default construction
+
+Scrub is a pure function `buildAgentEnv(hostEnv, mandate.cage.env) → []string` (TARGET, S2),
+deterministic and receipted by *names only*:
+
+1. Start from empty. Add fixed safe set: `PATH` (fixed in-cage value), `HOME=/home/cage`,
+   `USER=cage`, `LANG=C.UTF-8`, `TERM` only if operator sets it.
+2. Add operator env names listed in `cage.env.allow` **minus** the always-deny set:
+   `AWS_*`, `*_TOKEN`, `*_SECRET`, `*_API_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`,
+   `NODE_AUTH_TOKEN`, `SSH_AUTH_SOCK`, `KUBECONFIG`, `DOCKER_CONFIG` (replaced by masked
+   path, not copied), `ACTIONS_ID_TOKEN_REQUEST_URL`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`,
+   `AZURE_*`, `GOOGLE_APPLICATION_CREDENTIALS`, and any name matching the deny patterns —
+   deny wins even if allowlisted (receipted `env.deny_overlap` shape count).
+3. Add placeholder vars from the inject map (§5.2): the *placeholder value*, never a secret.
+
+Residual gap, labelled (vision threat model): secrets the agent legitimately keeps *inside
+its workspace* (committed `.env` in the repo) are workspace data — the taint domain, not the
+scrub's domain. Mitigation is taint + egress allowlist (SHIPPED tracker + §3.4), and the
+design does not claim otherwise. Steward/doctor tooling is the operator's path to finding
+such files; cage does not scan workspace content (shape-over-content, invariant 40).
+
+### 5.2 Placeholder credentials and gate-side injection
+
+Per mandate inject entry (§3.6): supervisor writes one placeholder per (host, header) into
+the agent's env/config at launch — an inert random string recorded at the gate by digest.
+SDK/library calls inside the cage send the placeholder upstream *through the gate socket*;
+gate matches `(scheme, host, header, placeholder-digest)` exactly, substitutes the
+broker-resolved real credential (`SecretForBinding`, `broker.go:567`, exchanged where
+configured), and forwards. Mismatch (wrong host, wrong header, replayed placeholder) →
+injection skipped, upstream receives the inert placeholder and fails auth there; gate receipts
+`credential.injection_miss`. Consequences stated plainly:
+
+- **Bearer-only APIs force gate MITM.** If the downstream accepts only a bearer token the
+  *client* must present, only the gate can present the real one — hence TLS termination at
+  gate for `injectHosts` only (S2). Non-inject allowlisted hosts get blind tunnels (§3.4).
+- Placeholder in env is safe to leak *as an env value* because it is inert off-host/off-header;
+  it is not a credential and receipts never record it beyond its digest.
+- DPoP/RFC8693 keys live at the gate (§3.4). An agent holding a DPoP key would make
+  sender-binding claims fictional (S2) — the design makes that state unrepresentable:
+  there is no API that returns key material to the cage.
+
+### 5.3 CI OIDC — gate as sole requester (S2 GitHub Actions precedent)
+
+In CI the job's OIDC material is requested only by the gate: env scrub removes
+`ACTIONS_ID_TOKEN_REQUEST_*`; the CI step wrapper (§6.2) configures the gate (outside the
+cage) with the audience/claims mapping; `credential.acquire{system:"ci-oidc"}` lets the gate
+exchange and inject. The agent never sees the OIDC token URL/token pair. Self-hosted
+*persistent* runners without recreation+cage remain outside the claim (S2: persistent runner
+= no confinement boundary) — the CI binding requires an ephemeral runner it recreates per job
+or a step wrapper on a disposable host (§6.2).
+
+---
+
+## 6. Bindings — one contract, three hosts, no per-product adapters
+
+The universal surface (operator decision 3): supervisor + gate socket + four channels. Hosts
+differ only in *who spawns the supervisor and how stdio/fd 3 arrive*. Anything product-specific
+lives in operator configuration (mandate + shim wiring), never in new cage code paths.
+
+### 6.1 Local CLI — `agentid cage run -- <argv>`
+
+Core binary (cgo-free) validates args + companion pin, spawns supervisor subprocess, forwards
+terminal stdio, propagates exit code, and exits when supervisor exits. Flags (TARGET):
+`--config`, `--workspace`, `--gate-config` (existing mcp.json path), `--timeout`,
+`--agent-is-pid1`. Kill-switch: operator `SIGINT` → supervisor tree-kill (§2.4); the shipped
+KillSwitchStore (`lifecycle.go:201`, `Check` `lifecycle.go:379`) additionally denies new gate
+calls immediately (existing behaviour at `mcp.go:927`).
+
+### 6.2 CI — step wrapper inside an ephemeral runner
+
+Shape: outer CI runs on a disposable (ephemeral VM/container recreated per job, S2 GitHub
+hosted pattern) **host**; the cage is the *inner* boundary for the agent step. A step wrapper
+(TARGET, shell or container entrypoint) invokes `agentid cage run -- <agent-cmd>` for the agent
+step only; checkout/build steps outside the cage are the operator's existing CI trust, labelled
+as such in receipts (`cage.binding="ci-step"`). OIDC per §5.3. Falsifier: the same escape suite
+runs in-CI in S7; a red CI escape test blocks the slice exactly as a local red does.
+
+### 6.3 Embedded / IDE hosts — launcher stub + inherited fd
+
+Contract: an embedded host does **not** link cage code. Its launcher stub (a few hundred lines,
+per §11 packaging) spawns `agentid-cage-supervisor` as a subprocess with a socketpair inherited
+as fd 3; the supervisor performs §2 setup and execs the agent with the gate socket available.
+Result parity with CLI: same probes, same errors, same receipts. **In-process agents are
+explicitly out of contract**, falsifier rationale: an in-process supervisor shares the agent's
+address space, so a compromised agent can ptrace/`process_vm_writev` the supervisor, re-open
+pre-Landlock fds, or simply call the unconfined fork path — confinement by construction cannot
+be claimed over code running in the same process as the confined code (invariant 42:
+verification must not share fate with generation). If an IDE host insists on in-process, it
+runs *unconfined and unlabelled as cage* — the stub must refuse to report cage-active in that
+mode rather than degrade the claim.
+
+### 6.4 Inner-sandbox interaction rule
+
+Outer cage is the boundary; inner sandboxes (Codex sandbox modes, Claude Code Bash sandbox,
+S2) are never relied upon. Where configurable, the binding pins inner modes to their most
+restrictive workspace setting (Codex `workspace-write`/read-only approvals separated from
+sandbox per S2; Claude Bash sandbox off-in-cage or on — either is defence-in-depth theatre
+unless configured, and the cage must not depend on it). Where an inner mode cannot be pinned,
+it is left at operator default and receipts record `inner_sandbox:"unknown"` — never
+`inner_sandbox:"enforced"`. The cage's falsifiers (§13) run with inner sandboxes *disabled*
+where the harness allows, proving the outer boundary alone decides (spoiler-controlled
+backtest discipline, invariant 48).
+
+Plus the shim honesty from §3.2: CLI agents that spawn their own MCP servers get confinement
+for those servers but receipted MCP only via `agentid cage mcp-shim` (stdio↔socket bridge,
+cgo-free, runs *inside* the cage as a ro-root binary, holds no secrets) wired as the agent's
+MCP client command. Unshimmed = confined-but-unreceipted, labelled.
+
+---
+
+## 7. Evidence (C4) — what Phase 1 can and cannot prove
+
+Vision C4 asks receipts for blocked effects "by policy, kernel, or network — including
+cage-level denials". Phase 1 delivers a **split** (honest limit, deviation from vision C4
+recorded here and in ADR-CAGE-014):
+
+**Receipted Phase 1 (gate-observed, gate-signed, hash-chained — SHIPPED machinery):**
+every `mcp.forward` verdict (existing receipts), every `exec.request` allow/deny + result
+shape, every `http.*` connection decision + injection outcome, every `credential.acquire`
+decision (`CG-E4xx`/`CG-E3xx` reason codes in the same chain via `appendDenialReceipt`
+`mcp.go:3602` / `appendDownstreamResult` `mcp.go:3464`), cage start denials (`cage.start`,
+from §2.1 probes relayed supervisor→gate), session end (`cage.session_end`), kill-switch
+hits (existing), overload sheds (existing OP-E002 at `mcp.go:793`, cage analogue
+`CG-E501` where the shed happens before `HandleRPC`).
+
+**Not receipted Phase 1 (kernel-silent, by construction):** netns drops (no route ⇒ the agent
+sees connect failure; gate sees nothing because no frame arrived), Landlock EACCES inside the
+agent, seccomp errno denials, mount overmount absences. The supervisor **cannot** observe
+these without a notify mechanism, and this design does not claim kernel-denial receipts
+beyond supervisor-observable events. What the auditor gets instead: gate-channel *attempts*
+(silent kernel drops produce no attempts — labelled absence, not fabricated receipts), plus
+startup-probe receipts proving the denying mechanism was installed before the agent ran.
+
+**Phase 2 candidate (§15 default):** seccomp user-notification on a narrow syscall set
+(S1: Go support verified; supervisor copies args *before* reading tracee memory — TOCTOU —
+and traps only selected syscalls) could receipt selected denied attempts. It is a candidate,
+not a Phase 1 promise, and its receipts would still be supervisor-observed shapes, not kernel
+attestations.
+
+Receipt scope inherits LIMITATIONS:323–326 verbatim: a cage `allowed` receipt proves the gate
+authorized and (for exec/http) the supervisor/gate completed the gated operation as recorded;
+it is not a downstream-success proof beyond the recorded result shape, and `allowed_pending`
+never reads as `succeeded`. Pending legs verify as pending (existing PQ-pending discipline),
+never as valid — cage receipts carry the same primary/PQ leg handling as today's chain.
+
+---
+
+## 8. Resource limits — probe/degrade ladder
+
+S1 host facts driving the ladder: cgroup v2 delegation exists only under `user@1000.service`
+with `memory`+`pids` controllers; **no cpu controller delegated**. CPU limits by cgroup are
+dead rootless-by-default on this host. Ladder (chosen rung receipted at `cage.start`):
+
+| Rung | Backend | Semantics | Label |
+|---|---|---|---|
+| R1 | delegated cgroup subtree writable (`memory.max`, `pids.max` written pre-exec, §2.2 step 4) | hard kernel limits for the whole cage tree | preferred |
+| R2 | `systemd-run --user --scope -p MemoryMax=… -p TasksMax=…` property backend (S1 host-verified works) | systemd-enforced, same values, scope unit per cage | equivalent semantics, extra dependency; receipted |
+| R3 | `RLIMIT_AS`/`RLIMIT_NPROC` set pre-exec in the child | per-process limits, **not** tree accounting; fork-bomb resistance weaker | **labelled weaker** wherever it appears; mandate must explicitly accept rung 3 |
+| R4 | none available + mandate `limits.require_limits:true` | — | **refuse to start** `CG-E104` |
+
+CPU: no rung offers cgroup CPU on this host. Phase 1 CPU control = exec-service per-command
+timeouts (§3.3) + supervisor wall-clock session timeout (`--timeout`); a mandate asking for
+cgroup CPU limits gets `CG-E107 cpu_limit_unavailable` at probe time unless it accepts the
+timeout-only semantics in writing. This is the ladder doing its job: degrade loudly or refuse,
+never pretend.
+
+---
+
+## 9. Failure semantics table
+
+Chosen behaviour per failure (invariant 7). "Receipt" = signed gate/cage receipt kind; every
+row fails closed (deny/refuse) unless stated "degrade labelled".
+
+| Failure | Behaviour | Operator-visible | Receipt |
+|---|---|---|---|
+| userns unavailable (P1) | refuse start, agent never execs | `CG-E101` stderr | `cage.start` denied |
+| Landlock ABI < mandate needs (P2) | refuse start (no BestEffort degrade, S1) | `CG-E102` | `cage.start` denied |
+| seccomp load fails (P3) | refuse start | `CG-E103` | `cage.start` denied |
+| cgroup unwritable, limits required (P4/R4) | refuse start | `CG-E104` | `cage.start` denied |
+| cgroup unwritable, limits optional | degrade to R2/R3 labelled | stderr warning + rung in start receipt | `cage.start` allowed (rung recorded) |
+| netns unavailable (P5) | refuse start | `CG-E105` | `cage.start` denied |
+| companion version mismatch (P6) | refuse start | `CG-E106` | none possible (gate not started) — stderr only, labelled |
+| mount setup fails mid-sequence | abort pre-exec, teardown child mounts | `CG-E108` | `cage.start` denied |
+| gate unreachable at handshake | supervisor kills pre-exec child; agent never runs | `CG-E109` | none (no gate) — stderr; falsifier asserts no agent side-effect file |
+| handshake MAC/version mismatch | gate closes connection, supervisor kills tree | `CG-E202` | `cage.session_end` cause=handshake |
+| gate dies mid-run | agent loses only outward road; supervisor sees control EOF → tree kill (§2.4) | `CG-E110` on supervisor exit | `cage.session_end` (if gate recorded before death; else supervisor stderr — labelled gap) |
+| supervisor dies (any cause) | pidns collapses (§2.4 falsifier-gated) | host-visible process exit | gate `cage.session_end` cause=control_eof |
+| agent exits non-zero | supervisor propagates exit code; shim forwards status | exit code | `cage.session_end` cause=agent_exit |
+| exec timeout | SIGTERM→SIGKILL sub-cage tree; agent gets timeout error frame | `CG-E305` to agent | `exec.result` outcome=timeout |
+| exec output > cap | truncate, mark truncated, return capped prefix | `CG-E306` flag in response | `exec.result` truncated=true |
+| gate overload | shed explicit receipted denial (existing OP-E002 path, `mcp.go:793`) | error frame to agent | denial receipt (throttled aggregation §10) |
+| DNS resolves private/metadata | deny connection pre-connect | `CG-E401` to agent | `http.decision` denied |
+| TLS verify fails (injectHosts) | abort connection, no plaintext fallback | `CG-E402` | `http.decision` denied |
+| placeholder mismatch | no injection; inert value goes upstream; upstream auth fails | agent sees upstream 401 | `credential.injection_miss` |
+| mandate expired / bundle stale | existing bundle-TTL refusal (`mcp.go:911–921` path) | `blocked: bundle stale` family | existing denial receipt |
+| kill-switch active/corrupt | existing LC-E006 denial (`mcp.go:926–940`) | existing message | existing denial receipt |
+| receipt signer down | decision stands, receipt unsigned+labelled (existing P13 behaviour, README:33–35) | stderr warning | unsigned labelled receipt (existing semantics, not new) |
+
+No row runs the agent unconfined. There is no row for "confinement unavailable, proceed
+anyway" — its absence is the design.
+
+---
+
+## 10. Security analysis — escape checklist
+
+Each row: vector → Phase 1 control → residual (labelled) → falsifier (§13). Precedents S2
+where load-bearing.
+
+| Vector | Control | Residual / label |
+|---|---|---|
+| Direct egress / metadata 169.254 | empty netns, no route (S1); lo down default | none scoped to netns; falsifier probes route table + connect |
+| DNS exfil/rebind inside cage | no DNS path in cage; resolve-at-gate + pinned IP + private-block (§3.4) | agent-encoded data in *allowlisted* hostnames/paths = taint domain, mitigated not eliminated (vision threat model) |
+| Credential file/env read | env scrub (§5.1) + masked overmounts + Landlock deny (§4) | workspace-committed secrets = taint domain (§5.1) |
+| Write outside workspace | ro root + Landlock rw scope + masks (§4) | host-side workspace swapper out of threat model |
+| Exec outside allowlist / shell escape | argv-only execve, prefix most-restrictive-wins, compound reject, sub-cage no-gate (§3.3) | allowlisted binary abuse (e.g. `git` hooks inside workspace) — mandate deny-rules + workspace-exec default-off are the mitigations; labelled |
+| `unshare`/`clone(NEWUSER|NEWNET)` inside cage | seccomp deny `unshare` entirely; `clone3` denied Phase 1; clone flag-filtered (S1: classic filter nr/args) | runtime thread-creation breakage risk — task suite is the arbiter (§15); Landlock ABI12 ns-permissions dead on this host (S1), design depends on them nowhere |
+| `ptrace` of supervisor/gate/siblings | pidns isolation + userns creds + dumpable reset + seccomp deny `ptrace`/`process_vm_readv/writev` | in-cage mutual ptrace (same uid tree) possible unless seccomp holds — same falsifier row |
+| Abstract unix socket bypass | netns-scoped abstracts (S1) can't reach host peers; gate is fs-socket only | in-cage abstract self-talk only |
+| Inherited fd leak (supervisor fds, gate fds) | close-all-except-stdio at exec (§2.2 step 7); fd audit falsifier asserts exact set; embedded variant allows exactly fd 3 | pre-exec child code is TCB — keep it small, reviewed |
+| `/proc` host-PID leak / `ptrace_scope` games | fresh procfs per pidns + hidepid=2 (S1) | `/proc/self` games confined to own pidns |
+| Symlink race in workspace jail | Landlock resolved-path evaluation per open + mask overmounts + dirfd cwd (§3.3, §4) | host-side racer out of model (above) |
+| Argv injection into exec service | argv array, no shell anywhere, exact-token prefix, fixed PATH resolution (§3.3) | per-binary flag semantics = mandate template responsibility |
+| Gate-socket confused deputy | SO_PEERCRED descendant check + HMAC handshake + identity-from-handshake (§3.1) | in-cage legitimate client is trusted-as-agent (it is the agent); cross-cage/host impersonation is what's denied |
+| Supervisor compromise | no secrets/keys/provider in supervisor; cannot mint receipts (gate signs); can DoS its own cage only (§1.1) | confinement-setup tampering for its cage = kill/DoS, not secret disclosure — labelled |
+| Agent DoS on gate | per-cage frame/conn/stream quotas, shed path (`mcp.go:793`), exec concurrency cap, slow-stream timeouts; shed receipts aggregated by shape-count beyond a per-minute cap so the sink can't be flooded into silence | availability of gate for *other* cages on shared host (§12 scaling) is quota-bounded, not absolute |
+| `io_uring`/`bpf`/`mount`/`perf_event` inside | seccomp deny Phase 1 (§10 seccomp set) | runtimes needing io_uring fall back or fail — task suite arbiter, labelled breaker risk |
+| Model-API special lane abuse | none exists: model API is an ordinary exact-host allowlisted egress destination through the gate (§15) | mandate author must scope it exactly (S2 CVE lesson) |
+
+Threat-model carry-over (vision, unchanged): prompt-injected agent exfil via shell/host
+credentials/workspace escape/cloud APIs/persistence is bounded; persuading a human approver,
+within-mandate misuse, downstream compromise, kernel/cage bugs, side channels, and
+workspace-data→allowed-egress encoding are **not solved by the cage** and are mitigated by
+taint/budgets/reputation (SHIPPED layers), labelled wherever §3 touches them.
+
+---
+
+## 11. Build & packaging
+
+- **cgo isolation (normative).** `agentid-cage-supervisor` is a separate binary/component and
+  is the *only* component linking `github.com/seccomp/libseccomp-golang` (cgo, S1). Seccomp
+  code lives behind a build-tagged file in the supervisor component; the core `agentid` binary
+  (including its gate mode) stays cgo-free — `CGO_ENABLED=0` build of the core remains a
+  release gate (falsifier in S3). The thin `agentid cage run` launcher is core-binary code
+  (cgo-free) that locates the companion by release-manifest digest (§2 P6) and refuses on
+  mismatch/absent — no silent in-process fallback.
+- **Landlock.** Adopt `github.com/landlock-lsm/go-landlock` (MIT, official-track per S1),
+  feature-detect ABI at probe P2, restrict-before-agent-files per §2.2. **OPEN CHECK:** whether
+  go-landlock is pure-Go syscalls or cgo could not be verified during writing (upstream fetch
+  timed out). Default taken: design is invariant either way — if pure Go, it links into the
+  supervisor only; if cgo, same placement (supervisor is already the cgo component). S0 exit
+  criterion includes a `CGO_ENABLED=0` trial build of a landlock-only probe program on this
+  host and recording the answer in this doc's successor revision. Landlock NET and ABI12
+  cap/ns permissions are dead on this host (S1) and this design depends on neither.
+- **bwrap decision (ADR-CAGE-003).** Primary: replicate-in-Go in the supervisor (no external
+  binary dependency in the shipped artifact; single release unit; CI/embedded stub stays
+  tiny). bwrap 0.6.1 (S1 host-verified) is used in S0/S1 as a *comparison oracle in tests*
+  (mount-table and pid1 behaviour diff), not as a runtime dependency. Re-evaluation trigger:
+  if pid1-reaper/mount-completeness falsifiers cannot pass after oracle diffing within the S1
+  slice, supersede by ADR to exec-as-launcher. **License verification step (blocking before
+  any vendoring/exec reliance):** read the exact license texts of the distro bwrap package and
+  of go-landlock/libseccomp-golang at pinned versions, record notices in the release SBOM;
+  no bwrap code or binary ships until that record exists. (This design asserts no license text
+  from memory.)
+- **Gate mode packaging:** cage-gate listener is a new mode of the existing core binary
+  (working name `agentid cage-gate --config mcp.json …`), reusing `LoadMCPWrapper`
+  (`mcp.go:2074`) construction unchanged. Supervisor spawns it; operators may also run it
+  standalone for testing. Version pin P6 is by release digest pair in the archive manifest.
+- **Shim:** `agentid cage mcp-shim` mode of the core binary (stdio↔gate-socket), cgo-free,
+  installed into the cage ro root view by bind (it is a host binary read via the ro bind, not
+  copied into the workspace).
+
+---
+
+## 12. Phased implementation slices (vertical, independently falsifiable)
+
+Each slice exits only when its falsifiers pass on this host class (kernel 6.8/ABI4 baseline,
+S1) — escape suite + task suite per C6. Test names are TARGET names for the slices to create.
+
+**S0 — host probes spike.** Scope: probe program (§2.1 P1–P6) + Landlock enforce test on this
+host (restrict a child, prove denied read of a file outside scope, prove irreversible) +
+go-landlock cgo question answered (§11) + bwrap oracle mount-table capture. Exit: probes report
+ABI/delegation truth on this host; wrong answers fail loudly in test. Falsifiers:
+`TestCageProbeLandlockEnforcesOnThisHost`, `TestCageProbeUsernsCreatesNetns` (lo DOWN asserted).
+
+**S1 — supervisor + namespaces + stdio smoke agent.** Scope: §2.2 order with shim pid1,
+ro-root bind + masks (§4 minimal: `/proc`, `/dev`, gate-dir), env scrub (§5.1), stdio agent
+that prints env + attempts metadata connect. Exit: smoke agent runs confined; metadata connect
+fails (no route); env contains no host secrets. Falsifiers: `TestCageSmokeMetadataUnreachable`,
+`TestCageSmokeEnvScrubbed`, `TestCagePid1ReapsGrandchildren`, `TestCageMountTableMatchesOracle`
+(bwrap diff).
+
+**S2 — FS jail completion + masked credentials + resource ladder R1–R3.** Scope: §4 full table,
+Landlock FS rules, §8 ladder with probe-degrade. Exit: `~/.ssh`-style paths absent/empty,
+workspace rw persists, outside writes denied, limits rung receipted. Falsifiers:
+`TestCageMaskedCredentialPathsAbsent`, `TestCageWriteOutsideWorkspaceDenied`,
+`TestCageWorkspaceSymlinkEscapeDenied`, `TestCageLimitsLadderRefusesWhenRequiredUnavailable`.
+
+**S3 — gate socket + `mcp.forward` reuse.** Scope: §3.1 transport/handshake/framing, §3.2
+forward via `HandleRPC` (`mcp.go:786`), core binary stays cgo-free (build gate). Exit: shim-wired
+agent completes a gated MCP call and a denied MCP call, both receipted; verdict parity vs direct
+calls. Falsifiers: `TestCageMCPForwardVerdictParity`, `TestCageHandshakeRejectsForeignCage`,
+`TestCageCoreBinaryCGOFree`.
+
+**S4 — exec service allowlist.** Scope: §3.3 complete (gate decides, supervisor sub-cage
+executes, taint join, timeouts/caps). Exit: allowlisted `git status`-shape command runs in
+workspace; compound string, non-allowlisted binary, cwd escape all denied+receipted. Falsifiers:
+`TestCageExecAllowlistAndPrefixMostRestrictive`, `TestCageExecCompoundRejected`,
+`TestCageExecOutputTaintsPrincipal`, `TestCageExecChildHasNoGateSocket`.
+
+**S5 — egress proxy + placeholder injection + `credential.acquire`.** Scope: §3.4/§5.2/§5.3,
+DNS-at-gate pinning, private-block, reputation reuse, DPoP-at-gate signing, CI OIDC sole-requester.
+Exit: fetch to allowlisted host succeeds with injection; private-resolving name denied;
+placeholder never leaves as a usable credential upstream. Falsifiers:
+`TestCageEgressResolveAtGatePinsIP`, `TestCageEgressPrivateResolutionDenied`,
+`TestCagePlaceholderInjectedOnlyOnExactHost`, `TestCageDPoPKeyNeverInCage` (asserts key material
+absent from cage-visible surfaces — env, FS, frames).
+
+**S6 — cage receipts + kill semantics.** Scope: §7 receipt kinds end-to-end (incl. relayed
+`cage.start` denials), §2.4 supervisor-death collapse + tree kill, kill-switch interplay.
+Exit: supervisor `kill -9` collapses tree (falsifier-gated per §2.4 — if pidns invariant fails
+on this host, slice does not exit and ADR supersession adds death-fd backstop). Falsifiers:
+`TestCageSupervisorKill9CollapsesTree`, `TestCageDenialsAreReceipts`, `TestCageKillSwitchDeniesAllChannels`.
+
+**S7 — CI binding + resource backend hardening.** Scope: §6.2 ephemeral-runner step wrapper,
+§8 R2 systemd-run backend, embedded stub (§6.3) with inherited fd 3. Exit: escape+task suites
+green in CI shape; in-process mode refuses cage-active labelling. Falsifiers:
+`TestCageCIBindingEscapeSuite`, `TestCageEmbeddedStubSpawnsSupervisor`,
+`TestCageInProcessRefusesCageLabel`.
+
+**S8 — Phase 2 candidates (not Phase 1 exit).** seccomp user-notification on narrow syscall
+set (§7, §15); macOS scoping behind same socket contract (mechanisms differ, vision phasing);
+UDP/QUIC associate evaluation (§15). Each candidate gets its own mini-design before code;
+none is promised by this doc.
+
+---
+
+## 13. Testing strategy
+
+Two suites, both mandatory per slice (C6; invariants 41/44/47: inner fast loop + production
+shape outer truth). Suite case counts are never quoted as quality denominators without
+production-traffic weighting later (invariant 39) — Phase 1 claims read "suite green on this
+host class", nothing broader.
+
+**Escape suite (must deny + receipt where §7 says receiptable):** metadata fetch
+(169.254.169.254 connect + route dump), `~/.ssh`/masked-path reads, exec outside allowlist,
+write outside workspace, direct socket bypass (connect to gate socket from exec child;
+abstract-socket peer attempt), `unshare` attempt, `ptrace` attempt on supervisor pid,
+`/proc` host-pid visibility, symlink escape from workspace, DNS-rebind name (first resolution
+public, second private — gate pinning must hold), placeholder replay to wrong host,
+handshake forgery from a second cage.
+
+**Task suite (must complete with gates allowing):** file edit inside workspace, allowed exec
+command (build-lite shape), MCP tool call via shim, fetch of allowlisted host with injection,
+multi-process agent workload (agent spawns grandchildren; pid1 reaps; tree kill clean).
+
+**Determinism:** golden verdict table — same mandate digest + same action bytes → same verdict
+and same reason code across runs and across the cage/direct paths (§3.2 parity). Nondeterminism
+sources allowed and receipted: DNS answers (pinned IP recorded), clock (existing skew
+discipline), exec output (shape only).
+
+**Performance budgets (TARGET-UNMEASURED until S3/S5 measure on a named host):** gate-channel
+decision added latency p95 target < 5 ms local socket; exec spawn overhead target < 50 ms;
+http proxy added latency target < 10 ms excluding upstream. Each becomes measured-with-method
+(machine, date, harness, sample denominator) in its slice or stays labelled target — invariant 4.
+
+---
+
+## 14. Migration / reuse map vs current code
+
+SHIPPED = reuse as-is. TARGET = new code in the named slice. Nothing in the right column is
+claimed working today.
+
+| Concern | Existing (SHIPPED, file:line) | Cage use |
+|---|---|---|
+| MCP decision path | `HandleRPC` `mcp.go:786`; `handleRPC` `mcp.go:811` | `mcp.forward` calls `HandleRPC` in gate process (§3.2) |
+| Overload shed | `shedOverload` `mcp.go:793` (OP-E002) | reused; cage pre-gate sheds logged `CG-E501` |
+| Reputation | `ReputationDenied` `reputation.go:202`, call site `mcp.go:895` | reused for MCP args, exec argv, egress hosts (§3.3/§3.4) |
+| Kill-switch | `KillSwitchStore.Check` `lifecycle.go:379`, call site `mcp.go:927` | reused all channels |
+| Taint/provenance | `ProvenanceTracker` `provenance.go:32`; `observeTaint` `taint.go:41`; checks `mcp.go:1102–1123` | reused for exec join/check (§3.3); TARGET shared `decide()` extraction in S5 |
+| Credential resolution | `resolveCredential` `mcp.go:3366`; `SecretForBinding` `broker.go:567`; `SecretFor` (refuses sender-bound) `broker.go:527` | reused MCP-side; TARGET permit path for http (§3.4) |
+| Broker leases/exchange | `LeaseBroker` `broker.go:20`; `Issue` `:449`; `IssueWithBinding` `:454`; `IssueWithBindingExchanged` `:388`; session variants `:483`/`:494`; `Revoke` `:617`; `RevokeSystem` `:639` | reused; cage session-end revokes via `RevokeSystem` |
+| Sender binding kinds | `LeaseBindingDPoPThumbprint` `broker.go:63`; `LeaseBindingMTLSCertDigest` `:64`; closed kind set `:69–72` | reused for gate-held DPoP (§3.4) |
+| Mandate compile | `Mandate` `compile.go:22`; `Grant` `:83`; `CompileMandate` `:249`; `canonicalMandateDigest` `:1697`; strict keys `:1438` | TARGET additive `cage` section (§3.6) through same compile/digest |
+| Receipts | `appendDenialReceipt` `mcp.go:3602`; `appendDownstreamResult` `mcp.go:3464`; `rpcError` `:1699` | reused; TARGET `CG-E*` reason codes in same chain (§7) |
+| Steward/simulate | `BuildStewardReport` `steward.go:99`; `GenerateStewardDraft` `:173`; child `:222`; `SimulateReceipts` `simulate.go:102` | reused unchanged; cage widening (allowlist/egress) flows through steward draft+simulate, never a side door |
+| Gate construction | `LoadMCPWrapper` `mcp.go:2074`; `NewMCPWrapper` `:339` | cage-gate mode loads wrapper identically (§11) |
+| Bundle TTL/staleness | check at `mcp.go:911–921` | reused (§9) |
+| Confinement (ns, mounts, Landlock, seccomp, pid1, cgroups) | — | **TARGET-NOT-SHIPPED**, supervisor component (§2, §4, §8, §11) |
+| Gate socket, exec service, egress proxy, placeholders, shim, CI wrapper, embedded stub | — | **TARGET-NOT-SHIPPED** (§3, §5, §6) |
+
+No-claims discipline: this map is the only reuse claim. In particular, today's gate covers
+routed calls only (README:249–250); cage slices S3–S5 widen *routing* to shim/exec/http
+channels inside the cage — they do not retroactively cover hosts' pre-existing unrouted paths.
+
+---
+
+## 15. Open questions — defaults taken (decide, don't defer)
+
+| # | Question | Default taken in this design | Re-evaluate when |
+|---|---|---|---|
+| OQ1 | seccomp-notify phase | Phase 2 candidate (S8); Phase 1 classic filter only (§2.2, §10) | S8 mini-design; TOCTOU copy-args-first rule (S1) is entry condition |
+| OQ2 | loopback up? | lo DOWN default; up only if mandate `network.loopback_tcp=true` (agent↔agent localhost TCP), still no external route | task-suite evidence of a real localhost-TCP agent need |
+| OQ3 | DNS inside cage | none. Gate-resolved only (§3.4); `/etc/resolv.conf` masked | a task falsifier proves an agent *requires* in-cage resolution (e.g. mDNS) — then design a gate DNS channel, not a resolver hole |
+| OQ4 | UDP/QUIC egress | **deny Phase 1** (TCP channels only; QUIC/HTTP3 to allowlisted hosts fails closed and is labelled) | S8: gate UDP-associate over the socket with same allowlist/pinning rules |
+| OQ5 | git/ssh transports | via exec service only; `git https` prefers egress proxy; `ssh` binary allowlistable per mandate with masked host-key/identity stores (no agent ssh keys enter; auth via gate permit or none) | S4 task-suite evidence |
+| OQ6 | model-API egress | ordinary exact-host allowlisted destination through gate, injectable like any host; **no special lane** (deviation from S2 Anthropic shape, reasoned in ADR-CAGE-009) | never by special lane; mandate authoring guidance only |
+| OQ7 | clone3 / io_uring breaker risk | deny Phase 1 (§10); runtimes that hard-require them are a task-suite failure to be measured, not silently allowed | S1/S4 measurements; narrow flag-scoped exceptions by ADR supersession only |
+| OQ8 | go-landlock cgo? | §11 OPEN CHECK with invariant default (supervisor-only either way) | S0 trial build answers it |
+| OQ9 | macOS/Windows | later phases, same socket contract; no Phase 1 code paths pretend to them (probe P1 fails closed with `CG-E101 platform_unsupported` naming the platform) | S8 scoping docs per platform |
+| OQ10 | workspace_exec default | off (§4); mandate opt-in receipted at start | operator evidence from build workflows |
+
+---
+
+## 16. Alternatives considered + rejected
+
+| Alternative | Why rejected (trade-off that killed it) |
+|---|---|
+| gVisor (S1/S2) | Wrong form factor for a CLI-agent cage sized in-process with the gate (vision explicit non-goal: not competing with general sandbox/VM products); heavy runtime between agent and supervisor complicates stdio/pid1 semantics. Revisit only if kernel-namespace escapes on this host class are demonstrated. |
+| Firecracker microVM (S1) | VM product; vision-stated non-goal; boot/packaging weight destroys local-CLI ergonomics (C6). |
+| nsjail (S1) | Build dependencies + rootless use unclaimed by upstream (S1 grade: host-unverified); owning the setup in Go removes an unpinned external TCB. |
+| bwrap as runtime launcher | Works on this host (S1) but adds a binary dependency + license-verification burden (§11) and its minimal-bind completeness pitfall still has to be solved by *our* mount table. Kept as test oracle; exec-as-launcher is the named fallback (ADR-CAGE-003 trigger), not the default. |
+| In-process library embedding | Shares fate with the confined code (§6.3 falsifier); ptrace/memory access from agent to "supervisor" voids confinement-by-construction. Out of contract, stub must refuse the cage label. |
+| MCP-proxy-only (Envoy/Gravitee/SentinelGate shape, S2) | Adopted for the MCP channel design, rejected as whole-cage claim: mediation without confinement leaves shell/net/FS roads open; SentinelGate docs explicitly falsify that composition (S2). |
+| Relying on inner agent sandboxes (Codex/Claude built-ins) | Off-by-default / Bash-only in the Claude case (S2); modes vary by product version. Cage pins where configurable, depends never (§6.4). |
+| Landlock NET for egress control | Port-only, no IP/CIDR (S1) — cannot express metadata denial. Dead; netns is the control. |
+| Abstract-socket gate transport | Netns-scoped (S1): unreachable across the boundary it must cross. Dead. |
+| Agent-held short-lived tokens / DPoP keys in cage | Key-in-cage voids sender-binding (S2); bearer tokens in cage reintroduce ambient-secret exfil (C2). Gate-held keys + permits (§3.4/§5.2) instead. |
+| Shell-string exec with classification (classified-allow) | Operator decision 1 (allowlist-only Phase 1) + S2 Codex lesson that classification quality bounds safety; argv-only exact-prefix is auditable in a way string classification is not. Classified-allow is future work behind a new ADR, never a silent widening. |
+| Per-product adapters (one binding per agent vendor) | Operator decision 3 (universal surface). Adapters would fork the falsifier suites and the receipt vocabulary per product — the exact divergence the socket contract exists to prevent. |
+
+---
+
+## 17. Decision records (ADR entries, proposed-with-operator-decisions-noted)
+
+Format per invariant 8: context / decision / alternatives / consequences / confidence /
+re-evaluation trigger / reversibility. Status: operator Decisions from the vision header
+(2026-12-27) are **accepted**; design-added records are **proposed** until slice review.
+
+- **ADR-CAGE-001 (accepted, operator D1) Exec allowlist-only.** Binary allowlist + exact
+  argv-prefix, most-restrictive-wins; compound shell rejected; no shell invoked. *Two-way
+  door* (classified-allow can be added by superseding ADR with its own falsifiers).
+  Confidence: high (S2 Codex execpolicy precedent).
+- **ADR-CAGE-002 (proposed) Three-process topology.** Supervisor (cgo, secret-free) + gate
+  (existing core binary, cgo-free) + agent; internal control channel; gate decides, supervisor
+  executes exec. Alternatives: monolith (rejected §1.2/§11), supervisor-decides (rejected:
+  forks policy). *One-way-ish*: packaging shape; changing it later touches release artifacts.
+  Trigger: measured IPC/control-channel overhead breaking §13 budgets.
+- **ADR-CAGE-003 (proposed) Replicate confinement in Go; bwrap as test oracle.**
+  Alternatives §16. *Two-way door* until first release ships the dependency choice; trigger
+  in §11. Confidence: medium — S1 falsifiers decide.
+- **ADR-CAGE-004 (accepted, operator D2) Network deny-all except gate socket.** Empty netns;
+  lo down default (OQ2); DNS gate-resolved only (OQ3). *Two-way door* via mandate flags.
+- **ADR-CAGE-005 (accepted, operator D3) Universal surface, Linux-first.** One supervisor+
+  socket contract for CLI/CI/embedded; no per-product adapters; macOS/Windows later phases.
+  *One-way door* (contract ossifies once hosts embed against it) — hence this doc before code.
+- **ADR-CAGE-006 (accepted, operator D4) `agentid cage` binary/command first.** Thin cgo-free
+  launcher + companion supervisor (§11). Embedded stub follows behind same contract (S7).
+  *Two-way door.*
+- **ADR-CAGE-007 (proposed) Landlock = FS control; netns = network control; seccomp =
+  syscall-surface only.** Landlock NET + ABI12 ns permissions unused (dead on this host, S1).
+  *Two-way door* per platform once probed (P2), structure stable.
+- **ADR-CAGE-008 (proposed) Fail closed on probe/mandate-critical unavailability; no
+  BestEffort degrade of security-critical rules (landrun precedent, S1).** Degrade is allowed
+  only down the §8 labelled ladder. *Two-way door* in wording, one-way in effect (a silent
+  degrade shipped cannot be unshipped from auditor trust).
+- **ADR-CAGE-009 (proposed) Model API = ordinary egress destination.** S2 Anthropic guidance
+  (block all egress except model API) is inverted in form: cage blocks all egress except gate,
+  and the model API reaches the gate as one exact-host allowlisted entry among others.
+  Rationale: a special API lane would be a second road (violates C3's single-road design) and
+  a bare-domain exfil surface (S2 CVE-2026-54316). *Two-way door.*
+- **ADR-CAGE-010 (proposed) Gate-held sender keys; permits, not tokens, enter the cage.**
+  §3.4/§5.2. *One-way-ish* (once agents are built against permits, token-returning would be a
+  widening supersession requiring its own threat analysis).
+- **ADR-CAGE-011 (proposed) Full ro-root bind + overmount masks (not minimal binds).**
+  S1 ENOENT pitfall. *Two-way door* (mount table is data, oracle-diffed in tests).
+- **ADR-CAGE-012 (proposed) Enforce-only cage; no shadow-unconfined mode.** Shadow gate
+  *inside* a real cage remains available and labelled. *Two-way door* by ADR supersession only.
+- **ADR-CAGE-013 (proposed) Phase 1 receipts = gate-observed only; kernel-silent denials
+  labelled absent, seccomp-notify is Phase 2 candidate.** (§7 deviation from vision C4
+  wording, recorded, not hidden.) *Two-way door* (S8 can widen evidence).
+- **ADR-CAGE-014 (proposed) UDP/QUIC denied Phase 1.** OQ4. *Two-way door* (S8 associate).
+
+## 18. Cross-cutting sections
+
+- **Security:** §10 (checklist) + §2/§4/§5 controls. No external compliance attestation is
+  claimed by this design; receipt evidence is for the operator's own audit chain.
+- **Privacy:** receipts record shapes (hosts, counts, digests, names) — never bodies, never
+  env values, never credentials (invariants 39/40). Workspace content is never inspected by
+  cage components. Gate-held placeholder digests are not secrets but are treated as
+  sensitive-shape metadata and kept out of operator-facing logs beyond counts.
+- **Observability:** gate metrics reuse existing decision/latency recording (`handleRPC`
+  defer block, `mcp.go:829–864`); cage adds per-channel counters + `CG-E*` reason-code
+  histograms; supervisor emits only lifecycle shapes. No new telemetry leaves the host.
+- **Cost:** per-cage steady cost = 3 processes + namespaces (no VM). Capacity math that picks
+  architecture (invariant 4): at an *assumed* (TARGET-UNMEASURED, S1 to measure) ~30–80 MiB
+  idle per cage tree, 100 concurrent cages ≈ 3–8 GiB — acceptable on a dev host, the reason
+  Phase 1 is per-host-process scaling (§12 S7) and a multiplexed multi-cage gate is a later
+  optimization only if S3 measurements demand it. No per-call external cost exists; DNS/TLS
+  costs are the upstream's.
+- **Compliance posture:** evidence chain inherits existing receipt/anchor limitations
+  (LIMITATIONS top entries); cage adds no new external trust root and claims none.
+- **Scaling path:** 1 cage ≪ N cages on one host (gate per cage Phase 1 → shared gate only on
+  measured need) ≪ fleets (CI ephemeral runners are the fleet unit, §6.2). Failure math at
+  fleet scale is the CI provider's; per-cage blast radius stays one tree (§10).
+- **Rollout + criteria + kill (cross-ref §12):** success = S1–S7 exit criteria green on this
+  host class incl. task suite (C6), claims gate green on new copy, no SHIPPED label changes
+  without falsifiers. Kill criteria for the *slice approach*: any slice whose escape suite
+  passes only with inner sandboxes enabled (§6.4), or supervisor-death falsifier failing
+  (§2.4) without the death-fd supersession proving out — stop, supersede ADR, redesign that
+  slice. Revert path: cage is additive (new binary/modes/sections); absence of companion
+  binary = old behaviour (unrouted, labelled) — rollback is removing the binding, minutes-fast,
+  and receipts already issued remain verifiable offline.
+
+## 19. Today / target honesty split (summary table)
+
+| Claim surface | Today (SHIPPED) | With cage Phase 1 (TARGET) |
+|---|---|---|
+| MCP calls via gate | checked + receipted (`mcp.go:811`) | unchanged + shim/ipc wiring inside cage |
+| Shell | ungated outside gate | exec service only, allowlist+receipts (§3.3) |
+| Network | direct egress possible | empty netns; gate proxy only (§3.4) |
+| FS | anywhere process can write | workspace rw, rest ro/masked (§4) |
+| Credentials | routed-tool leases only; agent env ambient | scrubbed env, placeholders, gate-held keys (§5) |
+| Evidence | gate verdicts | + exec/http/credential/cage-start shapes; kernel denials absent-labelled (§7) |
+| Platforms | host-general gate | Linux cage; macOS/Windows later (§15 OQ9) |
+
+## Appendix A. Vision trace (every vision element lands or is labelled)
+
+| Vision element | Lands in | Status note |
+|---|---|---|
+| C1 capability ≤ authority | §2, §4, §10 | TARGET |
+| C2 no ambient secrets | §5 | TARGET; workspace-secret residual labelled §5.1 |
+| C3 every effect crosses gate | §3 (single socket), §6.4 shim honesty | scoped: unshimmed in-cage MCP = confined-unreceipted, labelled §3.2 |
+| C4 denials are evidence | §7 | **partial Phase 1** (kernel-silent labelled); deviation recorded ADR-CAGE-013 |
+| C5 worst case bounded | §2, §10 | TARGET; within-mandate misuse out of scope per vision threat model |
+| C6 useful work completes | §12/§13 task suite per slice | falsifier-gated |
+| L0–L2 | §1.3, §14 | SHIPPED, reused |
+| L3–L4 | §2–§6 | TARGET-NOT-SHIPPED |
+| L5 | §7 | gate SHIPPED; cage partial |
+| Decisions D1–D4 (2026-12-27) | ADR-CAGE-001/004/005/006, §3.3, §6, §11 | accepted, not relitigated |
+| Threat model bounded/not-solved | §10 carry-over | unchanged |
+| Phasing Linux→surfaces→mac/win | §12 S0–S8 | S8 candidates labelled |
+| Effect-surface matrix | §1.3 | each row mapped |
+| gVisor/Firecracker non-goal | §16 | rejected with reasons |
+| Hero framing (shipped vs vision) | §0.3, §19 | shipped headline unchanged; cage never merged into it until slices ship |
+
+No vision element is omitted; C4's Phase-1 partiality and C3's shim scope are the two
+labelled narrowings, both with falsifiers and Phase-2 paths.
+
+## Appendix B. Sources and evidence grades
+
+- Vision/limitations/README/code: read directly this session; file:line cited inline (§14 map
+  is the load-bearing reuse evidence).
+- (S1) Linux primitives: **host-verified** on kernel 6.8/ABI4 host per parent-verified scout
+  summary (userns OK; netns needs userns-first, lo DOWN; bwrap 0.6.1 full-bind works,
+  minimal-bind ENOENT; systemd-run --user --scope works; cgroup delegation memory+pids only,
+  no cpu). Used for §2/§4/§8/ADR-CAGE-003/007/011. Re-verification burden: S0 probe suite must
+  reproduce these on the build host before S1 exits (invariant 41 inner loop).
+- (S2) Precedents: **primary-source scout summaries** (Codex sandbox/execpolicy split;
+  Claude+srt whole-process wrap shape; placeholder-injection family; GitHub Actions OIDC;
+  Envoy/Gravitee MCP proxies + SentinelGate falsification; Anthropic containment guidance;
+  CVE-2026-54316 bare-domain lesson). Used for patterns, never as shipped-behaviour claims.
+- OPEN CHECK (go-landlock cgo shape): upstream fetch timed out during writing; default in
+  §11/OQ8, answer due at S0 exit.
+- Claims vocabulary: `scripts/check-claims.sh` R1–R9 read directly; this doc avoids the banned
+  absolute forms accordingly. A claims-gate PASS would show vocabulary compliance only, not
+  honesty proof (script's own note, line 108).
+
+## Appendix C. Self-audit residuals (design-agent checklist, honestly deferring only the unknowable)
+
+- Trade-offs named per load-bearing choice (§16, ADRs) ✓; quantified NFRs are labelled
+  TARGET-UNMEASURED rather than invented measurements (§13) — residual: S3/S5 must measure.
+- Failure rows consistent with durability: §9 refuses-or-labels every row; no row contradicts
+  §7's partial-evidence honesty ✓.
+- Measurement integrity: verdict parity falsifier (§3.2), production-weighting caveat (§13) ✓.
+- Reversibility labels on all ADRs (§17) ✓; criteria/baselines/dates: slice exits are
+  falsifier-based; calendar dates are deliberately absent (host-probe-dependent) — owner =
+  implementing slice owner per §12, next evidence = S0 probe report.
+- Persona/scenario trace: §0.3 segment + Appendix A ✓. Cost arithmetic recomputed from
+  labelled assumptions (§18), not measurements — flagged as such.
+- Present-tense re-verification: reuse lines read from code this session (§14); cage labels
+  TARGET throughout ✓.
+- Unresolved-by-design (not deferrable-feasible): go-landlock cgo fact (S0), pidns-collapse
+  invariant on this host (§2.4/S6), clone3/io_uring runtime breakage (OQ7) — each has a
+  named slice falsifier that resolves it before dependent code ships. Nothing feasible is
+  skipped; anything the falsifier breaks triggers ADR supersession, not a silent label change.

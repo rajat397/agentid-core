@@ -156,6 +156,16 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   reputation, steward, alerts now listed shipped; cage labelled
   TARGET not shipped). No capability or claim-scope change;
   claims gate green on the new copy.
+- Cage exhaustive design written 2026-12-29 (`docs/architecture/cage-design.md`,
+  1096 lines, design-agent synthesis over two scout lanes with
+  primary-source evidence + this-host positive controls: kernel 6.8 /
+  Landlock ABI4 / rootless userns verified): supervisor lifecycle,
+  gate-socket protocol (mcp.forward/exec/http/credential channels),
+  FS jail, credential mediation, CLI/CI/embedded bindings, failure
+  table, escape checklist, cgo isolation (separate supervisor binary),
+  slices S0–S8 with falsifiers. **Design only — nothing cage-related
+  is shipped.** Open checks carried in-doc: go-landlock cgo shape,
+  pidns-collapse falsifier-gated in S6, perf TARGET-UNMEASURED.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

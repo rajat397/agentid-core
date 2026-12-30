@@ -288,3 +288,30 @@ declared, not per-call enforced context today).
   adapters), Linux Phase-1 proof behind that contract.
 - Next move: design-agent spec for cage Phase 1 (supervisor +
   confinement primitives + gate socket + exec service) against v2.
+
+## Current task — v2 cage exhaustive design (2026-12-29)
+
+- Task: exhaustive implementation design for the v2 north star
+  (docs/vision/v2-cage-confinement.md), first-principles-led.
+  Lanes: S1 Linux confinement primitives (scout-researcher,
+  read-only, Firecrawl/web) || S2 agent sandbox products +
+  universal surfaces (scout-researcher, read-only) -> design-agent
+  synthesis (single write: docs/architecture/cage-design.md) ->
+  parent verification -> adversarial-reviewer (read-only).
+- Decisions already approved (v2 header): allowlist-only exec,
+  deny-all egress except gate socket, cage binary first, universal
+  surface across CLI/CI/embedded hosts (no per-product adapters),
+  Linux Phase-1 proof.
+- Graded objectives: moonshot = full L3+L4 design (supervisor,
+  gate socket, exec service, egress proxy, FS jail, evidence);
+  attainable = Phase-1 Linux vertical slices with escape+task
+  falsifiers; publishable-null = rigorous "cannot confine X because
+  Y" boundaries per surface/platform (labelled, not hidden).
+- Kill criteria for design claims: any primitive claim without a
+  public source or local positive control (bubblewrap/landlock
+  smoke on this host) is dead-on-arrival in the design.
+- Next move: dispatch S1+S2 scout lanes in parallel.
+- Design landed: docs/architecture/cage-design.md (1096 lines).
+  Parent-verified reuse symbols at cited lines. Next: adversarial
+  review of the design, then operator go/no-go on slice S0
+  (host-probe spike: landlock enforce + userns cage smoke).
