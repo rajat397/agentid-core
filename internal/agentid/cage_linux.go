@@ -1,0 +1,679 @@
+//go:build linux
+
+package agentid
+
+// Cage supervisor mechanism (Linux): supervisor spawns a bootstrap
+// child (user+mount+net+ipc+uts+cgroup namespaces via cloneflags),
+// which joins the cgroup (step 2), sets up mounts (§4), then
+// fork-execs the pid1 shim into a fresh pid namespace. The shim
+// remounts /proc, applies Landlock + seccomp, and forks the agent.
+// See cage-design.md §2.2/§20.15 actor order.
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+)
+
+const cageInfraExit = 125
+
+func cageBinPath(spec CageSpec) string {
+	if spec.BinPath != "" {
+		return spec.BinPath
+	}
+	p, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return p
+}
+
+func cageIsTestBinary(binPath string) bool {
+	return strings.HasSuffix(binPath, ".test")
+}
+
+func cageEntryArgs(kind, testName string, testMode bool) []string {
+	if testMode {
+		return []string{"-test.run=^" + testName + "$", "-test.v=false"}
+	}
+	return []string{kind}
+}
+
+func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
+	if len(spec.AgentArgv) == 0 {
+		return 0, &CageError{"CG-E108", "agent argv empty"}
+	}
+	wsAbs, err := filepath.Abs(spec.Workspace)
+	if err != nil {
+		return 0, &CageError{"CG-E108", fmt.Sprintf("workspace: %v", err)}
+	}
+	if st, err := os.Stat(wsAbs); err != nil || !st.IsDir() {
+		return 0, &CageError{"CG-E108", fmt.Sprintf("workspace %s not a directory", wsAbs)}
+	}
+	spec.Workspace = wsAbs
+
+	binPath := cageBinPath(spec)
+	if binPath == "" {
+		return 0, &CageError{"CG-E101", "cannot locate own executable for bootstrap re-exec"}
+	}
+	testMode := cageIsTestBinary(binPath)
+
+	specJSON, err := cageSpecJSON(spec)
+	if err != nil {
+		return 0, &CageError{"CG-E108", err.Error()}
+	}
+	env := append(CageScrubEnv(cageHostEnv(spec), spec.EnvAllow),
+		envCageSpec+"="+specJSON,
+		envCageBootstrap+"=1")
+	if testMode {
+		env = append(env, envCageTestMode+"=1")
+	}
+
+	stdout := spec.Stdout
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	stderr := spec.Stderr
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	stdin := spec.Stdin
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+
+	// Bootstrap stderr goes through a pipe so CAGE_FAIL markers can
+	// be parsed into CageErrors while still forwarded verbatim.
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return 0, &CageError{"CG-E108", fmt.Sprintf("pipe: %v", err)}
+	}
+	failCh := make(chan *CageError, 1)
+	doneCh := make(chan struct{})
+	go func() {
+		defer close(doneCh)
+		r := bufio.NewReader(pr)
+		for {
+			line, err := r.ReadString('\n')
+			if line != "" {
+				io.WriteString(stderr, line)
+				if strings.HasPrefix(line, "CAGE_FAIL code=") {
+					rest := strings.TrimPrefix(line, "CAGE_FAIL code=")
+					code, msg, _ := strings.Cut(rest, " ")
+					select {
+					case failCh <- &CageError{strings.TrimSpace(code), strings.TrimSpace(msg)}:
+					default:
+					}
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	cmd := exec.Command(binPath, cageEntryArgs("__cage-bootstrap", "TestCageBootstrapEntry", testMode)...)
+	cmd.Env = env
+	cmd.Stdin = stdin
+	cmd.Stdout = stdout
+	cmd.Stderr = pw
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWNET |
+			unix.CLONE_NEWIPC | unix.CLONE_NEWUTS | unix.CLONE_NEWCGROUP,
+		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+		Setpgid:     true,
+		Pdeathsig:   syscall.SIGKILL,
+	}
+	if err := cmd.Start(); err != nil {
+		pw.Close()
+		pr.Close()
+		<-doneCh
+		eno := errnoOf(err)
+		if eno == int(unix.EPERM) || eno == int(unix.EINVAL) {
+			return 0, &CageError{"CG-E101", fmt.Sprintf("userns spawn refused (errno %d): %v", eno, err)}
+		}
+		return 0, &CageError{"CG-E101", fmt.Sprintf("bootstrap spawn failed: %v", err)}
+	}
+	pw.Close()
+
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+
+	var waitErr error
+	select {
+	case <-ctx.Done():
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		waitErr = <-waitCh
+		_ = waitErr
+		pr.Close()
+		<-doneCh
+		return cageInfraExit, fmt.Errorf("cage cancelled: %w", ctx.Err())
+	case waitErr = <-waitCh:
+	}
+	pr.Close()
+	<-doneCh
+
+	select {
+	case ce := <-failCh:
+		return cageInfraExit, ce
+	default:
+	}
+	if waitErr != nil {
+		var ee *exec.ExitError
+		if errors.As(waitErr, &ee) {
+			if ws, ok := ee.ProcessState.Sys().(syscall.WaitStatus); ok {
+				if ws.Signaled() {
+					return 128 + int(ws.Signal()), nil
+				}
+				return ws.ExitStatus(), nil
+			}
+		}
+		return cageInfraExit, &CageError{"CG-E108", fmt.Sprintf("bootstrap wait: %v", waitErr)}
+	}
+	if cmd.ProcessState != nil {
+		if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok {
+			return ws.ExitStatus(), nil
+		}
+	}
+	return 0, nil
+}
+
+// --- bootstrap --------------------------------------------------------------
+
+func cageBootstrapMain() int {
+	spec, err := cageParseSpec()
+	if err != nil {
+		cageFail("CG-E108", "%s", err)
+		return cageInfraExit
+	}
+	// Actor step 2: cgroup join BEFORE any mount work (§20.15).
+	cleanup, cgErr := cageJoinCgroup(spec)
+	if cgErr != nil {
+		if spec.RequireLimits {
+			cageFail("CG-E104", "cgroup delegation refused: %v", cgErr)
+			return cageInfraExit
+		}
+		fmt.Fprintf(os.Stderr, "CAGE_DEGRADE rung=none reason=cgroup-unwritable err=%v\n", cgErr)
+	} else {
+		defer cleanup()
+	}
+	// Open binary fds BEFORE cover mounts (/tmp, /home, /run tmpfs
+	// hides e.g. go-build test binaries): staged binds source from
+	// /proc/self/fd, unaffected by overmounts.
+	selfPath, _ := os.Executable()
+	var selfFd, agentFd *os.File
+	if selfPath != "" && cagePathCovered(selfPath) {
+		if f, err := os.Open(selfPath); err == nil {
+			selfFd = f
+			defer f.Close()
+		}
+	}
+	if len(spec.AgentArgv) > 0 && cagePathCovered(spec.AgentArgv[0]) {
+		if f, err := os.Open(spec.AgentArgv[0]); err == nil {
+			agentFd = f
+			defer f.Close()
+		}
+	}
+	// Workspace dir fd pre-mounts: the bind source must survive
+	// tmpfs overmounts of its own path (workspaces under /tmp).
+	var wsFd *os.File
+	if f, err := os.Open(spec.Workspace); err == nil {
+		wsFd = f
+		defer f.Close()
+	}
+	// Actor step 3: binds + tmpfs masks (§4).
+	stageBin, stageAgent, err := cageSetupMounts(spec, selfFd, agentFd, wsFd)
+	if err != nil {
+		cageFail("CG-E108", "%v", err)
+		return cageInfraExit
+	}
+	// Actor step 5: fork into pidns; the shim (still our binary)
+	// becomes pid1 and remounts /proc in its own entry path.
+	testMode := os.Getenv(envCageTestMode) == "1"
+	binPath, err := os.Executable()
+	if err != nil {
+		cageFail("CG-E108", "executable: %v", err)
+		return cageInfraExit
+	}
+	shimPath := binPath
+	if stageBin != "" {
+		shimPath = stageBin
+	}
+	cmd := exec.Command(shimPath, cageEntryArgs("__cage-shim", "TestCageShimEntry", testMode)...)
+	cmd.Env = append(os.Environ(), envCageShim+"=1")
+	if stageAgent != "" {
+		cmd.Env = append(cmd.Env, envCageAgentBin+"="+stageAgent)
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWPID}
+	if err := cmd.Start(); err != nil {
+		cageFail("CG-E108", "pidns fork (shim spawn): %v", err)
+		return cageInfraExit
+	}
+	err = cmd.Wait()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			if ws, ok := ee.ProcessState.Sys().(syscall.WaitStatus); ok {
+				if ws.Signaled() {
+					return 128 + int(ws.Signal())
+				}
+				return ws.ExitStatus()
+			}
+		}
+		cageFail("CG-E108", "shim wait: %v", err)
+		return cageInfraExit
+	}
+	return 0
+}
+
+func cageJoinCgroup(spec cageBootstrapSpec) (func(), error) {
+	base := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice", spec.HostUID)
+	dir := filepath.Join(base, fmt.Sprintf("agentid-%d", os.Getpid()))
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return nil, err
+	}
+	cleanup := func() {
+		// Move self back to the parent cgroup, then rmdir best-effort.
+		_ = os.WriteFile(filepath.Join(base, "cgroup.procs"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+		_ = os.Remove(dir)
+	}
+	for name, val := range map[string]string{"memory.max": "536870912", "pids.max": "1024"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(val), 0o600); err != nil {
+			_ = os.Remove(dir)
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		_ = os.Remove(dir)
+		return nil, fmt.Errorf("cgroup.procs: %w", err)
+	}
+	return cleanup, nil
+}
+
+func cageMount(src, tgt, fstype string, flags uintptr, data string) error {
+	if err := unix.Mount(src, tgt, fstype, flags, data); err != nil {
+		return fmt.Errorf("mount %s on %s: %w", src, tgt, err)
+	}
+	return nil
+}
+
+func cageBindEmptyFile(tgt string) error {
+	return cageMount("/dev/null", tgt, "", unix.MS_BIND, "")
+}
+
+func cagePathCovered(p string) bool {
+	return strings.HasPrefix(p, "/tmp/") || strings.HasPrefix(p, "/home/") || strings.HasPrefix(p, "/run/")
+}
+
+func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (string, string, error) {
+	const (
+		priv    = unix.MS_REC | unix.MS_PRIVATE
+		bindRec = unix.MS_BIND | unix.MS_REC
+		roRec   = unix.MS_REMOUNT | unix.MS_BIND | unix.MS_REC | unix.MS_RDONLY
+	)
+	if err := cageMount("", "/", "", priv, ""); err != nil {
+		return "", "", err
+	}
+	if err := cageMount("/", "/", "", bindRec, ""); err != nil {
+		return "", "", err
+	}
+	if err := cageMount("/", "/", "", roRec, ""); err != nil {
+		return "", "", err
+	}
+	// /tmp tmpfs (scratch dies with cage).
+	if err := cageMount("tmpfs", "/tmp", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "size=256m"); err != nil {
+		return "", "", err
+	}
+	// /home tmpfs → cage home at /home/cage (host home invisible).
+	if err := cageMount("tmpfs", "/home", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=755"); err != nil {
+		return "", "", err
+	}
+	if err := os.MkdirAll("/home/cage", 0o700); err != nil {
+		return "", "", fmt.Errorf("mkdir /home/cage: %w", err)
+	}
+	// /run tmpfs → /run/agentid (only gate.sock will live here, S3).
+	if err := cageMount("tmpfs", "/run", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=755"); err != nil {
+		return "", "", err
+	}
+	if err := os.MkdirAll("/run/agentid", 0o700); err != nil {
+		return "", "", fmt.Errorf("mkdir /run/agentid: %w", err)
+	}
+	// Stage binaries whose host paths the cover tmpfs mounts hide
+	// (e.g. go-build test binaries under /tmp): bind from the
+	// pre-opened fds via /proc/self/fd.
+	stageBin, stageAgent := "", ""
+	stageOne := func(fd *os.File, dst string) (string, error) {
+		if fd == nil {
+			return "", nil
+		}
+		f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o755)
+		if err != nil {
+			return "", fmt.Errorf("stage create %s: %w", dst, err)
+		}
+		f.Close()
+		if err := cageMount(fmt.Sprintf("/proc/self/fd/%d", fd.Fd()), dst, "", unix.MS_BIND, ""); err != nil {
+			return "", err
+		}
+		return dst, nil
+	}
+	var stageErr error
+	if stageBin, stageErr = stageOne(selfFd, "/run/agentid/.cage-bin"); stageErr != nil {
+		return "", "", stageErr
+	}
+	if stageAgent, stageErr = stageOne(agentFd, "/run/agentid/.cage-agent"); stageErr != nil {
+		return "", "", stageErr
+	}
+	// /dev tmpfs with minimal nodes. mknod of device nodes is
+	// refused in userns on this host (measured S1; AppArmor/kernel
+	// policy), so host nodes are bind-mounted via a staging mount
+	// (the bubblewrap approach) captured before the tmpfs overmount.
+	// Stage each host node file (binding the whole /dev mount is
+	// refused on locked mounts; per-node binds work — measured).
+	// Stage binds stay mounted under /run tmpfs (locked mounts
+	// cannot be unmounted in userns); they expose only the same
+	// device nodes the cage /dev already carries.
+	stage := "/run/agentid/.devstage"
+	if err := os.MkdirAll(stage, 0o700); err != nil {
+		return "", "", fmt.Errorf("mkdir staging dev: %w", err)
+	}
+	devNodes := []string{"null", "zero", "full", "random", "urandom", "tty"}
+	for _, name := range devNodes {
+		src := "/dev/" + name
+		dst := filepath.Join(stage, name)
+		f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o666)
+		if err != nil {
+			return "", "", fmt.Errorf("create stage %s: %w", dst, err)
+		}
+		f.Close()
+		if err := cageMount(src, dst, "", unix.MS_BIND, ""); err != nil {
+			return "", "", err
+		}
+	}
+	if err := cageMount("tmpfs", "/dev", "tmpfs", unix.MS_NOSUID|unix.MS_STRICTATIME, "mode=755"); err != nil {
+		return "", "", err
+	}
+	if err := os.MkdirAll("/dev/pts", 0o755); err != nil {
+		return "", "", fmt.Errorf("mkdir /dev/pts: %w", err)
+	}
+	if err := cageMount("devpts", "/dev/pts", "devpts", 0, "gid=0,ptmxmode=0666"); err != nil {
+		return "", "", err
+	}
+	for _, name := range devNodes {
+		tgt := "/dev/" + name
+		f, err := os.OpenFile(tgt, os.O_CREATE|os.O_WRONLY, 0o666)
+		if err != nil {
+			return "", "", fmt.Errorf("create mountpoint %s: %w", tgt, err)
+		}
+		f.Close()
+		if err := cageMount(filepath.Join(stage, name), tgt, "", unix.MS_BIND, ""); err != nil {
+			return "", "", err
+		}
+	}
+	if err := os.Symlink("pts/ptmx", "/dev/ptmx"); err != nil {
+		return "", "", fmt.Errorf("symlink /dev/ptmx: %w", err)
+	}
+	// Default file masks + empty resolv.conf (absent paths skipped).
+	for _, f := range append([]string{"/etc/resolv.conf"}, spec.MaskFiles...) {
+		if st, err := os.Stat(f); err == nil && !st.IsDir() {
+			if err := cageBindEmptyFile(f); err != nil {
+				return "", "", err
+			}
+		}
+	}
+	// Spec mask dirs: tmpfs empty overmount where the dir exists.
+	for _, d := range spec.MaskDirs {
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			if err := cageMount("tmpfs", d, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=700"); err != nil {
+				return "", "", err
+			}
+		}
+	}
+	// Workspace rw bind at its host path (recreate parents inside
+	// tmpfs mounts where needed, e.g. workspaces under /tmp or /home).
+	if err := os.MkdirAll(spec.Workspace, 0o755); err != nil {
+		return "", "", fmt.Errorf("workspace target %s: %w", spec.Workspace, err)
+	}
+	wsSource := spec.Workspace
+	if wsFd != nil {
+		wsSource = fmt.Sprintf("/proc/self/fd/%d", wsFd.Fd())
+	}
+	if err := cageMount(wsSource, spec.Workspace, "", unix.MS_BIND, ""); err != nil {
+		return "", "", err
+	}
+	remount := uintptr(unix.MS_REMOUNT | unix.MS_BIND)
+	if !spec.WorkspaceExec {
+		remount |= unix.MS_NOEXEC
+	}
+	if err := cageMount(spec.Workspace, spec.Workspace, "", remount, ""); err != nil {
+		return "", "", err
+	}
+	return stageBin, stageAgent, nil
+}
+
+// --- shim (pid1) --------------------------------------------------------------
+
+func cageShimMain() int {
+	// Death backstop (§2.4): if the bootstrap/supervisor chain dies,
+	// SIGKILL pid1 → kernel collapses the pid namespace.
+	_ = unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(syscall.SIGKILL), 0, 0, 0)
+	spec, err := cageParseSpec()
+	if err != nil {
+		cageFail("CG-E108", "%s", err)
+		return cageInfraExit
+	}
+	// Actor step 5 (pidns already entered via cloneflags at fork):
+	// fresh procfs for THIS pidns before seccomp denies mount.
+	if err := unix.Mount("proc", "/proc", "proc", 0, "hidepid=2"); err != nil {
+		cageFail("CG-E108", "proc remount: %v", err)
+		return cageInfraExit
+	}
+	// Actor step 6: Landlock (irreversible; inherited across exec).
+	if err := cageLandlockRestrict(spec); err != nil {
+		cageFail("CG-E102", "%v", err)
+		return cageInfraExit
+	}
+	// Actor step 7: seccomp (nr/args only, never path policy).
+	if err := cageSeccompInstall(); err != nil {
+		cageFail("CG-E103", "%v", err)
+		return cageInfraExit
+	}
+	// Actor step 8: dumpable=0.
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		cageFail("CG-E103", "set dumpable=0: %v", err)
+		return cageInfraExit
+	}
+	// Fork the agent with the scrubbed env (internals stripped).
+	agentEnv := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, cageInternalPfx) {
+			agentEnv = append(agentEnv, kv)
+		}
+	}
+	agentPath := spec.AgentArgv[0]
+	if staged := os.Getenv(envCageAgentBin); staged != "" {
+		agentPath = staged
+	}
+	cmd := exec.Command(agentPath, spec.AgentArgv[1:]...)
+	cmd.Dir = spec.Workspace
+	cmd.Env = agentEnv
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		cageFail("CG-E108", "agent exec: %v", err)
+		return cageInfraExit
+	}
+	agentPid := cmd.Process.Pid
+	// Reap everything: the agent plus all adopted orphans. Exit with
+	// the agent's status once the agent is reaped (kernel SIGKILLs
+	// remaining pidns members when pid1 exits, §2.4 primary).
+	for {
+		var ws syscall.WaitStatus
+		var ru syscall.Rusage
+		pid, err := syscall.Wait4(-1, &ws, 0, &ru)
+		if err == syscall.ECHILD {
+			return cageInfraExit
+		}
+		if err != nil {
+			continue
+		}
+		if pid == agentPid {
+			if ws.Signaled() {
+				return 128 + int(ws.Signal())
+			}
+			return ws.ExitStatus()
+		}
+	}
+}
+
+func cageLandlockRestrict(spec cageBootstrapSpec) error {
+	// Landlock ABI4 has no WRITE_DIR bit: directory creation rights
+	// are the MAKE_* bits on the parent (measured against x/sys
+	// constants + kernel ABI4 at S0/S1).
+	const (
+		exec_  = unix.LANDLOCK_ACCESS_FS_EXECUTE
+		wrFile = unix.LANDLOCK_ACCESS_FS_WRITE_FILE
+		rdFile = unix.LANDLOCK_ACCESS_FS_READ_FILE
+		rdDir  = unix.LANDLOCK_ACCESS_FS_READ_DIR
+		rmDir  = unix.LANDLOCK_ACCESS_FS_REMOVE_DIR
+		rmFile = unix.LANDLOCK_ACCESS_FS_REMOVE_FILE
+		mkReg  = unix.LANDLOCK_ACCESS_FS_MAKE_REG
+		mkDir  = unix.LANDLOCK_ACCESS_FS_MAKE_DIR
+		mkSym  = unix.LANDLOCK_ACCESS_FS_MAKE_SYM
+		mkFifo = unix.LANDLOCK_ACCESS_FS_MAKE_FIFO
+		mkSock = unix.LANDLOCK_ACCESS_FS_MAKE_SOCK
+		trunc  = unix.LANDLOCK_ACCESS_FS_TRUNCATE
+	)
+	handled := uint64(exec_ | wrFile | rdFile | rdDir | rmDir | rmFile | mkReg | mkDir | mkSym | mkFifo | mkSock | trunc)
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: handled}
+	fdU, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET,
+		uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr), 0)
+	if errno != 0 {
+		return fmt.Errorf("landlock_create_ruleset errno=%d", int(errno))
+	}
+	fd := int(fdU)
+	defer unix.Close(fd)
+	addRule := func(mask uint64, path string) error {
+		dirFd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return fmt.Errorf("open %s: %w", path, err)
+		}
+		defer unix.Close(dirFd)
+		beneath := unix.LandlockPathBeneathAttr{Allowed_access: mask, Parent_fd: int32(dirFd)}
+		if _, _, errno := unix.Syscall(unix.SYS_LANDLOCK_ADD_RULE, uintptr(fd),
+			unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&beneath))); errno != 0 {
+			return fmt.Errorf("landlock_add_rule %s errno=%d", path, int(errno))
+		}
+		return nil
+	}
+	wsMask := uint64(rdFile | rdDir | wrFile | rmDir | rmFile | mkReg | mkDir | mkSym | mkFifo | mkSock | trunc)
+	if spec.WorkspaceExec {
+		wsMask |= exec_
+	}
+	rules := []struct {
+		mask uint64
+		path string
+	}{
+		{exec_ | rdFile | rdDir, "/"},
+		{wsMask, spec.Workspace},
+		{wsMask &^ exec_, "/tmp"},
+		{wsMask &^ exec_, "/home/cage"},
+	}
+	for _, r := range rules {
+		if err := addRule(r.mask, r.path); err != nil {
+			return err
+		}
+	}
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return fmt.Errorf("no_new_privs: %w", err)
+	}
+	if _, _, errno := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, uintptr(fd), 0, 0); errno != 0 {
+		return fmt.Errorf("landlock_restrict_self errno=%d", int(errno))
+	}
+	return nil
+}
+
+// cageSeccompInstall installs the S1 classic-BPF deny filter:
+// syscall-surface limiter only (never path policy, §2.2). Denies
+// mount/namespace/ptrace/io_uring/bpf/perf/module/key escapes and
+// clone with namespace flags. clone3 is ALLOWED (measured S1
+// deviation from §20.15's deny-outright: glibc pthread_create uses
+// clone3 and classic BPF cannot dereference clone_args to filter
+// its flags; nested namespaces inherit this filter + Landlock +
+// mounts, so clone3 cannot escape the cage — errata in design).
+// The arch field MUST be loaded before comparison (A starts
+// zeroed — S0 spike lesson).
+func cageSeccompInstall() error {
+	var archConst uint32
+	switch runtime.GOARCH {
+	case "amd64":
+		archConst = 0xC000003E // AUDIT_ARCH_X86_64
+	case "arm64":
+		archConst = 0xC00000B7 // AUDIT_ARCH_AARCH64
+	default:
+		return fmt.Errorf("unsupported arch %s", runtime.GOARCH)
+	}
+	deny := []uintptr{
+		unix.SYS_MOUNT, unix.SYS_UMOUNT2, unix.SYS_PIVOT_ROOT,
+		unix.SYS_MOVE_MOUNT, unix.SYS_OPEN_TREE, unix.SYS_FSOPEN, unix.SYS_FSMOUNT,
+		unix.SYS_UNSHARE, unix.SYS_SETNS,
+		unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV,
+		unix.SYS_BPF, unix.SYS_IO_URING_SETUP, unix.SYS_PERF_EVENT_OPEN,
+		unix.SYS_OPEN_BY_HANDLE_AT,
+		unix.SYS_ADD_KEY, unix.SYS_KEYCTL, unix.SYS_REQUEST_KEY,
+		unix.SYS_KEXEC_LOAD, unix.SYS_INIT_MODULE, unix.SYS_FINIT_MODULE,
+		unix.SYS_DELETE_MODULE, unix.SYS_SWAPON, unix.SYS_SWAPOFF, unix.SYS_REBOOT,
+	}
+	const (
+		bpfJumpJeq  = 0x15
+		bpfJumpJset = 0x45
+		bpfLdAbs    = 0x20
+		bpfRet      = 0x06
+	)
+	eprem := uint32(unix.SECCOMP_RET_ERRNO | unix.EPERM)
+	allow := uint32(unix.SECCOMP_RET_ALLOW)
+	nDeny := len(deny)
+	// Layout: 0 LD arch; 1 JEQ arch; 2 RET ERRNO; 3 LD nr;
+	// 4..4+nDeny-1 JEQ deny; then JEQ clone; LD arg0lo; JSET mask;
+	// RET ALLOW; RET ERRNO.
+	iJEQClone := 4 + nDeny
+	iLDArg := iJEQClone + 1
+	iJSET := iLDArg + 1
+	iAllow := iJSET + 1
+	iErrno := iAllow + 1
+	ins := make([]unix.SockFilter, 0, iErrno+1)
+	add := func(sf unix.SockFilter) { ins = append(ins, sf) }
+	add(unix.SockFilter{Code: bpfLdAbs, K: 4})
+	add(unix.SockFilter{Code: bpfJumpJeq, Jt: 1, Jf: 0, K: archConst})
+	add(unix.SockFilter{Code: bpfRet, K: eprem})
+	add(unix.SockFilter{Code: bpfLdAbs, K: 0})
+	for _, nr := range deny {
+		idx := len(ins)
+		add(unix.SockFilter{Code: bpfJumpJeq, Jt: uint8(iErrno - idx - 1), Jf: 0, K: uint32(nr)})
+	}
+	add(unix.SockFilter{Code: bpfJumpJeq, Jt: 0, Jf: 1, K: unix.SYS_CLONE})
+	add(unix.SockFilter{Code: bpfLdAbs, K: 16}) // args[0] low32
+	nsMask := uint32(unix.CLONE_NEWNS | unix.CLONE_NEWUTS | unix.CLONE_NEWIPC |
+		unix.CLONE_NEWUSER | unix.CLONE_NEWPID | unix.CLONE_NEWNET | unix.CLONE_NEWCGROUP)
+	add(unix.SockFilter{Code: bpfJumpJset, Jt: uint8(iErrno - iJSET - 1), Jf: 0, K: nsMask})
+	add(unix.SockFilter{Code: bpfRet, K: allow})
+	add(unix.SockFilter{Code: bpfRet, K: eprem})
+	prog := unix.SockFprog{Len: uint16(len(ins)), Filter: &ins[0]}
+	if _, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, 0,
+		uintptr(unsafe.Pointer(&prog))); errno != 0 {
+		return fmt.Errorf("seccomp install errno=%d", int(errno))
+	}
+	return nil
+}

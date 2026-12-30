@@ -349,3 +349,28 @@ declared, not per-call enforced context today).
   hygiene (S1-owned); systemd-run R2 limits properties probe
   (MemoryMax/TasksMax) gates S2 ladder. Then S1 supervisor +
   namespaces + stdio smoke per design §12.
+
+## Current task — cage exhaustive implementation S1–S7 (2026-12-31)
+
+- Operator directive: exhaustive implementation, TDD + Ponytail,
+  decisions by first-principles long-term correctness (R-2).
+- Artifacts: intent-work/cage-implementation/{research-plan,direction}.md.
+- Architecture decision: one binary, three entry modes (supervisor
+  library RunCage + __cage-bootstrap + __cage-shim re-exec); gate
+  binary splits out at S3 when a second process exists.
+- Order: S1 confinement smoke → S2 FS jail → S3 gate socket →
+  S4 exec service → S5 egress → S6 receipts/kill → S7 CI/hardening.
+  Per-slice: RED tests → minimal GREEN → commit-check → commit →
+  adversarial-reviewer before next slice.
+- Open: Q2 pidns fork mechanics, Q4 clone3-vs-Go-runtime (falsifier
+  decides; deviation = recorded errata).
+- S1 DONE (pending adversarial): falsifiers green — scrub unit,
+  metadata-unreachable smoke, env-scrubbed smoke, pid1 reaps,
+  mount-oracle subset; CLI verified end-to-end (CG-E104 refuse
+  with zero agent side-effects; --limits optional labelled
+  degrade runs confined). Findings carried: mknod refused in
+  userns → per-node bind staging; whole-mount /dev bind refused
+  (locked) → per-node binds; cover tmpfs hides /tmp binaries +
+  workspace source → /proc/self/fd staged binds. Q4 resolved:
+  clone3 allowed (glibc pthread_create measured; design errata).
+- Next: adversarial S1 review → S2 FS jail completion.

@@ -63,15 +63,6 @@ func probeMarker(out, key string) (string, bool) {
 	return "", false
 }
 
-// errnoOf extracts the numeric errno from an error chain (-1 none).
-func errnoOf(err error) int {
-	var en syscall.Errno
-	if errors.As(err, &en) {
-		return int(en)
-	}
-	return -1
-}
-
 // --- P2: Landlock ABI + enforcement -------------------------------------
 
 func cageProbeLandlockChild() int {

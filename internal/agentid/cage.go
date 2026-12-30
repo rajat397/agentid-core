@@ -1,0 +1,338 @@
+package agentid
+
+// Cage (v2 north star, docs/architecture/cage-design.md): confinement
+// by construction for a single agent run — namespaces, Landlock,
+// seccomp, scrubbed env, jailed filesystem. This file is the
+// platform-neutral surface (spec, env scrub §5.1, CLI); the
+// supervisor/bootstrap/shim mechanisms live in cage_linux.go
+// (stub in cage_other.go).
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Internal env keys used supervisor→bootstrap→shim. The shim strips
+// the whole AGENTID_CAGE_ prefix before exec'ing the agent, so no
+// internal state ever reaches the agent environment.
+const (
+	envCageSpec      = "AGENTID_CAGE_SPEC"
+	envCageBootstrap = "AGENTID_CAGE_BOOTSTRAP"
+	envCageShim      = "AGENTID_CAGE_SHIM"
+	envCageTestMode  = "AGENTID_CAGE_TESTMODE"
+	envCageAgentBin  = "AGENTID_CAGE_AGENT_BIN"
+	cageInternalPfx  = "AGENTID_CAGE_"
+)
+
+// CageError is a startup-refusal with a design §9 code (CG-E1xx).
+// The agent never execs when a CageError is returned.
+type CageError struct {
+	Code string
+	Msg  string
+}
+
+func (e *CageError) Error() string { return e.Code + ": " + e.Msg }
+
+// CageSpec describes one cage run.
+type CageSpec struct {
+	// Workspace is the operator-chosen host dir bind-mounted rw
+	// into the cage at the same absolute path (the only persistent
+	// rw surface). Required, must exist.
+	Workspace string
+	// AgentArgv is exec'd argv-only (never through a shell) by the
+	// pid1 shim after confinement setup. Required, non-empty.
+	AgentArgv []string
+	// EnvAllow lists host env names eligible for the agent env,
+	// minus the always-deny set (deny wins, §5.1).
+	EnvAllow []string
+	// HostEnv is the source environment for scrubbing; nil means
+	// os.Environ().
+	HostEnv []string
+	// MaskPaths are extra host paths overmounted empty in-cage
+	// (dirs tmpfs, files bound to /dev/null; absent paths skipped).
+	MaskPaths []string
+	// RequireLimits fails closed (CG-E104) when no resource-limits
+	// rung is available (§8 ladder, §20.4 fail-closed default).
+	RequireLimits bool
+	// WorkspaceExec allows EXECUTE on the workspace bind (default
+	// noexec, receipted weaker when set — §4).
+	WorkspaceExec bool
+	// BinPath is the binary re-exec'd for bootstrap/shim entry
+	// modes. Empty means os.Executable(). Tests point it at the
+	// test binary (auto-detected via the .test suffix).
+	BinPath string
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
+}
+
+// cageBootstrapSpec is the supervisor→bootstrap state, passed via
+// env (JSON) and stripped by the shim before agent exec.
+type cageBootstrapSpec struct {
+	Workspace     string   `json:"workspace"`
+	AgentArgv     []string `json:"agent_argv"`
+	RequireLimits bool     `json:"require_limits"`
+	WorkspaceExec bool     `json:"workspace_exec"`
+	MaskDirs      []string `json:"mask_dirs,omitempty"`
+	MaskFiles     []string `json:"mask_files,omitempty"`
+	HostUID       int      `json:"host_uid"`
+}
+
+// RunCage runs one confined agent to completion and returns the
+// agent's exit code. Startup refusals return a *CageError (§9
+// codes) and the agent is never exec'd (§2.5 atomicity).
+func RunCage(ctx context.Context, spec CageSpec) (int, error) {
+	return runCageImpl(ctx, spec)
+}
+
+// --- §5.1 env scrub (pure, deterministic) ----------------------------------
+
+var cageFixedEnv = map[string]string{
+	"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	"HOME": "/home/cage",
+	"USER": "cage",
+	"LANG": "C.UTF-8",
+}
+
+var cageDenyExact = map[string]bool{
+	"TOKEN": true, "SECRET": true, "API_KEY": true,
+	"LD_PRELOAD": true, "LD_AUDIT": true, "LD_LIBRARY_PATH": true, "LD_DEBUG": true,
+	"PYTHONSTARTUP": true, "PYTHONPATH": true, "NODE_OPTIONS": true, "BASH_ENV": true,
+	"GIT_SSH_COMMAND": true, "SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
+	"PYTHONHOME": true, "ENV": true, "ZDOTDIR": true, "GIT_SSH": true,
+	"GIT_DIR": true, "GIT_WORK_TREE": true,
+	"REDIS_URL": true, "REDIS_PASSWORD": true,
+	"GH_TOKEN": true, "GITHUB_TOKEN": true, "NODE_AUTH_TOKEN": true,
+	"SSH_AUTH_SOCK": true, "KUBECONFIG": true, "DOCKER_CONFIG": true,
+	"ACTIONS_ID_TOKEN_REQUEST_URL": true, "ACTIONS_ID_TOKEN_REQUEST_TOKEN": true,
+	"GOOGLE_APPLICATION_CREDENTIALS": true,
+}
+
+var cageDenyPrefixes = []string{"AWS_", "DYLD_", "GIT_CONFIG_", "GOOGLE_", "KUBERNETES_", "AZURE_"}
+
+var cageDenySuffixes = []string{"_TOKEN", "_SECRET", "_API_KEY", "_PASSWD", "_APIKEY"}
+
+var cageDenyContains = []string{"DATABASE_URL", "SID_TOKEN_REQUEST", "REDIS_PASSWORD", "REDIS_URL", "REDIS_USER"}
+
+// cageEnvDenied reports whether name is in the §5.1 always-deny set.
+// Deny wins even when allowlisted.
+func cageEnvDenied(name string) bool {
+	if cageDenyExact[name] {
+		return true
+	}
+	if strings.HasPrefix(name, cageInternalPfx) {
+		return true
+	}
+	for _, p := range cageDenyPrefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	for _, s := range cageDenySuffixes {
+		if strings.HasSuffix(name, s) {
+			return true
+		}
+	}
+	for _, c := range cageDenyContains {
+		if strings.Contains(name, c) {
+			return true
+		}
+	}
+	return false
+}
+
+// CageScrubEnv builds the agent environment per §5.1: fixed safe set
+// plus allowlisted host vars minus the always-deny set. Output is
+// sorted "K=V" strings (deterministic, receiptable by names only).
+func CageScrubEnv(hostEnv, allow []string) []string {
+	host := make(map[string]string, len(hostEnv))
+	for _, kv := range hostEnv {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			host[k] = v
+		}
+	}
+	out := make(map[string]string, len(cageFixedEnv)+len(allow))
+	for k, v := range cageFixedEnv {
+		out[k] = v
+	}
+	for _, name := range allow {
+		if cageEnvDenied(name) {
+			continue
+		}
+		if _, fixed := cageFixedEnv[name]; fixed {
+			continue // fixed safe set already applied with cage values
+		}
+		if v, ok := host[name]; ok {
+			out[name] = v
+		}
+	}
+	lines := make([]string, 0, len(out))
+	for k, v := range out {
+		lines = append(lines, k+"="+v)
+	}
+	sort.Strings(lines)
+	return lines
+}
+
+func cageHostEnv(spec CageSpec) []string {
+	if spec.HostEnv != nil {
+		return spec.HostEnv
+	}
+	return os.Environ()
+}
+
+// cageDefaultMasks expands the §4 credential mask list under the
+// operator home (dirs and files separated; existence rechecked
+// bootstrap-side, absent paths skipped).
+func cageDefaultMasks() (dirs, files []string) {
+	files = []string{"/etc/shadow", "/etc/gshadow"}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil, files
+	}
+	dirs = []string{
+		filepath.Join(home, ".ssh"),
+		filepath.Join(home, ".aws"),
+		filepath.Join(home, ".gnupg"),
+		filepath.Join(home, ".kube"),
+		filepath.Join(home, ".config", "gh"),
+	}
+	files = append(files,
+		filepath.Join(home, ".docker", "config.json"),
+		filepath.Join(home, ".netrc"),
+		filepath.Join(home, ".git-credentials"),
+	)
+	return dirs, files
+}
+
+func cageSpecJSON(spec CageSpec) (string, error) {
+	dirs, files := cageDefaultMasks()
+	b, err := json.Marshal(cageBootstrapSpec{
+		Workspace:     spec.Workspace,
+		AgentArgv:     spec.AgentArgv,
+		RequireLimits: spec.RequireLimits,
+		WorkspaceExec: spec.WorkspaceExec,
+		MaskDirs:      append(dirs, spec.MaskPaths...),
+		MaskFiles:     files,
+		HostUID:       os.Getuid(),
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func cageParseSpec() (cageBootstrapSpec, error) {
+	var s cageBootstrapSpec
+	raw := os.Getenv(envCageSpec)
+	if raw == "" {
+		return s, fmt.Errorf("missing %s", envCageSpec)
+	}
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		return s, fmt.Errorf("parse %s: %w", envCageSpec, err)
+	}
+	return s, nil
+}
+
+// errnoOf extracts the numeric errno from an error chain (-1 none).
+func errnoOf(err error) int {
+	var en syscall.Errno
+	if errors.As(err, &en) {
+		return int(en)
+	}
+	return -1
+}
+
+// cageFail emits the bootstrap/shim failure marker the supervisor
+// parses into a CageError (stderr is forwarded to the operator, so
+// the marker line is also operator-visible).
+func cageFail(code, format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "CAGE_FAIL code=%s %s\n", code, fmt.Sprintf(format, args...))
+}
+
+// --- CLI (`agentid cage`) ---------------------------------------------------
+
+// CageCLI implements `agentid cage run [flags] -- argv...`.
+func CageCLI(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "run" {
+		fmt.Fprintln(stderr, "usage: agentid cage run [--workspace DIR] [--limits required|optional] [--workspace-exec] [--timeout SECONDS] -- argv...")
+		return 2
+	}
+	fs := flag.NewFlagSet("cage run", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	ws := fs.String("workspace", "", "operator workspace dir bind-mounted rw (default: cwd)")
+	limits := fs.String("limits", "required", "resource limits: required (fail-closed CG-E104) | optional (labelled degrade)")
+	wsExec := fs.Bool("workspace-exec", false, "allow EXECUTE on workspace bind (weaker, receipted)")
+	timeoutSec := fs.Int("timeout", 0, "supervisor wall-clock timeout in seconds (0 = none)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	argv := fs.Args()
+	if len(argv) == 0 {
+		fmt.Fprintln(stderr, "cage: agent argv required after --")
+		return 2
+	}
+	workspace := *ws
+	if workspace == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintln(stderr, "cage:", err)
+			return 1
+		}
+		workspace = cwd
+	}
+	ctx := context.Background()
+	if *timeoutSec > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(*timeoutSec)*time.Second)
+		defer cancel()
+	}
+	code, err := RunCage(ctx, CageSpec{
+		Workspace:     workspace,
+		AgentArgv:     argv,
+		RequireLimits: *limits != "optional",
+		WorkspaceExec: *wsExec,
+		Stdin:         os.Stdin,
+		Stdout:        stdout,
+		Stderr:        stderr,
+	})
+	if err != nil {
+		var ce *CageError
+		if ok := errorAsCage(err, &ce); ok {
+			fmt.Fprintf(stderr, "%s %s\n", ce.Code, ce.Msg)
+		} else {
+			fmt.Fprintln(stderr, "cage:", err)
+		}
+		if code == 0 {
+			code = 1
+		}
+		return code
+	}
+	return code
+}
+
+func errorAsCage(err error, target **CageError) bool {
+	for err != nil {
+		if ce, ok := err.(*CageError); ok {
+			*target = ce
+			return true
+		}
+		type unwrapper interface{ Unwrap() error }
+		u, ok := err.(unwrapper)
+		if !ok {
+			return false
+		}
+		err = u.Unwrap()
+	}
+	return false
+}

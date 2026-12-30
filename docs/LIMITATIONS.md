@@ -206,7 +206,17 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   `docs/architecture/cage-s0-probe-report.md` appendix.
   Re-review tails closed incl. dead-branch helper fix
   (final spot re-review PASS at 59a8e97).
-  **Design/spike only — no cage confinement shipped.**
+  **Design/spike only — no cage confinement shipped.** Cage S1
+  shipped 2026-12-31 (`agentid cage run`): supervisor/bootstrap/
+  shim confinement — userns+mountns+netns+ipc+uts+cgroup cloneflags,
+  recursive ro root + tmpfs masks, fresh /proc hidepid=2, Landlock
+  ABI4 restrict, classic seccomp, env scrub §5.1, pid1 reaping —
+  smoke falsifiers green on kernel 6.8. Deviations recorded:
+  clone3 allowed (glibc pthread_create; design §20.15 errata);
+  cgroup limits refuse/degrade (CG-E104 path, delegation refused
+  rootless on this host); gate socket/egress/exec-service and
+  receipts are S3–S6, not shipped — direct `cage run` agents have
+  NO outward road yet (empty netns).
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

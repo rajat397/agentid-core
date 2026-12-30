@@ -34,6 +34,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: agentid <version|profile|demo|quickstart|mint-dev|compile|sign|mandate|doctor|receipts|budget|anchor|w5-demo|evidence|lifecycle|attest|verify-anchor|verify-signed|verify-tsa|pq|template|pack|classify|wrap|claude-hook|mcp-serve|gateway|flow-demo|serve|mock-ads|hook-serve|config|rotate|audit-export>")
 		return 2
 	}
+	if args[0] == "__cage-bootstrap" {
+		return cageBootstrapMain()
+	}
+	if args[0] == "__cage-shim" {
+		return cageShimMain()
+	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
 		return handler(args[1:], stdout, stderr)
 	}
@@ -109,6 +115,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdSteward(args[1:], stdout, stderr)
 	case "reputation":
 		return cmdReputation(args[1:], stdout, stderr)
+	case "cage":
+		return CageCLI(args[1:], stdout, stderr)
 	case "flow-demo":
 		return cmdFlowDemo(args[1:], stdout, stderr)
 	case "wrap":

@@ -2025,6 +2025,15 @@ sequential stream_ids per connection.
 mask for `clone` (§20.3 errata applied in place); `clone3` remains
 denied outright (§20.11-N1). Falsifier extended: `clone(NEWPID)`
 and `clone3(any)` denied in-cage.
+(**Errata 2026-12-31, S1 measured on this host:** the clone3-deny
+falsifier is superseded — glibc `pthread_create` issues clone3
+(observed `runtime/cgo: pthread_create failed` under deny), and
+classic BPF cannot dereference `clone_args` to flag-filter it.
+clone3 is therefore allowed; the invariant is carried by the
+clone flag mask + outright unshare/setns denies + inherited
+Landlock/seccomp/mounts in any nested namespace. S1 falsifier:
+unshare(NEWPID/NEWNET) → EPERM; clone3(zero-args) → EINVAL from
+kernel validation.)
 
 **Actor order (normative, §2.2/§20.14 errata).** One coherent
 sequence, actor named per step: **supervisor pre-exec child**
