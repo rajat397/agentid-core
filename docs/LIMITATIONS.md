@@ -177,7 +177,9 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   them. Re-review-4 PARTIALed §20.11 (permit text still live in base
   §§, shim/key-bootstrap gaps); §20.14 consolidation + in-place
   errata applied (grep-verified at each site), re-review pending
-  at time of writing. Re-review-4 PARTIALed §20.14 (key custody
+  at time of writing. Re-review-5 PARTIALed §20.14 (key-model
+  contradiction inside §20.14, shim framing gaps); §20.14/§20.15
+  consolidation + in-place errata applied, re-review pending. Re-review-4 PARTIALed §20.14 (key custody
   contradiction, shim framing gaps); §20.15 consolidation + applied
   in-place errata resolve them, re-review pending.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;

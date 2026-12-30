@@ -850,8 +850,7 @@ placeholder never leaves as a usable credential upstream. Falsifiers:
 `TestCagePlaceholderInjectedOnlyOnExactHost`, `TestCageDPoPKeyNeverInCage` (asserts key material
 absent from cage-visible surfaces — env, FS, frames).
 
-**S6 — cage receipts + kill semantics.** Scope: §7 receipt kinds end-to-end (incl. supervisor-attested cage.start log anchored on gate contact, §20.15 — not relayed signing; older wording superseded)
-`cage.start` denials), §2.4 supervisor-death collapse + tree kill, kill-switch interplay.
+**S6 — cage receipts + kill semantics.** Scope: §7 receipt kinds end-to-end (incl. cage.start denials as supervisor-attested log anchored on gate contact, §20.15 — not relayed signing), §2.4 supervisor-death collapse + tree kill, kill-switch interplay.
 Exit: supervisor `kill -9` collapses tree (falsifier-gated per §2.4 — if pidns invariant fails
 on this host, slice does not exit and ADR supersession adds death-fd backstop). Falsifiers:
 `TestCageSupervisorKill9CollapsesTree`, `TestCageDenialsAreReceipts`, `TestCageKillSwitchDeniesAllChannels`.
@@ -1645,21 +1644,22 @@ code. Operator signals never traverse the gate socket.
 generated, 32B random): HKDF-SHA256 derived subkeys —
 `cage-client` (shim→gate handshake), `cage-gate` (gate→shim),
 `cage-control` (supervisor↔gate channel HMAC), `cage-log`
-(supervisor.log HMAC). Distribution: gate receives master via
-control channel at spawn; pid1-shim receives master via sealed
-memfd (closed by pid1-shim before forking agent; egress-shim gets
-`cage-client` subkey only, derived by pid1-shim, via pipe created
-post-fork — agent never inherits any key fd, asserted by S2
-fd-set falsifier); supervisor holds `cage-control`+`cage-log`.
+(supervisor.log HMAC). Distribution (least-privilege, §20.14 governs): supervisor derives
+all subkeys and zeroizes the master; gate receives subkeys only
+(`cage-client` verify, `cage-gate`, `cage-control`) via socketpair;
+pid1-shim receives **only** `cage-client` via sealed memfd (closed
+before forking agent; egress-shim gets that same subkey forwarded
+by pid1-shim via post-fork pipe — agent never inherits any key fd,
+asserted by S2 fd-set falsifier); supervisor holds
+`cage-control`+`cage-log`.
 Exec-token signing is **asymmetric**: gate private key (long-term,
 per-deployment, pinned by digest in mandate bundle) signs; supervisor
-verifies with pinned public key. Token canonical bytes =
-length-prefixed fields (`u32be len ‖ field` for argv joined by
-`\x00`, cwd, env-hash, expiry, nonce) — concatenation ambiguity
-excluded by construction; test vectors at S4. Nonce store:
-supervisor keeps seen-nonce set seeded from supervisor.log
-(fsynced before ack) with retention = max token expiry; replay
-across restart rejected via log replay at startup.
+verifies with pinned public key. Token canonical bytes and nonce store: **§20.14 governs**
+(full field list incl. cage_id/binary/timeout/gate_access/
+effect_class, u64be expiry, length-prefixed encoding, cage-lifetime
+nonce retention; the earlier cross-restart replay claim is
+withdrawn — supervisor death = cage death, §20.14). Test vectors
+at S4.
 
 **Shim request parsing (gate-authoritative).** Shim forwards the
 raw request head to the gate; the **gate** parses and decides:
@@ -1781,10 +1781,14 @@ cage-control} over the supervisor↔gate socketpair (fd possession
 at spawn is the bootstrap auth for that first frame; socketpair
 created by supervisor before gate spawn, both ends inherited fds,
 never a path); pid1-shim ← {cage-client} only, via sealed memfd;
-egress-shim ← {cage-client} only, derived by pid1-shim and passed
-via post-fork pipe (pid1-shim closes its memfd copy before forking
-the agent); supervisor keeps {cage-control, cage-log}; agent gets
-nothing. Exec-token signing key is the gate's long-term asymmetric
+egress-shim ← {cage-client} only, forwarded by pid1-shim (supervisor-
+derived; pid1-shim holds no master to derive from) via post-fork pipe
+(pid1-shim closes its memfd copy and zeroizes its in-memory copy
+before forking the agent); supervisor keeps {cage-control, cage-log};
+agent gets nothing. No pid1 keypair exists: memfd possession at fork
+is the authentication (supervisor forks pid1-shim; the read end dies
+with the shim), so there is no long-term pid1 private key to protect
+or rotate. Exec-token signing key is the gate's long-term asymmetric
 keypair (per-deployment; supervisor verifies with the public half
 pinned by digest in the signed mandate bundle — provenance is the
 bundle signature chain, not the manifest alone). No holder can
@@ -1824,13 +1828,15 @@ no proxy handshake: shim closes `502` + error frame to gate
 no body cap (byte-count receipted, idle timeout 120s).
 
 **SNI peek completion.** Transitions: ACCUMULATE (≤16KiB, ≤10s) →
-PARSE → BIND → FORWARD. Absent SNI → deny tunnel (buffered path
-remains). Overflow/timeout → close + gate `http.decision` deny receipt
-(gate is present — it is peeking; supervisor.log only if the gate
-connection itself is dead, §20.11-N5 rule). Malformed
-hello → deny + receipt. ECH present → deny + receipt. BIND compares SNI (lowercased,
-IDNA-canonicalised by gate) to the **CONNECT host as validated by
-the gate pipeline** (post-DNS-pinning), not to a resolved IP.
+PARSE → BIND → FORWARD. Absent SNI → deny tunnel + gate
+`http.decision` deny receipt (`CG-E402`; buffered path remains).
+Overflow/timeout → close + gate deny receipt (gate is present — it
+is peeking; supervisor.log only if the gate connection itself is
+dead, §20.11-N5 rule). Malformed hello → deny + receipt (`CG-E402`).
+ECH present → deny + receipt (`CG-E402`). BIND compares SNI
+(lowercased, IDNA-canonicalised by gate) to the **CONNECT host as
+validated by the gate pipeline** (post-DNS-pinning), not to a
+resolved IP; mismatch → deny `CG-E402` + receipt.
 Falsifiers: fragmented hello across frames, ECH hello, absent SNI,
 oversize hello, SNI≠CONNECT host, non-TLS first byte.
 
