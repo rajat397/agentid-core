@@ -1463,8 +1463,10 @@ receipts = ADR-CAGE-013 (was swapped in §0.2/§7).
   (§20.2 — binary+version pinned here). Landlock EXECUTE
   allowlist (§20.1) + normative seccomp/Landlock tables (§20.3)
   are **S2-exit** deliverables per §20.1/§20.3 falsifiers (S1
-  measured: ro-root EXECUTE for agent/loader only; errata to the
-  earlier S1-gains line recorded at S1 review).
+  measured: Landlock grants EXECUTE layer-wide via the `/` rule
+  (union semantics) — per-path EXECUTE denial does not exist in
+  S1; noexec mounts are the interim generated-code barrier;
+  errata to the earlier S1-gains line recorded at S1 review).
 - **S2** gains: fd-set exactness assert (§20.8), `/run` mask +
   propagation falsifiers (§20.9).
 - **S4** gains: CG-E305/CG-E306 exec timeout/truncation falsifiers (§20.8 map as corrected).

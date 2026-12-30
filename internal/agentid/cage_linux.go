@@ -91,11 +91,12 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	if err != nil {
 		return 0, &CageError{"CG-E108", err.Error()}
 	}
-	if wsAbs == string(filepath.Separator) {
-		return 0, &CageError{"CG-E108", "workspace must not be /"}
-	}
 	if resolved, err := filepath.EvalSymlinks(wsAbs); err == nil {
 		wsAbs = resolved
+	}
+	spec.Workspace = wsAbs
+	if wsAbs == string(filepath.Separator) {
+		return 0, &CageError{"CG-E108", "workspace must not be /"}
 	}
 	if home, herr := os.UserHomeDir(); herr == nil && home != "" {
 		homeCmp := home
@@ -215,38 +216,40 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	go func() { waitCh <- cmd.Wait() }()
 
 	var waitErr error
+	cancelled := false
 	select {
 	case <-ctx.Done():
+		cancelled = true
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		waitErr = <-waitCh
-		_ = waitErr
-		pr.Close()
-		failR.Close()
-		<-doneCh
-		<-failDoneCh
-		return cageInfraExit, fmt.Errorf("cage cancelled: %w", ctx.Err())
 	case waitErr = <-waitCh:
 	}
 	// Drain to natural EOF first (write ends close at child exit);
 	// closing read ends early can discard a buffered fail marker.
-	// Bounded grace covers a daemon descendant holding the pipes.
-	select {
-	case <-doneCh:
-	case <-time.After(2 * time.Second):
-		pr.Close()
-		<-doneCh
+	// Bounded grace (then close, then bounded abandon) covers a
+	// daemon descendant holding the pipes or a reader blocked in
+	// Write — identical on cancel and normal paths.
+	drain := func(done chan struct{}, closeFn func() error) {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			_ = closeFn()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+			}
+		}
 	}
-	select {
-	case <-failDoneCh:
-	case <-time.After(2 * time.Second):
-		failR.Close()
-		<-failDoneCh
-	}
+	drain(doneCh, pr.Close)
+	drain(failDoneCh, failR.Close)
 
 	select {
 	case ce := <-failCh:
 		return cageInfraExit, ce
 	default:
+	}
+	if cancelled {
+		return cageInfraExit, fmt.Errorf("cage cancelled: %w", ctx.Err())
 	}
 	if waitErr != nil {
 		var ee *exec.ExitError
@@ -402,6 +405,9 @@ func cagePathCovered(p string) bool {
 }
 
 func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (string, string, error) {
+	if spec.Workspace == "/" || spec.Workspace == "" {
+		return "", "", fmt.Errorf("refusing workspace %q", spec.Workspace)
+	}
 	const (
 		priv    = unix.MS_REC | unix.MS_PRIVATE
 		bindRec = unix.MS_BIND | unix.MS_REC
@@ -552,18 +558,38 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 
 // cageCloexecInheritedFds sets FD_CLOEXEC on every inherited fd
 // >2 (including the fail fd) so nothing leaks into the agent exec.
-func cageCloexecInheritedFds() {
+// FAIL-CLOSED: any sweep failure refuses (a silent pass would
+// reopen the fail-fd leak on kernels where /proc/self/fd is
+// unreadable pre-remount).
+func cageCloexecInheritedFds() error {
 	ents, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
-		return
+		return fmt.Errorf("read /proc/self/fd: %w", err)
 	}
 	for _, e := range ents {
 		n, err := strconv.Atoi(e.Name())
 		if err != nil || n <= 2 {
 			continue
 		}
-		_, _, _ = unix.Syscall(unix.SYS_FCNTL, uintptr(n), unix.F_SETFD, unix.FD_CLOEXEC)
+		if _, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(n), unix.F_SETFD, unix.FD_CLOEXEC); errno != 0 {
+			if errno == unix.EBADF {
+				continue // transient runtime fd vanished — nothing to leak
+			}
+			return fmt.Errorf("fcntl CLOEXEC fd %d errno=%d", n, int(errno))
+		}
 	}
+	if v := os.Getenv(envCageFailFD); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 3 {
+			flags, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(n), unix.F_GETFD, 0)
+			if errno != 0 {
+				return fmt.Errorf("verify fail fd %d errno=%d", n, int(errno))
+			}
+			if flags&unix.FD_CLOEXEC == 0 {
+				return fmt.Errorf("fail fd %d missing FD_CLOEXEC after sweep", n)
+			}
+		}
+	}
+	return nil
 }
 
 func cageShimMain() int {
@@ -576,7 +602,10 @@ func cageShimMain() int {
 	// inherited fd >2) would otherwise leak into the agent across
 	// exec — the agent could forge CAGE_FAIL markers (S1 review
 	// P1). Mark every inherited fd >2 close-on-exec pre-fork.
-	cageCloexecInheritedFds()
+	if err := cageCloexecInheritedFds(); err != nil {
+		cageFail("CG-E103", "inherited-fd sweep failed: %v", err)
+		return cageInfraExit
+	}
 	// Death backstop (§2.4): if the bootstrap/supervisor chain dies,
 	// SIGKILL pid1 → kernel collapses the pid namespace.
 	_ = unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(syscall.SIGKILL), 0, 0, 0)
@@ -748,6 +777,10 @@ func cageSeccompDenyList() []uintptr {
 		unix.SYS_INIT_MODULE, unix.SYS_FINIT_MODULE, unix.SYS_DELETE_MODULE,
 		unix.SYS_SWAPON, unix.SYS_SWAPOFF, unix.SYS_REBOOT,
 		unix.SYS_USERFAULTFD, unix.SYS_PERSONALITY, unix.SYS_PIDFD_GETFD,
+		// memfd_create denied: measured S1 that fexecve of a memfd
+		// bypasses noexec mounts on this kernel (generated-code
+		// barrier). Agents needing memfd IPC lose it in Phase 1.
+		unix.SYS_MEMFD_CREATE,
 	}
 }
 

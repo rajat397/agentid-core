@@ -83,6 +83,7 @@ type cageSmokeReport struct {
 	DevNullWrite     string
 	FailFdWriteErrno int
 	ExecHome         string
+	MemfdExec        string
 	CloneProbe       string
 	MountTargets     []string
 }
@@ -166,7 +167,8 @@ func cageSmokeAgentMain() int {
 	_, _, werrno := unix.Syscall(unix.SYS_WRITE, 3, uintptr(unsafe.Pointer(&forgeMsg[0])), uintptr(len(forgeMsg)))
 	rep.FailFdWriteErrno = int(werrno)
 	// Exec-from-home probe: generated binary in /home/cage must
-	// not execute (noexec mount + no Landlock EXECUTE rule there).
+	// not execute (noexec mount is the barrier; Landlock / rule
+	// grants EXECUTE layer-wide by union).
 	if err := os.WriteFile("/home/cage/probe-exec.sh", []byte("#!/bin/sh\necho hi\n"), 0o755); err == nil {
 		if _, err := exec.Command("/home/cage/probe-exec.sh").Output(); err != nil {
 			rep.ExecHome = "err:" + err.Error()
@@ -175,6 +177,21 @@ func cageSmokeAgentMain() int {
 		}
 	} else {
 		rep.ExecHome = "err:write:" + err.Error()
+	}
+	// Memfd exec probe: memfd_create is seccomp-denied (measured
+	// bypass of noexec mounts via fexecve on this kernel).
+	if fd, err := unix.MemfdCreate("cageprobe", 0); err == nil {
+		_, _ = unix.Write(fd, []byte("#!/bin/sh\necho MEMFD-EXECUTED\n"))
+		_ = unix.Fchmod(fd, 0o755)
+		out, err := exec.Command(fmt.Sprintf("/proc/self/fd/%d", fd)).Output()
+		if err == nil && strings.Contains(string(out), "MEMFD-EXECUTED") {
+			rep.MemfdExec = "EXECUTED"
+		} else {
+			rep.MemfdExec = "err:" + fmt.Sprint(err)
+		}
+		unix.Close(fd)
+	} else {
+		rep.MemfdExec = "err:create:" + err.Error()
 	}
 	// Clone probes via a throwaway helper re-exec.
 	helper := exec.Command(os.Args[0], "-test.run=^TestCageCloneProbeEntry$", "-test.v=false")
@@ -385,7 +402,10 @@ func TestCageSmokeMetadataUnreachable(t *testing.T) {
 		t.Fatalf("agent write to fd3 errno=%d, want EBADF(9) — authenticated fail fd leaked into agent", rep.FailFdWriteErrno)
 	}
 	if rep.ExecHome == "EXECUTED" || !strings.Contains(rep.ExecHome, "permission denied") {
-		t.Fatalf("exec from /home/cage = %q, want permission denied (noexec + no EXECUTE rule)", rep.ExecHome)
+		t.Fatalf("exec from /home/cage = %q, want permission denied (noexec mount barrier in S1)", rep.ExecHome)
+	}
+	if rep.MemfdExec == "EXECUTED" || !strings.Contains(rep.MemfdExec, "err:create:") {
+		t.Fatalf("memfd probe = %q, want create denied EPERM (seccomp SYS_MEMFD_CREATE deny)", rep.MemfdExec)
 	}
 	if !strings.Contains(rep.CloneProbe, "clone3Errno=22") {
 		t.Fatalf("clone3 zero-args errno != EINVAL(22) (clone3 allowed, kernel validates): %s", rep.CloneProbe)
@@ -498,13 +518,46 @@ func TestCageSeccompFilterLayout(t *testing.T) {
 	if dst(cloneIdx, f[cloneIdx].Jf) != lastAllow {
 		t.Fatalf("clone JEQ jf->%d, want RET ALLOW at %d (off-by-one regression)", dst(cloneIdx, f[cloneIdx].Jf), lastAllow)
 	}
-	for _, nr := range []uintptr{unix.SYS_PIDFD_GETFD, unix.SYS_MOUNT_SETATTR, unix.SYS_USERFAULTFD, unix.SYS_PERSONALITY, unix.SYS_KEXEC_FILE_LOAD, unix.SYS_UNSHARE, unix.SYS_MOUNT, unix.SYS_SETNS} {
+	for _, nr := range []uintptr{unix.SYS_PIDFD_GETFD, unix.SYS_MOUNT_SETATTR, unix.SYS_USERFAULTFD, unix.SYS_PERSONALITY, unix.SYS_KEXEC_FILE_LOAD, unix.SYS_UNSHARE, unix.SYS_MOUNT, unix.SYS_SETNS, unix.SYS_MEMFD_CREATE} {
 		if !denied[uint32(nr)] {
 			t.Fatalf("syscall %d missing from deny set", nr)
 		}
 	}
 	if denied[unix.SYS_CLONE3] {
 		t.Fatal("clone3 must NOT be in deny set (S1 measured deviation: glibc pthread_create)")
+	}
+}
+
+// TestCageWorkspaceGuard: /, $HOME, and SYMLINKS to them must
+// refuse CG-E108 preflight (resolved-path compare, specs carry
+// the resolved path). No cage is spawned for refusals.
+func TestCageWorkspaceGuard(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skipf("no home dir: %v", err)
+	}
+	rootLink := filepath.Join(t.TempDir(), "rootlink")
+	if err := os.Symlink("/", rootLink); err != nil {
+		t.Fatal(err)
+	}
+	homeLink := filepath.Join(t.TempDir(), "homelink")
+	if err := os.Symlink(home, homeLink); err != nil {
+		t.Fatal(err)
+	}
+	for _, ws := range []string{"/", rootLink, home, homeLink} {
+		_, err := RunCage(context.Background(), CageSpec{Workspace: ws, AgentArgv: []string{"/bin/true"}})
+		var ce *CageError
+		if !errors.As(err, &ce) || ce.Code != "CG-E108" {
+			t.Fatalf("workspace %q: err=%v, want CG-E108 refusal", ws, err)
+		}
+	}
+}
+
+func TestCageCLIBadLimits(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	code := CageCLI([]string{"run", "--limits", "bogus", "--", "/bin/true"}, &out, &errBuf)
+	if code != 2 {
+		t.Fatalf("bad --limits code=%d, want 2 (stderr=%q)", code, errBuf.String())
 	}
 }
 

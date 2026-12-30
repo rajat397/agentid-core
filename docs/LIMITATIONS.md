@@ -224,7 +224,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   EXECUTE allowlist (Sec.20.1) also lands at S2-exit: S1 grants
   read+execute on the ro root (agent/loader binaries) with
   noexec mounts on /tmp, /home and workspace (default) as the
-  interim generated-code barrier.
+  interim generated-code barrier; memfd_create is
+  seccomp-denied (measured fexecve bypass of noexec mounts).
+  Round-3 review fixes: resolved-workspace guard, fail-closed
+  fd sweep, unified drain.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.
