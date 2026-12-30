@@ -19,7 +19,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -668,8 +667,6 @@ func TestCageSelfCheckConfined(t *testing.T) {
 		t.Fatalf("installed+pinned child: got %q, want SC_CONF=true", out)
 	}
 }
-
-var _ = sync.Once{}
 
 func TestCageMountTableMatchesOracle(t *testing.T) {
 	rep, _ := runCageSmoke(t, nil)

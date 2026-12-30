@@ -229,7 +229,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   seccomp-denied (measured fexecve bypass of noexec mounts;
   agents lose memfd_create in Phase 1).
   Round-3 review fixes: resolved-workspace guard, fail-closed
-  fd sweep, unified drain.
+  fd sweep, unified drain; round-4 alias/drain/selfcheck
+  falsifiers landed.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.
