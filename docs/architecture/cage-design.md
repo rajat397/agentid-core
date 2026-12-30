@@ -794,7 +794,11 @@ taint/budgets/reputation (SHIPPED layers), labelled wherever §3 touches them.
   (cgo-free) that locates the companion by release-manifest digest (§2 P6) and refuses on
   mismatch/absent — no silent in-process fallback.
 - **Landlock.** Adopt `github.com/landlock-lsm/go-landlock` (license OPEN CHECK — S0; §20.9),
-  feature-detect ABI at probe P2, restrict-before-agent-files per §2.2. **OPEN CHECK:** whether
+  feature-detect ABI at probe P2, restrict-before-agent-files per §2.2. **OPEN CHECK
+  RESOLVED at S0** (2026-12-31, `docs/architecture/cage-s0-probe-report.md`): v0.11.3,
+  MIT license, no `import "C"` — builds and enforces under both `CGO_ENABLED=0` and
+  `=1`; new transitive dep `kernel.org/pub/linux/libs/security/libcap/psx` for S1 to
+  evaluate. Original open-check text: whether
   go-landlock is pure-Go syscalls or cgo could not be verified during writing (upstream fetch
   timed out). Default taken: design is invariant either way — if pure Go, it links into the
   supervisor only; if cgo, same placement (supervisor is already the cgo component). S0 exit

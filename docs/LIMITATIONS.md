@@ -189,7 +189,14 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   key custody, exec-fd ack sync, shim/SNI/framing completions,
   sketch shapes) applied; re-review pending at time of writing. Final in-place errata round (unified
   key custody, exec-fd mechanism, mcp-shim plumbing, framing
-  completions) applied, re-review pending.
+  completions) applied. Re-review-8 final (scoped): PARTIAL, no
+  P0/P1 — permit/fd/receipts/SNI/token/loader/mcp-shim/CA verified
+  resolved in governing §§20.14–20.16; residuals are P2/P3 text
+  hygiene (superseded paragraphs surviving under precedence clauses
+  in §§20.8/20.11-N10/20.14/20.15, §5.1/§20.9 env-list divergence,
+  actor-table CA step). Operator froze the design PARTIAL
+  2026-12-31; residuals recorded as design debt in
+  docs/PROGRAM-STATE.md, owned by S1/S3/S4 slice owners.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

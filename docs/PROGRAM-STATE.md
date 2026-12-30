@@ -315,3 +315,27 @@ declared, not per-call enforced context today).
   Parent-verified reuse symbols at cited lines. Next: adversarial
   review of the design, then operator go/no-go on slice S0
   (host-probe spike: landlock enforce + userns cage smoke).
+
+## Current task — cage design frozen PARTIAL + S0 spike (2026-12-31)
+
+- Re-review-8 final verdict PARTIAL, no P0/P1 (commit d136f0f).
+  Governing text §§20.14–20.16 internally consistent; residuals are
+  P2/P3 text hygiene only. Operator froze design PARTIAL; S0 spike
+  proceeds on empirical host facts instead of more doc rounds.
+- Residual design debt (owned by slice owners at implementation):
+  (a) superseded paragraphs surviving under precedence — §20.14
+  exec-fd paragraph (S4 conforms to §20.16 SCM_RIGHTS+ack),
+  §20.15 response paragraph HEAD/304 sentence (S5 conforms to
+  §20.16), §20.11-N10 `cage-gate` bullet (S3 follows §3.1
+  one-subkey), §20.8 handshake transcript (S3 picks §3.1 incl.
+  mandate_digest; adds u64be stream_id), §20.13/§20.14 banners
+  omit §§20.15/20.16; (b) §5.1 vs §20.9 env lists diverge (deny
+  side fail-closed; S1 syncs); (c) actor table: CA step 3.5 +
+  gate-spawn precondition/deadline, scrub/close-fds step, 101
+  buffered-path exclusion (S1 proof obligations).
+- S0 scope (design §12): probes P1–P7 + Landlock enforce test +
+  go-landlock cgo/license answer + bwrap oracle capture. Report:
+  docs/architecture/cage-s0-probe-report.md.
+- Next move: run S0 probe tests on this host (kernel 6.8), trial
+  go-landlock build/license, write report, commit-check, push;
+  then adversarial-reviewer on the spike before S1.
