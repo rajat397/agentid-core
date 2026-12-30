@@ -12,18 +12,18 @@ Host: kernel `6.8.0-163-generic` (x86_64), Ubuntu user session
 
 | Probe | Claim | Measured on this host | Verdict |
 |---|---|---|---|
-| P1 | unprivileged userns creatable | Child via cloneflags NEWUSER|NEWNET: new netns inode, uid 0 inside mapping | **OK** |
+| P1 | unprivileged userns+mountns creatable | Child via cloneflags NEWUSER+NEWNET+NEWNS: netns+mntns inodes differ from parent, uid 0 asserted inside mapping | **OK** |
 | P2 | Landlock ABI ≥ mandate needs | `PROBE_ABI=4`; handled READ_FILE\|WRITE_FILE\|EXECUTE accepted; allowed read OK, `/etc/hostname` read denied, wider re-stack still denied (irreversible) | **OK (ABI4)** |
 | P3 | seccomp filter loads, no_new_privs settable | Raw BPF filter installed via SYS_SECCOMP; `getuid` denied with EPERM, other syscalls allowed | **OK** |
 | P4 | cgroup v2 delegation writable rootless | `mkdir /sys/fs/cgroup/user.slice/user-1000.slice/agentid-probe-<pid>` → EACCES | **REFUSED here** → §8 ladder: refuse when mandate requires cgroup limits (CG-E104), else degrade loudly. systemd-run backend (P7) is the viable limits path on this host. |
 | P5 | netns-in-userns, loopback DOWN | Child lo flags `0x8` (IFF_LOOPBACK, no IFF_UP); parent control `IFF_UP` set; netns inodes differ (4026531840 vs 4026532656) | **OK** |
-| P6 | companion/gate version pin | N/A at spike: probe children are the test binary itself. Becomes real at S1 packaging (release digest pair, CG-E106) | **DEFERRED to S1** (recorded, not waived) |
-| P7 | systemd-run scope backend | `systemd-run --user --scope -- /bin/true` exit 0 | **OK** |
+| P6 | companion/gate version pin | Spike comparator falsifier built (`TestCageProbeVersionPair`): match / mismatch / absent→loud refuse (CG-E106, never silent ok); dev-host truth = absent (unconfigured). Production digest-pair wiring is S1 packaging | **SPIKE OK; production S1** |
+| P7 | systemd-run scope backend | `systemd-run --user --scope -- /bin/true` exit 0 (launch probe only; R2 limits properties MemoryMax/TasksMax via `-p` UNPROBED — S2 entry condition) | **OK (launch)** |
 
 Exit criterion (§12): "probes report ABI/delegation truth on this
-host; wrong answers fail loudly in test" — **met**: P1/P2/P3/P5/P7
+host; wrong answers fail loudly in test" — **met**: P1/P2/P3/P5/P6/P7
 pass as falsifiers; P4 is a measured refusal with the design's
-loud-degrade/refuse path attached; P6 deferred with owner.
+loud-degrade/refuse path attached; schema frozen below (§20.10).
 
 ## go-landlock (§11 OPEN CHECK — resolved)
 
@@ -50,7 +50,9 @@ Trial module (throwaway, `/tmp/opencode/lltrial2`):
   (built `CGO_ENABLED=0`); core gate binary stays cgo-free
   without it. Raw-syscall fallback remains proven by the probe
   tests if the library's ABI handling ever disagrees with a
-  probe result.
+  probe result. Strict-config (non-BestEffort) enforce trial is
+  an S1 entry condition — BestEffort semantics are banned in
+  cage supervisor configuration (design: never silent degrade).
 
 ## Spike findings (empirical, cost real bugs)
 
@@ -76,11 +78,65 @@ Trial module (throwaway, `/tmp/opencode/lltrial2`):
 
 ## bwrap oracle capture (§12 S0 scope item)
 
+(Single-run observation 2026-12-31; reproducible via the command
+below. Committing the capture as a test is S1's
+`TestCageMountTableMatchesOracle`.)
+
 `bwrap --ro-bind / / --proc /proc --dev /dev --unshare-all
 --die-with-parent -- /bin/sh -c '...'` → exit 0:
 `BWRAP_OK`, fresh netns `net:[4026532664]`, 71-line mountinfo
 inside, no agentid mounts. Oracle viable for S1's
 `TestCageMountTableMatchesOracle` diff.
+
+## Schema freeze (§20.10 S0 delta, frozen 2026-12-31)
+
+Canonical gate-socket schema for S1+ implementation. Changes
+require errata in this appendix plus a `protocol_version`
+negotiation bump; unknown fields refuse loudly (design §11:
+never drop-and-continue). Channel *payloads* freeze at their
+slice exits; envelope, transcript, and token below are frozen
+now.
+
+- **Transport:** one SOCK_STREAM unix socket per cage at
+  `<cage-runtime-dir>/gate.sock` (mode 0700, supervisor-owned
+  tmpdir) or the inherited-fd variant (§6.3); abstract sockets
+  rejected. Same framing either way (universal contract).
+- **Framing:** `[u32be payload_len][type byte][payload]`;
+  `payload_len` includes the type byte, excludes the 4-byte
+  header. Wire cap 16 MiB (`body_b64` cap 8 MiB); oversize →
+  connection-close + `CG-E201` receipt. JSON control frames:
+  type `0x01`, UTF-8 JSON. Stream frames (DATA/FIN/RST):
+  type byte ‖ u64be `stream_id` ‖ body.
+- **Handshake (§3.1 canonical; §20.8 conformed by S3):**
+  `client_hello{cage_id, mandate_digest, protocol_version,
+  nonce_c}` → `gate_challenge{nonce_g}` →
+  `client_proof = HMAC(K_client, cage_id‖nonce_c‖nonce_g‖
+  mandate_digest)` →
+  `gate_proof = Sign_gate(SHA256(nonce_g‖nonce_c‖cage_id‖
+  mandate_digest))`. `K_client` is the ONLY handshake HKDF
+  subkey (info=`cage-client`); no `cage-gate` subkey exists.
+  Session keys: HKDF, IKM = `cage-client` ‖ both nonces.
+  `protocol_version` mismatch → `CG-E202` + close.
+- **Request envelope:** `channel`, monotonic per-connection
+  `req_id` (uint64); responses echo both. HTTP streams add
+  `stream_id`. Agent-supplied principal/system fields ignored;
+  identity comes from the handshake-bound cage record.
+- **Exec token (canonical bytes):** fields `[cage_id, resolved
+  binary path, argv0..argvN joined by \x00 as one field,
+  canonical cwd, env-hash, timeout_ms (u64be), gate_access
+  (1 byte), effect_class, expiry-unix-seconds (u64be), nonce]`,
+  each encoded `u32be(len) ‖ bytes`, concatenated;
+  `signature = gate-sign(canonical)`. env-hash = SHA256 over
+  `k=v\x00` entries sorted by key of the exact exec-child env
+  map. Nonce store: supervisor cage-lifetime seen-set,
+  appended+fsynced to supervisor.log BEFORE spawn ack.
+- **Channels:** `mcp.forward` (§3.2 pass-through to
+  `HandleRPC`), `exec.*` (§3.3, token above), `http.connect/
+  request/response_head` + DATA/FIN/RST (§3.4, §20.16 framing:
+  HEAD/304 CL passthrough, interim-1xx counted,
+  `trailers_dropped:N` in response_head,
+  `x-agentid-truncated: 1`), credential exchange/DPoP
+  (§20.11-N2 unified flow at gate).
 
 ## S1 implications (carried into slice planning)
 
@@ -91,4 +147,7 @@ inside, no agentid mounts. Oracle viable for S1's
   EXECUTE handling accepted by kernel at ABI4.
 - pidns-collapse remains falsifier-gated at S6 (not probed in
   S0; design §2.4 unchanged).
+- Schema above is frozen for S1; §20.8 transcript conformance
+  to §3.1 is S3-owned. Strict-config go-landlock enforce trial
+  is an S1 entry condition.
 - Perf: still TARGET-UNMEASURED (design ledger unchanged).

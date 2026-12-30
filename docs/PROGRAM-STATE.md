@@ -329,7 +329,8 @@ declared, not per-call enforced context today).
   §20.16), §20.11-N10 `cage-gate` bullet (S3 follows §3.1
   one-subkey), §20.8 handshake transcript (S3 picks §3.1 incl.
   mandate_digest; adds u64be stream_id), §20.13/§20.14 banners
-  omit §§20.15/20.16; (b) §5.1 vs §20.9 env lists diverge (deny
+  omit §§20.15/20.16 (banner hygiene owned by S1, first
+  implementer); (b) §5.1 vs §20.9 env lists diverge (deny
   side fail-closed; S1 syncs); (c) actor table: CA step 3.5 +
   gate-spawn precondition/deadline, scrub/close-fds step, 101
   buffered-path exclusion (S1 proof obligations).

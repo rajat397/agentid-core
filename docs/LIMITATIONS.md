@@ -196,7 +196,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   in §§20.8/20.11-N10/20.14/20.15, §5.1/§20.9 env-list divergence,
   actor-table CA step). Operator froze the design PARTIAL
   2026-12-31; residuals recorded as design debt in
-  docs/PROGRAM-STATE.md, owned by S1/S3/S4 slice owners.
+  docs/PROGRAM-STATE.md, owned by S1/S3/S4/S5 slice owners
+  (precedence-banner hygiene: S1).
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.
