@@ -364,7 +364,8 @@ declared, not per-call enforced context today).
   adversarial-reviewer before next slice.
 - Open: Q2 pidns fork mechanics, Q4 clone3-vs-Go-runtime (falsifier
   decides; deviation = recorded errata).
-- S1 DONE (pending adversarial): falsifiers green — scrub unit,
+- S1 DONE (adversarial PARTIAL 4×P1/8×P2/3×P3 → all fixed in
+  place, re-review pending): falsifiers green — scrub unit,
   metadata-unreachable smoke, env-scrubbed smoke, pid1 reaps,
   mount-oracle subset; CLI verified end-to-end (CG-E104 refuse
   with zero agent side-effects; --limits optional labelled

@@ -2025,7 +2025,11 @@ sequential stream_ids per connection.
 mask for `clone` (§20.3 errata applied in place); `clone3` remains
 denied outright (§20.11-N1). Falsifier extended: `clone(NEWPID)`
 and `clone3(any)` denied in-cage.
-(**Errata 2026-12-31, S1 measured on this host:** the clone3-deny
+(**Errata 2026-12-31, S1 measured:** inside-uid is 0 mapped to the
+operator host uid, not 1000 (§2.2 step 1 superseded): execve clears
+permitted capabilities for non-root euid, so a uid-1000 bootstrap
+loses CAP_SYS_ADMIN before mounts; two-mapping subuid drop is S2
+hardening. **Errata 2026-12-31, S1 measured on this host:** the clone3-deny
 falsifier is superseded — glibc `pthread_create` issues clone3
 (observed `runtime/cgo: pthread_create failed` under deny), and
 classic BPF cannot dereference `clone_args` to flag-filter it.

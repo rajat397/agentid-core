@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -31,8 +32,13 @@ const (
 	envCageShim      = "AGENTID_CAGE_SHIM"
 	envCageTestMode  = "AGENTID_CAGE_TESTMODE"
 	envCageAgentBin  = "AGENTID_CAGE_AGENT_BIN"
+	envCageFailFD    = "AGENTID_CAGE_FAIL_FD"
 	cageInternalPfx  = "AGENTID_CAGE_"
 )
+
+// cageInfraExit is the supervisor/bootstrap/shim exit code for
+// infrastructure refusals (distinct from propagated agent codes).
+const cageInfraExit = 125
 
 // CageError is a startup-refusal with a design §9 code (CG-E1xx).
 // The agent never execs when a CageError is returned.
@@ -61,9 +67,12 @@ type CageSpec struct {
 	// MaskPaths are extra host paths overmounted empty in-cage
 	// (dirs tmpfs, files bound to /dev/null; absent paths skipped).
 	MaskPaths []string
-	// RequireLimits fails closed (CG-E104) when no resource-limits
-	// rung is available (§8 ladder, §20.4 fail-closed default).
-	RequireLimits bool
+	// LimitsOptional opts OUT of the fail-closed limits default:
+	// zero value (false) means limits are REQUIRED and a cage
+	// without an available rung refuses CG-E104 (§8 ladder,
+	// §20.4). The opt-out inversion avoids the Go zero-value
+	// fail-open trap for library callers.
+	LimitsOptional bool
 	// WorkspaceExec allows EXECUTE on the workspace bind (default
 	// noexec, receipted weaker when set — §4).
 	WorkspaceExec bool
@@ -108,7 +117,7 @@ var cageDenyExact = map[string]bool{
 	"TOKEN": true, "SECRET": true, "API_KEY": true,
 	"LD_PRELOAD": true, "LD_AUDIT": true, "LD_LIBRARY_PATH": true, "LD_DEBUG": true,
 	"PYTHONSTARTUP": true, "PYTHONPATH": true, "NODE_OPTIONS": true, "BASH_ENV": true,
-	"GIT_SSH_COMMAND": true, "SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
+	"GIT_SSH_COMMAND": true, "GIT_CONFIG": true, "SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
 	"PYTHONHOME": true, "ENV": true, "ZDOTDIR": true, "GIT_SSH": true,
 	"GIT_DIR": true, "GIT_WORK_TREE": true,
 	"REDIS_URL": true, "REDIS_PASSWORD": true,
@@ -217,12 +226,22 @@ func cageDefaultMasks() (dirs, files []string) {
 
 func cageSpecJSON(spec CageSpec) (string, error) {
 	dirs, files := cageDefaultMasks()
+	// Split operator MaskPaths by on-host type: dirs tmpfs-mask,
+	// files bind-empty. (All-dir treatment silently no-opped file
+	// masks outside cover mounts — S1 review finding.)
+	for _, p := range spec.MaskPaths {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			files = append(files, p)
+		} else {
+			dirs = append(dirs, p)
+		}
+	}
 	b, err := json.Marshal(cageBootstrapSpec{
 		Workspace:     spec.Workspace,
 		AgentArgv:     spec.AgentArgv,
-		RequireLimits: spec.RequireLimits,
+		RequireLimits: !spec.LimitsOptional,
 		WorkspaceExec: spec.WorkspaceExec,
-		MaskDirs:      append(dirs, spec.MaskPaths...),
+		MaskDirs:      dirs,
 		MaskFiles:     files,
 		HostUID:       os.Getuid(),
 	})
@@ -253,11 +272,20 @@ func errnoOf(err error) int {
 	return -1
 }
 
-// cageFail emits the bootstrap/shim failure marker the supervisor
-// parses into a CageError (stderr is forwarded to the operator, so
-// the marker line is also operator-visible).
+// cageFail emits the bootstrap/shim failure marker on the
+// AUTHENTICATED fail fd (inherited fd 3, never the agent's
+// stderr), so the agent cannot forge failure attribution by
+// printing marker-shaped lines. Falls back to stderr when the fd
+// is absent (direct invocation).
 func cageFail(code, format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "CAGE_FAIL code=%s %s\n", code, fmt.Sprintf(format, args...))
+	line := fmt.Sprintf("CAGE_FAIL code=%s %s\n", code, fmt.Sprintf(format, args...))
+	if v := os.Getenv(envCageFailFD); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 3 {
+			_, _ = os.NewFile(uintptr(n), "cage-fail").WriteString(line)
+			return
+		}
+	}
+	fmt.Fprint(os.Stderr, line)
 }
 
 // --- CLI (`agentid cage`) ---------------------------------------------------
@@ -273,7 +301,7 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 	ws := fs.String("workspace", "", "operator workspace dir bind-mounted rw (default: cwd)")
 	limits := fs.String("limits", "required", "resource limits: required (fail-closed CG-E104) | optional (labelled degrade)")
 	wsExec := fs.Bool("workspace-exec", false, "allow EXECUTE on workspace bind (weaker, receipted)")
-	timeoutSec := fs.Int("timeout", 0, "supervisor wall-clock timeout in seconds (0 = none)")
+	timeoutSec := fs.Int("timeout", 1800, "supervisor wall-clock timeout in seconds (default 30m, §20.4)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -298,13 +326,13 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 		defer cancel()
 	}
 	code, err := RunCage(ctx, CageSpec{
-		Workspace:     workspace,
-		AgentArgv:     argv,
-		RequireLimits: *limits != "optional",
-		WorkspaceExec: *wsExec,
-		Stdin:         os.Stdin,
-		Stdout:        stdout,
-		Stderr:        stderr,
+		Workspace:      workspace,
+		AgentArgv:      argv,
+		LimitsOptional: *limits == "optional",
+		WorkspaceExec:  *wsExec,
+		Stdin:          os.Stdin,
+		Stdout:         stdout,
+		Stderr:         stderr,
 	})
 	if err != nil {
 		var ce *CageError

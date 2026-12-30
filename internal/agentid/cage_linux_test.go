@@ -69,12 +69,17 @@ func TestCageCloneProbeEntry(t *testing.T) {
 type cageSmokeReport struct {
 	Env            map[string]string
 	LoFlags        string
+	Uid            int
 	MetadataErr    string
 	WorkspaceWrite string
 	OutsideWrite   string
 	MaskedReadErr  string
+	MaskFileSize   int64
 	ShadowSize     int64
 	Zombies        int
+	OrphanPid      int
+	OrphanPresent  bool
+	DevNullWrite   string
 	CloneProbe     string
 	MountTargets   []string
 }
@@ -90,6 +95,24 @@ func cageSmokeAgentMain() int {
 		rep.LoFlags = fmt.Sprintf("0x%x", flags)
 	} else {
 		rep.LoFlags = "err:" + err.Error()
+	}
+	rep.Uid = os.Getuid()
+	if f, err := os.OpenFile("/dev/null", os.O_WRONLY, 0); err == nil {
+		if _, werr := f.Write([]byte("x")); werr == nil {
+			rep.DevNullWrite = "ok"
+		} else {
+			rep.DevNullWrite = "err:write:" + werr.Error()
+		}
+		f.Close()
+	} else {
+		rep.DevNullWrite = "err:open:" + err.Error()
+	}
+	if p := rep.Env["CAGE_TEST_MASKFILE"]; p != "" {
+		if st, err := os.Stat(p); err == nil {
+			rep.MaskFileSize = st.Size()
+		} else {
+			rep.MaskFileSize = -1
+		}
 	}
 	conn, err := net.DialTimeout("tcp", "169.254.169.254:80", 2*time.Second)
 	if err == nil {
@@ -119,11 +142,20 @@ func cageSmokeAgentMain() int {
 	if st, err := os.Stat("/etc/shadow"); err == nil {
 		rep.ShadowSize = st.Size()
 	}
-	// Orphaned grandchild: sh spawns sleep and exits; sleep reparents
-	// to pid1 (the shim), dies 0.3s later; shim must reap it.
-	_ = exec.Command("/bin/sh", "-c", "sleep 0.3 &").Run()
+	// Orphaned grandchild: sh spawns sleep, prints its pid, exits;
+	// sleep reparents to pid1 (the shim), dies 0.3s later; shim must
+	// reap it. Positive control: pid captured, spawn error fatal.
+	if out, err := exec.Command("/bin/sh", "-c", "sleep 0.3 & echo $!").Output(); err == nil {
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
+			rep.OrphanPid = pid
+		}
+	}
 	time.Sleep(1200 * time.Millisecond)
 	rep.Zombies = cageCountZombies()
+	if rep.OrphanPid > 0 {
+		_, err := os.Stat(filepath.Join("/proc", strconv.Itoa(rep.OrphanPid)))
+		rep.OrphanPresent = err == nil
+	}
 	// Clone probes via a throwaway helper re-exec.
 	helper := exec.Command(os.Args[0], "-test.run=^TestCageCloneProbeEntry$", "-test.v=false")
 	helper.Env = append(os.Environ(), "CAGE_CLONE_PROBE=1")
@@ -202,10 +234,11 @@ func runCageSmoke(t *testing.T, mutate func(*CageSpec)) (cageSmokeReport, string
 			"CAGE_TEST_HOSTHOME=" + fakeHome,
 			"CAGE_SMOKE_AGENT=1",
 		},
-		EnvAllow:  []string{"SAFE_KEEP", "CAGE_TEST_HOSTHOME", "CAGE_SMOKE_AGENT", "FAKE_SECRET_TOKEN"},
-		MaskPaths: []string{filepath.Join(fakeHome, ".ssh")},
-		Stdout:    &stdout,
-		Stderr:    &stderr,
+		EnvAllow:       []string{"SAFE_KEEP", "CAGE_TEST_HOSTHOME", "CAGE_SMOKE_AGENT", "FAKE_SECRET_TOKEN"},
+		MaskPaths:      []string{filepath.Join(fakeHome, ".ssh")},
+		LimitsOptional: true,
+		Stdout:         &stdout,
+		Stderr:         &stderr,
 	}
 	if mutate != nil {
 		mutate(&spec)
@@ -251,14 +284,25 @@ func TestCageScrubEnvDeniesSecrets(t *testing.T) {
 		"REDIS_URL=redis://x",
 		"DATABASE_URL=postgres://x",
 		"LD_PRELOAD=/evil.so",
+		"GIT_CONFIG=/tmp/evilconfig",
+		"GIT_CONFIG_GLOBAL=/x", "APP_TOKEN=x", "MY_SECRET=x", "APP_APIKEY=x",
+		"APP_PASSWD=x", "AWS_FOO=x", "GOOGLE_FOO=x", "AZURE_FOO=x",
+		"KUBERNETES_SERVICE=x", "DYLD_FALLBACK=x", "X_DATABASE_URL_Y=x",
+		"SID_TOKEN_REQUEST_URL=x", "REDIS_USER_BOB=x", "SOME_API_KEY=x",
 		"NORMAL=1",
-	}, []string{"KEEP_ME", "MY_TOKEN", "NORMAL", "MISSING_VAR"})
+	}, []string{"KEEP_ME", "MY_TOKEN", "NORMAL", "MISSING_VAR", "GIT_CONFIG",
+		"GIT_CONFIG_GLOBAL", "APP_TOKEN", "MY_SECRET", "APP_APIKEY", "APP_PASSWD",
+		"AWS_FOO", "GOOGLE_FOO", "AZURE_FOO", "KUBERNETES_SERVICE", "DYLD_FALLBACK",
+		"X_DATABASE_URL_Y", "SID_TOKEN_REQUEST_URL", "REDIS_USER_BOB", "SOME_API_KEY"})
 	m := map[string]string{}
 	for _, kv := range got {
 		k, v, _ := strings.Cut(kv, "=")
 		m[k] = v
 	}
-	for _, absent := range []string{"MY_TOKEN", "AWS_SECRET_ACCESS_KEY", "REDIS_URL", "DATABASE_URL", "LD_PRELOAD", "MISSING_VAR"} {
+	for _, absent := range []string{"MY_TOKEN", "AWS_SECRET_ACCESS_KEY", "REDIS_URL", "DATABASE_URL", "LD_PRELOAD", "MISSING_VAR", "GIT_CONFIG",
+		"GIT_CONFIG_GLOBAL", "APP_TOKEN", "MY_SECRET", "APP_APIKEY", "APP_PASSWD",
+		"AWS_FOO", "GOOGLE_FOO", "AZURE_FOO", "KUBERNETES_SERVICE", "DYLD_FALLBACK",
+		"X_DATABASE_URL_Y", "SID_TOKEN_REQUEST_URL", "REDIS_USER_BOB", "SOME_API_KEY"} {
 		if _, ok := m[absent]; ok {
 			t.Fatalf("%s leaked into cage env: %v", absent, got)
 		}
@@ -282,8 +326,15 @@ func TestCageSmokeMetadataUnreachable(t *testing.T) {
 	if rep.MetadataErr == "" || rep.MetadataErr == "CONNECTED" {
 		t.Fatalf("metadata dial result = %q, want a connect error (empty netns, no route)", rep.MetadataErr)
 	}
-	if rep.LoFlags == "0x9" || strings.HasSuffix(rep.LoFlags, "9") && rep.LoFlags == "0x9" {
-		t.Fatalf("loopback UP in smoke cage (S1 starts lo DOWN): %s", rep.LoFlags)
+	loFlags, perr := strconv.ParseUint(strings.TrimPrefix(rep.LoFlags, "0x"), 16, 16)
+	if perr != nil || loFlags&0x1 != 0 {
+		t.Fatalf("loopback flags %q (parse err=%v): IFF_UP must be clear in smoke cage (S1 lo DOWN)", rep.LoFlags, perr)
+	}
+	if rep.Uid != 0 {
+		t.Fatalf("agent uid=%d, want 0 (inside-root mapped to host operator uid; execve cap rule measured S1, subuid drop is S2 hardening)", rep.Uid)
+	}
+	if rep.DevNullWrite != "ok" {
+		t.Fatalf("/dev/null write = %q, want ok (Landlock /dev rule)", rep.DevNullWrite)
 	}
 	if rep.WorkspaceWrite != "ok" {
 		t.Fatalf("workspace write = %q, want ok", rep.WorkspaceWrite)
@@ -337,8 +388,97 @@ func TestCageSmokeEnvScrubbed(t *testing.T) {
 
 func TestCagePid1ReapsGrandchildren(t *testing.T) {
 	rep, _ := runCageSmoke(t, nil)
+	if rep.OrphanPid <= 0 {
+		t.Fatalf("orphan pid not captured (%d): positive control missing, reaping claim would be vacuous", rep.OrphanPid)
+	}
+	if rep.OrphanPresent {
+		t.Fatalf("orphan %d still present after sleep+exit: pid1 shim did not reap it", rep.OrphanPid)
+	}
 	if rep.Zombies != 0 {
 		t.Fatalf("zombie processes inside cage = %d, want 0 (pid1 shim reaps orphans)", rep.Zombies)
+	}
+}
+
+// TestCageSmokeFileMask distinguishes a REAL file mask from
+// absence: the secret file lives inside the workspace (visible
+// via the rw bind), so only the bind-empty mask applied after
+// the workspace bind yields size 0 (unmasked would read the real
+// 10-byte content; skipped mask would too).
+func TestCageSmokeFileMask(t *testing.T) {
+	rep, _ := runCageSmoke(t, func(spec *CageSpec) {
+		secret := filepath.Join(spec.Workspace, "masked-secret.txt")
+		if err := os.WriteFile(secret, []byte("REALSECRET"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		spec.MaskPaths = append(spec.MaskPaths, secret)
+		spec.HostEnv = append(spec.HostEnv, "CAGE_TEST_MASKFILE="+secret)
+		spec.EnvAllow = append(spec.EnvAllow, "CAGE_TEST_MASKFILE")
+	})
+	if rep.MaskFileSize != 0 {
+		t.Fatalf("masked file size=%d, want 0 (bind-empty mask over workspace file; 10 would mean unmasked, -1 absent)", rep.MaskFileSize)
+	}
+}
+
+// TestCageSeccompFilterLayout re-derives every jump target of the
+// production filter (S1 review P2: one was off by one, benign only
+// by syscall-number coincidence).
+func TestCageSeccompFilterLayout(t *testing.T) {
+	f := cageSeccompFilter(0xC000003E)
+	if len(f) < 10 {
+		t.Fatalf("filter suspiciously short: %d insns", len(f))
+	}
+	if f[0].Code != 0x20 || f[0].K != 4 {
+		t.Fatalf("insn0 = %+v, want LD arch (abs 4)", f[0])
+	}
+	dst := func(i int, off uint8) int { return i + 1 + int(off) }
+	if dst(1, f[1].Jt) != 3 || dst(1, f[1].Jf) != 2 {
+		t.Fatalf("arch JEQ targets jt=%d jf=%d, want 3/2", dst(1, f[1].Jt), dst(1, f[1].Jf))
+	}
+	lastErrno, lastAllow := len(f)-1, len(f)-2
+	if f[lastAllow].Code != 0x06 || f[lastAllow].K != unix.SECCOMP_RET_ALLOW {
+		t.Fatalf("second-last insn = %+v, want RET ALLOW", f[lastAllow])
+	}
+	if f[lastErrno].Code != 0x06 || f[lastErrno].K != uint32(unix.SECCOMP_RET_ERRNO|unix.EPERM) {
+		t.Fatalf("last insn = %+v, want RET ERRNO|EPERM", f[lastErrno])
+	}
+	denied := map[uint32]bool{}
+	cloneIdx := -1
+	for i, in := range f {
+		if in.Jt > 0 && dst(i, in.Jt) >= len(f) {
+			t.Fatalf("insn %d jt target %d out of range", i, dst(i, in.Jt))
+		}
+		if in.Jf > 0 && dst(i, in.Jf) >= len(f) {
+			t.Fatalf("insn %d jf target %d out of range", i, dst(i, in.Jf))
+		}
+		if in.Code == 0x15 && i >= 4 {
+			if in.K == unix.SYS_CLONE {
+				cloneIdx = i
+			} else if in.Jt > 0 {
+				if dst(i, in.Jt) != lastErrno {
+					t.Fatalf("deny JEQ insn %d (nr=%d) jt->%d, want ERRNO at %d", i, in.K, dst(i, in.Jt), lastErrno)
+				}
+				denied[in.K] = true
+			}
+		}
+		if in.Code == 0x45 { // JSET clone-flag mask
+			if dst(i, in.Jt) != lastErrno {
+				t.Fatalf("JSET insn %d jt->%d, want ERRNO at %d", i, dst(i, in.Jt), lastErrno)
+			}
+		}
+	}
+	if cloneIdx < 0 {
+		t.Fatal("clone JEQ not found in filter")
+	}
+	if dst(cloneIdx, f[cloneIdx].Jf) != lastAllow {
+		t.Fatalf("clone JEQ jf->%d, want RET ALLOW at %d (off-by-one regression)", dst(cloneIdx, f[cloneIdx].Jf), lastAllow)
+	}
+	for _, nr := range []uintptr{unix.SYS_PIDFD_GETFD, unix.SYS_MOUNT_SETATTR, unix.SYS_USERFAULTFD, unix.SYS_PERSONALITY, unix.SYS_KEXEC_FILE_LOAD, unix.SYS_UNSHARE, unix.SYS_MOUNT, unix.SYS_SETNS} {
+		if !denied[uint32(nr)] {
+			t.Fatalf("syscall %d missing from deny set", nr)
+		}
+	}
+	if denied[unix.SYS_CLONE3] {
+		t.Fatal("clone3 must NOT be in deny set (S1 measured deviation: glibc pthread_create)")
 	}
 }
 

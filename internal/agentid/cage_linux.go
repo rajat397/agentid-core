@@ -14,7 +14,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,8 +25,6 @@ import (
 
 	"golang.org/x/sys/unix"
 )
-
-const cageInfraExit = 125
 
 func cageBinPath(spec CageSpec) string {
 	if spec.BinPath != "" {
@@ -49,6 +46,25 @@ func cageEntryArgs(kind, testName string, testMode bool) []string {
 		return []string{"-test.run=^" + testName + "$", "-test.v=false"}
 	}
 	return []string{kind}
+}
+
+// cageReadBoundedLine reads one line, discarding beyond max bytes
+// (fail markers are short; an unbounded line must not OOM the
+// supervisor — chunk forwarding handles stderr separately).
+func cageReadBoundedLine(r *bufio.Reader, max int) (string, error) {
+	var sb strings.Builder
+	for {
+		b, err := r.ReadByte()
+		if err != nil {
+			return sb.String(), err
+		}
+		if b == '\n' {
+			return sb.String(), nil
+		}
+		if sb.Len() < max {
+			sb.WriteByte(b)
+		}
+	}
 }
 
 func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
@@ -74,9 +90,16 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	if err != nil {
 		return 0, &CageError{"CG-E108", err.Error()}
 	}
+	if wsAbs == string(filepath.Separator) {
+		return 0, &CageError{"CG-E108", "workspace must not be /"}
+	}
+	if home, herr := os.UserHomeDir(); herr == nil && home != "" && wsAbs == home {
+		return 0, &CageError{"CG-E108", "workspace must not be the home directory (credential masks); choose a subdirectory"}
+	}
 	env := append(CageScrubEnv(cageHostEnv(spec), spec.EnvAllow),
 		envCageSpec+"="+specJSON,
-		envCageBootstrap+"=1")
+		envCageBootstrap+"=1",
+		envCageFailFD+"=3")
 	if testMode {
 		env = append(env, envCageTestMode+"=1")
 	}
@@ -94,28 +117,45 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		stdin = os.Stdin
 	}
 
-	// Bootstrap stderr goes through a pipe so CAGE_FAIL markers can
-	// be parsed into CageErrors while still forwarded verbatim.
+	// Bootstrap stderr is forwarded chunk-wise. Failure markers
+	// travel ONLY on the authenticated fail fd (ExtraFiles[0] ->
+	// fd 3 in bootstrap and shim; the agent never inherits it),
+	// so marker-shaped agent output cannot forge attribution.
 	pr, pw, err := os.Pipe()
+	if err != nil {
+		return 0, &CageError{"CG-E108", fmt.Sprintf("pipe: %v", err)}
+	}
+	failR, failW, err := os.Pipe()
 	if err != nil {
 		return 0, &CageError{"CG-E108", fmt.Sprintf("pipe: %v", err)}
 	}
 	failCh := make(chan *CageError, 1)
 	doneCh := make(chan struct{})
+	failDoneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		r := bufio.NewReader(pr)
+		buf := make([]byte, 8192)
 		for {
-			line, err := r.ReadString('\n')
-			if line != "" {
-				io.WriteString(stderr, line)
-				if strings.HasPrefix(line, "CAGE_FAIL code=") {
-					rest := strings.TrimPrefix(line, "CAGE_FAIL code=")
-					code, msg, _ := strings.Cut(rest, " ")
-					select {
-					case failCh <- &CageError{strings.TrimSpace(code), strings.TrimSpace(msg)}:
-					default:
-					}
+			n, err := pr.Read(buf)
+			if n > 0 {
+				stderr.Write(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer close(failDoneCh)
+		r := bufio.NewReader(failR)
+		for {
+			line, err := cageReadBoundedLine(r, 4096)
+			if strings.HasPrefix(line, "CAGE_FAIL code=") {
+				rest := strings.TrimPrefix(line, "CAGE_FAIL code=")
+				code, msg, _ := strings.Cut(rest, " ")
+				select {
+				case failCh <- &CageError{strings.TrimSpace(code), strings.TrimSpace(msg)}:
+				default:
 				}
 			}
 			if err != nil {
@@ -129,9 +169,17 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = pw
+	cmd.ExtraFiles = []*os.File{failW}
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWNET |
 			unix.CLONE_NEWIPC | unix.CLONE_NEWUTS | unix.CLONE_NEWCGROUP,
+		// Single mapping host-uid -> inside-root (0). Measured S1:
+		// execve clears permitted caps for non-root euid, so a
+		// bootstrap at inside-uid 1000 loses CAP_SYS_ADMIN before
+		// mounts (design §2.2's uid-1000 line is superseded by
+		// errata; subuid two-mapping drop is S2 hardening). Inside
+		// root here maps to the OPERATOR's host uid — no host
+		// privilege gain; caps govern only the cage namespaces.
 		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
 		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
 		Setpgid:     true,
@@ -139,8 +187,11 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	}
 	if err := cmd.Start(); err != nil {
 		pw.Close()
+		failW.Close()
 		pr.Close()
+		failR.Close()
 		<-doneCh
+		<-failDoneCh
 		eno := errnoOf(err)
 		if eno == int(unix.EPERM) || eno == int(unix.EINVAL) {
 			return 0, &CageError{"CG-E101", fmt.Sprintf("userns spawn refused (errno %d): %v", eno, err)}
@@ -148,6 +199,7 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		return 0, &CageError{"CG-E101", fmt.Sprintf("bootstrap spawn failed: %v", err)}
 	}
 	pw.Close()
+	failW.Close()
 
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
@@ -159,12 +211,16 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		waitErr = <-waitCh
 		_ = waitErr
 		pr.Close()
+		failR.Close()
 		<-doneCh
+		<-failDoneCh
 		return cageInfraExit, fmt.Errorf("cage cancelled: %w", ctx.Err())
 	case waitErr = <-waitCh:
 	}
 	pr.Close()
+	failR.Close()
 	<-doneCh
+	<-failDoneCh
 
 	select {
 	case ce := <-failCh:
@@ -254,6 +310,11 @@ func cageBootstrapMain() int {
 	}
 	cmd := exec.Command(shimPath, cageEntryArgs("__cage-shim", "TestCageShimEntry", testMode)...)
 	cmd.Env = append(os.Environ(), envCageShim+"=1")
+	if v := os.Getenv(envCageFailFD); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 3 {
+			cmd.ExtraFiles = []*os.File{os.NewFile(uintptr(n), "cage-fail")}
+		}
+	}
 	if stageAgent != "" {
 		cmd.Env = append(cmd.Env, envCageAgentBin+"="+stageAgent)
 	}
@@ -339,7 +400,7 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 		return "", "", err
 	}
 	// /home tmpfs → cage home at /home/cage (host home invisible).
-	if err := cageMount("tmpfs", "/home", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=755"); err != nil {
+	if err := cageMount("tmpfs", "/home", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=755"); err != nil {
 		return "", "", err
 	}
 	if err := os.MkdirAll("/home/cage", 0o700); err != nil {
@@ -349,7 +410,7 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 	if err := cageMount("tmpfs", "/run", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=755"); err != nil {
 		return "", "", err
 	}
-	if err := os.MkdirAll("/run/agentid", 0o700); err != nil {
+	if err := os.MkdirAll("/run/agentid", 0o755); err != nil {
 		return "", "", fmt.Errorf("mkdir /run/agentid: %w", err)
 	}
 	// Stage binaries whose host paths the cover tmpfs mounts hide
@@ -426,22 +487,6 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 	if err := os.Symlink("pts/ptmx", "/dev/ptmx"); err != nil {
 		return "", "", fmt.Errorf("symlink /dev/ptmx: %w", err)
 	}
-	// Default file masks + empty resolv.conf (absent paths skipped).
-	for _, f := range append([]string{"/etc/resolv.conf"}, spec.MaskFiles...) {
-		if st, err := os.Stat(f); err == nil && !st.IsDir() {
-			if err := cageBindEmptyFile(f); err != nil {
-				return "", "", err
-			}
-		}
-	}
-	// Spec mask dirs: tmpfs empty overmount where the dir exists.
-	for _, d := range spec.MaskDirs {
-		if st, err := os.Stat(d); err == nil && st.IsDir() {
-			if err := cageMount("tmpfs", d, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=700"); err != nil {
-				return "", "", err
-			}
-		}
-	}
 	// Workspace rw bind at its host path (recreate parents inside
 	// tmpfs mounts where needed, e.g. workspaces under /tmp or /home).
 	if err := os.MkdirAll(spec.Workspace, 0o755); err != nil {
@@ -461,18 +506,44 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 	if err := cageMount(spec.Workspace, spec.Workspace, "", remount, ""); err != nil {
 		return "", "", err
 	}
+	// Masks AFTER the workspace bind, so masks inside the
+	// workspace tree still land on top of the rw bind.
+	// Default file masks + empty resolv.conf (absent paths skipped).
+	for _, f := range append([]string{"/etc/resolv.conf"}, spec.MaskFiles...) {
+		if st, err := os.Stat(f); err == nil && !st.IsDir() {
+			if err := cageBindEmptyFile(f); err != nil {
+				return "", "", err
+			}
+		}
+	}
+	// Spec mask dirs: tmpfs empty overmount where the dir exists.
+	for _, d := range spec.MaskDirs {
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			if err := cageMount("tmpfs", d, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=700"); err != nil {
+				return "", "", err
+			}
+		}
+	}
 	return stageBin, stageAgent, nil
 }
 
 // --- shim (pid1) --------------------------------------------------------------
 
 func cageShimMain() int {
+	// Landlock/seccomp/no_new_privs are PER-THREAD: pin to this OS
+	// thread for the whole shim lifetime so the agent fork below
+	// cannot inherit an unrestrained thread (S1 review P1).
+	runtime.LockOSThread()
 	// Death backstop (§2.4): if the bootstrap/supervisor chain dies,
 	// SIGKILL pid1 → kernel collapses the pid namespace.
 	_ = unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(syscall.SIGKILL), 0, 0, 0)
 	spec, err := cageParseSpec()
 	if err != nil {
 		cageFail("CG-E108", "%s", err)
+		return cageInfraExit
+	}
+	if len(spec.AgentArgv) == 0 || spec.Workspace == "" {
+		cageFail("CG-E108", "shim spec invalid: empty agent argv or workspace")
 		return cageInfraExit
 	}
 	// Actor step 5 (pidns already entered via cloneflags at fork):
@@ -494,6 +565,12 @@ func cageShimMain() int {
 	// Actor step 8: dumpable=0.
 	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
 		cageFail("CG-E103", "set dumpable=0: %v", err)
+		return cageInfraExit
+	}
+	// Self-check: this thread must actually carry filter+NNP
+	// before any agent fork (structural, not remembered).
+	if !cageSelfCheckConfined() {
+		cageFail("CG-E103", "post-install self-check failed: seccomp filter or no_new_privs not active on shim thread")
 		return cageInfraExit
 	}
 	// Fork the agent with the scrubbed env (internals stripped).
@@ -590,6 +667,8 @@ func cageLandlockRestrict(spec cageBootstrapSpec) error {
 		{wsMask, spec.Workspace},
 		{wsMask &^ exec_, "/tmp"},
 		{wsMask &^ exec_, "/home/cage"},
+		{rdFile | wrFile, "/dev"},
+		{rdFile | wrFile | rdDir, "/dev/pts"},
 	}
 	for _, r := range rules {
 		if err := addRule(r.mask, r.path); err != nil {
@@ -605,37 +684,42 @@ func cageLandlockRestrict(spec cageBootstrapSpec) error {
 	return nil
 }
 
-// cageSeccompInstall installs the S1 classic-BPF deny filter:
-// syscall-surface limiter only (never path policy, §2.2). Denies
-// mount/namespace/ptrace/io_uring/bpf/perf/module/key escapes and
-// clone with namespace flags. clone3 is ALLOWED (measured S1
-// deviation from §20.15's deny-outright: glibc pthread_create uses
-// clone3 and classic BPF cannot dereference clone_args to filter
-// its flags; nested namespaces inherit this filter + Landlock +
-// mounts, so clone3 cannot escape the cage — errata in design).
-// The arch field MUST be loaded before comparison (A starts
-// zeroed — S0 spike lesson).
-func cageSeccompInstall() error {
-	var archConst uint32
-	switch runtime.GOARCH {
-	case "amd64":
-		archConst = 0xC000003E // AUDIT_ARCH_X86_64
-	case "arm64":
-		archConst = 0xC00000B7 // AUDIT_ARCH_AARCH64
-	default:
-		return fmt.Errorf("unsupported arch %s", runtime.GOARCH)
-	}
-	deny := []uintptr{
+// cageSeccompDenyList is the S1 deny set (design §10/§20.3):
+// mount family, namespace creation via unshare/setns, ptrace
+// family, io_uring/bpf/perf, handle-based opens, keys, kexec,
+// modules, swap, reboot.
+// NOTE: clone3 is deliberately NOT denied (glibc pthread_create
+// uses it; classic BPF cannot dereference clone_args — see
+// cageSeccompFilter comment).
+func cageSeccompDenyList() []uintptr {
+	return []uintptr{
 		unix.SYS_MOUNT, unix.SYS_UMOUNT2, unix.SYS_PIVOT_ROOT,
 		unix.SYS_MOVE_MOUNT, unix.SYS_OPEN_TREE, unix.SYS_FSOPEN, unix.SYS_FSMOUNT,
+		unix.SYS_MOUNT_SETATTR,
 		unix.SYS_UNSHARE, unix.SYS_SETNS,
 		unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV,
 		unix.SYS_BPF, unix.SYS_IO_URING_SETUP, unix.SYS_PERF_EVENT_OPEN,
 		unix.SYS_OPEN_BY_HANDLE_AT,
 		unix.SYS_ADD_KEY, unix.SYS_KEYCTL, unix.SYS_REQUEST_KEY,
-		unix.SYS_KEXEC_LOAD, unix.SYS_INIT_MODULE, unix.SYS_FINIT_MODULE,
-		unix.SYS_DELETE_MODULE, unix.SYS_SWAPON, unix.SYS_SWAPOFF, unix.SYS_REBOOT,
+		unix.SYS_KEXEC_LOAD, unix.SYS_KEXEC_FILE_LOAD,
+		unix.SYS_INIT_MODULE, unix.SYS_FINIT_MODULE, unix.SYS_DELETE_MODULE,
+		unix.SYS_SWAPON, unix.SYS_SWAPOFF, unix.SYS_REBOOT,
+		unix.SYS_USERFAULTFD, unix.SYS_PERSONALITY, unix.SYS_PIDFD_GETFD,
 	}
+}
+
+// cageSeccompFilter builds the classic-BPF program. Layout:
+//
+//	0 LD arch; 1 JEQ arch (jt->3, jf->2); 2 RET ERRNO;
+//	3 LD nr; 4.. JEQ deny (jt->final RET ERRNO);
+//	JEQ clone (jt->LD arg0, jf->RET ALLOW);
+//	LD args[0]lo; JSET nsMask (jt->RET ERRNO);
+//	RET ALLOW; RET ERRNO(EPERM).
+//
+// The arch field MUST be loaded before comparison (A starts
+// zeroed — S0 spike lesson). Jump offsets are computed from the
+// layout indices, never hand-counted (S1 review P2 off-by-one).
+func cageSeccompFilter(archConst uint32) []unix.SockFilter {
 	const (
 		bpfJumpJeq  = 0x15
 		bpfJumpJset = 0x45
@@ -644,10 +728,8 @@ func cageSeccompInstall() error {
 	)
 	eprem := uint32(unix.SECCOMP_RET_ERRNO | unix.EPERM)
 	allow := uint32(unix.SECCOMP_RET_ALLOW)
+	deny := cageSeccompDenyList()
 	nDeny := len(deny)
-	// Layout: 0 LD arch; 1 JEQ arch; 2 RET ERRNO; 3 LD nr;
-	// 4..4+nDeny-1 JEQ deny; then JEQ clone; LD arg0lo; JSET mask;
-	// RET ALLOW; RET ERRNO.
 	iJEQClone := 4 + nDeny
 	iLDArg := iJEQClone + 1
 	iJSET := iLDArg + 1
@@ -659,21 +741,65 @@ func cageSeccompInstall() error {
 	add(unix.SockFilter{Code: bpfJumpJeq, Jt: 1, Jf: 0, K: archConst})
 	add(unix.SockFilter{Code: bpfRet, K: eprem})
 	add(unix.SockFilter{Code: bpfLdAbs, K: 0})
-	for _, nr := range deny {
+	for range deny {
 		idx := len(ins)
-		add(unix.SockFilter{Code: bpfJumpJeq, Jt: uint8(iErrno - idx - 1), Jf: 0, K: uint32(nr)})
+		add(unix.SockFilter{Code: bpfJumpJeq, Jt: uint8(iErrno - idx - 1), Jf: 0, K: 0}) // K patched below
 	}
-	add(unix.SockFilter{Code: bpfJumpJeq, Jt: 0, Jf: 1, K: unix.SYS_CLONE})
+	// Patch deny syscall numbers (loop above reserved slots).
+	for i, nr := range deny {
+		ins[4+i].K = uint32(nr)
+	}
+	add(unix.SockFilter{Code: bpfJumpJeq, Jt: 0, Jf: uint8(iAllow - iJEQClone - 1), K: unix.SYS_CLONE})
 	add(unix.SockFilter{Code: bpfLdAbs, K: 16}) // args[0] low32
 	nsMask := uint32(unix.CLONE_NEWNS | unix.CLONE_NEWUTS | unix.CLONE_NEWIPC |
 		unix.CLONE_NEWUSER | unix.CLONE_NEWPID | unix.CLONE_NEWNET | unix.CLONE_NEWCGROUP)
 	add(unix.SockFilter{Code: bpfJumpJset, Jt: uint8(iErrno - iJSET - 1), Jf: 0, K: nsMask})
 	add(unix.SockFilter{Code: bpfRet, K: allow})
 	add(unix.SockFilter{Code: bpfRet, K: eprem})
+	return ins
+}
+
+// cageSeccompInstall installs cageSeccompFilter for this arch.
+// clone3 is ALLOWED (measured S1 deviation from §20.15's
+// deny-outright: glibc pthread_create uses clone3 — observed
+// `runtime/cgo: pthread_create failed` under deny — and classic
+// BPF cannot dereference clone_args to filter its flags; nested
+// namespaces inherit this filter + Landlock + mounts, so clone3
+// cannot escape the cage — errata recorded in design §20.15).
+func cageSeccompInstall() error {
+	var archConst uint32
+	switch runtime.GOARCH {
+	case "amd64":
+		archConst = 0xC000003E // AUDIT_ARCH_X86_64
+	case "arm64":
+		archConst = 0xC00000B7 // AUDIT_ARCH_AARCH64
+	default:
+		return fmt.Errorf("unsupported arch %s", runtime.GOARCH)
+	}
+	ins := cageSeccompFilter(archConst)
 	prog := unix.SockFprog{Len: uint16(len(ins)), Filter: &ins[0]}
 	if _, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, 0,
 		uintptr(unsafe.Pointer(&prog))); errno != 0 {
 		return fmt.Errorf("seccomp install errno=%d", int(errno))
 	}
 	return nil
+}
+
+// cageSelfCheckConfined verifies THIS thread carries the seccomp
+// filter and no_new_privs (structural check before agent fork).
+func cageSelfCheckConfined() bool {
+	b, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return false
+	}
+	seccomp, nnp := false, false
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "Seccomp:\t2") {
+			seccomp = true
+		}
+		if strings.HasPrefix(line, "NoNewPrivs:\t1") {
+			nnp = true
+		}
+	}
+	return seccomp && nnp
 }
