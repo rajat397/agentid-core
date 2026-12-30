@@ -1910,7 +1910,9 @@ exec-child pid set). Deny receipt `effect_class` = denying rule's
 else literal `"exec"`. Sketch deny entries may be strings or that
 object form; both shapes in §3.6 amended accordingly.
 
-**Actor order (normative, §2.2 errata).** Supervisor pre-exec
+> **SUPERSEDED by §20.15 actor order** — retained as history.
+
+**Actor order (§2.2 errata, superseded — see §20.15).** Supervisor pre-exec
 child, in order: (1) unshare userns+mountns+ipc+uts+cgroup (pid/net
 enter after maps, per §20.14 order); (2) write uid/gid maps
 (setgroups deny first); (3) join delegated cgroup;
@@ -1966,13 +1968,15 @@ ever hold key material or speak the gate protocol as clients:
   itself never inherit it; agent-originated connects to the gate
   socket path from non-shim pids are closed (`CG-E203`).
 - **pid1-shim retention:** after forking egress-shim and mcp-shim
-  and handing each its subkey copy, pid1-shim zeroizes its memfd
-  copy and the derived material it no longer needs; pid1-shim
-  retains no key material for cage life (it handshakes nothing —
-  gate channels are shim-owned). If a shim dies and must respawn,
-  the supervisor re-derives and re-delivers a fresh `cage-client`
-  copy (master still supervisor-side until cage end; zeroize-at-end
-  is about agent exposure, not supervisor custody).
+  and handing each its subkey copy, pid1-shim closes its memfd copy
+  and zeroizes the memfd buffer; it retains **only** the
+  `cage-client` subkey in its own memory for cage lifetime (never
+  agent-visible; agent shares no address space with pid1-shim) so a
+  respawned shim can be re-delivered a fresh copy over the fork pipe
+  without involving the supervisor. Shim respawn = egress/mcp child
+  only (pid1-shim death = cage death, §2.4). Supervisor master
+  retention is the backup path if pid1-shim itself must restart a
+  shim with a rotated subkey (new HKDF delivery, old subkey dead).
 
 **CONNECT to injectHosts (normative disposition).** CONNECT
 destinations split by mandate inject map: (a) host in injectHosts
@@ -2049,9 +2053,11 @@ Transfer-Encoding both present → reject response (close + receipt,
 DATA frames (shim re-chunks to client, §20.14). No-body statuses
 (1xx final, 204, 304, HEAD responses): HEAD passes its
 Content-Length header through untouched with zero DATA frames;
-204/304/1xx synthesize `content_length: 0` in response_head (an
-upstream `Content-Length > 0` on those statuses is protocol-invalid
-→ reject response, close + receipt); HEAD without Content-Length
+204/1xx-final synthesize `content_length: 0` in response_head (an
+upstream `Content-Length > 0` on 204/1xx-final is protocol-invalid
+→ reject response, close + receipt); 304 passes its Content-Length
+through untouched with zero DATA frames (304 CL describes the
+selected representation, not a body — RFC 9110); HEAD without Content-Length
 synthesizes `content_length: 0` (HEAD has no body by definition, so
 keepalive stays determinate);
 keepalive reuse is allowed only when the response length was
@@ -2080,14 +2086,18 @@ Agent-spawned processes never receive this fd (only supervisor
 spawns exec children).
 
 **DPoP jti retention.** Gate-side jti cache: entries retained for
-proof validity window + 60s clock-skew allowance, pruned lazily on
-insert; replayed jti → deny + receipt. (Normative values; the
-falsifier asserts second use within window denied.)
+the proof validity window (5 minutes, gate-enforced exp−iat bound)
++ 60s clock-skew allowance, pruned lazily on insert; replayed jti →
+deny + receipt. (Normative values; the falsifier asserts second use
+within window denied.)
 
 **CA delivery into cage.** Cage CA cert (gate-generated per cage,
 private key gate-side only, destroyed at cage teardown) is bind-
 mounted ro at `/run/agentid/cage-ca.pem` (§4 table amended by
-inclusion here). Supervisor env builder appends
+inclusion here). **Sequence:** gate generates the CA at cage start
+and writes the cert file into the supervisor tmpdir over the
+control channel; supervisor bind-mounts it ro before agent exec
+(actor-order step 3.5: after step-3 binds, before fork). Supervisor env builder appends
 `SSL_CERT_FILE=/run/agentid/cage-ca.pem` (plus
 `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` same path) **after**
 deny filtering as builder-appended exceptions — the §5.1 deny list

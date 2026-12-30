@@ -180,7 +180,7 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   at time of writing. Re-review-5 PARTIALed §20.14 (key-model
   contradiction inside §20.14, shim framing gaps); §20.14/§20.15
     consolidation + in-place
-  errata applied in base sections; §20.16 consolidation + in-place errata applied, re-review pending. Re-review-4 PARTIALed §20.14 (key custody
+  errata applied in base sections; §20.16 consolidation + in-place errata applied, re-review pending. §20.15/§20.16 custody + framing closures applied in place this round. Re-review-4 PARTIALed §20.14 (key custody
   contradiction, shim framing gaps); §20.15 consolidation + applied
   in-place errata resolve them; §20.16 consolidation round applied
   in place, re-review pending.
