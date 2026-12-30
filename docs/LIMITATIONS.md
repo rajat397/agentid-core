@@ -174,7 +174,9 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   amendments + in-place errata applied, pending re-review.
   Re-review-3 PARTIALed that (P0-1 resolved; P0-2 partial; new P1s
   in §20 itself); §20.11 consolidation + applied errata resolve
-  them, pending re-review.
+  them. Re-review-4 PARTIALed §20.11 (permit text still live in base
+  §§, shim/key-bootstrap gaps); §20.14 consolidation + in-place
+  errata applied, pending re-review.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.
