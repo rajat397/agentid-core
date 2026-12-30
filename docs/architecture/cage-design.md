@@ -510,6 +510,7 @@ precisely to diff our mount table against a known-good one.
 | `/proc` | fresh procfs for the pidns, `hidepid=2` | only in-cage PIDs visible (S1); supervisor/gate PIDs absent |
 | `/dev` | tmpfs, nodes: null, zero, full, random, urandom, tty, ptmx→fresh devpts (gid=0, ptmxmode=0666, §20.11) (no input, no kvm, no fuse) | device surface closed by absence |
 | `/run/agentid/` | tmpdir with only `gate.sock` bind | the one outward path; no D-Bus/systemd user sockets (masked/absent) |
+| `/run/agentid/cage-ca.pem` | bind ro (gate-generated per cage, §20.15) | MITM trust anchor for injectHosts only; env-builder appends `SSL_CERT_FILE` path after deny filtering (§20.14) |
 | `/tmp` | tmpfs, TARGET 256 MiB cap, `nosuid,nodev,noexec` unless mandate exec needs it | scratch dies with cage |
 | `/etc/resolv.conf` | masked file containing nothing useful | no in-cage DNS exists (§15); resolvers fail closed locally |
 
@@ -640,8 +641,9 @@ backtest discipline, invariant 48).
 Plus the shim honesty from §3.2: CLI agents that spawn their own MCP servers get confinement
 for those servers but receipted MCP only via `agentid cage mcp-shim` (stdio↔socket bridge,
 cgo-free, runs *inside* the cage as a ro-root binary, holds only the derived `cage-client`
-subkey — §20.15 channel custody) wired as the agent's
-MCP client command. Unshimmed = confined-but-unreceipted, labelled.
+subkey — §20.15 channel custody) forked by pid1-shim as the agent's
+MCP client command (agent-spawned bridges are out of contract).
+Unshimmed = confined-but-unreceipted, labelled.
 
 ---
 
@@ -1295,7 +1297,7 @@ structure; exact tables are S0/S1 deliverables with falsifiers:
   `cage-control` (supervisor-derived, §20.14 key table), delivered to the gate over
   the spawn socketpair (never env, never argv, never logged); every control message carries
   HMAC over (cage_id ‖ seq ‖ payload). Exec tokens are gate-signed
-  and bind **argv ‖ canonical cwd ‖ env-hash ‖ expiry ‖ nonce**;
+  and bind the full canonical field set (§20.14 token encoding);
   supervisor verifies signature + all bindings + expiry before
   spawning sub-cage (shape-only check deleted).
 - Spawn env for gate and supervisor built by the same deny-by-default
@@ -1653,7 +1655,8 @@ generated, 32B random): HKDF-SHA256 derived subkeys —
 `cage-client` (shim→gate handshake), `cage-gate` (gate→shim),
 `cage-control` (supervisor↔gate channel HMAC), `cage-log`
 (supervisor.log HMAC). Distribution (least-privilege, §20.14 governs): supervisor derives
-all subkeys and zeroizes the master; gate receives subkeys only
+all subkeys and retains the master in supervisor memory for cage lifetime (zeroized at
+cage end, §20.15); gate receives subkeys only
 (`cage-client` verify, `cage-gate`, `cage-control`) via socketpair;
 pid1-shim receives **only** `cage-client` via sealed memfd (closed
 before forking agent; egress-shim gets that same subkey forwarded
@@ -1761,15 +1764,19 @@ replay (jti reuse) denied at gate.
 **Shim topology (normative, resolves two-shim ambiguity).** One
 shim binary, two processes: supervisor forks **pid1-shim** (ns
 init: reaper, readiness signalling, signal forwarding) which forks
-the **egress-shim** (loopback listener bridge) and the **agent**.
+the **egress-shim** (loopback listener bridge), the **mcp-shim**
+(stdio↔gate-socket bridge, §6.4 custody), and the **agent**.
 Key custody (least-privilege, normative): supervisor derives all
-HKDF subkeys from the master and zeroizes the master in its own
-memory; pid1-shim receives **only** the `cage-client` subkey via
-sealed memfd (pre-exec, read-once, closed by pid1-shim before
-forking agent) and forwards that same subkey to the egress-shim via
-post-fork pipe (egress-shim closes all other fds). No holder can
-derive another holder's subkey; the master never leaves the
-supervisor. Agent inherits stdio only. Readiness: pid1-
+HKDF subkeys from the master (master retained in supervisor memory
+for cage lifetime for shim-respawn re-derivation, zeroized at cage
+end, never forwarded); pid1-shim receives **only** the `cage-client`
+subkey via sealed memfd (pre-exec, read-once, closed by pid1-shim
+before forking agent) and forwards that same subkey to the
+egress-shim and mcp-shim via post-fork pipes (both close all other
+fds). No holder can derive another holder's subkey from what it
+received; the two shim processes share `cage-client` by design
+(both are gate clients, neither can derive gate/control/log keys).
+Agent inherits stdio only. Readiness: pid1-
 shim writes one byte on the launch pipe (supervisor↔shim fd,
 inherited by shim only, closed before agent exec) after its own
 checks; supervisor execs nothing until that byte (agent forked by
@@ -1874,7 +1881,9 @@ builder output; release builds refuse the variable outright
 
 **Frame semantics.** Length prefix = payload length **including**
 the 1-byte type, excluding the 4-byte header. JSON control frames
-carry type `0x01`; stream DATA/FIN/RST types `0x02/0x03/0x04`.
+carry type `0x01` (stream_id in payload where applicable); stream
+DATA/FIN/RST types `0x02/0x03/0x04` carry `u64be stream_id`
+immediately after the type byte, before payload.
 Client→gate oversize frame → close + CG-E201. Gate→upstream
 buffered response larger than cap → truncate at cap with
 `truncated:true` receipt flag (no continuation Phase 1); CONNECT
@@ -1944,10 +1953,14 @@ ever hold key material or speak the gate protocol as clients:
 - **Egress-shim**: holds `cage-client` only (above); handshakes
   once per connection.
 - **Exec children with `gate_access:true`**: receive the gate socket
-  as an **inherited fd at spawn** from the supervisor (spawn-time
-  possession is the authentication; no handshake possible or
-  needed on that fd because the gate created it in the exec token
-  decision). Children spawned by the agent itself never inherit it.
+  as an **inherited fd at spawn**: the supervisor creates a socketpair,
+  passes the gate end to the gate over the control channel via
+  SCM_RIGHTS in `exec.fd_register{exec_token, fd}` and the child
+  inherits the other end — spawn-time possession plus the token
+  binding recorded at registration is the authentication; no
+  handshake is performed on that fd. Children spawned by the agent
+  itself never inherit it; agent-originated connects to the gate
+  socket path from non-shim pids are closed (`CG-E203`).
 - **pid1-shim retention:** after forking egress-shim and mcp-shim
   and handing each its subkey copy, pid1-shim zeroizes its memfd
   copy and the derived material it no longer needs; pid1-shim
