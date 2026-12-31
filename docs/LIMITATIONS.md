@@ -821,3 +821,5 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - Glama demo bundle (2027-01-01): Dockerfile now also builds examples/glama/mock and generates throwaway mint-dev demo keys at image build time (no keys in git); default CMD runs the gate in wrap mode against the mock downstream for MCP introspection (Glama). No capability/limitation changes; CLI entrypoint unchanged (`docker run <image> quickstart` still works).
 
 - Glama demo verification (2027-01-01): in-container `quickstart` exits 0 (offline VERIFIED, 149ms); demo delegations minted --minutes 1440 (24h cap) at image build; mock downstream answers tools/call with an echo fixture. No limitation changes.
+
+- Mock header comment refreshed to include tools/call (2027-01-01). No behavior change.

@@ -1,5 +1,5 @@
 // Glama/demo downstream MCP server (stdio): fixtures only, no credentials,
-// no network. Responds to initialize/tools/list/ping so the agentid gate
+// no network. Responds to initialize/tools/list/tools-call/ping so the agentid gate
 // can be introspected end-to-end (e.g. by Glama's checker) with zero setup.
 package main
 
