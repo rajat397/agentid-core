@@ -242,13 +242,12 @@ func cageStartGate(binPath string, testMode bool, cfg cageGateConfig, stderr io.
 // cageGateExecState tracks supervisor control interactions:
 // pending exec.spawn results and registered exec-fd conns.
 type cageGateExecState struct {
-	ctl        *os.File
-	priv       ed25519.PrivateKey
-	mu         sync.Mutex
-	pending    map[uint64]chan map[string]any
-	ackPending map[uint64]chan struct{}
-	execConns  map[string]*os.File // token digest hex -> conn fd
-	seq        atomic.Uint64
+	ctl       *os.File
+	priv      ed25519.PrivateKey
+	mu        sync.Mutex
+	pending   map[uint64]chan map[string]any
+	execConns map[string]*os.File // token digest hex -> conn fd
+	seq       atomic.Uint64
 }
 
 func (st *cageGateExecState) dispatchResult(frame map[string]any) {
@@ -262,19 +261,6 @@ func (st *cageGateExecState) dispatchResult(frame map[string]any) {
 	}
 }
 
-func (st *cageGateExecState) dispatchAck(frame map[string]any) {
-	idF, _ := frame["req_id"].(float64)
-	st.mu.Lock()
-	ch := st.ackPending[uint64(idF)]
-	delete(st.ackPending, uint64(idF))
-	st.mu.Unlock()
-	if ch != nil {
-		close(ch)
-	}
-}
-
-// spawnAndWait sends exec.spawn on the control channel and waits
-// for exec.result (bounded by exec timeout + 30s grace).
 func (st *cageGateExecState) spawnAndWait(dec cageExecDecision, tok cageExecToken, argv []string) map[string]any {
 	id := st.seq.Add(1)
 	ch := make(chan map[string]any, 1)
@@ -290,6 +276,9 @@ func (st *cageGateExecState) spawnAndWait(dec cageExecDecision, tok cageExecToke
 		"max_output_bytes": dec.MaxOut,
 	})
 	if err := cageControlWriteFrame(st.ctl, 0x01, frame, nil); err != nil {
+		st.mu.Lock()
+		delete(st.pending, id)
+		st.mu.Unlock()
 		return map[string]any{"error_code": "CG-E109", "exit_code": -1}
 	}
 	timeout := time.Duration(dec.TimeoutMs)*time.Millisecond + 30*time.Second
@@ -351,7 +340,7 @@ func cageGateMain() int {
 	}
 	defer ln.Close()
 	_ = os.Chmod(cfg.SocketPath, 0o600)
-	st := &cageGateExecState{ctl: ctl, priv: priv, pending: map[uint64]chan map[string]any{}, ackPending: map[uint64]chan struct{}{}, execConns: map[string]*os.File{}}
+	st := &cageGateExecState{ctl: ctl, priv: priv, pending: map[uint64]chan map[string]any{}, execConns: map[string]*os.File{}}
 	if err := cageControlWritePacket(ctl, []byte("READY\n"), nil); err != nil {
 		return cageInfraExit
 	}
@@ -394,8 +383,6 @@ func cageGateMain() int {
 			return 0
 		case "exec.result":
 			st.dispatchResult(frame)
-		case "exec.fd_registered":
-			st.dispatchAck(frame)
 		case "exec.fd_register":
 			// Supervisor passes one end of a socketpair by
 			// SCM_RIGHTS; register by token digest and ack.
@@ -1147,7 +1134,10 @@ func cageControlWriteFrame(f *os.File, typ byte, payload []byte, rights []int) e
 func cageControlReadPacket(f *os.File) ([]byte, []int, error) {
 	buf := make([]byte, 4<<20)
 	oob := make([]byte, unix.CmsgSpace(4*4))
-	n, oobn, _, _, err := unix.Recvmsg(int(f.Fd()), buf, oob, 0)
+	n, oobn, flags, _, err := unix.Recvmsg(int(f.Fd()), buf, oob, 0)
+	if err == nil && flags&unix.MSG_TRUNC != 0 {
+		return nil, nil, fmt.Errorf("control packet truncated (flags=0x%x)", flags)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1388,7 +1378,11 @@ func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]an
 }
 
 func cageGateHandleExec(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, st *cageGateExecState, frame map[string]any, gcmOut cipher.AEAD) {
+	var dec cageExecDecision
 	reply := func(m map[string]any) {
+		if dec.Entry.Interpreter {
+			m["interpreter"] = true
+		}
 		m["channel"] = "exec.result"
 		if _, ok := m["req_id"]; !ok {
 			m["req_id"] = frame["req_id"]
@@ -1396,7 +1390,8 @@ func cageGateHandleExec(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, 
 		out, _ := json.Marshal(m)
 		_ = cageWriteSealed(conn, gcmOut, out)
 	}
-	dec, deny := cageDecideExec(cfg, wrapper, frame)
+	var deny string
+	dec, deny = cageDecideExec(cfg, wrapper, frame)
 	if deny != "" {
 		fmt.Fprintf(os.Stderr, "cage-gate exec deny %s argv=%v\n", deny, frame["argv"])
 		reply(map[string]any{"error_code": deny, "exit_code": -1})
@@ -1456,14 +1451,30 @@ func cageGateHandleExec(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, 
 
 // cageCapWriter caps captured output (truncation flagged, excess
 // discarded like io.Discard writes).
+// cageOutBudget is a shared output budget across stdout+stderr
+// (max_output_bytes is a TOTAL cap; combined base64 then always
+// fits the 4MiB control packet at the 2MiB clamp).
+type cageOutBudget struct {
+	mu  sync.Mutex
+	rem int64
+}
+
 type cageCapWriter struct {
 	buf       bytes.Buffer
 	limit     int
 	truncated bool
+	budget    *cageOutBudget // nil = per-stream limit only
 }
 
 func (w *cageCapWriter) Write(p []byte) (int, error) {
 	rem := w.limit - w.buf.Len()
+	if w.budget != nil {
+		w.budget.mu.Lock()
+		if int64(rem) > w.budget.rem {
+			rem = int(w.budget.rem)
+		}
+		w.budget.mu.Unlock()
+	}
 	if rem <= 0 {
 		w.truncated = true
 		return len(p), nil
@@ -1471,9 +1482,20 @@ func (w *cageCapWriter) Write(p []byte) (int, error) {
 	if len(p) > rem {
 		w.buf.Write(p[:rem])
 		w.truncated = true
+		if w.budget != nil {
+			w.budget.mu.Lock()
+			w.budget.rem = 0
+			w.budget.mu.Unlock()
+		}
 		return len(p), nil
 	}
-	return w.buf.Write(p)
+	n, err := w.buf.Write(p)
+	if w.budget != nil {
+		w.budget.mu.Lock()
+		w.budget.rem -= int64(n)
+		w.budget.mu.Unlock()
+	}
+	return n, err
 }
 
 // cageExecDeps anchors the supervisor-side exec spawn handler.
@@ -1537,10 +1559,17 @@ func (d *cageExecDeps) handleSpawn(frame map[string]any) {
 		replyErr("CG-E302", verr.Error())
 		return
 	}
-	// Nonce append+fsync BEFORE spawn ack (§20.14 replay store).
+	// Nonce append+fsync BEFORE spawn ack (§20.14 replay store);
+	// any log error refuses fail-closed (no spawn).
 	if d.nonceLog != nil {
-		_, _ = d.nonceLog.WriteString("nonce=" + hex.EncodeToString(tok.Nonce) + " cage=" + tok.CageID + "\n")
-		_ = d.nonceLog.Sync()
+		if _, err := d.nonceLog.WriteString("nonce=" + hex.EncodeToString(tok.Nonce) + " cage=" + tok.CageID + "\n"); err != nil {
+			replyErr("CG-E108", "nonce log write: "+err.Error())
+			return
+		}
+		if err := d.nonceLog.Sync(); err != nil {
+			replyErr("CG-E108", "nonce log sync: "+err.Error())
+			return
+		}
 	}
 	if len(tok.Argv) == 0 || len(argv) == 0 {
 		replyErr("CG-E302", "empty argv")
@@ -1575,6 +1604,11 @@ func (d *cageExecDeps) handleSpawn(frame map[string]any) {
 		sum := sha256.Sum256(tok.Signature)
 		fr, _ := json.Marshal(map[string]any{"channel": "exec.fd_register", "req_id": ackID, "token_digest": hex.EncodeToString(sum[:])})
 		werr := cageControlWriteFrame(d.ctl, 0x01, fr, []int{gateEndFd})
+		if werr != nil {
+			d.ackMu.Lock()
+			delete(d.ackWaiters, ackID)
+			d.ackMu.Unlock()
+		}
 		unix.Close(gateEndFd) // gate holds its dup via SCM_RIGHTS
 		if werr != nil {
 			replyErr("CG-E109", "exec fd register send: "+werr.Error())
@@ -1598,8 +1632,9 @@ func (d *cageExecDeps) handleSpawn(frame map[string]any) {
 	if fv, ok := frame["max_output_bytes"].(float64); ok && fv > 0 {
 		maxOut = int(fv)
 	}
-	outW := &cageCapWriter{limit: maxOut}
-	errW := &cageCapWriter{limit: maxOut}
+	budget := &cageOutBudget{rem: int64(maxOut)}
+	outW := &cageCapWriter{limit: maxOut, budget: budget}
+	errW := &cageCapWriter{limit: maxOut, budget: budget}
 	envLines := append([]string{}, d.hostEnv...)
 	allowNames := append([]string{}, d.envAllow...)
 	for k, v := range envAdd {
@@ -1607,13 +1642,16 @@ func (d *cageExecDeps) handleSpawn(frame map[string]any) {
 		allowNames = append(allowNames, k)
 	}
 	sub := CageSpec{
-		Workspace:       d.workspace,
-		Cwd:             tok.Cwd,
-		AgentArgv:       argv,
-		HostEnv:         envLines,
-		EnvAllow:        allowNames,
-		LimitsOptional:  d.limitsOptional,
-		LimitsBackend:   d.limitsBackend,
+		Workspace:      d.workspace,
+		Cwd:            tok.Cwd,
+		AgentArgv:      argv,
+		HostEnv:        envLines,
+		EnvAllow:       allowNames,
+		LimitsOptional: true,
+		// Exec sub-cages always use the direct r3 rung: the
+		// systemd-run wrapper would pollute captured stderr
+		// with scope noise and starve the output budget.
+		LimitsBackend:   "r3",
 		suppressRunLine: true,
 		Stdin:           strings.NewReader(""),
 		Stdout:          outW,

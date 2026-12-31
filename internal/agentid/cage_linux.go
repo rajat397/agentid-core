@@ -417,6 +417,11 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		if err != nil {
 			return 0, &CageError{"CG-E109", fmt.Sprintf("gate keygen: %v", err)}
 		}
+		for _, e := range spec.Gate.ExecAllow {
+			if e.EffectClass == "" || !validEffectClass(e.EffectClass) {
+				return 0, &CageError{"CG-E108", fmt.Sprintf("exec allowlist entry %s has invalid effect_class %q", e.Binary, e.EffectClass)}
+			}
+		}
 		gateCfg := cageGateConfig{
 			SocketPath:        filepath.Join(gateRuntimeDir, "gate.sock"),
 			CageID:            cageID,
@@ -463,10 +468,12 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 			hostEnv: cageHostEnv(spec), envAllow: spec.EnvAllow,
 			seen: map[string]bool{}, ackWaiters: map[uint64]chan struct{}{},
 		}
-		if lf, lerr := os.OpenFile(filepath.Join(gateRuntimeDir, "supervisor.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); lerr == nil {
-			deps.nonceLog = lf
-			defer lf.Close()
+		lf, lerr := os.OpenFile(filepath.Join(gateRuntimeDir, "supervisor.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if lerr != nil {
+			return 0, &CageError{"CG-E108", fmt.Sprintf("nonce log open: %v", lerr)}
 		}
+		deps.nonceLog = lf
+		defer lf.Close()
 		go func() {
 			for {
 				pkt, _, err := cageControlReadPacket(gateCtl)
@@ -712,11 +719,21 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	var waitErr error
 	cancelled := false
 	gateDied := false
+	// TERM -> grace -> KILL ladder (§3.3 rule 8 / §9): direct
+	// SIGKILL denied well-behaved children their cleanup window.
+	termGroup := func() {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		select {
+		case waitErr = <-waitCh:
+		case <-time.After(5 * time.Second):
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			waitErr = <-waitCh
+		}
+	}
 	select {
 	case <-ctx.Done():
 		cancelled = true
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		waitErr = <-waitCh
+		termGroup()
 	case <-gateDone:
 		// Simultaneous-exit race: if bootstrap already exited,
 		// prefer its result (started-marker mapping decides).
@@ -729,8 +746,7 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 			case waitErr = <-waitCh:
 			default:
 				gateDied = true
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-				waitErr = <-waitCh
+				termGroup()
 			}
 		}
 	case waitErr = <-waitCh:

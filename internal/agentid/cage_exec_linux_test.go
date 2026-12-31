@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -51,10 +52,17 @@ func cageExecProbeMain() int {
 		sleepReq := map[string]any{"channel": "exec.request", "req_id": 1, "argv": []string{"/usr/bin/sleep", "5"}, "cwd": "."}
 		if mode == "timeout1" {
 			sleepReq["timeout_s"] = 1
-		}
-		cageExecProbeRequests = []map[string]any{
-			sleepReq,
-			{"channel": "exec.request", "req_id": 2, "argv": []string{"/usr/bin/env"}, "cwd": ".", "max_output_bytes": 16},
+			// Second request: write-effect exec after the timed-out
+			// sleep must TN-deny (timeout output taints principal).
+			cageExecProbeRequests = []map[string]any{
+				sleepReq,
+				{"channel": "exec.request", "req_id": 2, "argv": []string{"/bin/sh", "-c", "printf EXEC-OK"}, "cwd": "."},
+			}
+		} else {
+			cageExecProbeRequests = []map[string]any{
+				sleepReq,
+				{"channel": "exec.request", "req_id": 2, "argv": []string{"/usr/bin/env"}, "cwd": ".", "max_output_bytes": 16},
+			}
 		}
 	}
 	if p := os.Getenv("CAGE_FDPROBE_PATH"); p != "" && os.Getenv("CAGE_EXEC_SUBSET") == "" {
@@ -93,45 +101,6 @@ func cageExecProbeMain() int {
 }
 
 // --- fd probe (runs as exec child) ------------------------------------------
-
-func TestCageExecFDProbeEntry(t *testing.T) {
-	if os.Getenv("CAGE_EXEC_FD_PROBE") != "1" {
-		return
-	}
-	os.Exit(cageExecFDProbeMain())
-}
-
-func cageExecFDProbeMain() int {
-	f, err := os.OpenFile("/proc/self/fd/4", os.O_RDONLY, 0)
-	if err != nil {
-		fmt.Println("FDPROBE-NOFD")
-		return 0
-	}
-	f.Close()
-	conn := os.NewFile(4, "gate-fd")
-	frame, _ := json.Marshal(map[string]any{"channel": "mcp.forward", "req_id": 99,
-		"rpc": map[string]any{"jsonrpc": "2.0", "id": 99, "method": "tools/list"}})
-	if err := cageWriteFrame(conn, 0x01, frame); err != nil {
-		fmt.Println("FDPROBE-WRITEERR")
-		return 0
-	}
-	typ, payload, err := cageReadFrame(conn)
-	if err != nil || typ != 0x01 {
-		fmt.Println("FDPROBE-READERR")
-		return 0
-	}
-	var resp map[string]any
-	if err := json.Unmarshal(payload, &resp); err != nil {
-		fmt.Println("FDPROBE-BADJSON")
-		return 0
-	}
-	if _, ok := resp["rpc"]; ok {
-		fmt.Println("FDPROBE-OK")
-	} else {
-		fmt.Println("FDPROBE-NORPC")
-	}
-	return 0
-}
 
 // --- fdprobe binary builder (tiny Go program, built once per test) ----------
 
@@ -241,7 +210,7 @@ func runCageExecProbe(t *testing.T, mutate func(*CageSpec)) []map[string]any {
 				{Binary: "/bin/sh", ArgvPrefix: []string{"/bin/sh", "-c", "printf EXEC-OK"}, EffectClass: "write", TimeoutS: 5},
 				{Binary: "/bin/sh", ArgvPrefix: []string{"/bin/sh", "-c", "sleep 5"}, EffectClass: "write", TimeoutS: 1},
 				{Binary: "/usr/bin/env", ArgvPrefix: []string{"/usr/bin/env"}, EffectClass: "read", EnvAllow: []string{"FOO"}},
-				{Binary: "/bin/sh", ArgvPrefix: []string{"/bin/sh", "-c", "printf EXEC-OK"}, DenyArgvPrefix: [][]string{{"/bin/sh", "-c", "printf EXEC-OK", "EXTRA"}}},
+				{Binary: "/bin/sh", ArgvPrefix: []string{"/bin/sh", "-c", "printf EXEC-OK"}, DenyArgvPrefix: [][]string{{"/bin/sh", "-c", "printf EXEC-OK", "EXTRA"}}, EffectClass: "write"},
 				{Binary: fdprobe, ArgvPrefix: []string{fdprobe, "withfd"}, EffectClass: "read", GateAccess: boolp(true)},
 				{Binary: fdprobe, ArgvPrefix: []string{fdprobe}, EffectClass: "read", GateAccess: boolp(false)},
 				{Binary: fdprobe, ArgvPrefix: []string{fdprobe, "nofd"}, EffectClass: "read"},
@@ -295,6 +264,9 @@ func TestCageExecServiceOutcomes(t *testing.T) {
 		t.Fatalf("results=%d want 13 (10 base + 3 fdprobe): %v", len(res), res)
 	}
 	// 1: allowed printf EXEC-OK (first write-effect exec taints principal after)
+	if eb, _ := base64.StdEncoding.DecodeString(fmt.Sprint(res[0]["stderr_b64"])); string(eb) != "" {
+		t.Fatalf("allowed exec stderr=%q want empty (no supervisor noise in captured child stderr)", string(eb))
+	}
 	if got := execStdout(t, res[0]); got != "EXEC-OK" {
 		t.Fatalf("allowed exec stdout=%q want EXEC-OK (resp=%v)", got, res[0])
 	}
@@ -369,22 +341,28 @@ func TestCageExecTimeoutAndTruncate(t *testing.T) {
 	}
 	envEntry := CageExecEntry{Binary: "/usr/bin/env", ArgvPrefix: []string{"/usr/bin/env"}, EffectClass: "read"}
 
-	// mode=timeout1: entry 30s, request timeout_s=1 -> req cap wins.
-	res := run(t, "timeout1", []CageExecEntry{sleepEntry(30), envEntry})
+	// mode=timeout1: entry 30s, request timeout_s=1 -> req cap wins;
+	// the timed-out exec taints the principal, so the following
+	// write-effect exec denies TN-E001.
+	printfEntry := CageExecEntry{Binary: "/bin/sh", ArgvPrefix: []string{"/bin/sh", "-c", "printf EXEC-OK"}, EffectClass: "write", TimeoutS: 5}
+	res := run(t, "timeout1", []CageExecEntry{sleepEntry(30), printfEntry})
 	if len(res) != 2 || res[0]["timeout"] != true {
 		t.Fatalf("req-cap sleep resp=%v want timeout=true (req 1s < entry 30s)", res)
 	}
-	if res[1]["truncated"] != true || res[1]["error_code"] != "CG-E306" {
-		t.Fatalf("env resp=%v want truncated + CG-E306", res[1])
-	}
-	if got := execStdout(t, res[1]); len(got) != 16 {
-		t.Fatalf("truncated stdout len=%d want 16 (%q)", len(got), got)
+	if res[1]["error_code"] != "TN-E001" {
+		t.Fatalf("write-after-timeout resp=%v want TN-E001 (timeout output taints)", res[1])
 	}
 
 	// mode=timeout2: entries 30s+1s tie on prefix -> smallest wins.
 	res = run(t, "timeout2", []CageExecEntry{sleepEntry(30), sleepEntry(1), envEntry})
 	if len(res) != 2 || res[0]["timeout"] != true {
 		t.Fatalf("tie-break sleep resp=%v want timeout=true (smallest entry timeout wins)", res)
+	}
+	if res[1]["truncated"] != true || res[1]["error_code"] != "CG-E306" {
+		t.Fatalf("env resp=%v want truncated + CG-E306", res[1])
+	}
+	if got := execStdout(t, res[1]); len(got) != 16 {
+		t.Fatalf("truncated stdout len=%d want 16 (%q) resp=%v", len(got), got, res[1])
 	}
 }
 
@@ -483,5 +461,37 @@ func TestCageDecideExecCoveredBinaryUnit(t *testing.T) {
 	}
 	if dec.GateAccess {
 		t.Fatal("gate_access=true, want false (global deny wins over longer prefix)")
+	}
+	// Sibling covered binary keeps its OWN identity (digest suffix),
+	// not the first covered binary's grant.
+	bin2 := filepath.Join(t.TempDir(), "fdprobe2")
+	if err := os.WriteFile(bin2, []byte("y"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ExecAllow = append(cfg.ExecAllow, CageExecEntry{Binary: bin2, ArgvPrefix: []string{bin2, "x"}, EffectClass: "read", TimeoutS: 7})
+	frame2 := map[string]any{"channel": "exec.request", "req_id": 9,
+		"argv": []any{bin2, "x"}, "cwd": "."}
+	dec2, deny2 := cageDecideExec(cfg, wrapper, frame2)
+	if deny2 != "" || dec2.Entry.Binary != bin2 || dec2.TimeoutMs != 7000 {
+		t.Fatalf("sibling covered: deny=%q entry=%q timeoutMs=%d, want bin2 entry at 7000ms", deny2, dec2.Entry.Binary, dec2.TimeoutMs)
+	}
+}
+
+func TestCageGateInvalidEffectClassRefused(t *testing.T) {
+	configPath := cageGateMintConfig(t)
+	_, err := RunCage(context.Background(), CageSpec{
+		Workspace:      t.TempDir(),
+		AgentArgv:      []string{"/bin/true"},
+		LimitsOptional: true,
+		Gate: &CageGateSpec{
+			ConfigPath:    configPath,
+			CageID:        "cage-eff-test",
+			MandateDigest: cageGateTestDigest(),
+			ExecAllow:     []CageExecEntry{{Binary: "/bin/sh", EffectClass: "bogus"}},
+		},
+	})
+	var ce *CageError
+	if !errors.As(err, &ce) || ce.Code != "CG-E108" {
+		t.Fatalf("err=%v, want CG-E108 (invalid effect_class refused at gate start)", err)
 	}
 }
