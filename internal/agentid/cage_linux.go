@@ -340,7 +340,7 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	}
 	rung, rerr := cageSelectRung(spec, forced)
 	if rerr != nil {
-		if forced {
+		if forced && !spec.suppressRunLine {
 			fmt.Fprintf(stderrW, "CAGE_PROBE_FORCED P4\n")
 		}
 		return 0, rerr
@@ -458,7 +458,8 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		defer gateShutdown()
 		// Supervisor control loop: exec.spawn dispatch (S4).
 		deps := &cageExecDeps{
-			ctl: gateCtl, pub: gatePub, workspace: wsAbs,
+			ctl: gateCtl, pub: gatePub, workspace: wsAbs, cageID: cageID,
+			limitsOptional: spec.LimitsOptional, limitsBackend: spec.LimitsBackend,
 			hostEnv: cageHostEnv(spec), envAllow: spec.EnvAllow,
 			seen: map[string]bool{}, ackWaiters: map[uint64]chan struct{}{},
 		}
@@ -598,9 +599,11 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	}()
 	// Rung line goes through the pump queue (never a synchronous
 	// write to a potentially blocked consumer).
-	select {
-	case stderrQ <- []byte(rungLine):
-	default:
+	if !spec.suppressRunLine {
+		select {
+		case stderrQ <- []byte(rungLine):
+		default:
+		}
 	}
 	go func() {
 		defer close(failDoneCh)

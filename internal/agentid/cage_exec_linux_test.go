@@ -35,6 +35,8 @@ var cageExecProbeRequests = []map[string]any{
 	{"channel": "exec.request", "req_id": 6, "argv": []string{"/usr/bin/env"}, "cwd": ".", "env_add": map[string]string{"FOO": "bar", "SECRET_X": "nope"}},
 	{"channel": "exec.request", "req_id": 7, "argv": []string{"/bin/sh", "-c", "sleep 5"}, "cwd": ".", "timeout_s": 1},
 	{"channel": "exec.request", "req_id": 10, "argv": []string{"/bin/sh", "-c", "printf EXEC-OK", "EXTRA"}, "cwd": "."},
+	{"channel": "exec.request", "req_id": 11, "argv": []string{"sh", "-c", "printf EXEC-OK"}, "cwd": "."},
+	{"channel": "exec.request", "req_id": 12, "argv": []string{"/bin/sh", "-c", "printf INTERP; printf OK"}, "cwd": "."},
 }
 
 func TestCageExecProbeEntry(t *testing.T) {
@@ -45,9 +47,13 @@ func TestCageExecProbeEntry(t *testing.T) {
 }
 
 func cageExecProbeMain() int {
-	if os.Getenv("CAGE_EXEC_SUBSET") == "timeout" {
+	if mode := os.Getenv("CAGE_EXEC_SUBSET"); mode == "timeout1" || mode == "timeout2" {
+		sleepReq := map[string]any{"channel": "exec.request", "req_id": 1, "argv": []string{"/usr/bin/sleep", "5"}, "cwd": "."}
+		if mode == "timeout1" {
+			sleepReq["timeout_s"] = 1
+		}
 		cageExecProbeRequests = []map[string]any{
-			{"channel": "exec.request", "req_id": 1, "argv": []string{"/usr/bin/sleep", "5"}, "cwd": "."},
+			sleepReq,
 			{"channel": "exec.request", "req_id": 2, "argv": []string{"/usr/bin/env"}, "cwd": ".", "max_output_bytes": 16},
 		}
 	}
@@ -55,6 +61,11 @@ func cageExecProbeMain() int {
 		cageExecProbeRequests = append(cageExecProbeRequests,
 			map[string]any{"channel": "exec.request", "req_id": 8, "argv": []string{p, "withfd"}, "cwd": "."},
 			map[string]any{"channel": "exec.request", "req_id": 9, "argv": []string{p, "nofd"}, "cwd": "."},
+		)
+	}
+	if p := os.Getenv("CAGE_FDPROBE2_PATH"); p != "" && os.Getenv("CAGE_EXEC_SUBSET") == "" {
+		cageExecProbeRequests = append(cageExecProbeRequests,
+			map[string]any{"channel": "exec.request", "req_id": 13, "argv": []string{p, "withfd"}, "cwd": "."},
 		)
 	}
 	out := bufio.NewWriter(os.Stdout)
@@ -129,6 +140,7 @@ const cageFDProbeSrc = `package main
 import (
 	"bufio"
 	"fmt"
+	"net"
 	"os"
 	"syscall"
 	"time"
@@ -141,10 +153,20 @@ func main() {
 	}
 	if mode == "nofd" {
 		if _, err := os.Stat("/proc/self/fd/4"); err != nil {
-			fmt.Println("FDPROBE-NOFD")
+			c, derr := net.DialTimeout("unix", "/run/agentid/gate.sock", 2*time.Second)
+			if derr != nil {
+				fmt.Println("FDPROBE-NOSOCK")
+			} else {
+				c.Close()
+				fmt.Println("FDPROBE-SOCKOPEN")
+			}
 			return
 		}
 		fmt.Println("FDPROBE-HASFD")
+		return
+	}
+	if _, err := os.Stat("/proc/self/fd/4"); err != nil {
+		fmt.Println("FDPROBE-NOFD")
 		return
 	}
 	f := os.NewFile(4, "gate-fd")
@@ -192,6 +214,10 @@ func runCageExecProbe(t *testing.T, mutate func(*CageSpec)) []map[string]any {
 	t.Helper()
 	configPath := cageGateMintConfig(t)
 	fdprobe := cageBuildFDProbe(t)
+	fdprobe2 := filepath.Join(filepath.Dir(fdprobe), "fdprobe2")
+	if data, err := os.ReadFile(fdprobe); err == nil {
+		_ = os.WriteFile(fdprobe2, data, 0o755)
+	}
 	var stdout, stderr bytes.Buffer
 	spec := CageSpec{
 		Workspace: t.TempDir(),
@@ -200,8 +226,9 @@ func runCageExecProbe(t *testing.T, mutate func(*CageSpec)) []map[string]any {
 			"PATH=/usr/bin:/bin",
 			"CAGE_EXEC_AGENT=1",
 			"CAGE_FDPROBE_PATH=" + fdprobe,
+			"CAGE_FDPROBE2_PATH=" + fdprobe2,
 		},
-		EnvAllow:       []string{"CAGE_EXEC_AGENT", "CAGE_FDPROBE_PATH"},
+		EnvAllow:       []string{"CAGE_EXEC_AGENT", "CAGE_FDPROBE_PATH", "CAGE_FDPROBE2_PATH"},
 		LimitsOptional: true,
 		ExecAllow:      []string{"/bin/sh"},
 		Stdout:         &stdout,
@@ -216,7 +243,12 @@ func runCageExecProbe(t *testing.T, mutate func(*CageSpec)) []map[string]any {
 				{Binary: "/usr/bin/env", ArgvPrefix: []string{"/usr/bin/env"}, EffectClass: "read", EnvAllow: []string{"FOO"}},
 				{Binary: "/bin/sh", ArgvPrefix: []string{"/bin/sh", "-c", "printf EXEC-OK"}, DenyArgvPrefix: [][]string{{"/bin/sh", "-c", "printf EXEC-OK", "EXTRA"}}},
 				{Binary: fdprobe, ArgvPrefix: []string{fdprobe, "withfd"}, EffectClass: "read", GateAccess: boolp(true)},
+				{Binary: fdprobe, ArgvPrefix: []string{fdprobe}, EffectClass: "read", GateAccess: boolp(false)},
 				{Binary: fdprobe, ArgvPrefix: []string{fdprobe, "nofd"}, EffectClass: "read"},
+				{Binary: fdprobe2, ArgvPrefix: []string{fdprobe2, "withfd"}, EffectClass: "read", GateAccess: boolp(true)},
+				{Binary: "/bin/sh", ArgvPrefix: []string{"sh", "-c", "printf EXEC-OK"}, EffectClass: "read", TimeoutS: 1},
+				{Binary: "/bin/sh", ArgvPrefix: []string{"/bin/sh", "-c", "echo hi; touch x"}, EffectClass: "read"},
+				{Binary: "/bin/sh", ArgvPrefix: []string{"/bin/sh", "-c", "printf INTERP; printf OK"}, EffectClass: "read", Interpreter: true},
 			},
 		},
 	}
@@ -259,8 +291,8 @@ func boolp(b bool) *bool { return &b }
 
 func TestCageExecServiceOutcomes(t *testing.T) {
 	res := runCageExecProbe(t, nil)
-	if len(res) != 10 {
-		t.Fatalf("results=%d want 10 (8 base + 2 fdprobe): %v", len(res), res)
+	if len(res) != 13 {
+		t.Fatalf("results=%d want 13 (10 base + 3 fdprobe): %v", len(res), res)
 	}
 	// 1: allowed printf EXEC-OK (first write-effect exec taints principal after)
 	if got := execStdout(t, res[0]); got != "EXEC-OK" {
@@ -297,38 +329,62 @@ func TestCageExecServiceOutcomes(t *testing.T) {
 	if res[7]["error_code"] != "CG-E302" {
 		t.Fatalf("deny_argv resp=%v want CG-E302", res[7])
 	}
-	// 9: gate_access fd functional (read effect, not taint-blocked)
-	if got := execStdout(t, res[8]); got != "FDPROBE-OK\n" {
-		t.Fatalf("gate_access exec stdout=%q want FDPROBE-OK (resp=%v)", got, res[8])
+	// 11: basename-normalized argv0 + basename prefix entry matches.
+	if got := execStdout(t, res[8]); got != "EXEC-OK" {
+		t.Fatalf("basename exec stdout=%q want EXEC-OK (resp=%v)", got, res[8])
 	}
-	// 10: default entry has no gate fd
-	if got := execStdout(t, res[9]); got != "FDPROBE-NOFD\n" {
-		t.Fatalf("no-gate-access exec stdout=%q want FDPROBE-NOFD (resp=%v)", got, res[9])
+	// 12: interpreter entry exempts compound scan, flagged in result.
+	if got := execStdout(t, res[9]); got != "INTERPOK" || res[9]["interpreter"] != true {
+		t.Fatalf("interpreter exec resp=%v want INTERPOK + interpreter:true", res[9])
+	}
+	// fdprobe withfd: global gate_access deny (short-prefix false
+	// entry) wins over the longer-prefix true entry.
+	if got := execStdout(t, res[10]); got != "FDPROBE-NOFD\n" {
+		t.Fatalf("global-deny gate_access stdout=%q want FDPROBE-NOFD (resp=%v)", got, res[10])
+	}
+	// fdprobe nofd: no fd AND no gate socket dialable.
+	if got := execStdout(t, res[11]); got != "FDPROBE-NOSOCK\n" {
+		t.Fatalf("no-gate-access exec stdout=%q want FDPROBE-NOSOCK (resp=%v)", got, res[11])
+	}
+	// fdprobe2 withfd: gate_access fd functional.
+	if got := execStdout(t, res[12]); got != "FDPROBE-OK\n" {
+		t.Fatalf("gate_access exec stdout=%q want FDPROBE-OK (resp=%v)", got, res[12])
 	}
 }
 
-// Fresh cage (untainted principal): sleep times out at entry cap;
-// env output truncates at max_output_bytes with CG-E306 flag.
+// Fresh cage (untainted principal): request timeout below entry
+// timeout wins (req cap); tie-break picks smallest entry timeout;
+// env output truncates at request cap with CG-E306 flag.
 func TestCageExecTimeoutAndTruncate(t *testing.T) {
-	res := runCageExecProbe(t, func(spec *CageSpec) {
-		spec.Gate.ExecAllow = []CageExecEntry{
-			{Binary: "/usr/bin/sleep", ArgvPrefix: []string{"/usr/bin/sleep", "5"}, EffectClass: "read", TimeoutS: 1},
-			{Binary: "/usr/bin/env", ArgvPrefix: []string{"/usr/bin/env"}, EffectClass: "read", MaxOutputBytes: 16},
-		}
-		spec.HostEnv = append(spec.HostEnv, "CAGE_EXEC_SUBSET=timeout")
-		spec.EnvAllow = append(spec.EnvAllow, "CAGE_EXEC_SUBSET")
-	})
-	if len(res) != 2 {
-		t.Fatalf("subset results=%d want 2: %v", len(res), res)
+	run := func(t *testing.T, mode string, entries []CageExecEntry) []map[string]any {
+		t.Helper()
+		return runCageExecProbe(t, func(spec *CageSpec) {
+			spec.Gate.ExecAllow = entries
+			spec.HostEnv = append(spec.HostEnv, "CAGE_EXEC_SUBSET="+mode)
+			spec.EnvAllow = append(spec.EnvAllow, "CAGE_EXEC_SUBSET")
+		})
 	}
-	if res[0]["timeout"] != true {
-		t.Fatalf("sleep resp=%v want timeout=true (CG-E305)", res[0])
+	sleepEntry := func(timeoutS int) CageExecEntry {
+		return CageExecEntry{Binary: "/usr/bin/sleep", ArgvPrefix: []string{"/usr/bin/sleep", "5"}, EffectClass: "read", TimeoutS: timeoutS}
 	}
-	if res[1]["truncated"] != true {
-		t.Fatalf("env resp=%v want truncated=true (CG-E306)", res[1])
+	envEntry := CageExecEntry{Binary: "/usr/bin/env", ArgvPrefix: []string{"/usr/bin/env"}, EffectClass: "read"}
+
+	// mode=timeout1: entry 30s, request timeout_s=1 -> req cap wins.
+	res := run(t, "timeout1", []CageExecEntry{sleepEntry(30), envEntry})
+	if len(res) != 2 || res[0]["timeout"] != true {
+		t.Fatalf("req-cap sleep resp=%v want timeout=true (req 1s < entry 30s)", res)
+	}
+	if res[1]["truncated"] != true || res[1]["error_code"] != "CG-E306" {
+		t.Fatalf("env resp=%v want truncated + CG-E306", res[1])
 	}
 	if got := execStdout(t, res[1]); len(got) != 16 {
 		t.Fatalf("truncated stdout len=%d want 16 (%q)", len(got), got)
+	}
+
+	// mode=timeout2: entries 30s+1s tie on prefix -> smallest wins.
+	res = run(t, "timeout2", []CageExecEntry{sleepEntry(30), sleepEntry(1), envEntry})
+	if len(res) != 2 || res[0]["timeout"] != true {
+		t.Fatalf("tie-break sleep resp=%v want timeout=true (smallest entry timeout wins)", res)
 	}
 }
 
@@ -375,4 +431,57 @@ func TestCageExecTokenReplayDenied(t *testing.T) {
 		t.Fatal("expired token verified, want expiry error")
 	}
 	_ = hex.EncodeToString
+}
+
+func TestCageDecideExecUnit(t *testing.T) {
+	configPath := cageGateMintConfig(t)
+	wrapper, err := LoadMCPWrapper(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := cageGateConfig{
+		CageID:        "cage-unit",
+		WorkspacePath: t.TempDir(),
+		ExecAllow: []CageExecEntry{
+			{Binary: "/bin/sh", ArgvPrefix: []string{"/bin/sh", "-c", "printf EXEC-OK"}, EffectClass: "write", TimeoutS: 5},
+		},
+	}
+	frame := map[string]any{"channel": "exec.request", "req_id": 1,
+		"argv": []any{"/bin/sh", "-c", "printf EXEC-OK"}, "cwd": "."}
+	dec, deny := cageDecideExec(cfg, wrapper, frame)
+	t.Logf("decide deny=%q dec=%+v", deny, dec)
+	if deny != "" {
+		t.Fatalf("deny=%q want allow", deny)
+	}
+}
+
+func TestCageDecideExecCoveredBinaryUnit(t *testing.T) {
+	configPath := cageGateMintConfig(t)
+	wrapper, err := LoadMCPWrapper(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "fdprobe")
+	if err := os.WriteFile(bin, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tru, fal := true, false
+	cfg := cageGateConfig{
+		CageID:        "cage-unit",
+		WorkspacePath: t.TempDir(),
+		ExecAllow: []CageExecEntry{
+			{Binary: bin, ArgvPrefix: []string{bin, "withfd"}, EffectClass: "read", GateAccess: &tru},
+			{Binary: bin, ArgvPrefix: []string{bin}, EffectClass: "read", GateAccess: &fal},
+		},
+	}
+	frame := map[string]any{"channel": "exec.request", "req_id": 8,
+		"argv": []any{bin, "withfd"}, "cwd": "."}
+	dec, deny := cageDecideExec(cfg, wrapper, frame)
+	t.Logf("deny=%q dec.Binary=%q gateAccess=%v", deny, dec.Binary, dec.GateAccess)
+	if deny != "" {
+		t.Fatalf("deny=%q want allow (global gate_access deny still allows exec, drops fd)", deny)
+	}
+	if dec.GateAccess {
+		t.Fatal("gate_access=true, want false (global deny wins over longer prefix)")
+	}
 }

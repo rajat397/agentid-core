@@ -297,6 +297,9 @@ func (st *cageGateExecState) spawnAndWait(dec cageExecDecision, tok cageExecToke
 	case res := <-ch:
 		return res
 	case <-time.After(timeout):
+		st.mu.Lock()
+		delete(st.pending, id)
+		st.mu.Unlock()
 		return map[string]any{"error_code": "CG-E305", "exit_code": -1, "timeout": true}
 	}
 }
@@ -404,7 +407,7 @@ func cageGateMain() int {
 			st.mu.Lock()
 			st.execConns[digest] = f
 			st.mu.Unlock()
-			go cageGateServeExecFD(f, wrapper)
+			go cageGateServeExecFD(st, digest, f, wrapper)
 			reqID, _ := frame["req_id"].(float64)
 			ack, _ := json.Marshal(map[string]any{"channel": "exec.fd_registered", "req_id": uint64(reqID)})
 			_ = cageControlWriteFrame(ctl, 0x01, ack, nil)
@@ -415,8 +418,13 @@ func cageGateMain() int {
 // cageGateServeExecFD serves one gate_access exec-fd connection:
 // line-delimited JSON frames authenticated by fd possession at
 // spawn (token-registered), no handshake, no session keys.
-func cageGateServeExecFD(f *os.File, wrapper *MCPWrapper) {
+func cageGateServeExecFD(st *cageGateExecState, digest string, f *os.File, wrapper *MCPWrapper) {
 	defer f.Close()
+	defer func() {
+		st.mu.Lock()
+		delete(st.execConns, digest)
+		st.mu.Unlock()
+	}()
 	r := bufio.NewReader(f)
 	for {
 		line, err := cageReadLineBounded(r, cageFrameMax)
@@ -1109,9 +1117,9 @@ func cageResolveExecBinary(argv0 string) (string, error) {
 	if rp, err := filepath.EvalSymlinks(resolved); err == nil {
 		resolved = rp
 	}
-	if cagePathCovered(resolved) {
-		return "/run/agentid/.cage-agent", nil
-	}
+	// NOTE: covered-path canonicalization (staged identity) is
+	// cageCanonicalExecBinary's job, applied by callers — this
+	// helper returns the plain resolved host path.
 	return resolved, nil
 }
 
@@ -1183,6 +1191,30 @@ func cagePrefixMatch(prefix, argv []string) bool {
 
 // cageDecideExec evaluates one exec.request frame. Returns
 // (decision, denyCode) — denyCode "" iff allowed.
+// cageCanonicalExecBinary maps a resolved host binary path to
+// its canonical in-cage identity: covered paths (staged by the
+// bootstrap to the shared .cage-agent slot) keep distinct
+// identity via a digest suffix so sibling covered binaries do
+// not collapse onto one grant.
+func cageCanonicalExecBinary(resolved string) string {
+	if cagePathCovered(resolved) {
+		h := sha256.Sum256([]byte(resolved))
+		return "/run/agentid/.cage-agent#" + hex.EncodeToString(h[:])[:8]
+	}
+	return resolved
+}
+
+func cageFrameFloat(frame map[string]any, key string) (float64, bool) {
+	switch v := frame[key].(type) {
+	case json.Number:
+		f, err := v.Float64()
+		return f, err == nil
+	case float64:
+		return v, true
+	}
+	return 0, false
+}
+
 func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]any) (cageExecDecision, string) {
 	var dec cageExecDecision
 	argvRaw, _ := frame["argv"].([]any)
@@ -1200,15 +1232,13 @@ func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]an
 	if _, hasCmd := frame["command"]; hasCmd {
 		return dec, "CG-E301"
 	}
-	for _, tok := range argv {
-		if strings.ContainsAny(tok, ";|&><`$\n") || strings.Contains(tok, "$(") || strings.Contains(tok, "${") {
-			return dec, "CG-E301"
-		}
-	}
 	resolved, err := cageResolveExecBinary(argv[0])
 	if err != nil {
 		return dec, "CG-E302"
 	}
+	canonResolved := cageCanonicalExecBinary(resolved)
+	// Basename-normalized argv for prefix matching (§20.9).
+	normArgv := append([]string{filepath.Base(argv[0])}, argv[1:]...)
 	type cand struct {
 		e      CageExecEntry
 		prefix int
@@ -1219,15 +1249,20 @@ func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]an
 		if rp, err := filepath.EvalSymlinks(canon); err == nil {
 			canon = rp
 		}
-		if cagePathCovered(canon) {
-			canon = "/run/agentid/.cage-agent"
-		}
-		if canon != resolved {
+		canon = cageCanonicalExecBinary(canon)
+		// Directory rule: resolved binary inside the entry's
+		// directory matches (with basename prefix semantics).
+		dirMatch := filepath.Dir(canon) == filepath.Dir(canonResolved) && !strings.Contains(canon, "#")
+		if canon != canonResolved && !dirMatch {
 			continue
 		}
+		normPrefix := e.ArgvPrefix
+		if len(normPrefix) > 0 {
+			normPrefix = append([]string{filepath.Base(normPrefix[0])}, normPrefix[1:]...)
+		}
 		plen := -1
-		if len(e.ArgvPrefix) == 0 || cagePrefixMatch(e.ArgvPrefix, argv) {
-			plen = len(e.ArgvPrefix)
+		if len(normPrefix) == 0 || cagePrefixMatch(normPrefix, normArgv) {
+			plen = len(normPrefix)
 		}
 		if plen >= 0 {
 			cands = append(cands, cand{e, plen})
@@ -1238,26 +1273,48 @@ func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]an
 	}
 	for _, c := range cands {
 		for _, deny := range c.e.DenyArgvPrefix {
-			if cagePrefixMatch(deny, argv) {
+			nd := deny
+			if len(nd) > 0 {
+				nd = append([]string{filepath.Base(nd[0])}, nd[1:]...)
+			}
+			if cagePrefixMatch(nd, normArgv) {
 				return dec, "CG-E302"
 			}
 		}
 	}
+	// Winner: longest prefix; tie -> smallest timeout (0 = largest).
+	effTimeout := func(e CageExecEntry) uint64 {
+		if e.TimeoutS <= 0 {
+			return 1 << 62
+		}
+		return uint64(e.TimeoutS) * 1000
+	}
 	winner := cands[0]
 	for _, c := range cands[1:] {
-		if c.prefix > winner.prefix {
+		if c.prefix > winner.prefix || (c.prefix == winner.prefix && effTimeout(c.e) < effTimeout(winner.e)) {
 			winner = c
 		}
 	}
 	dec.Entry = winner.e
-	dec.Binary = resolved
+	dec.Binary = resolved // supervisor resolves identically; token carries canonical below
 	dec.EffectClass = winner.e.EffectClass
-	// gate_access: winner's explicit value wins; any tied
-	// candidate explicitly false forces false (deny wins).
+	if dec.EffectClass == "" || !validEffectClass(dec.EffectClass) {
+		return dec, "CG-E302"
+	}
+	// gate_access GLOBAL deny: any matching candidate explicitly
+	// false forces false, independent of prefix length (§20.14).
 	dec.GateAccess = winner.e.GateAccess != nil && *winner.e.GateAccess
 	for _, c := range cands {
-		if c.prefix == winner.prefix && c.e.GateAccess != nil && !*c.e.GateAccess {
+		if c.e.GateAccess != nil && !*c.e.GateAccess {
 			dec.GateAccess = false
+		}
+	}
+	// Compound scan unless the winning entry is an interpreter.
+	if !winner.e.Interpreter {
+		for _, tok := range argv {
+			if strings.ContainsAny(tok, ";|&><`$\n") || strings.Contains(tok, "$(") || strings.Contains(tok, "${") {
+				return dec, "CG-E301"
+			}
 		}
 	}
 	// cwd jail.
@@ -1274,12 +1331,13 @@ func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]an
 	}
 	dec.Cwd = joined
 	// Timeout: min(req, entry) positive, cap 600s, default entry 30s.
-	entryMs := uint64(winner.e.TimeoutS) * 1000
-	if entryMs == 0 {
+	// Frame numbers arrive as json.Number (UseNumber decode).
+	entryMs := effTimeout(winner.e)
+	if entryMs >= 1<<62 {
 		entryMs = 30000
 	}
 	timeoutMs := entryMs
-	if rv, ok := frame["timeout_s"].(float64); ok && rv > 0 {
+	if rv, ok := cageFrameFloat(frame, "timeout_s"); ok && rv > 0 {
 		if uint64(rv*1000) < timeoutMs {
 			timeoutMs = uint64(rv * 1000)
 		}
@@ -1288,13 +1346,17 @@ func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]an
 		timeoutMs = 600000
 	}
 	dec.TimeoutMs = timeoutMs
-	// Output cap.
+	// Output cap: entry (default 1MiB), request may lower; clamp
+	// to 2MiB so base64 fits the 4MiB control packet.
 	maxOut := winner.e.MaxOutputBytes
 	if maxOut <= 0 {
 		maxOut = 1 << 20
 	}
-	if rv, ok := frame["max_output_bytes"].(float64); ok && rv > 0 && int(rv) < maxOut {
+	if rv, ok := cageFrameFloat(frame, "max_output_bytes"); ok && rv > 0 && int(rv) < maxOut {
 		maxOut = int(rv)
+	}
+	if maxOut > 2<<20 {
+		maxOut = 2 << 20
 	}
 	dec.MaxOut = maxOut
 	// Env additions filtered by entry allowlist + always-deny.
@@ -1321,12 +1383,10 @@ func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]an
 			return dec, "TN-E001"
 		}
 	}
+	dec.Binary = canonResolved
 	return dec, ""
 }
 
-// cageGateHandleExec decides one exec.request (§3.3), mints the
-// token, and drives the supervisor spawn over the control
-// channel. Replies sealed exec.result on the agent conn.
 func cageGateHandleExec(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, st *cageGateExecState, frame map[string]any, gcmOut cipher.AEAD) {
 	reply := func(m map[string]any) {
 		m["channel"] = "exec.result"
@@ -1338,6 +1398,7 @@ func cageGateHandleExec(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, 
 	}
 	dec, deny := cageDecideExec(cfg, wrapper, frame)
 	if deny != "" {
+		fmt.Fprintf(os.Stderr, "cage-gate exec deny %s argv=%v\n", deny, frame["argv"])
 		reply(map[string]any{"error_code": deny, "exit_code": -1})
 		return
 	}
@@ -1365,9 +1426,13 @@ func cageGateHandleExec(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, 
 		Nonce:       nonce,
 	})
 	res := st.spawnAndWait(dec, tok, argv)
-	// Taint join after (§3.3 rule 7): executed output joins the
-	// principal as untrusted (shape only; content never receipted).
-	if _, hasErrCode := res["error_code"]; !hasErrCode {
+	if dec.Entry.Interpreter {
+		res["interpreter"] = true
+	}
+	// Taint join after (§3.3 rule 7): executed output (incl.
+	// timeout partial output) joins the principal as untrusted.
+	// Supervisor-side verify/deny errors do not observe.
+	if _, hasErrCode := res["error_code"]; !hasErrCode || res["timeout"] == true {
 		wrapper.observeTaint(wrapper.taintPrincipalKey(), ProvenanceUntrusted, "")
 	}
 	if ec, ok := res["error_code"].(string); ok && ec != "" {
@@ -1376,10 +1441,16 @@ func cageGateHandleExec(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, 
 			"stdout_b64": res["stdout_b64"], "stderr_b64": res["stderr_b64"]})
 		return
 	}
+	if res["truncated"] == true {
+		reply(map[string]any{"error_code": "CG-E306", "exit_code": res["exit_code"],
+			"truncated": true, "timeout": res["timeout"],
+			"stdout_b64": res["stdout_b64"], "stderr_b64": res["stderr_b64"]})
+		return
+	}
 	reply(map[string]any{
 		"exit_code": res["exit_code"], "stdout_b64": res["stdout_b64"],
 		"stderr_b64": res["stderr_b64"], "truncated": res["truncated"],
-		"timeout": res["timeout"],
+		"timeout": res["timeout"], "interpreter": res["interpreter"],
 	})
 }
 
@@ -1407,17 +1478,20 @@ func (w *cageCapWriter) Write(p []byte) (int, error) {
 
 // cageExecDeps anchors the supervisor-side exec spawn handler.
 type cageExecDeps struct {
-	ctl        *os.File
-	pub        ed25519.PublicKey
-	workspace  string
-	hostEnv    []string
-	envAllow   []string
-	seenMu     sync.Mutex
-	seen       map[string]bool
-	nonceLog   *os.File
-	ackMu      sync.Mutex
-	ackWaiters map[uint64]chan struct{}
-	ackSeq     atomic.Uint64
+	ctl            *os.File
+	pub            ed25519.PublicKey
+	workspace      string
+	cageID         string
+	hostEnv        []string
+	envAllow       []string
+	limitsOptional bool
+	limitsBackend  string
+	seenMu         sync.Mutex
+	seen           map[string]bool
+	nonceLog       *os.File
+	ackMu          sync.Mutex
+	ackWaiters     map[uint64]chan struct{}
+	ackSeq         atomic.Uint64
 }
 
 func (d *cageExecDeps) reply(id uint64, result map[string]any) {
@@ -1468,11 +1542,20 @@ func (d *cageExecDeps) handleSpawn(frame map[string]any) {
 		_, _ = d.nonceLog.WriteString("nonce=" + hex.EncodeToString(tok.Nonce) + " cage=" + tok.CageID + "\n")
 		_ = d.nonceLog.Sync()
 	}
-	resolved, err := cageResolveExecBinary(argv[0])
-	if err != nil || resolved != tok.Binary {
+	if len(tok.Argv) == 0 || len(argv) == 0 {
+		replyErr("CG-E302", "empty argv")
+		return
+	}
+	if tok.CageID != d.cageID {
+		replyErr("CG-E302", "token cage mismatch")
+		return
+	}
+	resolved, err := cageResolveExecBinary(tok.Argv[0])
+	if err != nil || cageCanonicalExecBinary(resolved) != tok.Binary {
 		replyErr("CG-E302", "binary resolution mismatch")
 		return
 	}
+	argv = tok.Argv
 	var execChild *os.File
 	cleanupChild := func() {}
 	if tok.GateAccess {
@@ -1501,6 +1584,9 @@ func (d *cageExecDeps) handleSpawn(frame map[string]any) {
 		select {
 		case <-ackCh:
 		case <-time.After(10 * time.Second):
+			d.ackMu.Lock()
+			delete(d.ackWaiters, ackID)
+			d.ackMu.Unlock()
 			replyErr("CG-E109", "exec fd register ack timeout")
 			cleanupChild()
 			return
@@ -1521,16 +1607,18 @@ func (d *cageExecDeps) handleSpawn(frame map[string]any) {
 		allowNames = append(allowNames, k)
 	}
 	sub := CageSpec{
-		Workspace:      d.workspace,
-		Cwd:            tok.Cwd,
-		AgentArgv:      argv,
-		HostEnv:        envLines,
-		EnvAllow:       allowNames,
-		LimitsOptional: true,
-		Stdin:          strings.NewReader(""),
-		Stdout:         outW,
-		Stderr:         errW,
-		execFdFile:     execChild,
+		Workspace:       d.workspace,
+		Cwd:             tok.Cwd,
+		AgentArgv:       argv,
+		HostEnv:         envLines,
+		EnvAllow:        allowNames,
+		LimitsOptional:  d.limitsOptional,
+		LimitsBackend:   d.limitsBackend,
+		suppressRunLine: true,
+		Stdin:           strings.NewReader(""),
+		Stdout:          outW,
+		Stderr:          errW,
+		execFdFile:      execChild,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(tok.TimeoutMs)*time.Millisecond)
 	defer cancel()

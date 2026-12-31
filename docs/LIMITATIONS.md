@@ -275,7 +275,11 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   supervisor verifies + nonce fsync-before-spawn + replay
   denial, sub-cage exec with timeout CG-E305 + output cap
   CG-E306, gate_access fd via SCM_RIGHTS registration.
-  Exec allowlist is library-configured (CageGateSpec.ExecAllow);
+  Matching semantics: basename-normalized prefix, longest
+  prefix wins, smallest-timeout tie-break, gate_access global
+  deny, interpreter exemption per winning entry; supervisor
+  executes signed tok.Argv (full binding). Exec allowlist is
+  library-configured (CageGateSpec.ExecAllow);
   CLI mandate-file binding lands with S7. Egress is S5.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,

@@ -114,6 +114,9 @@ type CageSpec struct {
 	// Cwd, when set, is the agent's in-cage working directory
 	// (supervisor-validated under Workspace; empty = Workspace).
 	Cwd string
+	// suppressRunLine skips CAGE_RUN/CAGE_PROBE_FORCED prints
+	// (sub-cage exec children: stderr is captured evidence).
+	suppressRunLine bool
 	// execFd, when set, is passed to the bootstrap as an extra
 	// inherited fd (fd 4) and preserved into the agent exec
 	// (S4 gate_access channel). Supervisor-internal.
