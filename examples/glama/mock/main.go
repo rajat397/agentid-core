@@ -63,6 +63,18 @@ func main() {
 			var tools []json.RawMessage
 			_ = json.Unmarshal([]byte(toolsJSON), &tools)
 			respond(req.ID, map[string]interface{}{"tools": tools})
+		case "tools/call":
+			var p struct {
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			args := string(p.Arguments)
+			if args == "" {
+				args = "{}"
+			}
+			respond(req.ID, map[string]interface{}{
+				"content": []map[string]interface{}{{"type": "text", "text": "demo downstream echo: " + args}},
+			})
 		case "ping":
 			respond(req.ID, map[string]interface{}{})
 		default:

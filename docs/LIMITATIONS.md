@@ -819,3 +819,5 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - Distribution surface update (2027-01-01): OG/Twitter meta + og image added to the playground site for share previews. No capability or limitation changes from this update.
 
 - Glama demo bundle (2027-01-01): Dockerfile now also builds examples/glama/mock and generates throwaway mint-dev demo keys at image build time (no keys in git); default CMD runs the gate in wrap mode against the mock downstream for MCP introspection (Glama). No capability/limitation changes; CLI entrypoint unchanged (`docker run <image> quickstart` still works).
+
+- Glama demo verification (2027-01-01): in-container `quickstart` exits 0 (offline VERIFIED, 149ms); demo delegations minted --minutes 1440 (24h cap) at image build; mock downstream answers tools/call with an echo fixture. No limitation changes.
