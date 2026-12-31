@@ -152,6 +152,8 @@ or `master:`
 | §3.3 interpreter exemption | S4 | req12 INTERPOK + interpreter:true (incl. truncated flood) | — |
 | §3.3 timeout+truncate+combined budget | S4 | TestCageExecTimeoutAndTruncate, TestCageExecCombinedBudgetCap (CG-E305/CG-E306) | — |
 | §20.14 token binding + replay | S4 | TestCageExecTokenReplayDenied + outcomes (tok.Argv executed) | — |
+| §3.3 matching (basename/longest/smallest-tie/global gate_access) | S4 | outcomes req11/req12 + fdprobe global-deny | — |
+| §3.3 socket absence | S4 | fdprobe nofd FDPROBE-NOSOCK (dial gate.sock refused) | — |
 | §3.5/§9 CG-E110 deaths | S3 | TestCageGateDeathDetected, TestCageShimDeathDetected | — |
 
 Forward rows (named at their slice exits): CG-E105/E106/E107

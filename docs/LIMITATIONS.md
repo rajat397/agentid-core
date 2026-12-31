@@ -283,8 +283,12 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   CLI mandate-file binding lands with S7. Egress is S5.
   Exec receipts (shape entries) land with S6 supervisor.log
   anchoring; S4 emits coded results only. Output cap is a
-  combined stdout+stderr budget (2MiB clamp for control packet). Exec sub-cages run
+  combined stdout+stderr budget (2MiB clamp for control packet;
+  reserve-under-lock across check+write). Exec sub-cages run
   the r3 rung directly (no systemd-run wrapper noise).
+  Residual: supervisor gateDone peek + 200ms grace cannot
+  fully exclude simultaneous gate/bootstrap exit ordering
+  (started-marker mapping decides; microseconds window).
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

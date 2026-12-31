@@ -569,6 +569,21 @@ func TestCageHandshakeRejectsForeignCage(t *testing.T) {
 			t.Fatalf("version 1.9: got typ=%d err=%v payload=%s, want CG-E202 refusal", typ, err, payload)
 		}
 	}
+	// Version 1.9 (float): int-exact parse must reject CG-E202.
+	{
+		conn, err := net.Dial("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		rawHello := fmt.Sprintf(`{"channel":"handshake","client_hello":{"cage_id":"cage-real","mandate_digest":"%s","protocol_version":1.9,"nonce_c":"%s"}}`, cageGateTestDigest(), strings.Repeat("ab", 16))
+		_ = cageWriteFrame(conn, 0x01, []byte(rawHello))
+		typ, payload, err := cageReadFrame(conn)
+		if err != nil || typ != 0x01 || !strings.Contains(string(payload), "CG-E202") {
+			t.Fatalf("version 1.9: got typ=%d err=%v payload=%s, want CG-E202 refusal", typ, err, payload)
+		}
+	}
 	// Oversize: header advertising >cap length must close + CG-E201.
 	{
 		conn, err := net.Dial("unix", sockPath)
