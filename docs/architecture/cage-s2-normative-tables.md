@@ -148,7 +148,12 @@ or `master:`
 | §9 CG-E101/102/103/108 | S1 | exercised via smoke refusal paths (guard tests for E108) | — |
 | §12 S1 smoke suite | S1 | TestCageSmoke*, TestCagePid1ReapsGrandchildren, TestCageMountTableMatchesOracle | userns available else SKIP CG-E101 |
 
+| §3.3 matching (basename/longest/smallest-tie/global gate_access) | S4 | TestCageExecServiceOutcomes req11/12 + fdprobe global-deny | — |
+| §3.3 interpreter exemption | S4 | req12 INTERPOK + interpreter:true (incl. truncated flood) | — |
+| §3.3 timeout+truncate+combined budget | S4 | TestCageExecTimeoutAndTruncate, TestCageExecCombinedBudgetCap (CG-E305/CG-E306) | — |
+| §20.14 token binding + replay | S4 | TestCageExecTokenReplayDenied + outcomes (tok.Argv executed) | — |
+| §3.5/§9 CG-E110 deaths | S3 | TestCageGateDeathDetected, TestCageShimDeathDetected | — |
+
 Forward rows (named at their slice exits): CG-E105/E106/E107
-preflight probes (S3), CG-E201/E202 handshake (S3), CG-E203
-(S3/S6), CG-E305/E306 exec timeout/truncation (S4), CG-E401/
-CG-E402 egress (S5), pidns-collapse (S6).
+preflight probes (S3), CG-E203 (S3/S6),
+CG-E401/CG-E402 egress (S5), pidns-collapse (S6).

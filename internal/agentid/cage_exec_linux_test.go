@@ -19,9 +19,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 	"time"
 )
 
@@ -48,6 +52,11 @@ func TestCageExecProbeEntry(t *testing.T) {
 }
 
 func cageExecProbeMain() int {
+	if os.Getenv("CAGE_EXEC_SUBSET") == "flood" {
+		cageExecProbeRequests = []map[string]any{
+			{"channel": "exec.request", "req_id": 1, "argv": []string{"/bin/sh", "-c", "i=0; while [ $i -lt 200 ]; do printf X; printf Y >&2; i=$((i+1)); done"}, "cwd": "."},
+		}
+	}
 	if mode := os.Getenv("CAGE_EXEC_SUBSET"); mode == "timeout1" || mode == "timeout2" {
 		sleepReq := map[string]any{"channel": "exec.request", "req_id": 1, "argv": []string{"/usr/bin/sleep", "5"}, "cwd": "."}
 		if mode == "timeout1" {
@@ -494,4 +503,124 @@ func TestCageGateInvalidEffectClassRefused(t *testing.T) {
 	if !errors.As(err, &ce) || ce.Code != "CG-E108" {
 		t.Fatalf("err=%v, want CG-E108 (invalid effect_class refused at gate start)", err)
 	}
+}
+
+func TestCageExecCombinedBudgetCap(t *testing.T) {
+	res := runCageExecProbe(t, func(spec *CageSpec) {
+		script := "i=0; while [ $i -lt 200 ]; do printf X; printf Y >&2; i=$((i+1)); done"
+		spec.Gate.ExecAllow = []CageExecEntry{
+			{Binary: "/bin/sh", ArgvPrefix: []string{"/bin/sh", "-c", script}, EffectClass: "read", Interpreter: true, MaxOutputBytes: 100},
+		}
+		spec.HostEnv = append(spec.HostEnv, "CAGE_EXEC_SUBSET=flood")
+		spec.EnvAllow = append(spec.EnvAllow, "CAGE_EXEC_SUBSET")
+	})
+	if len(res) != 1 {
+		t.Fatalf("results=%d want 1: %v", len(res), res)
+	}
+	outLen := len(execStdout(t, res[0]))
+	errB64, _ := res[0]["stderr_b64"].(string)
+	errBytes, _ := base64.StdEncoding.DecodeString(errB64)
+	if outLen+len(errBytes) > 100 {
+		t.Fatalf("combined output %d+%d > 100 cap (budget race)", outLen, len(errBytes))
+	}
+	if res[0]["truncated"] != true || res[0]["interpreter"] != true || res[0]["error_code"] != "CG-E306" {
+		t.Fatalf("flood resp=%v want truncated+interpreter+CG-E306", res[0])
+	}
+}
+
+func TestCageIgnoresTermEntry(t *testing.T) {
+	if os.Getenv("CAGE_IGNORE_TERM") != "1" {
+		return
+	}
+	signal.Ignore(syscall.SIGTERM)
+	fmt.Println("IGNORE_TERM_READY")
+	time.Sleep(60 * time.Second)
+}
+
+// Observable contract: a TERM-ignoring agent under ctx timeout
+// is killed bounded (TERM->grace->KILL ladder in supervisor;
+// intermediate bootstrap/shim die on TERM and pidns collapse
+// finishes the agent — either path must return promptly, never
+// hang for the agent's 60s sleep).
+func TestCageTermGraceEscalatesToKill(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	code, err := RunCage(ctx, CageSpec{
+		Workspace: t.TempDir(),
+		AgentArgv: []string{os.Args[0], "-test.run=^TestCageIgnoresTermEntry$", "-test.v=false"},
+		HostEnv:   []string{"PATH=/usr/bin:/bin", "CAGE_IGNORE_TERM=1"},
+		EnvAllow:  []string{"CAGE_IGNORE_TERM"},
+		Stdout:    &stdout,
+		Stderr:    &stderr,
+	})
+	el := time.Since(start)
+	if err == nil {
+		t.Fatalf("code=%d err=nil, want ctx cancel after TERM grace escalation", code)
+	}
+	if el < 1500*time.Millisecond || el > 20*time.Second {
+		t.Fatalf("elapsed=%v, want bounded kill window [1.5s,20s] (ctx 2s + ladder)", el)
+	}
+}
+
+func TestCageExecNonceLogFailureRefuses(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ctl socketpair: supervisor end + test read end.
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctlSrv := os.NewFile(uintptr(pair[0]), "ctl-srv")
+	ctlGate := os.NewFile(uintptr(pair[1]), "ctl-gate")
+	defer ctlSrv.Close()
+	defer ctlGate.Close()
+	// Read-only log file: writes fail EBADF.
+	lf, err := os.Open(os.TempDir())
+	if err != nil {
+		// Opening a dir read-only succeeds on Linux; writes via
+		// WriteString on the *os.File still fail (EBADF/EISDIR).
+		t.Skipf("cannot open dir: %v", err)
+	}
+	defer lf.Close()
+	deps := &cageExecDeps{
+		ctl: ctlSrv, pub: pub, workspace: t.TempDir(), cageID: "cage-nonce-test",
+		seen: map[string]bool{}, ackWaiters: map[uint64]chan struct{}{},
+		nonceLog: lf,
+	}
+	nonce := make([]byte, 16)
+	_, _ = rand.Read(nonce)
+	tok := cageMintExecToken(priv, cageExecToken{
+		CageID: "cage-nonce-test", Binary: "/bin/sh",
+		Argv: []string{"/bin/sh", "-c", "printf EXEC-OK"}, Cwd: "/tmp",
+		EnvAdd: map[string]string{}, TimeoutMs: 5000, EffectClass: "write",
+		Expiry: time.Now().Add(time.Minute).Unix(), Nonce: nonce,
+	})
+	frame := map[string]any{"channel": "exec.spawn", "req_id": 7,
+		"token": tok, "argv": tok.Argv, "cwd": tok.Cwd, "env_add": tok.EnvAdd}
+	done := make(chan struct{})
+	go func() {
+		deps.handleSpawn(frame)
+		close(done)
+	}()
+	ctlGate.SetReadDeadline(time.Now().Add(10 * time.Second))
+	pkt, _, err := cageControlReadPacket(ctlGate)
+	if err != nil {
+		t.Fatalf("read reply: %v", err)
+	}
+	_, payload, err := cageReadFrame(bytes.NewReader(pkt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply map[string]any
+	if err := json.Unmarshal(payload, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply["error_code"] != "CG-E108" {
+		t.Fatalf("reply=%v, want CG-E108 nonce-log refusal (no spawn)", reply)
+	}
+	<-done
 }

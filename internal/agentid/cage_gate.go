@@ -1342,7 +1342,7 @@ func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]an
 	if maxOut <= 0 {
 		maxOut = 1 << 20
 	}
-	if rv, ok := cageFrameFloat(frame, "max_output_bytes"); ok && rv > 0 && int(rv) < maxOut {
+	if rv, ok := cageFrameFloat(frame, "max_output_bytes"); ok && rv > 0 && rv <= 1<<62 && int(rv) < maxOut {
 		maxOut = int(rv)
 	}
 	if maxOut > 2<<20 {
@@ -1442,11 +1442,15 @@ func cageGateHandleExec(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, 
 			"stdout_b64": res["stdout_b64"], "stderr_b64": res["stderr_b64"]})
 		return
 	}
-	reply(map[string]any{
+	successReply := map[string]any{
 		"exit_code": res["exit_code"], "stdout_b64": res["stdout_b64"],
 		"stderr_b64": res["stderr_b64"], "truncated": res["truncated"],
-		"timeout": res["timeout"], "interpreter": res["interpreter"],
-	})
+		"timeout": res["timeout"],
+	}
+	if res["interpreter"] == true {
+		successReply["interpreter"] = true
+	}
+	reply(successReply)
 }
 
 // cageCapWriter caps captured output (truncation flagged, excess
@@ -1467,33 +1471,33 @@ type cageCapWriter struct {
 }
 
 func (w *cageCapWriter) Write(p []byte) (int, error) {
-	rem := w.limit - w.buf.Len()
+	// Reserve under the shared budget lock BEFORE writing so
+	// concurrent stdout/stderr writers cannot both pass the check
+	// and overshoot the total cap (S4 review race).
 	if w.budget != nil {
 		w.budget.mu.Lock()
-		if int64(rem) > w.budget.rem {
-			rem = int(w.budget.rem)
-		}
-		w.budget.mu.Unlock()
+		defer w.budget.mu.Unlock()
 	}
-	if rem <= 0 {
-		w.truncated = true
-		return len(p), nil
+	rem := w.limit - w.buf.Len()
+	if w.budget != nil && int64(rem) > w.budget.rem {
+		rem = int(w.budget.rem)
+	}
+	if rem < 0 {
+		rem = 0
 	}
 	if len(p) > rem {
-		w.buf.Write(p[:rem])
+		if rem > 0 {
+			w.buf.Write(p[:rem])
+		}
 		w.truncated = true
 		if w.budget != nil {
-			w.budget.mu.Lock()
-			w.budget.rem = 0
-			w.budget.mu.Unlock()
+			w.budget.rem -= int64(rem)
 		}
 		return len(p), nil
 	}
 	n, err := w.buf.Write(p)
 	if w.budget != nil {
-		w.budget.mu.Lock()
 		w.budget.rem -= int64(n)
-		w.budget.mu.Unlock()
 	}
 	return n, err
 }
