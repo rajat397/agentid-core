@@ -357,6 +357,8 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	var gateCtl *os.File
 	var gateCmd *exec.Cmd
 	var gateShutdown func()
+	var gateShutdownOnce sync.Once
+	var gateDone chan struct{}
 	var keyMemfd *os.File
 	var gateEnvExtra []string
 	if spec.Gate != nil {
@@ -385,6 +387,7 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		master := make([]byte, 32)
 		_, _ = rand.Read(master)
 		kClient, err := hkdf.Key(sha256.New, master, []byte(cageID), "cage-client", 32)
+		clear(master) // supervisor-only; never forwarded (§20.14)
 		if err != nil {
 			return 0, &CageError{"CG-E109", fmt.Sprintf("key derivation: %v", err)}
 		}
@@ -410,31 +413,30 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 			return 0, &CageError{"CG-E109", fmt.Sprintf("gate start: %v", err)}
 		}
 		gateCtl, gateCmd = ctl, gcmd
+		gateDone = make(chan struct{})
+		go func() {
+			_ = gateCmd.Wait()
+			close(gateDone)
+		}()
 		gateShutdown = func() {
-			_, _ = gateCtl.WriteString("SHUTDOWN\n")
-			done := make(chan struct{})
-			go func() {
-				_ = gateCmd.Wait()
-				close(done)
-			}()
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				_ = gateCmd.Process.Kill()
-				<-done
-			}
-			_ = gateCtl.Close()
+			gateShutdownOnce.Do(func() {
+				_, _ = gateCtl.WriteString("SHUTDOWN\n")
+				select {
+				case <-gateDone:
+				case <-time.After(5 * time.Second):
+					_ = gateCmd.Process.Kill()
+					<-gateDone
+				}
+				_ = gateCtl.Close()
+			})
 		}
 		defer gateShutdown()
-		kfd, err := unix.MemfdCreate("cage-client", 0)
+		km, err := cageSealedKeyMemfd(kClient)
 		if err != nil {
 			return 0, &CageError{"CG-E109", fmt.Sprintf("key memfd: %v", err)}
 		}
-		if _, err := unix.Write(kfd, kClient); err != nil {
-			unix.Close(kfd)
-			return 0, &CageError{"CG-E109", fmt.Sprintf("key memfd write: %v", err)}
-		}
-		keyMemfd = os.NewFile(uintptr(kfd), "cage-key")
+		keyMemfd = km
+		clear(kClient) // supervisor copy; gate/shim hold their own
 		defer keyMemfd.Close()
 		gateEnvExtra = []string{
 			envCageGatePub + "=" + hex.EncodeToString(gatePub),
@@ -475,6 +477,15 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	// travel ONLY on the authenticated fail fd (ExtraFiles[0] ->
 	// fd 3 in bootstrap and shim; the agent never inherits it),
 	// so marker-shaped agent output cannot forge attribution.
+	spawned := false
+	defer func() {
+		if !spawned {
+			pr.Close()
+			pw.Close()
+			failR.Close()
+			failW.Close()
+		}
+	}()
 	failCh := make(chan *CageError, 1)
 	startedCh := make(chan struct{})
 	var startedOnce sync.Once
@@ -629,6 +640,7 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		}
 		return 0, &CageError{"CG-E101", fmt.Sprintf("bootstrap spawn failed: %v", err)}
 	}
+	spawned = true
 	pw.Close()
 	failW.Close()
 
@@ -637,9 +649,14 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 
 	var waitErr error
 	cancelled := false
+	gateDied := false
 	select {
 	case <-ctx.Done():
 		cancelled = true
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		waitErr = <-waitCh
+	case <-gateDone:
+		gateDied = true
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		waitErr = <-waitCh
 	case waitErr = <-waitCh:
@@ -663,6 +680,9 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	case ce := <-failCh:
 		return cageInfraExit, ce
 	default:
+	}
+	if gateDied {
+		return cageInfraExit, &CageError{"CG-E110", "gate died mid-run (control eof, S3.5)"}
 	}
 	if cancelled {
 		return cageInfraExit, fmt.Errorf("cage cancelled: %w", ctx.Err())
@@ -1167,13 +1187,15 @@ func cageShimMain() int {
 	cmd.Env = agentEnv
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	var shimCleanup func()
+	mcpPid := -1
 	if spec.GateSockPath != "" {
-		cleanup, err := cageShimForkMCPShim(spec, cmd)
+		cleanup, pid, err := cageShimForkMCPShim(spec, cmd)
 		if err != nil {
 			cageFail("CG-E109", "%v", err)
 			return cageInfraExit
 		}
 		shimCleanup = cleanup
+		mcpPid = pid
 	}
 	if err := cmd.Start(); err != nil {
 		cageFail("CG-E108", "agent exec: %v", err)
@@ -1195,6 +1217,13 @@ func cageShimMain() int {
 		}
 		if err != nil {
 			continue
+		}
+		if pid == mcpPid && mcpPid > 0 {
+			// mcp-shim died while the agent still runs: gate road
+			// is gone — kill the agent and surface CG-E110 (§9).
+			cageFail("CG-E110", "mcp-shim died mid-run")
+			_ = syscall.Kill(agentPid, syscall.SIGKILL)
+			return cageInfraExit
 		}
 		if pid == agentPid {
 			if ws.Signaled() {

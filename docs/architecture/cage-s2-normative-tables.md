@@ -136,6 +136,11 @@ or `master:`
 | §4 symlink escape | S2 | TestCageWorkspaceSymlinkEscapeDenied | — |
 | §9 CG-E104 | S2 | TestCageLimitsLadderRefusesWhenRequiredUnavailable | seam |
 | §8 ladder R1/R2/R3 + rung receipt | S2 | TestCageLimitsLadder* (tagged cageprobefail suite in commit-check) | seam P4 / systemd availability |
+| §3.1 handshake + CG-E201/E202 | S3 | TestCageHandshakeRejectsForeignCage (foreign/version/bad-proof/oversize/tamper) | — |
+| §3.2 mcp.forward parity + receipts | S3 | TestCageMCPForwardVerdictParity (deep: id/code/tools/receipt + downstream stub) | mint-dev config |
+| §20.14 sealed memfd | S3 | TestCageSealedMemfd | — |
+| §3.5/§9 CG-E110 death detection | S3 | TestCageGateDeathDetected, TestCageShimDeathDetected | gate/shim kill seams |
+| §11 core cgo-free | S3 | TestCageCoreBinaryCGOFree | go toolchain |
 | §9 CG-E101/102/103/108 | S1 | exercised via smoke refusal paths (guard tests for E108) | — |
 | §12 S1 smoke suite | S1 | TestCageSmoke*, TestCagePid1ReapsGrandchildren, TestCageMountTableMatchesOracle | userns available else SKIP CG-E101 |
 

@@ -257,10 +257,13 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   digest + nonces, ed25519 gate proof; K_client via sealed
   memfd, never env), mcp.forward via shipped HandleRPC with
   verdict parity falsifier, foreign-cage handshake rejection,
-  CGO_ENABLED=0 core-binary build falsifier. Transport
-  encryption NOT implemented (0700 socket dir + bind-mount is
-  the boundary in S3; session-key derivation deferred).
-  Exec/egress channels are S4/S5, not shipped.
+  CGO_ENABLED=0 core-binary build falsifier. Sealed memfd
+  (MFD_ALLOW_SEALING + F_ADD_SEALS, verified at shim read),
+  per-connection AEAD session keys after mutual proofs
+  (HKDF salt=cage_id; derivation recorded in S2 tables
+  errata), CG-E201/CG-E202 coded handshake refusals, gate/
+  shim death detection (CG-E110). Exec/egress channels are
+  S4/S5, not shipped.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.
