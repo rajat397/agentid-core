@@ -400,6 +400,16 @@ func (s *cageSyncBuffer) String() string {
 	return s.b.String()
 }
 
+func cageSelfDigest(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
 func TestCageHandshakeRejectsForeignCage(t *testing.T) {
 	configPath := cageGateMintConfig(t)
 	dir := t.TempDir()
@@ -413,6 +423,7 @@ func TestCageHandshakeRejectsForeignCage(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := cageGateConfig{
+		SupervisorDigest:  cageSelfDigest(t),
 		AllowAnyPeer:      true, // test-process dials are not shim processes (enforcement falsified separately)
 		SocketPath:        sockPath,
 		CageID:            "cage-real",
@@ -783,6 +794,7 @@ func TestCageGateConnectionCap(t *testing.T) {
 	kClient := make([]byte, 32)
 	_, _ = rand.Read(kClient)
 	cfg := cageGateConfig{
+		SupervisorDigest:  cageSelfDigest(t),
 		SocketPath:        sockPath,
 		CageID:            "cage-cap-test",
 		MandateDigest:     cageGateTestDigest(),
@@ -856,6 +868,7 @@ func TestCageGateMandateAnchoring(t *testing.T) {
 	_, _ = rand.Read(kClient)
 	mkCfg := func(digest string) cageGateConfig {
 		return cageGateConfig{
+			SupervisorDigest:  cageSelfDigest(t),
 			SocketPath:        filepath.Join(t.TempDir(), "gate.sock"),
 			CageID:            "cage-anchor-test",
 			MandateDigest:     digest,

@@ -472,7 +472,12 @@ func cageGateMain() int {
 		fmt.Fprintf(os.Stderr, "cage-gate CG-E108 mandate digest mismatch wrapper=%s handshake=%s\n", wd, cfg.MandateDigest)
 		return cageInfraExit
 	}
-	if cfg.SupervisorDigest != "" {
+	if cfg.SupervisorDigest == "" {
+		_ = cageControlWritePacket(ctl, []byte("CG-E106 supervisor digest missing\n"), nil)
+		fmt.Fprintln(os.Stderr, "cage-gate CG-E106 supervisor digest missing (fail-closed)")
+		return cageInfraExit
+	}
+	{
 		selfPath, serr := os.Executable()
 		if serr != nil {
 			fmt.Fprintf(os.Stderr, "cage-gate CG-E106 supervisor digest check: %v\n", serr)
@@ -677,13 +682,15 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 			_ = sc.Control(func(fd uintptr) {
 				ucred, _ = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 			})
+			peerPid := int32(0)
 			if ucred != nil {
+				peerPid = ucred.Pid
 				fmt.Fprintf(os.Stderr, "cage-gate peer pid=%d uid=%d\n", ucred.Pid, ucred.Uid)
-				if !cfg.AllowAnyPeer && ucred.Pid > 0 && !cagePeerIsShim(int(ucred.Pid)) {
-					fmt.Fprintf(os.Stderr, "cage-gate CG-E203 unexpected peer pid=%d\n", ucred.Pid)
-					st.receipts.append("http.decision", map[string]any{"outcome": "deny", "code": "CG-E203", "cause": "unexpected_peer"})
-					return
-				}
+			}
+			if !cfg.AllowAnyPeer && !(peerPid > 0 && cagePeerIsShim(int(peerPid))) {
+				fmt.Fprintf(os.Stderr, "cage-gate CG-E203 unexpected peer pid=%d\n", peerPid)
+				st.receipts.append("http.decision", map[string]any{"outcome": "deny", "code": "CG-E203", "cause": "unexpected_peer"})
+				return
 			}
 		}
 	}
@@ -2714,7 +2721,8 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519
 		return
 	}
 	if entry.InjectHost {
-		if cageGateMITMRelay(st, cfg, wrapper, priv, *entry, ip, port, peeked, writeSealed, ca, replyStream) {
+		bound, denied := cageGateMITMRelay(st, cfg, wrapper, priv, *entry, ip, port, peeked, writeSealed, ca, replyStream)
+		if bound && !denied {
 			fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=- mitm=true\n", host)
 			estate.receipts.append("http.decision", map[string]any{"host": host, "outcome": "allow", "code": "-", "mitm": true})
 		}
@@ -2778,17 +2786,20 @@ func cageGateRelayBlind(st *cageGateStream, up net.Conn, writeSealed func(byte, 
 	}
 }
 
-func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, entry CageEgressEntry, ip netip.Addr, port int, peeked []byte, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA, replyStream func(string)) bool {
+func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, entry CageEgressEntry, ip netip.Addr, port int, peeked []byte, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA, replyStream func(string)) (bool, bool) {
 	bound := false
+	denied := false
 	defer replyStream("")
 	if ca == nil {
 		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 MITM requested but no cage CA configured")
-		return bound
+		replyStream("CG-E402")
+		return bound, true
 	}
 	leaf, err := ca.leaf(entry.Host)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 leaf issue: "+err.Error())
-		return bound
+		replyStream("CG-E402")
+		return bound, true
 	}
 	adapter := &cageStreamAdapter{st: st, rbuf: peeked, writeData: func(b []byte) error {
 		return writeSealed(cageInnerData, st.id, b)
@@ -2812,24 +2823,28 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapp
 	case herr := <-hsDone:
 		if herr != nil {
 			fmt.Fprintln(os.Stderr, "cage-gate CG-E402 mitm handshake: "+herr.Error())
-			return bound
+			replyStream("CG-E402")
+			return bound, denied
 		}
 	case <-time.After(10 * time.Second):
 		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 mitm handshake timeout")
+		replyStream("CG-E402")
 		_ = tlsConn.Close()
-		return bound
+		return bound, denied
 	}
 	// Dial upstream TLS pinned.
 	upTCP, err := cageEgressDialPinned(context.Background(), ip, port)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 mitm upstream dial: "+err.Error())
-		return bound
+		replyStream("CG-E402")
+		return bound, denied
 	}
 	defer upTCP.Close()
 	upTLS := tls.Client(upTCP, &tls.Config{ServerName: entry.Host, MinVersion: tls.VersionTLS12, RootCAs: cageUpstreamRoots()})
 	if err := upTLS.Handshake(); err != nil {
 		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 upstream tls: "+err.Error())
-		return bound
+		replyStream("CG-E402")
+		return bound, denied
 	}
 	st.setUp(upTLS)
 	bound = true
@@ -2856,11 +2871,12 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapp
 		if msg := cageKillSwitchHit(wrapper); msg != "" {
 			fmt.Fprintf(os.Stderr, "cage-gate %s mitm loop\n", msg)
 			replyStream("LC-E006")
-			return bound
+			denied = true
+			return bound, denied
 		}
 		headStr, parsed, herr := cageReadMITMHead(br)
 		if herr != nil {
-			return bound
+			return bound, denied
 		}
 		// Inner Host binding (§20.14): inner Host must match the
 		// CONNECT/SNI entry host, else secret could land on a
@@ -2872,8 +2888,10 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapp
 			}
 		}
 		if !strings.EqualFold(innerHost, entry.Host) {
+			replyStream("CG-E402")
+			denied = true
 			fmt.Fprintf(os.Stderr, "cage-gate CG-E402 mitm inner Host mismatch %q want %s\n", parsed.HostHeader, entry.Host)
-			return bound
+			return bound, denied
 		}
 		if entry.InjectHeader != "" {
 			headStr = cageInjectHeaderLine(headStr, entry, wrapper)
@@ -2882,22 +2900,22 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapp
 			headStr = cageInsertDPoPLine(headStr, priv, entry, parsed)
 		}
 		if _, err := upTLS.Write([]byte(headStr)); err != nil {
-			return bound
+			return bound, denied
 		}
 		if parsed.HasTE {
 			if err := cageRelayChunkedRaw(br, upTLS); err != nil {
-				return bound
+				return bound, denied
 			}
 		} else if parsed.ContentLen > 0 {
 			if _, err := io.CopyN(upTLS, br, parsed.ContentLen); err != nil {
-				return bound
+				return bound, denied
 			}
 		}
 		if cageHeadCloseAfter(parsed) {
 			// Drain the in-flight response before teardown
 			// (returning now would close upTCP mid-response).
 			<-pumpDone
-			return bound
+			return bound, denied
 		}
 	}
 }
@@ -3642,12 +3660,12 @@ func (r *cageGateReceipts) append(kind string, fields map[string]any) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.dropped > 0 {
+	droppedSnap := r.dropped
+	if droppedSnap > 0 {
 		if fields == nil {
 			fields = map[string]any{}
 		}
-		fields["_dropped_before"] = r.dropped
-		r.dropped = 0
+		fields["_dropped_before"] = droppedSnap
 	}
 	entry := map[string]any{"seq": r.seq, "ts": time.Now().Unix(), "kind": kind, "fields": fields, "prev": r.prev}
 	canon, _ := json.Marshal(entry)
@@ -3660,6 +3678,9 @@ func (r *cageGateReceipts) append(kind string, fields map[string]any) {
 		return
 	}
 	_ = r.f.Sync()
+	if droppedSnap > 0 {
+		r.dropped -= droppedSnap
+	}
 	r.prev = entry["sig"].(string)
 	r.seq++
 }

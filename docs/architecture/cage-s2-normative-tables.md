@@ -162,5 +162,9 @@ or `master:`
 | §20.11-N4 SNI peek | S5 | fragmented/ECH/non-TLS/mismatch outcomes | — |
 | §20.14 MITM injectHosts | S5 | mitm scenario (cage CA + injected bearer reaches stub) | — |
 
-Forward rows (named at their slice exits): CG-E105/E106/E107
-preflight probes (S3), CG-E203 (S3/S6), pidns-collapse (S6).
+| Preflight codes E105/E106/E107 + E203 peer | S6/S7 | namespace probe, digest pair, CPU rung (TestCageNamespaceProbeClassifies, TestCageDigestPairMismatchIsCG_E106, TestCageCPURungWaiver, TestCagePeerEnforcementRejectsNonShim) | — |
+| pidns collapse (kill-9) | S6 | TestCageSupervisorKill9CollapsesTree | — |
+| CONNECT deny receipts | S6 | TestCageConnectDenialReceipts (signed chain, no false MITM allow) | — |
+
+Forward rows: none outstanding for Phase 1 (ephemeral-runner
+CI proof owed at pilot — external evidence class).

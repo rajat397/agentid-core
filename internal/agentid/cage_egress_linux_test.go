@@ -1086,6 +1086,7 @@ func TestCagePeerEnforcementRejectsNonShim(t *testing.T) {
 	kClient := make([]byte, 32)
 	_, _ = rand.Read(kClient)
 	cfg := cageGateConfig{
+		SupervisorDigest:  cageSelfDigest(t),
 		SocketPath:        sockPath,
 		CageID:            "cage-peer-test",
 		MandateDigest:     cageGateTestDigest(),

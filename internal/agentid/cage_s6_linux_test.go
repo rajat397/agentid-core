@@ -9,7 +9,9 @@ package agentid
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -294,6 +296,26 @@ func TestCageKillSwitchDeniesChannels(t *testing.T) {
 	if _, deny := cageDecideExec(cfg, wrapper, frame); deny != "LC-E006" {
 		t.Fatalf("exec decide deny=%q want LC-E006", deny)
 	}
+	// Buffered HTTP handler also denies LC-E006 (direct call).
+	{
+		var captured []byte
+		head := "GET https://localhost:443/x HTTP/1.1\r\nHost: localhost\r\n\r\n"
+		frame := map[string]any{"channel": "http.request", "req_id": 1,
+			"head_b64": base64.StdEncoding.EncodeToString([]byte(head)), "body_b64": ""}
+		cfg := cageGateConfig{CageID: "cage-ks-test", WorkspacePath: t.TempDir()}
+		_, priv, _ := ed25519.GenerateKey(rand.Reader)
+		cageGateHandleHTTPRequest(cfg, wrapper, priv, nil, frame, func(b []byte) error {
+			captured = b
+			return nil
+		})
+		var resp map[string]any
+		if err := json.Unmarshal(captured, &resp); err != nil {
+			t.Fatalf("bad buffered reply: %v (%s)", err, captured)
+		}
+		if resp["error_code"] != "LC-E006" {
+			t.Fatalf("buffered killswitch reply=%v want LC-E006", resp)
+		}
+	}
 	// Valid active fleet switch (signed) also denies.
 	activator, _ := newSigner(t, "cage_ks_activator")
 	store := NewKillSwitchStore(t.TempDir(), p4cTrustedKeys(activator))
@@ -336,5 +358,46 @@ func TestCageDigestPairMismatchIsCG_E106(t *testing.T) {
 	_, _, _, err := cageStartGate(os.Args[0], true, cfg, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "CG-E106") {
 		t.Fatalf("start err=%v want CG-E106 digest-pair refusal", err)
+	}
+}
+
+// CONNECT-path denials (SNI peek/ECH/mismatch) must land in the
+// SIGNED gate receipt chain as http.decision deny entries, and
+// the successful MITM must produce exactly one allow entry.
+func TestCageConnectDenialReceipts(t *testing.T) {
+	receiptDir := t.TempDir()
+	_, _, _, _, _ = runCageEgressProbe(t, func(spec *CageSpec) {
+		spec.ReceiptDir = receiptDir
+	})
+	runDir := cageFindRunSubdir(t, receiptDir)
+	data, err := os.ReadFile(filepath.Join(runDir, "gate-receipts.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var denies, mitmAllows int
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if line == "" {
+			continue
+		}
+		var e map[string]any
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e["kind"] != "http.decision" {
+			continue
+		}
+		fields, _ := e["fields"].(map[string]any)
+		if fields["outcome"] == "deny" {
+			denies++
+		}
+		if fields["mitm"] == true && fields["outcome"] == "allow" {
+			mitmAllows++
+		}
+	}
+	if denies == 0 {
+		t.Fatalf("no signed http.decision deny entries in gate-receipts.jsonl:\n%s", data)
+	}
+	if mitmAllows != 1 {
+		t.Fatalf("mitm allow entries=%d want exactly 1 (no false allows after denies)", mitmAllows)
 	}
 }

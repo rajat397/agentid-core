@@ -591,11 +591,12 @@ func runCageInner(ctx context.Context, spec CageSpec, runEnv *cageRunEnv) (int, 
 				}
 			}
 		}
-		binDigest := ""
-		if binBytes, rerr := os.ReadFile(binPath); rerr == nil {
-			sum := sha256.Sum256(binBytes)
-			binDigest = hex.EncodeToString(sum[:])
+		binBytes, rerr := os.ReadFile(binPath)
+		if rerr != nil {
+			return 0, &CageError{"CG-E108", fmt.Sprintf("supervisor digest read: %v", rerr)}
 		}
+		binSum := sha256.Sum256(binBytes)
+		binDigest := hex.EncodeToString(binSum[:])
 		gateCfg := cageGateConfig{
 			SupervisorDigest:  binDigest,
 			ReceiptsPath:      filepath.Join(runEnv.runDir, "gate-receipts.jsonl"),
