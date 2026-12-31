@@ -293,7 +293,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   reassembly, ECH/non-TLS/mismatch deny CG-E402), MITM
   injectHosts (per-cage CA, leaf per SNI host, cage-ca.pem
   bind-mounted + SSL_CERT_FILE env). Blind tunnels carry the
-  labelled SNI-honesty residual (S2 lesson). Output cap is a
+  labelled SNI-honesty residual (S2 lesson). Staged binary
+  binds (.cage-bin/.cage-agent) persist in /run/agentid by
+  design (exec targets); socket/CA/dev stages unmount after
+  final binds. Output cap is a
   combined stdout+stderr budget (2MiB clamp for control packet;
   reserve-under-lock across check+write). Exec sub-cages run
   the r3 rung directly (no systemd-run wrapper noise).
