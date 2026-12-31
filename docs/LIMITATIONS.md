@@ -291,7 +291,12 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   session_end records, killswitch LC-E006 denies exec+http,
   supervisor kill-9 tree-collapse falsifier (pdeathsig chain
   + pidns invariant). Receipts persist under --receipt-dir
-  (CLI default user cache); temp runs delete theirs. Cage S5 shipped
+  (CLI default user cache); temp runs delete theirs. Cage S7
+  shipped 2026-12-31: embedded stub fd3 launch channel,
+  in-process cage-labelling refusal, CI-binding escape suite
+  (synthetic/local; ephemeral-runner proof owed at pilot),
+  CLI --cage-spec mandate-file binding (strict decode;
+  signed-bundle compilation deferred with pilot). Cage S5 shipped
   2026-12-31: egress-shim (loopback proxy: CONNECT tunnels +
   buffered absolute-form), gate resolve-at-gate pinning +
   private-range block (CG-E401), reputation pre-check,
