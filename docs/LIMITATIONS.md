@@ -215,8 +215,9 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   clone3 allowed (glibc pthread_create; design §20.15 errata);
   cgroup limits refuse/degrade (CG-E104 path, delegation refused
   rootless on this host); gate socket/egress/exec-service and
-  receipts are S3–S6, not shipped — direct `cage run` agents have
-  NO outward road yet (empty netns). S1 adversarial review fixes
+  receipts are S3–S6, not shipped at S1 time — direct `cage run`
+  agents then had NO outward road (empty netns); S3–S7 below
+  supersede (gate socket, exec service, egress, receipts). S1 adversarial review fixes
   applied in place (thread-pinned confinement + self-check,
   authenticated fail fd, mask split/order, seccomp layout
   locked by test); distinct CG-E105/E106/E107 preflight probes

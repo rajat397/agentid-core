@@ -390,6 +390,12 @@ declared, not per-call enforced context today).
   seam P4. Next: S2 review -> S3 gate socket + mcp.forward.
 - S6 DONE (pending adversarial): receipts chain + anchoring,
   killswitch denies, kill-9 collapse falsifier.
+- S7 DONE (pending adversarial): embedded stub fd3 channel,
+  in-cage labelling refusal, CI-binding escape suite
+  (synthetic/local), CLI --cage-spec mandate binding.
+  Cage program S0-S7 implementation complete on this host;
+  ephemeral-runner CI proof + pilot evidence remain owed
+  (external-evidence class).
 - S5 DONE (pending adversarial): egress proxy complete
   (buffered + CONNECT blind/MITM, resolve-pin-block, inject,
   DPoP, SNI peek). Next: S5 review -> S6 receipts + kill.

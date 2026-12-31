@@ -153,6 +153,10 @@ type CageGateSpec struct {
 	ExecAllow []CageExecEntry
 	// Egress is the §3.4 egress allowlist evaluated by the gate.
 	Egress []CageEgressEntry
+	// EnvAllow/HostEnv carry CLI cage-spec env passthrough
+	// (set only via cageLoadSpecFile; merged by CageCLI).
+	EnvAllow []string `json:"env_allow,omitempty"`
+	HostEnv  []string `json:"host_env,omitempty"`
 	// ResolverAddr, when set, is the gate-side DNS resolver
 	// address (udp host:port) for egress resolution (tests pin
 	// rebinding scenarios through a fake resolver).
@@ -219,7 +223,50 @@ type cageBootstrapSpec struct {
 // agent's exit code. Startup refusals return a *CageError (§9
 // codes) and the agent is never exec'd (§2.5 atomicity).
 func RunCage(ctx context.Context, spec CageSpec) (int, error) {
+	// §6.3: in-process callers must not label themselves caged —
+	// refuse when already inside a cage (nested supervisor would
+	// silently mislabel confinement). Detection: explicit env
+	// marker (supervisor-internal) OR kernel state triple
+	// (seccomp=2 + NoNewPrivs=1 + userns uid_map multi-line).
+	if os.Getenv("AGENTID_CAGE_ACTIVE") == "1" || cageLooksCaged() {
+		return 0, &CageError{"CG-E108", "already inside a cage (in-process RunCage refused; use the embedded stub supervisor)"}
+	}
 	return runCageImpl(ctx, spec)
+}
+
+// cageLooksCaged reports whether this process already runs under
+// cage confinement signals (seccomp filter + no_new_privs +
+// user namespace with >1 uid_map entries — plain Docker has the
+// first two but a single-line init-userns uid_map).
+func cageLooksCaged() bool {
+	st, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return false
+	}
+	seccomp2, nnp1 := false, false
+	for _, line := range strings.Split(string(st), "\n") {
+		if line == "Seccomp:\t2" {
+			seccomp2 = true
+		}
+		if line == "NoNewPrivs:\t1" {
+			nnp1 = true
+		}
+	}
+	if !seccomp2 || !nnp1 {
+		return false
+	}
+	um, err := os.ReadFile("/proc/self/uid_map")
+	if err != nil {
+		return false
+	}
+	// Init-userns has the single full-range line "0 0 4294967295";
+	// any created userns (multi-line or single-uid map) differs.
+	lines := strings.Split(strings.TrimSpace(string(um)), "\n")
+	if len(lines) != 1 {
+		return true
+	}
+	f := strings.Fields(lines[0])
+	return !(len(f) == 3 && f[0] == "0" && f[1] == "0" && f[2] == "4294967295")
 }
 
 // --- §5.1 env scrub (pure, deterministic) ----------------------------------
@@ -459,6 +506,7 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 	limitsBackend := fs.String("limits-backend", "", "limits rung: auto|r2 (systemd-run)|r3 (RLIMIT_NPROC)")
 	gateConfig := fs.String("gate-config", "", "gate wrapper config file (enables gate socket + mcp.forward)")
 	gateDigest := fs.String("mandate-digest", "", "hex SHA-256 mandate digest for gate handshake (required with --gate-config)")
+	cageSpecFlag := fs.String("cage-spec", "", "JSON cage-spec file (gate_config, mandate_digest, exec_allow, egress); conflicts with --gate-config/--mandate-digest")
 	receiptDirFlag := fs.String("receipt-dir", "", "persist supervisor.log + gate receipts here (default: user cache agentid/cages)")
 	var execAllow cageStringListFlag
 	fs.Var(&execAllow, "allow-exec", "additional absolute binary path granted EXECUTE (repeatable)")
@@ -501,7 +549,18 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var gateSpec *CageGateSpec
-	if *gateConfig != "" {
+	if *cageSpecFlag != "" {
+		if *gateConfig != "" || *gateDigest != "" {
+			fmt.Fprintln(stderr, "cage: --cage-spec conflicts with --gate-config/--mandate-digest")
+			return 2
+		}
+		gs, lerr := cageLoadSpecFile(*cageSpecFlag)
+		if lerr != nil {
+			fmt.Fprintf(stderr, "cage: %v\n", lerr)
+			return 2
+		}
+		gateSpec = gs
+	} else if *gateConfig != "" {
 		gateSpec = &CageGateSpec{ConfigPath: *gateConfig, MandateDigest: *gateDigest}
 	}
 	receiptDir := *receiptDirFlag
@@ -510,9 +569,19 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 			receiptDir = filepath.Join(cache, "agentid", "cages")
 		}
 	}
+	specEnvAllow := []string{"PATH"}
+	specHostEnv := []string{"PATH=/usr/bin:/bin"}
+	if gateSpec != nil {
+		specEnvAllow = append(specEnvAllow, gateSpec.EnvAllow...)
+		if len(gateSpec.HostEnv) > 0 {
+			specHostEnv = append(specHostEnv, gateSpec.HostEnv...)
+		}
+	}
 	code, err := RunCage(ctx, CageSpec{
 		ReceiptDir:     receiptDir,
 		Gate:           gateSpec,
+		EnvAllow:       specEnvAllow,
+		HostEnv:        specHostEnv,
 		Workspace:      workspace,
 		AgentArgv:      argv,
 		LimitsOptional: *limits == "optional",

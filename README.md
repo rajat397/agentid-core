@@ -231,18 +231,24 @@ activation/doctor gates, overload shedding, offline verification with
 re-derivation, the pilot-evidence checker, and the claims gate that
 keeps this page honest.
 
-**Next (target, not shipped): the cage.** Today the gate protects
-calls routed through it; an agent with direct shell or network paths
-bypasses it. The v2 vision confines the agent process itself —
-scrubbed credentials, jailed filesystem, no direct egress, gated
-shell — so excess reach is physically absent, not just denied.
-See [docs/vision/v2-cage-confinement.md](docs/vision/v2-cage-confinement.md).
+**The cage (`agentid cage run`, Linux):** the agent process
+itself is confined — user/mount/network namespaces, jailed
+filesystem (read-only root, masked credential paths), scrubbed
+environment, no direct egress. Shell execution goes through the
+gate (allowlist-only, signed tokens, sub-cage exec children);
+network goes through the egress proxy (gate-resolved DNS pinning,
+placeholder credential injection, DPoP). MCP calls route through
+the gate socket as before. Receipts are hash-chained and
+gate-anchored. Direct execve outside the allowlist fails; the
+agent has no outward road except the gate.
+See [docs/vision/v2-cage-confinement.md](docs/vision/v2-cage-confinement.md)
+and [docs/architecture/cage-design.md](docs/architecture/cage-design.md).
 
-Still partial (tracked, not hidden): process confinement (the cage
-above), multi-host HA beyond shared-host locking, a real external
-timestamping trust root, per-customer key separation, RFC 8693
-subject-token minting, and production-grade evidence from a real
-deployment. The full ledger is
+Still partial (tracked, not hidden): multi-host HA beyond
+shared-host locking, a real external timestamping trust root,
+per-customer key separation, RFC 8693 subject-token minting, an
+actual ephemeral-runner CI proof (local synthetic binding only),
+and production-grade evidence from a real deployment. The full ledger is
 [docs/LIMITATIONS.md](docs/LIMITATIONS.md) and
 [DEFERRED.md](docs/ideal-state/DEFERRED.md).
 

@@ -3643,3 +3643,126 @@ func cageKillSwitchHit(wrapper *MCPWrapper) string {
 	}
 	return ""
 }
+
+// --- embedded stub launch channel (§6.3, fd 3) --------------------------------
+
+type cageEmbeddedSpec struct {
+	Workspace      string   `json:"workspace"`
+	Argv           []string `json:"argv"`
+	EnvAllow       []string `json:"env_allow,omitempty"`
+	HostEnv        []string `json:"host_env,omitempty"`
+	LimitsOptional bool     `json:"limits_optional,omitempty"`
+	ReceiptDir     string   `json:"receipt_dir,omitempty"`
+	GateConfig     string   `json:"gate_config,omitempty"`
+	MandateDigest  string   `json:"mandate_digest,omitempty"`
+}
+
+type cageEmbeddedResult struct {
+	ExitCode  int    `json:"exit_code"`
+	ErrorCode string `json:"error_code,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// cageEmbeddedMain is the embedded-host supervisor entry
+// (`__cage-embedded`): reads one JSON spec line from fd 3, runs
+// the cage, writes one JSON result line back on fd 3. The host
+// process (which may be an in-process library caller that cannot
+// fork/exec a supervisor itself is NOT this path — this entry IS
+// the supervisor process, spawned by the host with fd 3 =
+// launch channel socketpair end).
+func cageEmbeddedMain() int {
+	ch := os.NewFile(3, "cage-launch")
+	r := bufio.NewReader(ch)
+	line, err := cageReadLineBounded(r, 1<<16)
+	if err != nil && len(line) == 0 {
+		fmt.Fprintf(os.Stderr, "cage-embedded: read spec: %v\n", err)
+		return cageInfraExit
+	}
+	var espec cageEmbeddedSpec
+	if err := json.Unmarshal(line, &espec); err != nil {
+		fmt.Fprintf(os.Stderr, "cage-embedded: parse spec: %v\n", err)
+		return cageInfraExit
+	}
+	spec := CageSpec{
+		Workspace:      espec.Workspace,
+		AgentArgv:      espec.Argv,
+		HostEnv:        espec.HostEnv,
+		EnvAllow:       espec.EnvAllow,
+		LimitsOptional: espec.LimitsOptional,
+		ReceiptDir:     espec.ReceiptDir,
+		Stdin:          os.Stdin,
+		Stdout:         os.Stdout,
+		Stderr:         os.Stderr,
+	}
+	if espec.GateConfig != "" {
+		spec.Gate = &CageGateSpec{ConfigPath: espec.GateConfig, MandateDigest: espec.MandateDigest}
+	}
+	code, rerr := RunCage(context.Background(), spec)
+	res := cageEmbeddedResult{ExitCode: code}
+	if rerr != nil {
+		var ce *CageError
+		if errors.As(rerr, &ce) {
+			res.ErrorCode = ce.Code
+			res.Error = ce.Msg
+		} else {
+			res.Error = rerr.Error()
+		}
+		res.ExitCode = cageInfraExit
+	}
+	out, _ := json.Marshal(res)
+	_, _ = ch.Write(append(out, '\n'))
+	if code < 0 || code > 255 {
+		return cageInfraExit
+	}
+	return code
+}
+
+// --- CLI cage-spec file (§6.1 mandate binding, minimal form) ------------------
+
+type cageSpecFile struct {
+	GateConfig    string            `json:"gate_config,omitempty"`
+	MandateDigest string            `json:"mandate_digest,omitempty"`
+	ExecAllow     []CageExecEntry   `json:"exec_allow,omitempty"`
+	Egress        []CageEgressEntry `json:"egress,omitempty"`
+	ResolverAddr  string            `json:"resolver_addr,omitempty"`
+	EnvAllow      []string          `json:"env_allow,omitempty"`
+	HostEnv       []string          `json:"host_env,omitempty"`
+}
+
+// cageLoadSpecFile strictly decodes a cage-spec JSON file
+// (unknown fields refused). Full signed-mandate binding (§3.6
+// cage section via CompileMandate) is pilot-scope; this file
+// form is the operator-side equivalent for the CLI.
+func cageLoadSpecFile(path string) (*CageGateSpec, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	dec := json.NewDecoder(f)
+	dec.DisallowUnknownFields()
+	var sf cageSpecFile
+	if err := dec.Decode(&sf); err != nil {
+		return nil, fmt.Errorf("cage-spec decode: %w", err)
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("cage-spec: trailing data")
+	}
+	if (sf.GateConfig == "") != (sf.MandateDigest == "") {
+		return nil, fmt.Errorf("cage-spec: gate_config and mandate_digest must be given together")
+	}
+	gs := &CageGateSpec{
+		ConfigPath: sf.GateConfig, MandateDigest: sf.MandateDigest,
+		ExecAllow: sf.ExecAllow, Egress: sf.Egress, ResolverAddr: sf.ResolverAddr,
+		EnvAllow: sf.EnvAllow, HostEnv: sf.HostEnv,
+	}
+	if sf.GateConfig == "" && len(sf.ExecAllow) == 0 && len(sf.Egress) == 0 {
+		return nil, fmt.Errorf("cage-spec: empty spec (no gate config, exec, or egress entries)")
+	}
+	if sf.GateConfig == "" {
+		// Exec/egress entries without a gate have no evaluator:
+		// refuse rather than silently ignoring them.
+		return nil, fmt.Errorf("cage-spec: exec/egress entries require gate_config")
+	}
+	return gs, nil
+}
