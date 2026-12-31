@@ -155,6 +155,7 @@ or `master:`
 | §3.3 matching (basename/longest/smallest-tie/global gate_access) | S4 | outcomes req11/req12 + fdprobe global-deny | — |
 | §3.3 socket absence | S4 | fdprobe nofd FDPROBE-NOSOCK (dial gate.sock refused) | — |
 | §3.5/§9 CG-E110 deaths | S3 | TestCageGateDeathDetected, TestCageShimDeathDetected | — |
+| §20.16 response framing | S5 | HEAD CL passthrough; 304 CL degraded to 0 by Go stdlib strip (recorded deviation, raw-client rewrite deferred); x-agentid-truncated on cap-truncated buffered responses | — |
 
 | §3.4 egress resolve/pin/block | S5 | TestCageEgressAllScenarios (private 502 CG-E401) | — |
 | §5.2 placeholder injection + DPoP | S5 | TestCageEgressAllScenarios (exact-host inject, plain unchanged, DPoP distinct) | — |

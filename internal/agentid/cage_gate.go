@@ -38,7 +38,9 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
+	"net/textproto"
 	"net/url"
 	"os"
 	"os/exec"
@@ -68,6 +70,7 @@ type cageGateConfig struct {
 	WrapperConfigPath string            `json:"wrapper_config_path"`
 	WorkspacePath     string            `json:"workspace_path"`
 	ExecAllow         []CageExecEntry   `json:"exec_allow,omitempty"`
+	ResolverAddr      string            `json:"resolver_addr,omitempty"`
 	CAPath            string            `json:"ca_path,omitempty"`
 	Egress            []CageEgressEntry `json:"egress,omitempty"`
 }
@@ -560,6 +563,11 @@ func cageGateMain() int {
 // line-delimited JSON frames authenticated by fd possession at
 // spawn (token-registered), no handshake, no session keys.
 func cageGateServeExecFD(st *cageGateExecState, digest string, f *os.File, wrapper *MCPWrapper) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "cage-gate CG-E402 execfd handler panic recovered: %v\n", r)
+		}
+	}()
 	defer f.Close()
 	defer func() {
 		st.mu.Lock()
@@ -596,6 +604,11 @@ func cageGateServeExecFD(st *cageGateExecState, digest string, f *os.File, wrapp
 
 func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, kClient, mandateDigest []byte, st *cageGateExecState, ca *cageGateCA) {
 	defer conn.Close()
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "cage-gate CG-E402 handler panic recovered: %v\n", r)
+		}
+	}()
 	if uc, ok := conn.(*net.UnixConn); ok {
 		if sc, err := uc.SyscallConn(); err == nil {
 			var ucred *unix.Ucred
@@ -800,7 +813,7 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 			go cageGateHandleHTTPRequest(cfg, wrapper, priv, frame, writeJSON)
 			continue
 		case "http.connect":
-			go cageGateHandleConnect(cfg, wrapper, frame, &streams, &streamsMu, &streamSeq, writeJSON, writeSealed, ca)
+			go cageGateHandleConnect(cfg, wrapper, priv, frame, &streams, &streamsMu, &streamSeq, writeJSON, writeSealed, ca)
 			continue
 		case "mcp.forward":
 			if !cageExactKeys(frame, "channel", "req_id", "rpc") {
@@ -1567,6 +1580,15 @@ func cageGateHandleExec(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.Pr
 		if dec.Entry.Interpreter {
 			m["interpreter"] = true
 		}
+		ec, _ := m["error_code"].(string)
+		outcome := "allow"
+		if ec != "" && ec != "CG-E306" {
+			outcome = "deny"
+		}
+		if ec == "" {
+			ec = "-"
+		}
+		fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=exec.decision outcome=%s code=%s\n", outcome, ec)
 		m["channel"] = "exec.result"
 		if _, ok := m["req_id"]; !ok {
 			m["req_id"] = frame["req_id"]
@@ -1983,7 +2005,11 @@ func cageParseClientHelloSNI(buf []byte) (sni string, ech bool, complete bool, e
 	if len(p) < 1 {
 		return "", false, true, fmt.Errorf("short session id")
 	}
-	p = p[1+int(p[0]):]
+	sidLen := int(p[0])
+	if len(p) < 1+sidLen {
+		return "", false, true, fmt.Errorf("session id overruns hello")
+	}
+	p = p[1+sidLen:]
 	if len(p) < 2 {
 		return "", false, true, fmt.Errorf("short cipher suites")
 	}
@@ -1993,7 +2019,14 @@ func cageParseClientHelloSNI(buf []byte) (sni string, ech bool, complete bool, e
 		return "", false, true, fmt.Errorf("short cipher suites body")
 	}
 	p = p[csLen:]
-	p = p[1+int(p[0]):] // compression methods
+	if len(p) < 1 {
+		return "", false, true, fmt.Errorf("short compression methods")
+	}
+	compLen := int(p[0])
+	if len(p) < 1+compLen {
+		return "", false, true, fmt.Errorf("compression methods overrun hello")
+	}
+	p = p[1+compLen:] // compression methods
 	if len(p) < 2 {
 		return "", false, true, fmt.Errorf("short extensions")
 	}
@@ -2052,12 +2085,19 @@ func cageIPBlocked(ip netip.Addr) bool {
 
 // cageResolvePinned resolves host gate-side and blocks
 // private/link-local/metadata ranges unless entry.AllowPrivate.
-func cageResolvePinned(ctx context.Context, host string, entry CageEgressEntry) (netip.Addr, string) {
+func cageResolvePinned(ctx context.Context, host string, entry CageEgressEntry, resolverAddr string) (netip.Addr, string) {
 	var ip netip.Addr
 	if parsed, err := netip.ParseAddr(host); err == nil {
 		ip = parsed
 	} else {
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		res := net.DefaultResolver
+		if resolverAddr != "" {
+			res = &net.Resolver{PreferGo: true, Dial: func(dctx context.Context, network, address string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(dctx, "udp", resolverAddr)
+			}}
+		}
+		ips, err := res.LookupIPAddr(ctx, host)
 		if err != nil || len(ips) == 0 {
 			return netip.Addr{}, "CG-E401"
 		}
@@ -2216,11 +2256,19 @@ func cageDPoPProof(priv ed25519.PrivateKey, method, urlStr, accessToken string) 
 		"iat": time.Now().Unix(),
 	}
 	if accessToken != "" {
-		ath := sha256.Sum256([]byte(accessToken))
+		// ath binds the bare access token (scheme stripped, RFC 9449).
+		tok := accessToken
+		if len(tok) > 7 && strings.EqualFold(tok[:7], "bearer ") {
+			tok = strings.TrimSpace(tok[7:])
+		}
+		ath := sha256.Sum256([]byte(tok))
 		payload["ath"] = base64.RawURLEncoding.EncodeToString(ath[:])
 	}
+	payload["exp"] = payload["iat"].(int64) + 300
 	enc := func(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
-	hdr, _ := json.Marshal(map[string]any{"typ": "dpop+jwt", "alg": "EdDSA", "kid": "cage-gate"})
+	pub := priv.Public().(ed25519.PublicKey)
+	hdr, _ := json.Marshal(map[string]any{"typ": "dpop+jwt", "alg": "EdDSA", "kid": "cage-gate",
+		"jwk": map[string]any{"kty": "OKP", "crv": "Ed25519", "x": enc(pub)}})
 	pl, _ := json.Marshal(payload)
 	unsigned := enc(hdr) + "." + enc(pl)
 	sig := ed25519.Sign(priv, []byte(unsigned))
@@ -2262,104 +2310,120 @@ func cageGateHandleHTTPRequest(cfg cageGateConfig, wrapper *MCPWrapper, priv ed2
 		b, _ := json.Marshal(m)
 		_ = writeJSON(b)
 	}
-	method, _ := frame["method"].(string)
-	urlStr, _ := frame["url"].(string)
-	if method == "" || urlStr == "" {
-		reply(map[string]any{"error_code": "CG-E401", "message": "bad http.request", "status": 0})
+	host := ""
+	deny := func(code, msg string) {
+		fmt.Fprintf(os.Stderr, "cage-gate %s http.request %s\n", code, msg)
+		fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=deny code=%s\n", host, code)
+		reply(map[string]any{"error_code": code, "message": msg, "status": 0})
+	}
+	headB64, _ := frame["head_b64"].(string)
+	headBytes, err := base64.StdEncoding.DecodeString(headB64)
+	if err != nil || len(headBytes) == 0 {
+		deny("CG-E402", "bad raw head")
 		return
 	}
-	u, err := url.Parse(urlStr)
-	if err != nil {
-		reply(map[string]any{"error_code": "CG-E401", "message": "bad url", "status": 0})
+	parsed, perr := cageParseRawHead(headBytes)
+	if perr != nil {
+		deny("CG-E402", perr.Error())
 		return
 	}
-	scheme := strings.ToLower(u.Scheme)
-	host := u.Hostname()
-	port := 0
-	if ps := u.Port(); ps != "" {
-		fmt.Sscanf(ps, "%d", &port)
-	} else if scheme == "http" {
-		port = 80
-	} else {
-		port = 443
+	var body []byte
+	if b64s, ok := frame["body_b64"].(string); ok && b64s != "" {
+		body, _ = base64.StdEncoding.DecodeString(b64s)
 	}
+	if parsed.ContentLen >= 0 && int64(len(body)) != parsed.ContentLen {
+		deny("CG-E402", "body length != Content-Length")
+		return
+	}
+	scheme, port := parsed.Scheme, parsed.Port
+	host = parsed.Hostname
 	entry := cageMatchEgress(cfg.Egress, scheme, host, port)
 	if entry == nil {
-		reply(map[string]any{"error_code": "CG-E401", "message": "host not allowlisted", "status": 0})
+		deny("CG-E401", "host not allowlisted")
 		return
 	}
 	if wrapper.reputation != nil {
-		if denied, _ := wrapper.reputation.ReputationDenied([]string{host, urlStr}, wrapper.now()); denied {
+		if denied, _ := wrapper.reputation.ReputationDenied([]string{host, parsed.Target}, wrapper.now()); denied {
 			fmt.Fprintf(os.Stderr, "cage-gate egress reputation_denied host=%s\n", host)
-			reply(map[string]any{"error_code": "CG-E401", "message": "reputation denied", "status": 0})
+			deny("CG-E401", "reputation denied")
 			return
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	ip, denyCode := cageResolvePinned(ctx, host, *entry)
+	ip, denyCode := cageResolvePinned(ctx, host, *entry, cfg.ResolverAddr)
 	if denyCode != "" {
-		reply(map[string]any{"error_code": denyCode, "message": "resolution blocked", "status": 0})
+		deny(denyCode, "resolution blocked")
 		return
 	}
-	var body []byte
-	if b64, ok := frame["body_b64"].(string); ok && b64 != "" {
-		body, _ = base64.StdEncoding.DecodeString(b64)
-	}
-	req, err := http.NewRequest(method, urlStr, bytes.NewReader(body))
+	// Build upstream request from the VALIDATED head (hop-by-hop
+	// headers stripped; injection applied on parsed headers).
+	req, err := http.NewRequest(parsed.Method, parsed.Target, bytes.NewReader(body))
 	if err != nil {
-		reply(map[string]any{"error_code": "CG-E401", "message": "bad request", "status": 0})
+		deny("CG-E402", "bad upstream request")
 		return
 	}
-	headers := [][2]string{}
-	if raw, ok := frame["headers"].([]any); ok {
-		for _, h := range raw {
-			if pair, ok := h.([]any); ok && len(pair) == 2 {
-				k, _ := pair[0].(string)
-				v, _ := pair[1].(string)
-				headers = append(headers, [2]string{k, v})
-			}
-		}
+	hopByHop := map[string]bool{
+		"connection": true, "keep-alive": true, "transfer-encoding": true,
+		"trailer": true, "upgrade": true, "proxy-connection": true,
+		"proxy-authorization": true, "te": true,
 	}
-	// Injection (exact (scheme,host,header,placeholder-digest)).
 	injected := false
-	if entry.InjectHeader != "" {
-		secret := os.Getenv(entry.InjectSecretEnv)
-		for i, kv := range headers {
-			if strings.EqualFold(kv[0], entry.InjectHeader) {
-				if matched, schemePfx := cageMatchPlaceholder(kv[1], entry.InjectPlaceholder); matched {
-					if secret != "" {
-						repl := secret
-						if schemePfx != "" {
-							repl = schemePfx + " " + secret
-						}
-						headers[i][1] = repl
-						injected = true
-					} else {
-						fmt.Fprintf(os.Stderr, "cage-gate credential.injection_miss host=%s reason=no-secret-env\n", host)
+	for _, kv := range parsed.Headers {
+		if hopByHop[strings.ToLower(kv[0])] {
+			continue
+		}
+		v := kv[1]
+		if entry.InjectHeader != "" && strings.EqualFold(kv[0], entry.InjectHeader) {
+			if entry.Scheme != "https" && scheme != "https" {
+				deny("CG-E402", "injection over non-https forbidden")
+				return
+			}
+			if matched, schemePfx := cageMatchPlaceholder(v, entry.InjectPlaceholder); matched {
+				if secret, ok := cageResolveInjectSecret(wrapper, *entry); ok {
+					repl := secret
+					if schemePfx != "" {
+						repl = schemePfx + " " + secret
 					}
+					v = repl
+					injected = true
 				}
 			}
 		}
-	}
-	for _, kv := range headers {
-		req.Header.Set(kv[0], kv[1])
+		req.Header.Set(kv[0], v)
 	}
 	_ = injected
 	authTok := req.Header.Get("Authorization")
 	if entry.DPoP {
-		req.Header.Set("DPoP", cageDPoPProof(priv, method, urlStr, authTok))
+		req.Header.Set("DPoP", cageDPoPProof(priv, parsed.Method, parsed.Target, authTok))
 	}
+	// Interim 1xx counting via httptrace (§20.16).
+	var interimCount atomic.Int64
+	trace := &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+			if code < 200 {
+				interimCount.Add(1)
+			}
+			return nil
+		},
+	}
+	req = req.WithContext(httptrace.WithClientTrace(ctx, trace))
 	tr := &http.Transport{
 		DialContext: func(ctx2 context.Context, network, addr string) (net.Conn, error) {
 			return cageEgressDialPinned(ctx2, ip, port)
 		},
+		// §20.5: gate never follows redirects (3xx verbatim).
 		TLSClientConfig: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: cageUpstreamRoots()},
 	}
-	client := &http.Client{Transport: tr, Timeout: 30 * time.Second}
+	client := &http.Client{
+		Transport: tr, Timeout: 30 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		reply(map[string]any{"error_code": "CG-E402", "message": "upstream: " + err.Error(), "status": 0})
+		deny("CG-E402", "upstream: "+err.Error())
 		return
 	}
 	defer resp.Body.Close()
@@ -2368,23 +2432,61 @@ func cageGateHandleHTTPRequest(cfg cageGateConfig, wrapper *MCPWrapper, priv ed2
 	if truncated {
 		respBody = respBody[:(8 << 20)]
 	}
+	// §20.16: 204 with Content-Length > 0 is protocol-invalid.
+	upCL := resp.ContentLength // Go transport strips CL header into this field
+	if resp.StatusCode == 204 && upCL > 0 {
+		deny("CG-E402", "204 with Content-Length > 0")
+		return
+	}
 	hdrPairs := [][2]string{}
 	for k, vs := range resp.Header {
 		for _, v := range vs {
 			hdrPairs = append(hdrPairs, [2]string{k, v})
 		}
 	}
+	trailersDropped := len(resp.Trailer)
+	fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=- inject=%v\n", host, injected)
 	reply(map[string]any{
-		"status": resp.StatusCode, "headers": hdrPairs,
-		"body_b64":  base64.StdEncoding.EncodeToString(respBody),
-		"truncated": truncated,
+		"status":           resp.StatusCode,
+		"headers":          hdrPairs,
+		"content_length":   upCL,
+		"trailers_dropped": trailersDropped,
+		"interim_1xx":      interimCount.Load(),
+		"body_b64":         base64.StdEncoding.EncodeToString(respBody),
+		"truncated":        truncated,
 	})
 }
 
-// cageGateHandleConnect decides and establishes one CONNECT
-// tunnel (blind relay or MITM for injectHosts), then relays.
-func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]any, streams *map[uint64]*cageGateStream, streamsMu *sync.Mutex, streamSeq *atomic.Uint64, writeJSON func([]byte) error, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA) {
+// cageResolveInjectSecret resolves the injection secret:
+// broker binding when the entry leases one, else gate env.
+func cageResolveInjectSecret(wrapper *MCPWrapper, entry CageEgressEntry) (string, bool) {
+	if entry.InjectLeaseID != "" && wrapper.config.Broker != nil {
+		sid, err := wrapper.sessionIDFor(entry.Host)
+		if err == nil {
+			secret, err := wrapper.config.Broker.SecretForBinding(entry.InjectLeaseID, entry.InjectAction, LeaseBinding{Kind: "session", Value: sid})
+			if err == nil && secret != "" {
+				return secret, true
+			}
+		}
+		fmt.Fprintf(os.Stderr, "cage-gate credential.injection_miss host=%s reason=broker\n", entry.Host)
+		return "", false
+	}
+	v := os.Getenv(entry.InjectSecretEnv)
+	if v == "" && entry.InjectSecretEnv != "" {
+		fmt.Fprintf(os.Stderr, "cage-gate credential.injection_miss host=%s reason=no-secret-env\n", entry.Host)
+		return "", false
+	}
+	return v, v != ""
+}
+
+func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, frame map[string]any, streams *map[uint64]*cageGateStream, streamsMu *sync.Mutex, streamSeq *atomic.Uint64, writeJSON func([]byte) error, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA) {
+	host := ""
 	reply := func(m map[string]any) {
+		if ec, ok := m["error_code"].(string); ok && ec != "" {
+			fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=deny code=%s\n", host, ec)
+		} else if m["stream_open"] == true {
+			fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=-\n", host)
+		}
 		m["channel"] = "http.connect"
 		if _, ok := m["req_id"]; !ok {
 			m["req_id"] = frame["req_id"]
@@ -2393,38 +2495,35 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, frame map[st
 		_ = writeJSON(b)
 	}
 	hostRaw, _ := frame["host"].(string)
+	host = hostRaw
 	portF, _ := cageFrameFloat(frame, "port")
-	host := hostRaw
 	port := int(portF)
 	if port == 0 {
 		port = 443
 	}
-	// CONNECT matches entries by host+port (scheme-agnostic when
-	// entry.Scheme is empty; https entries match CONNECT TLS).
+	// CONNECT is TLS by construction: match https/empty-scheme
+	// entries only (an http entry never matches a CONNECT).
 	entry := cageMatchEgress(cfg.Egress, "https", host, port)
-	if entry == nil {
-		// Also try scheme-less match (blind entries may omit scheme).
-		entry = cageMatchEgress(cfg.Egress, "", host, port)
-	}
 	if entry == nil {
 		fmt.Fprintf(os.Stderr, "cage-gate CG-E401 connect host not allowlisted %s:%d\n", host, port)
 		reply(map[string]any{"error_code": "CG-E401", "message": "host not allowlisted"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	ip, denyCode := cageResolvePinned(ctx, host, *entry)
-	if denyCode != "" {
-		fmt.Fprintf(os.Stderr, "cage-gate %s connect resolution blocked host=%s\n", denyCode, host)
-		reply(map[string]any{"error_code": denyCode, "message": "resolution blocked"})
-		return
-	}
+	// Reputation before DNS (§3.4 step 3 order).
 	if wrapper.reputation != nil {
 		if denied, _ := wrapper.reputation.ReputationDenied([]string{host}, wrapper.now()); denied {
 			fmt.Fprintf(os.Stderr, "cage-gate egress reputation_denied host=%s\n", host)
 			reply(map[string]any{"error_code": "CG-E401", "message": "reputation denied"})
 			return
 		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ip, denyCode := cageResolvePinned(ctx, host, *entry, cfg.ResolverAddr)
+	if denyCode != "" {
+		fmt.Fprintf(os.Stderr, "cage-gate %s connect resolution blocked host=%s\n", denyCode, host)
+		reply(map[string]any{"error_code": denyCode, "message": "resolution blocked"})
+		return
 	}
 	id := streamSeq.Add(1)
 	st := &cageGateStream{id: id, in: make(chan []byte, 64), fin: make(chan struct{})}
@@ -2486,7 +2585,7 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, frame map[st
 		return
 	}
 	if entry.InjectHost {
-		cageGateMITMRelay(st, cfg, *entry, ip, port, peeked, writeSealed, ca, replyStream)
+		cageGateMITMRelay(st, cfg, wrapper, priv, *entry, ip, port, peeked, writeSealed, ca, replyStream)
 		return
 	}
 	// Blind tunnel: dial pinned, forward peeked bytes, relay.
@@ -2540,7 +2639,7 @@ func cageGateRelayBlind(st *cageGateStream, up net.Conn, writeSealed func(byte, 
 	}
 }
 
-func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, entry CageEgressEntry, ip netip.Addr, port int, peeked []byte, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA, replyStream func(string)) {
+func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, entry CageEgressEntry, ip netip.Addr, port int, peeked []byte, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA, replyStream func(string)) {
 	defer replyStream("")
 	if ca == nil {
 		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 MITM requested but no cage CA configured")
@@ -2584,46 +2683,160 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, entry CageEgressE
 		return
 	}
 	st.setUp(upTLS)
-	// Read request head from decrypted client stream; inject.
+	defer upTLS.Close()
+	// Upstream -> client pump (responses encrypt via tlsConn).
+	pumpDone := make(chan struct{})
+	go func() {
+		defer close(pumpDone)
+		_, _ = io.Copy(tlsConn, upTLS)
+		_ = tlsConn.CloseWrite()
+		_ = tlsConn.Close()
+	}()
 	br := bufio.NewReader(tlsConn)
-	_ = br
-	var head strings.Builder
-	contentLen := 0
+	for {
+		headStr, parsed, herr := cageReadMITMHead(br)
+		if herr != nil {
+			return
+		}
+		// Inner Host binding (§20.14): inner Host must match the
+		// CONNECT/SNI entry host, else secret could land on a
+		// mismatched vhost of the pinned IP.
+		innerHost := parsed.HostHeader
+		if idx := strings.LastIndex(innerHost, ":"); idx > 0 {
+			if _, err := strconv.Atoi(innerHost[idx+1:]); err == nil {
+				innerHost = innerHost[:idx]
+			}
+		}
+		if !strings.EqualFold(innerHost, entry.Host) {
+			fmt.Fprintf(os.Stderr, "cage-gate CG-E402 mitm inner Host mismatch %q want %s\n", parsed.HostHeader, entry.Host)
+			return
+		}
+		if entry.InjectHeader != "" {
+			headStr = cageInjectHeaderLine(headStr, entry)
+		}
+		if entry.DPoP {
+			headStr = cageInsertDPoPLine(headStr, priv, entry, parsed)
+		}
+		if _, err := upTLS.Write([]byte(headStr)); err != nil {
+			return
+		}
+		if parsed.HasTE {
+			if err := cageRelayChunkedRaw(br, upTLS); err != nil {
+				return
+			}
+		} else if parsed.ContentLen > 0 {
+			if _, err := io.CopyN(upTLS, br, parsed.ContentLen); err != nil {
+				return
+			}
+		}
+		if cageHeadCloseAfter(parsed) {
+			// Drain the in-flight response before teardown
+			// (returning now would close upTCP mid-response).
+			<-pumpDone
+			return
+		}
+	}
+}
+
+func cageHeadCloseAfter(p cageRawHeadParsed) bool {
+	for _, kv := range p.Headers {
+		if strings.EqualFold(kv[0], "Connection") && strings.Contains(strings.ToLower(kv[1]), "close") {
+			return true
+		}
+	}
+	return false
+}
+
+// cageReadMITMHead reads one raw request head (lines until blank,
+// cap 1MiB) and validates it with the gate parser.
+func cageReadMITMHead(br *bufio.Reader) (string, cageRawHeadParsed, error) {
+	var raw strings.Builder
+	for {
+		line, err := br.ReadString('\n')
+		raw.WriteString(line)
+		if raw.Len() > 1<<20 {
+			return "", cageRawHeadParsed{}, fmt.Errorf("head too large")
+		}
+		if line == "\r\n" || line == "\n" {
+			break
+		}
+		if err != nil {
+			return "", cageRawHeadParsed{}, err
+		}
+	}
+	parsed, perr := cageParseRawHead([]byte(raw.String()))
+	if perr != nil {
+		fmt.Fprintf(os.Stderr, "cage-gate CG-E402 mitm head: %v\n", perr)
+		return "", parsed, perr
+	}
+	return raw.String(), parsed, nil
+}
+
+// cageInsertDPoPLine appends a DPoP header before the blank line.
+func cageInsertDPoPLine(head string, priv ed25519.PrivateKey, entry CageEgressEntry, parsed cageRawHeadParsed) string {
+	authTok := ""
+	for _, kv := range parsed.Headers {
+		if strings.EqualFold(kv[0], "Authorization") {
+			authTok = kv[1]
+		}
+	}
+	// Post-injection token value for ath when Authorization was
+	// the injected header.
+	if entry.InjectHeader != "" && strings.EqualFold(entry.InjectHeader, "Authorization") {
+		if secret := os.Getenv(entry.InjectSecretEnv); secret != "" {
+			if matched, schemePfx := cageMatchPlaceholder(authTok, entry.InjectPlaceholder); matched {
+				if schemePfx != "" {
+					authTok = schemePfx + " " + secret
+				} else {
+					authTok = secret
+				}
+			}
+		}
+	}
+	proof := cageDPoPProof(priv, parsed.Method, "https://"+entry.Host+parsed.Target, authTok)
+	idx := strings.LastIndex(head, "\r\n\r\n")
+	if idx < 0 {
+		return head
+	}
+	return head[:idx+2] + "DPoP: " + proof + "\r\n" + head[idx+2:]
+}
+
+// cageRelayChunkedRaw relays a chunked body verbatim (sizes,
+// data, trailers) until the terminal chunk.
+func cageRelayChunkedRaw(br *bufio.Reader, w io.Writer) error {
 	for {
 		line, err := br.ReadString('\n')
 		if err != nil {
-			return
+			return err
 		}
-		head.WriteString(line)
-		if strings.HasPrefix(strings.ToLower(line), "content-length:") {
-			fmt.Sscanf(strings.TrimSpace(strings.TrimPrefix(line, "Content-Length:")), "%d", &contentLen)
-			if contentLen < 0 {
-				contentLen = 0
+		if _, err := w.Write([]byte(line)); err != nil {
+			return err
+		}
+		sizeStr := strings.TrimSpace(strings.SplitN(line, ";", 2)[0])
+		n, err := strconv.ParseInt(sizeStr, 16, 64)
+		if err != nil || n < 0 {
+			return fmt.Errorf("bad chunk size")
+		}
+		if n == 0 {
+			// Trailers until blank line.
+			for {
+				tl, err := br.ReadString('\n')
+				if err != nil {
+					return err
+				}
+				if _, err := w.Write([]byte(tl)); err != nil {
+					return err
+				}
+				if tl == "\r\n" || tl == "\n" {
+					return nil
+				}
 			}
 		}
-		if line == "\r\n" {
-			break
-		}
-		if head.Len() > 1<<20 {
-			return
+		if _, err := io.CopyN(w, br, n+2); err != nil { // data + CRLF
+			return err
 		}
 	}
-	headStr := head.String()
-	if entry.InjectHeader != "" {
-		headStr = cageInjectHeaderLine(headStr, entry)
-	}
-	if _, err := upTLS.Write([]byte(headStr)); err != nil {
-		return
-	}
-	// Relay bodies both ways. Responses go THROUGH tlsConn (the
-	// MITM server encrypts toward the client); writing plaintext
-	// straight to the adapter would corrupt the record layer.
-	go func() {
-		if contentLen > 0 {
-			_, _ = io.CopyN(upTLS, br, int64(contentLen))
-		}
-	}()
-	_, _ = io.Copy(tlsConn, upTLS)
+
 }
 
 // cageInjectHeaderLine replaces the placeholder value on the
@@ -2812,9 +3025,9 @@ func cageEgress502(conn net.Conn) {
 
 func cageEgressHandleConn(st *cageEgressShimState, conn net.Conn) {
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(60 * time.Second))
 	br := bufio.NewReader(conn)
 	for {
+		_ = conn.SetReadDeadline(time.Now().Add(120 * time.Second))
 		firstLine, err := cageReadLineBounded(br, 8192)
 		if len(firstLine) == 0 && err != nil {
 			return
@@ -2838,7 +3051,7 @@ func cageEgressHandleConn(st *cageEgressShimState, conn net.Conn) {
 			return // tunnel owns conn until EOF both ways (helper blocks)
 		}
 		if len(fields) >= 3 && strings.Contains(fields[1], "://") {
-			if !cageEgressBuffered(st, conn, br, fields) {
+			if !cageEgressBuffered(st, conn, br, firstLine, fields) {
 				return
 			}
 			continue // keep-alive next request
@@ -2890,6 +3103,7 @@ func cageEgressConnect(st *cageEgressShimState, conn net.Conn, br *bufio.Reader,
 	// Client -> gate DATA (inline; gate->client via dispatch).
 	buf := make([]byte, 32<<10)
 	for {
+		_ = conn.SetReadDeadline(time.Now().Add(120 * time.Second))
 		n, err := br.Read(buf)
 		if n > 0 {
 			if werr := st.writeData(streamID, append([]byte{}, buf[:n]...)); werr != nil {
@@ -2905,15 +3119,24 @@ func cageEgressConnect(st *cageEgressShimState, conn net.Conn, br *bufio.Reader,
 
 // cageEgressBuffered handles one absolute-form request; returns
 // false when the client connection should close.
-func cageEgressBuffered(st *cageEgressShimState, conn net.Conn, br *bufio.Reader, firstFields []string) bool {
+func cageEgressBuffered(st *cageEgressShimState, conn net.Conn, br *bufio.Reader, firstLine []byte, firstFields []string) bool {
 	method := firstFields[0]
-	rawURL := firstFields[1]
-	headers := [][2]string{}
+	rawHead := append([]byte{}, firstLine...)
+	rawHead = append(rawHead, '\n')
 	contentLen := 0
+	hasCL := false
+	chunked := false
+	expect100 := false
 	closeAfter := false
 	for {
 		line, err := cageReadLineBounded(br, 64<<10)
 		if len(line) == 0 && err != nil {
+			return false
+		}
+		rawHead = append(rawHead, line...)
+		rawHead = append(rawHead, '\n')
+		if len(rawHead) > 64<<10 {
+			cageEgress502(conn)
 			return false
 		}
 		trimmed := strings.TrimRight(string(line), "\r\n")
@@ -2927,37 +3150,49 @@ func cageEgressBuffered(st *cageEgressShimState, conn net.Conn, br *bufio.Reader
 		}
 		name := strings.TrimSpace(trimmed[:colon])
 		value := strings.TrimSpace(trimmed[colon+1:])
-		if strings.EqualFold(name, "Content-Length") {
+		switch {
+		case strings.EqualFold(name, "Content-Length") && !hasCL:
+			hasCL = true
 			fmt.Sscanf(value, "%d", &contentLen)
-		}
-		if strings.EqualFold(name, "Connection") && strings.Contains(strings.ToLower(value), "close") {
+		case strings.EqualFold(name, "Transfer-Encoding") && strings.Contains(strings.ToLower(value), "chunked"):
+			chunked = true
+		case strings.EqualFold(name, "Expect") && strings.Contains(strings.ToLower(value), "100-continue"):
+			expect100 = true
+		case strings.EqualFold(name, "Connection") && strings.Contains(strings.ToLower(value), "close"):
 			closeAfter = true
 		}
-		if strings.EqualFold(name, "Transfer-Encoding") && strings.Contains(strings.ToLower(value), "chunked") {
-			cageEgress502(conn) // chunked unsupported in Phase 1 buffered path
+	}
+	if expect100 {
+		// Buffered path deviation (recorded): 100 emitted
+		// pre-decision; gate may still deny with a final 502.
+		_, _ = conn.Write([]byte("HTTP/1.1 100 Continue\r\n\r\n"))
+	}
+	var body []byte
+	if chunked {
+		var err error
+		body, err = cageReadChunkedBody(br, 8<<20)
+		if err != nil {
+			cageEgress502(conn)
 			return false
 		}
-		headers = append(headers, [2]string{name, value})
-	}
-	if contentLen < 0 || contentLen > 8<<20 {
-		cageEgress502(conn)
-		return false
-	}
-	body := make([]byte, contentLen)
-	if contentLen > 0 {
-		if _, err := io.ReadFull(br, body); err != nil {
+	} else {
+		if contentLen < 0 || contentLen > 8<<20 {
+			cageEgress502(conn)
 			return false
+		}
+		body = make([]byte, contentLen)
+		if contentLen > 0 {
+			if _, err := io.ReadFull(br, body); err != nil {
+				return false
+			}
 		}
 	}
 	reqID := st.seq.Add(1)
 	respCh := cageEgressRegisterPending(st, reqID)
-	hdrPairs := make([][]string, 0, len(headers))
-	for _, h := range headers {
-		hdrPairs = append(hdrPairs, []string{h[0], h[1]})
-	}
 	frame, _ := json.Marshal(map[string]any{
-		"channel": "http.request", "req_id": reqID, "method": method, "url": rawURL,
-		"headers": hdrPairs, "body_b64": base64.StdEncoding.EncodeToString(body),
+		"channel": "http.request", "req_id": reqID,
+		"head_b64": base64.StdEncoding.EncodeToString(rawHead),
+		"body_b64": base64.StdEncoding.EncodeToString(body),
 	})
 	if err := st.writeJSON(frame); err != nil {
 		cageEgress502(conn)
@@ -2971,6 +3206,11 @@ func cageEgressBuffered(st *cageEgressShimState, conn net.Conn, br *bufio.Reader
 	statusF, _ := resp["status"].(float64)
 	status := int(statusF)
 	respBody, _ := base64.StdEncoding.DecodeString(fmt.Sprint(resp["body_b64"]))
+	upCL := int64(-1)
+	if clF, ok := resp["content_length"].(float64); ok {
+		upCL = int64(clF)
+	}
+	truncated := resp["truncated"] == true
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "HTTP/1.1 %d %s\r\n", status, http.StatusText(status))
 	if raw, ok := resp["headers"].([]any); ok {
@@ -2985,15 +3225,25 @@ func cageEgressBuffered(st *cageEgressShimState, conn net.Conn, br *bufio.Reader
 			}
 		}
 	}
-	fmt.Fprintf(&sb, "Content-Length: %d\r\n", len(respBody))
-	if resp["truncated"] == true {
-		sb.WriteString("X-Cage-Truncated: 1\r\n")
+	// §20.16 write rules.
+	switch {
+	case truncated:
+		sb.WriteString("X-Cage-Truncated: 1\r\nConnection: close\r\n")
+		closeAfter = true
+	case method == "HEAD" || status == 304:
+		if upCL >= 0 {
+			fmt.Fprintf(&sb, "Content-Length: %d\r\n", upCL)
+		}
+	case status == 204 || (status >= 100 && status < 200):
+		sb.WriteString("Content-Length: 0\r\n")
+	default:
+		fmt.Fprintf(&sb, "Content-Length: %d\r\n", len(respBody))
 	}
 	sb.WriteString("\r\n")
 	if _, err := conn.Write([]byte(sb.String())); err != nil {
 		return false
 	}
-	if len(respBody) > 0 {
+	if method != "HEAD" && len(respBody) > 0 {
 		if _, err := conn.Write(respBody); err != nil {
 			return false
 		}
@@ -3001,9 +3251,44 @@ func cageEgressBuffered(st *cageEgressShimState, conn net.Conn, br *bufio.Reader
 	return !closeAfter
 }
 
-// cageUpstreamRoots builds the gate's upstream trust pool:
-// system roots plus any SSL_CERT_FILE operator roots (explicit
-// load — the MITM test CA and enterprise roots ride this path).
+// cageReadChunkedBody reads a chunked request body (dechunked
+// accumulation bounded by max) for the buffered shim path.
+func cageReadChunkedBody(br *bufio.Reader, max int) ([]byte, error) {
+	var out []byte
+	for {
+		sizeLine, err := cageReadLineBounded(br, 8192)
+		if err != nil {
+			return nil, err
+		}
+		sizeStr := strings.TrimSpace(strings.SplitN(string(sizeLine), ";", 2)[0])
+		n, err := strconv.ParseInt(sizeStr, 16, 64)
+		if err != nil || n < 0 {
+			return nil, fmt.Errorf("bad chunk size")
+		}
+		if n == 0 {
+			// Trailers until blank line.
+			for {
+				tl, terr := cageReadLineBounded(br, 8192)
+				if terr != nil {
+					return out, terr
+				}
+				if strings.TrimRight(string(tl), "\r\n") == "" {
+					break
+				}
+			}
+			return out, nil
+		}
+		if int64(len(out))+n > int64(max) {
+			return nil, fmt.Errorf("chunked body over cap")
+		}
+		chunk := make([]byte, n+2) // data + CRLF
+		if _, err := io.ReadFull(br, chunk); err != nil {
+			return nil, err
+		}
+		out = append(out, chunk[:n]...)
+	}
+}
+
 func cageUpstreamRoots() *x509.CertPool {
 	pool, err := x509.SystemCertPool()
 	if err != nil || pool == nil {
@@ -3015,4 +3300,143 @@ func cageUpstreamRoots() *x509.CertPool {
 		}
 	}
 	return pool
+}
+
+// --- §20.14 raw-head parsing (gate-authoritative) ----------------------------
+
+type cageRawHeadParsed struct {
+	Method     string
+	Target     string
+	Scheme     string
+	Host       string
+	Port       int
+	Hostname   string
+	HostHeader string
+	Headers    [][2]string
+	ContentLen int64 // -1 absent
+	HasTE      bool
+}
+
+func cageCanonHostPort(hostport, scheme string) string {
+	h := strings.ToLower(strings.TrimSpace(hostport))
+	if strings.HasSuffix(h, ":80") && scheme == "http" {
+		h = strings.TrimSuffix(h, ":80")
+	}
+	if strings.HasSuffix(h, ":443") && scheme == "https" {
+		h = strings.TrimSuffix(h, ":443")
+	}
+	return h
+}
+
+// cageParseRawHead parses a forwarded raw HTTP request head
+// (shim forwards verbatim). Rules (§20.14): CRLF line endings
+// only, absolute-form target required, userinfo rejected,
+// CL+TE both present rejected, duplicate single-value headers
+// (Host/Content-Length/Transfer-Encoding) rejected, Host must
+// equal the absolute-URI authority (canonicalized).
+func cageParseRawHead(head []byte) (cageRawHeadParsed, error) {
+	var out cageRawHeadParsed
+	out.ContentLen = -1
+	// Bare-LF rejection: every \n must be preceded by \r.
+	for i := 0; i < len(head); i++ {
+		if head[i] == '\n' && (i == 0 || head[i-1] != '\r') {
+			return out, fmt.Errorf("bare LF in head")
+		}
+	}
+	lines := strings.Split(string(head), "\r\n")
+	if len(lines) < 3 || lines[len(lines)-1] != "" || lines[len(lines)-2] != "" {
+		return out, fmt.Errorf("head not CRLF terminated")
+	}
+	lines = lines[:len(lines)-2]
+	if len(lines) == 0 {
+		return out, fmt.Errorf("empty head")
+	}
+	parts := strings.Fields(lines[0])
+	if len(parts) != 3 || !strings.HasPrefix(parts[2], "HTTP/") {
+		return out, fmt.Errorf("bad request line")
+	}
+	out.Method = parts[0]
+	out.Target = parts[1]
+	u, err := url.Parse(out.Target)
+	if err != nil {
+		return out, fmt.Errorf("bad target: %w", err)
+	}
+	if u.User != nil {
+		return out, fmt.Errorf("userinfo in target rejected")
+	}
+	originForm := strings.HasPrefix(out.Target, "/")
+	if !originForm && (u.Scheme == "" || u.Host == "") {
+		return out, fmt.Errorf("absolute-form required")
+	}
+	out.Scheme = strings.ToLower(u.Scheme)
+	out.Host = u.Host
+	out.Hostname = u.Hostname()
+	out.Port = cageURLPort(u)
+	single := map[string]int{}
+	var hostHdr string
+	for _, ln := range lines[1:] {
+		colon := strings.IndexByte(ln, ':')
+		if colon <= 0 {
+			return out, fmt.Errorf("bad header line")
+		}
+		name := strings.TrimSpace(ln[:colon])
+		value := strings.TrimSpace(ln[colon+1:])
+		lname := strings.ToLower(name)
+		switch lname {
+		case "host", "content-length", "transfer-encoding":
+			single[lname]++
+			if single[lname] > 1 {
+				return out, fmt.Errorf("duplicate %s header", lname)
+			}
+		}
+		if lname == "host" {
+			hostHdr = value
+		}
+		if lname == "content-length" {
+			var cl int64
+			if _, err := fmt.Sscanf(value, "%d", &cl); err != nil || cl < 0 {
+				return out, fmt.Errorf("bad Content-Length")
+			}
+			out.ContentLen = cl
+		}
+		if lname == "transfer-encoding" {
+			out.HasTE = true
+		}
+		out.Headers = append(out.Headers, [2]string{name, value})
+	}
+	if out.HasTE && out.ContentLen >= 0 {
+		return out, fmt.Errorf("Content-Length and Transfer-Encoding both present")
+	}
+	out.HostHeader = hostHdr
+	if hostHdr == "" {
+		return out, fmt.Errorf("missing Host header")
+	}
+	if originForm {
+		// Origin-form (MITM inner): authority is the Host header.
+		out.Host = hostHdr
+		if hn, pn, serr := net.SplitHostPort(hostHdr); serr == nil {
+			out.Hostname = hn
+			fmt.Sscanf(pn, "%d", &out.Port)
+		} else {
+			out.Hostname = hostHdr
+			out.Port = 443
+		}
+		return out, nil
+	}
+	if cageCanonHostPort(hostHdr, out.Scheme) != cageCanonHostPort(u.Host, out.Scheme) {
+		return out, fmt.Errorf("Host header mismatch vs absolute URI")
+	}
+	return out, nil
+}
+
+func cageURLPort(u *url.URL) int {
+	if p := u.Port(); p != "" {
+		var n int
+		fmt.Sscanf(p, "%d", &n)
+		return n
+	}
+	if strings.EqualFold(u.Scheme, "http") {
+		return 80
+	}
+	return 443
 }

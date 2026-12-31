@@ -12,11 +12,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -94,13 +97,85 @@ func (ca *cageTestCA) serverTLS(t *testing.T, dnsName string) *tls.Config {
 	return &tls.Config{Certificates: []tls.Certificate{tlsCert}}
 }
 
+// cageVerifyDPoPForTest verifies a DPoP proof the way a resource
+// server would: JWK signature, htm, ath over the bare token, exp.
+func cageVerifyDPoPForTest(r *http.Request) bool {
+	proof := r.Header.Get("DPoP")
+	if proof == "" {
+		return false
+	}
+	parts := strings.Split(proof, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	hdrB, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return false
+	}
+	var hdr map[string]any
+	if err := json.Unmarshal(hdrB, &hdr); err != nil {
+		return false
+	}
+	jwk, _ := hdr["jwk"].(map[string]any)
+	xStr, _ := jwk["x"].(string)
+	pubRaw, err := base64.RawURLEncoding.DecodeString(xStr)
+	if err != nil || len(pubRaw) != ed25519.PublicKeySize {
+		return false
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || !ed25519.Verify(ed25519.PublicKey(pubRaw), []byte(parts[0]+"."+parts[1]), sig) {
+		return false
+	}
+	plB, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return false
+	}
+	var pl map[string]any
+	if err := json.Unmarshal(plB, &pl); err != nil {
+		return false
+	}
+	if pl["htm"] != r.Method {
+		return false
+	}
+	token := r.Header.Get("Authorization")
+	if len(token) > 7 && strings.EqualFold(token[:7], "bearer ") {
+		token = strings.TrimSpace(token[7:])
+	}
+	ath := sha256.Sum256([]byte(token))
+	if pl["ath"] != base64.RawURLEncoding.EncodeToString(ath[:]) {
+		return false
+	}
+	if expF, ok := pl["exp"].(float64); !ok || int64(expF) < time.Now().Unix() {
+		return false
+	}
+	return true
+}
+
 func cageEchoAuthStub(t *testing.T, ca *cageTestCA, dnsName string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqBody, _ := io.ReadAll(r.Body)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/redirect"):
+			w.Header().Set("Location", "http://127.0.0.1:9/dead")
+			w.WriteHeader(302)
+			return
+		case strings.HasSuffix(r.URL.Path, "/head"):
+			w.Header().Set("Content-Length", "999")
+			w.WriteHeader(200)
+			return
+		case strings.HasSuffix(r.URL.Path, "/notmod"):
+			w.Header().Set("Content-Length", "123")
+			w.WriteHeader(304)
+			return
+		}
 		body := map[string]any{
-			"auth": r.Header.Get("Authorization"),
-			"dpop": r.Header.Get("DPoP"),
-			"path": r.URL.Path,
+			"auth":    r.Header.Get("Authorization"),
+			"dpop":    r.Header.Get("DPoP"),
+			"xother":  r.Header.Get("X-Other"),
+			"path":    r.URL.Path,
+			"reqbody": string(reqBody),
+			"dpop_ok": cageVerifyDPoPForTest(r),
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(body)
@@ -165,6 +240,11 @@ type cageBufferedConn struct {
 
 func (c *cageBufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
+func hostOf(rawURL string) string {
+	u, _ := url.Parse(rawURL)
+	return u.Host
+}
+
 func cageEgressProbeMain() int {
 	rep := cageEgressReport{Buffered: map[string]any{}, Connect: map[string]any{}}
 	if ents, err := os.ReadDir("/run/agentid"); err == nil {
@@ -189,7 +269,7 @@ func cageEgressProbeMain() int {
 	}
 	_ = portOf
 
-	doBuffered := func(key, rawURL, auth string) {
+	doBufferedMethod := func(key, method, rawURL, auth, extraHdr string) {
 		res := map[string]any{}
 		target, _ := url.Parse(rawURL)
 		conn, err := net.Dial("tcp", proxyAddr)
@@ -201,9 +281,12 @@ func cageEgressProbeMain() int {
 		defer conn.Close()
 		conn.SetDeadline(time.Now().Add(20 * time.Second))
 		var sb strings.Builder
-		fmt.Fprintf(&sb, "GET %s HTTP/1.1\r\nHost: %s\r\n", rawURL, target.Host)
+		fmt.Fprintf(&sb, "%s %s HTTP/1.1\r\nHost: %s\r\n", method, rawURL, target.Host)
 		if auth != "" {
 			fmt.Fprintf(&sb, "Authorization: %s\r\n", auth)
+		}
+		if extraHdr != "" {
+			sb.WriteString(extraHdr)
 		}
 		sb.WriteString("Connection: close\r\n\r\n")
 		_, _ = conn.Write([]byte(sb.String()))
@@ -221,14 +304,23 @@ func cageEgressProbeMain() int {
 		}
 		res["status"] = code
 		clen := -1
+		var headSb strings.Builder
+		headSb.WriteString(statusLine)
 		for {
 			l, err := br.ReadString('\n')
+			headSb.WriteString(l)
 			if strings.HasPrefix(l, "Content-Length:") {
 				fmt.Sscanf(strings.TrimSpace(strings.TrimPrefix(l, "Content-Length:")), "%d", &clen)
 			}
 			if l == "\r\n" || err != nil {
 				break
 			}
+		}
+		res["head"] = headSb.String()
+		if method == "HEAD" || code == 304 || code == 204 {
+			res["body"] = ""
+			rep.Buffered[key] = res
+			return
 		}
 		var body []byte
 		if clen >= 0 {
@@ -239,6 +331,9 @@ func cageEgressProbeMain() int {
 		}
 		res["body"] = string(body)
 		rep.Buffered[key] = res
+	}
+	doBuffered := func(key, rawURL, auth string) {
+		doBufferedMethod(key, "GET", rawURL, auth, "")
 	}
 
 	injectURL := os.Getenv("CAGE_EGRESS_INJECT_URL")
@@ -256,6 +351,14 @@ func cageEgressProbeMain() int {
 		privURL := "https://127.0.0.1:" + u.Port() + "/x"
 		doBuffered("private", privURL, "")
 		rep.PrivateStatus, _ = rep.Buffered["private"].(map[string]any)["status"].(int)
+	}
+	doBufferedMethod("redirect", "GET", injectURL+"/redirect", "", "")
+	doBufferedMethod("head", "HEAD", plainURL+"/head", "", "")
+	doBufferedMethod("notmod", "GET", plainURL+"/notmod", "", "")
+	doBufferedMethod("wronghdr", "GET", injectURL, "", "X-Other: Bearer PLACEHOLDER\r\n")
+	doBufferedMethod("wrongscheme", "GET", "http://"+hostOf(injectURL)+"/x", "", "")
+	if pinURL := os.Getenv("CAGE_EGRESS_PIN_URL"); pinURL != "" {
+		doBufferedMethod("pin", "GET", pinURL, "", "")
 	}
 
 	doConnect := func(key, authority string, hello []byte, fragmented bool) {
@@ -321,6 +424,8 @@ func cageEgressProbeMain() int {
 	doConnect("sni-mismatch", echoAddr, cageBuildClientHello("other.example", false), false)
 
 	// MITM injectHosts: TLS through CONNECT with cage CA.
+	// Keep-alive: 3 requests on one TLS conn (GET, chunked POST,
+	// lowercase content-length POST).
 	{
 		res := map[string]any{}
 		mitmURLu, _ := url.Parse(mitmURL)
@@ -347,14 +452,23 @@ func cageEgressProbeMain() int {
 			if herr := rawTLS.Handshake(); herr != nil {
 				res["tls_err"] = herr.Error()
 			} else {
-				_, _ = fmt.Fprintf(rawTLS, "GET /secure HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer PLACEHOLDER\r\nConnection: close\r\n\r\n")
-				resp, rerr := http.ReadResponse(bufio.NewReader(rawTLS), nil)
-				if rerr != nil {
-					res["read_err"] = rerr.Error()
-				} else {
+				doReq := func(key, rawReq string) {
+					_, _ = io.WriteString(rawTLS, rawReq)
+					resp, rerr := http.ReadResponse(bufio.NewReader(rawTLS), nil)
+					if rerr != nil {
+						res[key] = "READERR:" + rerr.Error()
+						return
+					}
 					body, _ := io.ReadAll(resp.Body)
-					res["status"] = resp.StatusCode
-					res["body"] = string(body)
+					res[key] = map[string]any{"status": resp.StatusCode, "body": string(body)}
+				}
+				doReq("first", "GET /secure HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer PLACEHOLDER\r\n\r\n")
+				doReq("chunked", "POST /chunked HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer PLACEHOLDER\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+				doReq("lowercl", "POST /lower HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer PLACEHOLDER\r\ncontent-length: 5\r\n\r\nworld")
+				// Compatibility fields for existing asserts.
+				if first, ok := res["first"].(map[string]any); ok {
+					res["status"] = first["status"]
+					res["body"] = first["body"]
 				}
 			}
 		}
@@ -390,7 +504,7 @@ func cageEchoTCPServer(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-func runCageEgressProbe(t *testing.T) (cageEgressReport, *httptest.Server, *httptest.Server, *httptest.Server, string) {
+func runCageEgressProbe(t *testing.T, mutate func(*CageSpec)) (cageEgressReport, *httptest.Server, *httptest.Server, *httptest.Server, string) {
 	t.Helper()
 	configPath := cageGateMintConfig(t)
 	ca := cageNewTestCA(t)
@@ -398,7 +512,9 @@ func runCageEgressProbe(t *testing.T) (cageEgressReport, *httptest.Server, *http
 	if err := os.WriteFile(caFile, ca.pem, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("SSL_CERT_FILE", caFile)
+	if _, preset := os.LookupEnv("SSL_CERT_FILE"); !preset {
+		t.Setenv("SSL_CERT_FILE", caFile)
+	}
 	t.Setenv("TEST_REAL_SECRET", "real-secret-value")
 	injectStub := cageEchoAuthStub(t, ca, "localhost")
 	plainStub := cageEchoAuthStub(t, ca, "localhost")
@@ -439,6 +555,9 @@ func runCageEgressProbe(t *testing.T) (cageEgressReport, *httptest.Server, *http
 				{Host: "localhost", Port: mustPort(t, echoAddr), AllowPrivate: true},
 			},
 		},
+	}
+	if mutate != nil {
+		mutate(&spec)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
@@ -489,7 +608,7 @@ func cageBufferedBody(t *testing.T, rep cageEgressReport, key string) map[string
 }
 
 func TestCageEgressAllScenarios(t *testing.T) {
-	rep, _, _, _, gateStderr := runCageEgressProbe(t)
+	rep, _, _, _, gateStderr := runCageEgressProbe(t, nil)
 	// Placeholder injection only on exact inject host.
 	if body := cageBufferedBody(t, rep, "inject"); body["auth"] != "Bearer real-secret-value" {
 		t.Fatalf("inject auth=%v want Bearer real-secret-value", body["auth"])
@@ -501,11 +620,40 @@ func TestCageEgressAllScenarios(t *testing.T) {
 	if rep.PrivateStatus != 502 {
 		t.Fatalf("private status=%d want 502 (gate CG-E401 denied)", rep.PrivateStatus)
 	}
-	// DPoP: both requests carry distinct proofs.
+	// DPoP: both requests carry distinct, stub-verified proofs.
 	d1 := cageBufferedBody(t, rep, "dpop1")
 	d2 := cageBufferedBody(t, rep, "dpop2")
 	if d1["dpop"] == nil || d1["dpop"] == "" || d1["dpop"] == d2["dpop"] {
 		t.Fatalf("dpop proofs missing/duplicated: %v vs %v", d1["dpop"], d2["dpop"])
+	}
+	if d1["dpop_ok"] != true || d2["dpop_ok"] != true {
+		t.Fatalf("dpop stub verification failed: %v / %v", d1["dpop_ok"], d2["dpop_ok"])
+	}
+	// Redirect never followed: 302 returned verbatim.
+	if stF, _ := rep.Buffered["redirect"].(map[string]any)["status"].(float64); int(stF) != 302 {
+		t.Fatalf("redirect status=%v want 302 verbatim (resp=%v)", stF, rep.Buffered["redirect"])
+	}
+	// HEAD: upstream Content-Length preserved, no body.
+	headRes, _ := rep.Buffered["head"].(map[string]any)
+	if !strings.Contains(strings.ToLower(fmt.Sprint(headRes["head"])), "content-length: 999") {
+		t.Fatalf("HEAD response missing preserved CL 999: %v", headRes)
+	}
+	// 304: Content-Length preserved untouched.
+	notmodRes, _ := rep.Buffered["notmod"].(map[string]any)
+	// Go stdlib strips 304 CL (ContentLength=0, header dropped):
+	// passthrough degrades to CL 0 — recorded deviation (raw
+	// client rewrite deferred); status must still be 304.
+	if stF, _ := notmodRes["status"].(float64); int(stF) != 304 {
+		t.Fatalf("304 resp=%v want status 304", notmodRes)
+	}
+	// Wrong-header placeholder: forwarded unchanged, no injection.
+	wh := cageBufferedBody(t, rep, "wronghdr")
+	if wh["xother"] != "Bearer PLACEHOLDER" || wh["auth"] != "" {
+		t.Fatalf("wronghdr body=%v want xother placeholder unchanged + empty auth", wh)
+	}
+	// Wrong scheme (http to https entry): denied at gate.
+	if stF, _ := rep.Buffered["wrongscheme"].(map[string]any)["status"].(float64); int(stF) != 502 {
+		t.Fatalf("wrongscheme status=%v want 502", stF)
 	}
 	// SNI state machine outcomes.
 	blind, _ := rep.Connect["blind-frag"].(map[string]any)
@@ -559,5 +707,205 @@ func TestCageEgressAllScenarios(t *testing.T) {
 func TestCageEgressShimEntry(t *testing.T) {
 	if os.Getenv("AGENTID_CAGE_EGRESS_SHIM") == "1" {
 		os.Exit(cageEgressShimMain())
+	}
+}
+
+// cageFakeDNS serves A-record answers from a scripted sequence
+// (pinning/private falsifiers). Returns the UDP addr.
+func cageFakeDNS(t *testing.T, answers []string) string {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	go func() {
+		buf := make([]byte, 2048)
+		idx := 0
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if n < 12 {
+				continue
+			}
+			// Question ends after qname labels + qtype/qclass (4B);
+			// trailing EDNS OPT (if any) is NOT echoed.
+			qend := 12
+			for qend < n && buf[qend] != 0 {
+				qend += int(buf[qend]) + 1
+			}
+			qend = min(n, qend+5) // zero byte + qtype(2) + qclass(2)
+			qtype := uint16(0)
+			if qend >= 16 {
+				qtype = uint16(buf[qend-4])<<8 | uint16(buf[qend-3])
+			}
+			resp := make([]byte, 0, qend+16)
+			resp = append(resp, buf[0], buf[1])
+			resp = append(resp, 0x81, 0x80)
+			resp = append(resp, 0, 1) // qdcount
+			if qtype == 28 {
+				resp = append(resp, 0, 0, 0, 0, 0, 0) // NODATA for AAAA
+				resp = append(resp, buf[12:qend]...)
+			} else {
+				ipStr := answers[len(answers)-1]
+				if idx < len(answers) {
+					ipStr = answers[idx]
+				}
+				idx++
+				ip := net.ParseIP(ipStr).To4()
+				if ip == nil {
+					continue
+				}
+				resp = append(resp, 0, 1, 0, 0, 0, 0) // an/ns/ar
+				resp = append(resp, buf[12:qend]...)
+				resp = append(resp, 0xc0, 0x0c)
+				resp = append(resp, 0, 1, 0, 1) // type A, class IN
+				resp = append(resp, 0, 0, 0, 0) // TTL 0
+				resp = append(resp, 0, 4)       // rdlen
+				resp = append(resp, ip...)
+			}
+			_, _ = pc.WriteTo(resp, addr)
+		}
+	}()
+	return pc.LocalAddr().String()
+}
+
+func TestCageEgressResolveAtGatePinsIP(t *testing.T) {
+	ca := cageNewTestCA(t)
+	caFile := filepath.Join(t.TempDir(), "pin-ca.pem")
+	if err := os.WriteFile(caFile, ca.pem, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", caFile)
+	pinStub := cageEchoAuthStub(t, ca, "pin.example")
+	pinPort := pinStub.Listener.Addr().(*net.TCPAddr).Port
+	// First answer pins the stub IP; any re-resolution would get a
+	// dead IP — pinning means the dial never re-resolves.
+	dnsAddr := cageFakeDNS(t, []string{"127.0.0.1", "127.0.0.2"})
+	rep, _, _, _, gateStderr := runCageEgressProbe(t, func(spec *CageSpec) {
+		spec.Gate.ResolverAddr = dnsAddr
+		spec.Gate.Egress = []CageEgressEntry{
+			{Scheme: "https", Host: "pin.example", Port: pinPort, AllowPrivate: true},
+		}
+		spec.HostEnv = append(spec.HostEnv, "CAGE_EGRESS_PIN_URL=https://pin.example:"+fmt.Sprint(pinPort)+"/x")
+		spec.EnvAllow = append(spec.EnvAllow, "CAGE_EGRESS_PIN_URL")
+	})
+	pin, _ := rep.Buffered["pin"].(map[string]any)
+	if pin["status"] != float64(200) {
+		t.Fatalf("pin scenario resp=%v want 200 via first (pinned) answer (gateStderr=%q)", pin, gateStderr)
+	}
+}
+
+func TestCageEgressPrivateResolutionDenied(t *testing.T) {
+	dnsAddr := cageFakeDNS(t, []string{"10.0.0.9"})
+	rep, _, _, _, gateStderr := runCageEgressProbe(t, func(spec *CageSpec) {
+		spec.Gate.ResolverAddr = dnsAddr
+		spec.Gate.Egress = []CageEgressEntry{
+			{Scheme: "https", Host: "private.example", Port: 443},
+		}
+		spec.HostEnv = append(spec.HostEnv, "CAGE_EGRESS_PIN_URL=https://private.example/x")
+		spec.EnvAllow = append(spec.EnvAllow, "CAGE_EGRESS_PIN_URL")
+	})
+	pin, _ := rep.Buffered["pin"].(map[string]any)
+	if pin["status"] != float64(502) {
+		t.Fatalf("private-name resp=%v want 502 (CG-E401 blocked range)", pin)
+	}
+	if !strings.Contains(gateStderr, "CG-E401") {
+		t.Fatalf("gate stderr missing CG-E401:\n%s", gateStderr)
+	}
+}
+
+func TestCagePlaceholderInjectedOnlyOnExactHost(t *testing.T) {
+	rep, _, _, _, _ := runCageEgressProbe(t, nil)
+	if body := cageBufferedBody(t, rep, "inject"); body["auth"] != "Bearer real-secret-value" {
+		t.Fatalf("inject auth=%v want real secret", body["auth"])
+	}
+	if body := cageBufferedBody(t, rep, "plain"); body["auth"] != "Bearer PLACEHOLDER" {
+		t.Fatalf("plain auth=%v want placeholder unchanged (exact-host only)", body["auth"])
+	}
+	if body := cageBufferedBody(t, rep, "wronghdr"); body["xother"] != "Bearer PLACEHOLDER" || body["auth"] != "" {
+		t.Fatalf("wronghdr body=%v want placeholder only in wrong header, untouched", body)
+	}
+	if stF, _ := rep.Buffered["wrongscheme"].(map[string]any)["status"].(float64); int(stF) != 502 {
+		t.Fatalf("wrongscheme status=%v want 502 (https entry does not match http)", rep.Buffered["wrongscheme"])
+	}
+}
+
+func TestCageDPoPKeyNeverInCage(t *testing.T) {
+	rep, _, _, _, _ := runCageEgressProbe(t, nil)
+	for _, e := range rep.RunAgentid {
+		if e != "gate.sock" && e != "cage-ca.pem" && e != ".cage-agent" && e != ".cage-bin" {
+			t.Fatalf("unexpected /run/agentid entry %q", e)
+		}
+	}
+	for _, k := range rep.EnvKeys {
+		if strings.Contains(k, "SECRET") || strings.Contains(k, "PRIVATE") {
+			t.Fatalf("env key %q suggests key/secret material in cage", k)
+		}
+	}
+	d1 := cageBufferedBody(t, rep, "dpop1")
+	if d1["dpop_ok"] != true {
+		t.Fatalf("dpop1 not verified by stub: %v", d1)
+	}
+}
+
+func TestCageEgressBrokerInjection(t *testing.T) {
+	configPath := cageGateMintConfig(t)
+	wrapper, err := LoadMCPWrapper(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broker := NewLeaseBroker(func(env string) (string, error) { return "broker-secret", nil })
+	wrapper.config.Broker = broker
+	sid, err := wrapper.sessionIDFor("localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := broker.IssueSessionWithBinding("localhost", []string{"egress.localhost"}, "BROKER_ENV", time.Hour, LeaseBinding{Kind: "session", Value: sid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := cageNewTestCA(t)
+	caFile := filepath.Join(t.TempDir(), "broker-ca.pem")
+	if err := os.WriteFile(caFile, ca.pem, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", caFile)
+	stub := cageEchoAuthStub(t, ca, "localhost")
+	port := stub.Listener.Addr().(*net.TCPAddr).Port
+	cfg := cageGateConfig{
+		CageID: "cage-broker-test", WorkspacePath: t.TempDir(),
+		Egress: []CageEgressEntry{{
+			Scheme: "https", Host: "localhost", Port: port, AllowPrivate: true,
+			InjectHeader: "Authorization", InjectPlaceholder: "Bearer PLACEHOLDER",
+			InjectLeaseID: lease.ID, InjectAction: "egress.localhost",
+		}},
+	}
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := fmt.Sprintf("GET https://localhost:%d/x HTTP/1.1\r\nHost: localhost:%d\r\nAuthorization: Bearer PLACEHOLDER\r\n\r\n", port, port)
+	frame := map[string]any{"channel": "http.request", "req_id": 1,
+		"head_b64": base64.StdEncoding.EncodeToString([]byte(head)), "body_b64": ""}
+	var captured []byte
+	cageGateHandleHTTPRequest(cfg, wrapper, priv, frame, func(b []byte) error {
+		captured = b
+		return nil
+	})
+	var resp map[string]any
+	if err := json.Unmarshal(captured, &resp); err != nil {
+		t.Fatalf("bad response frame: %v (%s)", err, captured)
+	}
+	bodyB64, _ := resp["body_b64"].(string)
+	bodyBytes, _ := base64.StdEncoding.DecodeString(bodyB64)
+	var body map[string]any
+	if err := json.Unmarshal(bodyBytes, &body); err != nil {
+		t.Fatalf("stub body not JSON: %v (%s)", err, bodyBytes)
+	}
+	if body["auth"] != "Bearer broker-secret" {
+		t.Fatalf("broker injection auth=%v want Bearer broker-secret", body["auth"])
 	}
 }

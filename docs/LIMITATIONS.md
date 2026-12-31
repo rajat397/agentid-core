@@ -296,7 +296,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   labelled SNI-honesty residual (S2 lesson). Staged binary
   binds (.cage-bin/.cage-agent) persist in /run/agentid by
   design (exec targets); socket/CA/dev stages unmount after
-  final binds. Output cap is a
+  final binds. S5 review fixes: parser bounds+recover,
+  redirect suppression, gate raw-head authority, s20.16
+  framing, MITM keepalive/chunked loop, DPoP jwk+ath,
+  fake-DNS pinning falsifiers, broker injection path. Output cap is a
   combined stdout+stderr budget (2MiB clamp for control packet;
   reserve-under-lock across check+write). Exec sub-cages run
   the r3 rung directly (no systemd-run wrapper noise).

@@ -256,6 +256,17 @@ func cageSystemdRunAvailable() bool {
 // cageSelectRung picks the §8 limits rung (auto: r1 -> r2 -> r3 ->
 // refuse). forced (probe-fail seam) makes the delegation probe
 // report false deterministically.
+// gateCAPathFor returns the cage CA path only when some entry
+// needs MITM (InjectHost); otherwise empty (no CA surface).
+func gateCAPathFor(entries []CageEgressEntry, runtimeDir string) string {
+	for _, e := range entries {
+		if e.InjectHost {
+			return filepath.Join(runtimeDir, "cage-ca.pem")
+		}
+	}
+	return ""
+}
+
 func cageSelectRung(spec CageSpec, forced bool) (string, error) {
 	switch spec.LimitsBackend {
 	case "", "auto", "r2", "r3":
@@ -422,10 +433,30 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 				return 0, &CageError{"CG-E108", fmt.Sprintf("exec allowlist entry %s has invalid effect_class %q", e.Binary, e.EffectClass)}
 			}
 		}
+		for _, e := range spec.Gate.Egress {
+			if e.Host == "" || strings.ContainsAny(e.Host, " /") {
+				return 0, &CageError{"CG-E108", fmt.Sprintf("egress entry host %q invalid", e.Host)}
+			}
+			if e.Scheme != "" && e.Scheme != "http" && e.Scheme != "https" {
+				return 0, &CageError{"CG-E108", fmt.Sprintf("egress entry %s scheme %q invalid", e.Host, e.Scheme)}
+			}
+			if e.Port < 0 || e.Port > 65535 {
+				return 0, &CageError{"CG-E108", fmt.Sprintf("egress entry %s port %d invalid", e.Host, e.Port)}
+			}
+			if e.InjectHeader != "" {
+				if e.InjectPlaceholder == "" || e.InjectSecretEnv == "" {
+					return 0, &CageError{"CG-E108", fmt.Sprintf("egress entry %s injection requires placeholder + secret env", e.Host)}
+				}
+				if e.Scheme != "https" {
+					return 0, &CageError{"CG-E108", fmt.Sprintf("egress entry %s injection requires https scheme (plain-http injection forbidden)", e.Host)}
+				}
+			}
+		}
 		gateCfg := cageGateConfig{
 			SocketPath:        filepath.Join(gateRuntimeDir, "gate.sock"),
-			CAPath:            filepath.Join(gateRuntimeDir, "cage-ca.pem"),
+			CAPath:            gateCAPathFor(spec.Gate.Egress, gateRuntimeDir),
 			Egress:            spec.Gate.Egress,
+			ResolverAddr:      spec.Gate.ResolverAddr,
 			CageID:            cageID,
 			MandateDigest:     spec.Gate.MandateDigest,
 			ProtocolVersion:   cageProtocolVersion,

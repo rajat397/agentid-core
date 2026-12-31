@@ -149,6 +149,10 @@ type CageGateSpec struct {
 	ExecAllow []CageExecEntry
 	// Egress is the §3.4 egress allowlist evaluated by the gate.
 	Egress []CageEgressEntry
+	// ResolverAddr, when set, is the gate-side DNS resolver
+	// address (udp host:port) for egress resolution (tests pin
+	// rebinding scenarios through a fake resolver).
+	ResolverAddr string
 	// GateSockPath is set by the supervisor at spawn time (host
 	// socket path); callers leave it empty.
 	GateSockPath string `json:"-"`
@@ -167,6 +171,8 @@ type CageEgressEntry struct {
 	InjectHeader      string `json:"inject_header,omitempty"`
 	InjectPlaceholder string `json:"inject_placeholder,omitempty"`
 	InjectSecretEnv   string `json:"inject_secret_env,omitempty"`
+	InjectLeaseID     string `json:"inject_lease_id,omitempty"`
+	InjectAction      string `json:"inject_action,omitempty"`
 	DPoP              bool   `json:"dpop,omitempty"`
 }
 
