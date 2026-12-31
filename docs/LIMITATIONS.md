@@ -296,7 +296,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   in-process cage-labelling refusal, CI-binding escape suite
   (synthetic/local; ephemeral-runner proof owed at pilot),
   CLI --cage-spec mandate-file binding (strict decode;
-  signed-bundle compilation deferred with pilot). Cage S5 shipped
+  signed-bundle compilation deferred with pilot; spec loader
+  is neutral-platform code, cross-builds verified). Cage S5 shipped
   2026-12-31: egress-shim (loopback proxy: CONNECT tunnels +
   buffered absolute-form), gate resolve-at-gate pinning +
   private-range block (CG-E401), reputation pre-check,
