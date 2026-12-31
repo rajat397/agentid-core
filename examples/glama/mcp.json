@@ -1,0 +1,70 @@
+{
+  "mode": "enforce",
+  "tools": [
+    {
+      "name": "lookup_ticket",
+      "action": "support.ticket.lookup",
+      "system": "zendesk",
+      "resource_type": "ticket",
+      "resource_id_field": "ticket_id",
+      "allowed_args": [
+        "ticket_id"
+      ],
+      "stage": "read",
+      "effect": "read",
+      "provenance": "trusted",
+      "sensitivity_tier": "",
+      "budget_key": "",
+      "downstream_url": "http://127.0.0.1:18091/",
+      "downstream_method": "POST",
+      "credential_env": "TRYIT_DOWNSTREAM_TOKEN"
+    },
+    {
+      "name": "echo_via_child",
+      "action": "support.ticket.echo",
+      "system": "zendesk",
+      "resource_type": "ticket",
+      "resource_id_field": "ticket_id",
+      "allowed_args": [
+        "ticket_id",
+        "text"
+      ],
+      "stage": "read",
+      "effect": "read",
+      "provenance": "trusted",
+      "sensitivity_tier": "",
+      "budget_key": "",
+      "downstream_url": "",
+      "downstream_method": "",
+      "credential_env": "TRYIT_DOWNSTREAM_TOKEN"
+    },
+    {
+      "name": "purchase_ads",
+      "action": "ad.credit.purchase",
+      "system": "meta-ads",
+      "resource_type": "ad_credit_account",
+      "resource_id_field": "account",
+      "allowed_args": [
+        "account",
+        "amount",
+        "currency"
+      ],
+      "stage": "side_effect",
+      "effect": "spend",
+      "provenance": "trusted",
+      "sensitivity_tier": "",
+      "budget_key": "",
+      "downstream_url": "http://127.0.0.1:19999/",
+      "downstream_method": "POST",
+      "credential_env": "TRYIT_DOWNSTREAM_TOKEN"
+    }
+  ],
+  "delegations": "delegations.jsonl",
+  "profile": "profile.json",
+  "root_key": "root.pem",
+  "signer_key": "signer.pem",
+  "status_token": "",
+  "status_keys": "",
+  "approval": "",
+  "fleet": ""
+}
