@@ -61,6 +61,7 @@ var cageMCPProbeRequests = []string{
 	`{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}`,
 	`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"definitely-not-a-tool","arguments":{}}}`,
 	`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"lookup_ticket","arguments":{"ticket_id":"T-1"}}}`,
+	`{"jsonrpc":"2.0","id":5,"method":"tools/call","principal":"spoofed-admin","params":{"name":"lookup_ticket","arguments":{"ticket_id":"T-1"}}}`,
 }
 
 func cageFindShimPid() int {
@@ -348,6 +349,22 @@ func TestCageMCPForwardVerdictParity(t *testing.T) {
 	// The allowed downstream call must succeed through the cage.
 	if _, ok := resps[3]["result"]; !ok {
 		t.Fatalf("allowed lookup_ticket call through cage has no result: %v", resps[3])
+	}
+	// Principal-injected call: gate strips top-level principal
+	// fields; result must match the clean call's success.
+	if _, ok := resps[4]["result"]; !ok {
+		t.Fatalf("principal-injected call has no result (stripping broke the call?): %v", resps[4])
+	}
+}
+
+// TestCageMCPForwardRepeatStable: simultaneous-exit ordering must
+// never false-fire CG-E110 (shim reap race regression loop).
+func TestCageMCPForwardRepeatStable(t *testing.T) {
+	for i := 0; i < 5; i++ {
+		resps, _, _ := runCageGateProbe(t)
+		if _, ok := resps[0]["result"]; !ok {
+			t.Fatalf("iteration %d: tools/list through cage failed: %v", i, resps[0])
+		}
 	}
 }
 
@@ -690,4 +707,118 @@ func TestCageShimDeathDetected(t *testing.T) {
 	if !strings.Contains(stderr.String(), "KILLED_SHIM") {
 		t.Fatalf("agent kill marker missing (stderr=%q)", stderr.String())
 	}
+}
+
+func TestCageGateConnectionCap(t *testing.T) {
+	configPath := cageGateMintConfig(t)
+	dir := t.TempDir()
+	sockPath := filepath.Join(dir, "gate.sock")
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kClient := make([]byte, 32)
+	_, _ = rand.Read(kClient)
+	cfg := cageGateConfig{
+		SocketPath:        sockPath,
+		CageID:            "cage-cap-test",
+		MandateDigest:     cageGateTestDigest(),
+		ProtocolVersion:   1,
+		KClientHex:        hex.EncodeToString(kClient),
+		GateSignKeyHex:    hex.EncodeToString(priv.Seed()),
+		WrapperConfigPath: configPath,
+	}
+	var gateLog bytes.Buffer
+	ctl, _, gateCmd, err := cageStartGate(os.Args[0], true, cfg, &gateLog)
+	if err != nil {
+		t.Fatalf("start gate: %v", err)
+	}
+	defer func() {
+		_, _ = ctl.WriteString("SHUTDOWN\n")
+		_ = gateCmd.Process.Kill()
+		_ = gateCmd.Wait()
+	}()
+	var conns []net.Conn
+	for i := 0; i < 11; i++ {
+		c, err := net.Dial("unix", sockPath)
+		if err != nil {
+			t.Fatalf("dial %d: %v", i, err)
+		}
+		conns = append(conns, c)
+	}
+	defer func() {
+		for _, c := range conns {
+			c.Close()
+		}
+	}()
+	closed := 0
+	for _, c := range conns {
+		c.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
+		buf := make([]byte, 1)
+		_, err := c.Read(buf)
+		if err != nil {
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				continue // still-open slot holder
+			}
+			closed++
+		}
+	}
+	if closed < 3 {
+		t.Fatalf("only %d excess conns closed by cap (want >=3 of 11 with cap 8)", closed)
+	}
+}
+
+func TestCageGateMandateAnchoring(t *testing.T) {
+	configPath := cageGateMintConfig(t)
+	// Stamp a known mandate digest into the wrapper config.
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	wantDigest := strings.Repeat("aa", 32)
+	doc["mandate_digest"] = wantDigest
+	patched, _ := json.Marshal(doc)
+	if err := os.WriteFile(configPath, patched, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kClient := make([]byte, 32)
+	_, _ = rand.Read(kClient)
+	mkCfg := func(digest string) cageGateConfig {
+		return cageGateConfig{
+			SocketPath:        filepath.Join(t.TempDir(), "gate.sock"),
+			CageID:            "cage-anchor-test",
+			MandateDigest:     digest,
+			ProtocolVersion:   1,
+			KClientHex:        hex.EncodeToString(kClient),
+			GateSignKeyHex:    hex.EncodeToString(priv.Seed()),
+			WrapperConfigPath: configPath,
+		}
+	}
+	var gateLog bytes.Buffer
+	// Mismatch: gate must refuse before READY.
+	if ctl, _, cmd, err := cageStartGate(os.Args[0], true, mkCfg(strings.Repeat("bb", 32)), &gateLog); err == nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		ctl.Close()
+		t.Fatal("mismatched mandate digest: gate started, want refused pre-READY")
+	}
+	if !strings.Contains(gateLog.String(), "CG-E108") {
+		t.Fatalf("mismatch log missing CG-E108:\n%s", gateLog.String())
+	}
+	// Match: gate starts.
+	ctl, _, cmd, err := cageStartGate(os.Args[0], true, mkCfg(wantDigest), &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("matching digest: start failed: %v", err)
+	}
+	_, _ = ctl.WriteString("SHUTDOWN\n")
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
 }

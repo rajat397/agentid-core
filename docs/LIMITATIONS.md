@@ -256,8 +256,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   /run/agentid/gate.sock, HMAC handshake (cage_id + mandate
   digest + nonces, ed25519 gate proof; K_client via sealed
   memfd, never env), mcp.forward via shipped HandleRPC with
-  verdict parity falsifier, foreign-cage handshake rejection,
-  CGO_ENABLED=0 core-binary build falsifier. Sealed memfd
+  verdict parity falsifier (deep: id/code/tools/receipt +
+  allowed downstream call), foreign-cage handshake rejection,
+  CGO_ENABLED=0 core-binary build falsifier; gate conn cap 8,
+  mandate-digest anchoring to loaded wrapper config. Sealed memfd
   (MFD_ALLOW_SEALING + F_ADD_SEALS, verified at shim read),
   per-connection AEAD session keys after mutual proofs
   (HKDF salt=cage_id; derivation recorded in S2 tables

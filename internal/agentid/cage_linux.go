@@ -352,6 +352,15 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	if err != nil {
 		return 0, &CageError{"CG-E108", fmt.Sprintf("pipe: %v", err)}
 	}
+	spawned := false
+	defer func() {
+		if !spawned {
+			pr.Close()
+			pw.Close()
+			failR.Close()
+			failW.Close()
+		}
+	}()
 	// Gate companion (S3): spawn BEFORE bootstrap so the socket
 	// exists when bootstrap bind-mounts it; READY-gated.
 	var gateCtl *os.File
@@ -477,15 +486,6 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	// travel ONLY on the authenticated fail fd (ExtraFiles[0] ->
 	// fd 3 in bootstrap and shim; the agent never inherits it),
 	// so marker-shaped agent output cannot forge attribution.
-	spawned := false
-	defer func() {
-		if !spawned {
-			pr.Close()
-			pw.Close()
-			failR.Close()
-			failW.Close()
-		}
-	}()
 	failCh := make(chan *CageError, 1)
 	startedCh := make(chan struct{})
 	var startedOnce sync.Once
@@ -656,9 +656,15 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		waitErr = <-waitCh
 	case <-gateDone:
-		gateDied = true
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		waitErr = <-waitCh
+		// Simultaneous-exit race: if bootstrap already exited,
+		// prefer its result (started-marker mapping decides).
+		select {
+		case waitErr = <-waitCh:
+		default:
+			gateDied = true
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			waitErr = <-waitCh
+		}
 	case waitErr = <-waitCh:
 	}
 	// Shut the gate down BEFORE draining so its inherited stderr
@@ -1219,6 +1225,17 @@ func cageShimMain() int {
 			continue
 		}
 		if pid == mcpPid && mcpPid > 0 {
+			// Clean-exit race: agent may have exited first (its
+			// stdout EOF ends the shim cleanly). Peek before
+			// declaring shim death.
+			var aws syscall.WaitStatus
+			var aru syscall.Rusage
+			if apid, err := syscall.Wait4(agentPid, &aws, syscall.WNOHANG, &aru); err == nil && apid == agentPid {
+				if aws.Signaled() {
+					return 128 + int(ws.Signal())
+				}
+				return aws.ExitStatus()
+			}
 			// mcp-shim died while the agent still runs: gate road
 			// is gone — kill the agent and surface CG-E110 (§9).
 			cageFail("CG-E110", "mcp-shim died mid-run")

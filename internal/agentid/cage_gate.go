@@ -7,9 +7,9 @@ package agentid
 // mcp-shim (forked by pid1-shim) bridges agent stdio JSON-RPC to
 // gate-socket frames after an HMAC handshake authenticated by
 // cage-bound keys. Supervisor derives keys; the agent never sees
-// key material. Transport encryption is NOT implemented in S3
-// (socket lives in a 0700 runtime dir, bind-mounted only into
-// the cage; session-key derivation deferred — see LIMITATIONS).
+// key material. Post-handshake frames are AES-256-GCM sealed
+// under per-connection HKDF session keys (salt=cage_id, info
+// cage-session-c2g/g2c; derivation in cage-s2-normative-tables).
 
 import (
 	"bufio"
@@ -281,13 +281,25 @@ func cageGateMain() int {
 	if _, err := ctl.WriteString("READY\n"); err != nil {
 		return cageInfraExit
 	}
+	// Bounded connections (agent is the adversary; gate is host
+	// TCB): at most 8 concurrent conns, excess closed immediately
+	// before any goroutine/buffer allocation.
+	connSem := make(chan struct{}, 8)
 	go func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go cageGateServeConn(conn, cfg, wrapper, priv, kClient, md)
+			select {
+			case connSem <- struct{}{}:
+				go func(c net.Conn) {
+					defer func() { <-connSem }()
+					cageGateServeConn(c, cfg, wrapper, priv, kClient, md)
+				}(conn)
+			default:
+				_ = conn.Close()
+			}
 		}
 	}()
 	for {
@@ -332,7 +344,9 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 		return
 	}
 	var hello map[string]any
-	if err := json.Unmarshal(payload, &hello); err != nil || !cageExactKeys(hello, "channel", "client_hello") {
+	dec := json.NewDecoder(strings.NewReader(string(payload)))
+	dec.UseNumber()
+	if err := dec.Decode(&hello); err != nil || !cageExactKeys(hello, "channel", "client_hello") {
 		fail("CG-E202", "malformed client_hello frame")
 		return
 	}
@@ -345,7 +359,12 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 		fail("CG-E202", "cage_id/mandate_digest mismatch (foreign cage or wrong mandate)")
 		return
 	}
-	if pv, ok := hm["protocol_version"].(float64); !ok || int(pv) != cfg.ProtocolVersion {
+	pvNum, ok := hm["protocol_version"].(json.Number)
+	if !ok {
+		fail("CG-E202", "protocol_version mismatch")
+		return
+	}
+	if pvInt, err := pvNum.Int64(); err != nil || pvInt != int64(cfg.ProtocolVersion) {
 		fail("CG-E202", "protocol_version mismatch")
 		return
 	}
@@ -368,6 +387,8 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 	if err != nil || typ != 0x01 {
 		if errors.Is(err, errCageFrameOversize) {
 			fail("CG-E201", "oversize proof frame")
+		} else {
+			fail("CG-E202", "proof frame read/type")
 		}
 		return
 	}
@@ -437,6 +458,7 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 		}
 		rpcMap, _ := frame["rpc"].(map[string]any)
 		if rpcMap == nil {
+			fmt.Fprintln(os.Stderr, "cage-gate CG-E202 missing rpc object")
 			return
 		}
 		// Identity binding (§3.1): agent-supplied principal/system
@@ -517,7 +539,19 @@ func cageMCPShimMain() int {
 	if err := json.Unmarshal(payload, &ch); err != nil {
 		return cageInfraExit
 	}
+	if code, _ := ch["error_code"].(string); code != "" {
+		fmt.Fprintf(os.Stderr, "cage-mcp-shim: gate handshake refused %s\n", code)
+		return cageInfraExit
+	}
+	if !cageExactKeys(ch, "channel", "gate_challenge") {
+		fmt.Fprintln(os.Stderr, "cage-mcp-shim: malformed challenge frame")
+		return cageInfraExit
+	}
 	gc, _ := ch["gate_challenge"].(map[string]any)
+	if !cageExactKeys(gc, "nonce_g") {
+		fmt.Fprintln(os.Stderr, "cage-mcp-shim: malformed gate_challenge fields")
+		return cageInfraExit
+	}
 	nonceGHex, _ := gc["nonce_g"].(string)
 	nonceG, err := hex.DecodeString(nonceGHex)
 	if err != nil || len(nonceG) != 16 {
@@ -606,7 +640,8 @@ func cageMCPShimMain() int {
 			return cageInfraExit
 		}
 		var respFrame map[string]any
-		if err := json.Unmarshal(plain, &respFrame); err != nil {
+		if err := json.Unmarshal(plain, &respFrame); err != nil || !cageExactKeys(respFrame, "channel", "req_id", "rpc") {
+			fmt.Fprintln(os.Stderr, "cage-mcp-shim: malformed sealed response frame")
 			return cageInfraExit
 		}
 		rpcResp, _ := respFrame["rpc"].(map[string]any)
@@ -708,6 +743,12 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 	mcpCmd.ExtraFiles = []*os.File{cfgR, readyW}
 	mcpCmd.Env = append(os.Environ(), envCageMCPShim+"=1")
 	if err := mcpCmd.Start(); err != nil {
+		cfgR.Close()
+		readyR.Close()
+		agentOutR.Close()
+		agentOutW.Close()
+		agentInR.Close()
+		agentInW.Close()
 		return nil, -1, fmt.Errorf("mcp-shim spawn: %w", err)
 	}
 	cfgR.Close()
@@ -725,11 +766,17 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 		if err != nil {
 			_ = mcpCmd.Process.Kill()
 			_ = mcpCmd.Wait()
+			readyR.Close()
+			agentInR.Close()
+			agentOutW.Close()
 			return nil, -1, fmt.Errorf("mcp-shim handshake failed: %w", err)
 		}
 	case <-time.After(10 * time.Second):
 		_ = mcpCmd.Process.Kill()
 		_ = mcpCmd.Wait()
+		readyR.Close()
+		agentInR.Close()
+		agentOutW.Close()
 		return nil, -1, fmt.Errorf("mcp-shim handshake timeout")
 	}
 	readyR.Close()
