@@ -33,6 +33,9 @@ const (
 	envCageTestMode  = "AGENTID_CAGE_TESTMODE"
 	envCageAgentBin  = "AGENTID_CAGE_AGENT_BIN"
 	envCageFailFD    = "AGENTID_CAGE_FAIL_FD"
+	envCageGatePub   = "AGENTID_CAGE_GATE_PUB"
+	envCageKeyFD     = "AGENTID_CAGE_KEY_FD"
+	envCageMCPShim   = "AGENTID_CAGE_MCP_SHIM"
 	cageInternalPfx  = "AGENTID_CAGE_"
 )
 
@@ -107,13 +110,32 @@ type CageSpec struct {
 	// modes. Empty means os.Executable(). Tests point it at the
 	// test binary (auto-detected via the .test suffix).
 	BinPath string
-	Stdin   io.Reader
-	Stdout  io.Writer
+	// Gate, when non-nil, enables the gate socket + mcp.forward
+	// path (S3): supervisor spawns the gate companion, pid1-shim
+	// forks an mcp-shim bridging agent stdio to the gate.
+	Gate   *CageGateSpec
+	Stdin  io.Reader
+	Stdout io.Writer
 	// Stderr consumer may block: supervisor forwards through a
 	// bounded pump and abandons a blocked writer after bounded
 	// grace — after RunCage returns in the abandon case the
 	// caller must not reuse Stderr (a goroutine may still write).
 	Stderr io.Writer
+}
+
+// CageGateSpec configures the gate companion for one cage run.
+type CageGateSpec struct {
+	// ConfigPath is the absolute path to the gate wrapper config
+	// file (LoadMCPWrapper format, same as mcp-serve).
+	ConfigPath string
+	// CageID binds the handshake; empty means generate random.
+	CageID string
+	// MandateDigest is the hex SHA-256 mandate digest bound into
+	// the handshake transcript (required, 64 hex chars).
+	MandateDigest string
+	// GateSockPath is set by the supervisor at spawn time (host
+	// socket path); callers leave it empty.
+	GateSockPath string `json:"-"`
 }
 
 // cageBootstrapSpec is the supervisor→bootstrap state, passed via
@@ -126,6 +148,9 @@ type cageBootstrapSpec struct {
 	MaskDirs        []string `json:"mask_dirs,omitempty"`
 	MaskFiles       []string `json:"mask_files,omitempty"`
 	ExecPaths       []string `json:"exec_paths,omitempty"`
+	GateSockPath    string   `json:"gate_sock_path,omitempty"`
+	CageID          string   `json:"cage_id,omitempty"`
+	MandateDigest   string   `json:"mandate_digest,omitempty"`
 	ExecSkipMissing []string `json:"exec_skip_missing,omitempty"`
 	Rung            string   `json:"rung"`
 	RlimitASMB      int      `json:"rlimit_as_mb,omitempty"`
@@ -289,6 +314,10 @@ func cageSpecJSON(spec CageSpec, execPaths, execSkip []string, rung string) (str
 			dirs = append(dirs, p)
 		}
 	}
+	gateSockPath, gateCageID, gateMD := "", "", ""
+	if spec.Gate != nil {
+		gateSockPath, gateCageID, gateMD = spec.Gate.GateSockPath, spec.Gate.CageID, spec.Gate.MandateDigest
+	}
 	b, err := json.Marshal(cageBootstrapSpec{
 		Workspace:       spec.Workspace,
 		AgentArgv:       spec.AgentArgv,
@@ -297,6 +326,9 @@ func cageSpecJSON(spec CageSpec, execPaths, execSkip []string, rung string) (str
 		MaskDirs:        dirs,
 		MaskFiles:       files,
 		ExecPaths:       execPaths,
+		GateSockPath:    gateSockPath,
+		CageID:          gateCageID,
+		MandateDigest:   gateMD,
 		ExecSkipMissing: execSkip,
 		Rung:            rung,
 		RlimitASMB:      spec.RlimitASMB,
@@ -350,7 +382,7 @@ func cageFail(code, format string, args ...any) {
 // CageCLI implements `agentid cage run [flags] -- argv...`.
 func CageCLI(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "run" {
-		fmt.Fprintln(stderr, "usage: agentid cage run [--workspace DIR] [--limits required|optional] [--limits-backend auto|r2|r3] [--workspace-exec] [--allow-exec PATH] [--timeout SECONDS] -- argv...")
+		fmt.Fprintln(stderr, "usage: agentid cage run [--workspace DIR] [--limits required|optional] [--limits-backend auto|r2|r3] [--workspace-exec] [--allow-exec PATH] [--gate-config FILE --mandate-digest HEX] [--timeout SECONDS] -- argv...")
 		return 2
 	}
 	fs := flag.NewFlagSet("cage run", flag.ContinueOnError)
@@ -359,6 +391,8 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 	limits := fs.String("limits", "required", "resource limits: required (fail-closed CG-E104) | optional (labelled degrade)")
 	wsExec := fs.Bool("workspace-exec", false, "allow EXECUTE on workspace bind (weaker, receipted)")
 	limitsBackend := fs.String("limits-backend", "", "limits rung: auto|r2 (systemd-run)|r3 (RLIMIT_NPROC)")
+	gateConfig := fs.String("gate-config", "", "gate wrapper config file (enables gate socket + mcp.forward)")
+	gateDigest := fs.String("mandate-digest", "", "hex SHA-256 mandate digest for gate handshake (required with --gate-config)")
 	var execAllow cageStringListFlag
 	fs.Var(&execAllow, "allow-exec", "additional absolute binary path granted EXECUTE (repeatable)")
 	timeoutSec := fs.Int("timeout", 1800, "supervisor wall-clock timeout in seconds (default 30m, §20.4)")
@@ -395,7 +429,16 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(*timeoutSec)*time.Second)
 		defer cancel()
 	}
+	if (*gateConfig == "") != (*gateDigest == "") {
+		fmt.Fprintln(stderr, "cage: --gate-config and --mandate-digest must be given together")
+		return 2
+	}
+	var gateSpec *CageGateSpec
+	if *gateConfig != "" {
+		gateSpec = &CageGateSpec{ConfigPath: *gateConfig, MandateDigest: *gateDigest}
+	}
 	code, err := RunCage(ctx, CageSpec{
+		Gate:           gateSpec,
 		Workspace:      workspace,
 		AgentArgv:      argv,
 		LimitsOptional: *limits == "optional",

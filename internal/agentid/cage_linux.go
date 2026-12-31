@@ -12,6 +12,11 @@ package agentid
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -78,7 +83,7 @@ func cageReadBoundedLine(r *bufio.Reader, max int) (string, error) {
 // ExecAllow entries (must be absolute regular files, exist
 // host-side, and NOT be cover-mounted — refuse loudly instead of
 // staging silently or granting a directory subtree).
-func cageExecAllowlist(spec CageSpec) (paths, skipMissing []string, err error) {
+func cageExecAllowlist(spec CageSpec, binPath string) (paths, skipMissing []string, err error) {
 	seen := map[string]bool{}
 	out := []string{}
 	skip := map[string]bool{}
@@ -105,6 +110,16 @@ func cageExecAllowlist(spec CageSpec) (paths, skipMissing []string, err error) {
 			}
 		}
 		return nil
+	}
+	// Shim binary itself (for mcp-shim fork post-restriction):
+	// host path + staged variant when cover-mounted.
+	if binPath != "" {
+		_ = add(binPath, true)
+		if cagePathCovered(binPath) && !seen["/run/agentid/.cage-bin"] {
+			seen["/run/agentid/.cage-bin"] = true
+			out = append(out, "/run/agentid/.cage-bin")
+			skip["/run/agentid/.cage-bin"] = true
+		}
 	}
 	argv0 := spec.AgentArgv[0]
 	if !filepath.IsAbs(argv0) {
@@ -303,7 +318,7 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	}
 	testMode := cageIsTestBinary(binPath)
 
-	execPaths, execSkip, err := cageExecAllowlist(spec)
+	execPaths, execSkip, err := cageExecAllowlist(spec, binPath)
 	if err != nil {
 		return 0, &CageError{"CG-E108", err.Error()}
 	}
@@ -329,6 +344,103 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	if forced {
 		rungLine = "CAGE_PROBE_FORCED P4\n" + rungLine
 	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return 0, &CageError{"CG-E108", fmt.Sprintf("pipe: %v", err)}
+	}
+	failR, failW, err := os.Pipe()
+	if err != nil {
+		return 0, &CageError{"CG-E108", fmt.Sprintf("pipe: %v", err)}
+	}
+	// Gate companion (S3): spawn BEFORE bootstrap so the socket
+	// exists when bootstrap bind-mounts it; READY-gated.
+	var gateCtl *os.File
+	var gateCmd *exec.Cmd
+	var gateShutdown func()
+	var keyMemfd *os.File
+	var gateEnvExtra []string
+	if spec.Gate != nil {
+		if !filepath.IsAbs(spec.Gate.ConfigPath) {
+			return 0, &CageError{"CG-E108", "gate config path must be absolute"}
+		}
+		if _, err := os.Stat(spec.Gate.ConfigPath); err != nil {
+			return 0, &CageError{"CG-E108", fmt.Sprintf("gate config: %v", err)}
+		}
+		mdBytes, derr := hex.DecodeString(spec.Gate.MandateDigest)
+		if derr != nil || len(mdBytes) != 32 {
+			return 0, &CageError{"CG-E108", "gate mandate digest must be 64 hex chars"}
+		}
+		cageID := spec.Gate.CageID
+		if cageID == "" {
+			b := make([]byte, 16)
+			_, _ = rand.Read(b)
+			cageID = hex.EncodeToString(b)
+			spec.Gate.CageID = cageID
+		}
+		gateRuntimeDir, err := os.MkdirTemp("", "agentid-cage-gate-*")
+		if err != nil {
+			return 0, &CageError{"CG-E109", fmt.Sprintf("gate runtime dir: %v", err)}
+		}
+		defer os.RemoveAll(gateRuntimeDir)
+		master := make([]byte, 32)
+		_, _ = rand.Read(master)
+		kClient, err := hkdf.Key(sha256.New, master, []byte(cageID), "cage-client", 32)
+		if err != nil {
+			return 0, &CageError{"CG-E109", fmt.Sprintf("key derivation: %v", err)}
+		}
+		gatePub, gatePriv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return 0, &CageError{"CG-E109", fmt.Sprintf("gate keygen: %v", err)}
+		}
+		gateCfg := cageGateConfig{
+			SocketPath:        filepath.Join(gateRuntimeDir, "gate.sock"),
+			CageID:            cageID,
+			MandateDigest:     spec.Gate.MandateDigest,
+			ProtocolVersion:   cageProtocolVersion,
+			KClientHex:        hex.EncodeToString(kClient),
+			GateSignKeyHex:    hex.EncodeToString(gatePriv.Seed()),
+			WrapperConfigPath: spec.Gate.ConfigPath,
+		}
+		spec.Gate.GateSockPath = gateCfg.SocketPath
+		// Gate stderr joins the SAME pump pipe as bootstrap/shim
+		// stderr: single-writer serialization (concurrent direct
+		// writes to spec.Stderr raced and lost lines — measured).
+		ctl, _, gcmd, err := cageStartGate(binPath, testMode, gateCfg, pw)
+		if err != nil {
+			return 0, &CageError{"CG-E109", fmt.Sprintf("gate start: %v", err)}
+		}
+		gateCtl, gateCmd = ctl, gcmd
+		gateShutdown = func() {
+			_, _ = gateCtl.WriteString("SHUTDOWN\n")
+			done := make(chan struct{})
+			go func() {
+				_ = gateCmd.Wait()
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				_ = gateCmd.Process.Kill()
+				<-done
+			}
+			_ = gateCtl.Close()
+		}
+		defer gateShutdown()
+		kfd, err := unix.MemfdCreate("cage-client", 0)
+		if err != nil {
+			return 0, &CageError{"CG-E109", fmt.Sprintf("key memfd: %v", err)}
+		}
+		if _, err := unix.Write(kfd, kClient); err != nil {
+			unix.Close(kfd)
+			return 0, &CageError{"CG-E109", fmt.Sprintf("key memfd write: %v", err)}
+		}
+		keyMemfd = os.NewFile(uintptr(kfd), "cage-key")
+		defer keyMemfd.Close()
+		gateEnvExtra = []string{
+			envCageGatePub + "=" + hex.EncodeToString(gatePub),
+			envCageKeyFD + "=4",
+		}
+	}
 	specJSON, err := cageSpecJSON(spec, execPaths, execSkip, rung)
 	if err != nil {
 		var ce *CageError
@@ -341,6 +453,7 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		envCageSpec+"="+specJSON,
 		envCageBootstrap+"=1",
 		envCageFailFD+"=3")
+	env = append(env, gateEnvExtra...)
 	if testMode {
 		env = append(env, envCageTestMode+"=1")
 	}
@@ -362,14 +475,6 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	// travel ONLY on the authenticated fail fd (ExtraFiles[0] ->
 	// fd 3 in bootstrap and shim; the agent never inherits it),
 	// so marker-shaped agent output cannot forge attribution.
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		return 0, &CageError{"CG-E108", fmt.Sprintf("pipe: %v", err)}
-	}
-	failR, failW, err := os.Pipe()
-	if err != nil {
-		return 0, &CageError{"CG-E108", fmt.Sprintf("pipe: %v", err)}
-	}
 	failCh := make(chan *CageError, 1)
 	startedCh := make(chan struct{})
 	var startedOnce sync.Once
@@ -492,7 +597,11 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = pw
-	cmd.ExtraFiles = []*os.File{failW}
+	if spec.Gate != nil {
+		cmd.ExtraFiles = []*os.File{failW, keyMemfd}
+	} else {
+		cmd.ExtraFiles = []*os.File{failW}
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWNET |
 			unix.CLONE_NEWIPC | unix.CLONE_NEWUTS | unix.CLONE_NEWCGROUP,
@@ -534,6 +643,12 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		waitErr = <-waitCh
 	case waitErr = <-waitCh:
+	}
+	// Shut the gate down BEFORE draining so its inherited stderr
+	// pipe copy closes and the pump sees natural EOF (else every
+	// gated run pays the full drain grace).
+	if gateCmd != nil {
+		gateShutdown()
 	}
 	// Drain to natural EOF first (write ends close at child exit);
 	// closing read ends early can discard a buffered fail marker.
@@ -663,6 +778,15 @@ func cageBootstrapMain() int {
 			cmd.ExtraFiles = []*os.File{os.NewFile(uintptr(n), "cage-fail")}
 		}
 	}
+	if spec.GateSockPath != "" {
+		keyFdNum := 4
+		if v := os.Getenv(envCageKeyFD); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n >= 3 {
+				keyFdNum = n
+			}
+		}
+		cmd.ExtraFiles = append(cmd.ExtraFiles, os.NewFile(uintptr(keyFdNum), "cage-key"))
+	}
 	if stageAgent != "" {
 		cmd.Env = append(cmd.Env, envCageAgentBin+"="+stageAgent)
 	}
@@ -746,17 +870,6 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 	if err := cageMount("/", "/", "", roRec, ""); err != nil {
 		return "", "", err
 	}
-	// /tmp tmpfs (scratch dies with cage).
-	if err := cageMount("tmpfs", "/tmp", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "size=256m"); err != nil {
-		return "", "", err
-	}
-	// /home tmpfs → cage home at /home/cage (host home invisible).
-	if err := cageMount("tmpfs", "/home", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=755"); err != nil {
-		return "", "", err
-	}
-	if err := os.MkdirAll("/home/cage", 0o700); err != nil {
-		return "", "", fmt.Errorf("mkdir /home/cage: %w", err)
-	}
 	// /run tmpfs → /run/agentid (only gate.sock will live here, S3).
 	if err := cageMount("tmpfs", "/run", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=755"); err != nil {
 		return "", "", err
@@ -773,6 +886,44 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 		if err := os.Symlink("/run/agentid", "/var/run/agentid"); err != nil {
 			return "", "", fmt.Errorf("symlink /var/run/agentid: %w", err)
 		}
+	}
+	// Gate socket: stage-bind by PATH before cover tmpfs mounts
+	// hide the host runtime dir, then bind staging -> in-cage path.
+	// (fd-magic-link bind of a socket inode fails EINVAL — measured.)
+	if spec.GateSockPath != "" {
+		stageSock := "/run/agentid/.gate-stage"
+		f, err := os.OpenFile(stageSock, os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return "", "", fmt.Errorf("gate stage mountpoint: %w", err)
+		}
+		f.Close()
+		if err := cageMount(spec.GateSockPath, stageSock, "", unix.MS_BIND|unix.MS_PRIVATE, ""); err != nil {
+			return "", "", err
+		}
+		tgt := "/run/agentid/gate.sock"
+		f2, err := os.OpenFile(tgt, os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return "", "", fmt.Errorf("gate.sock mountpoint: %w", err)
+		}
+		f2.Close()
+		if err := cageMount(stageSock, tgt, "", unix.MS_BIND|unix.MS_PRIVATE, ""); err != nil {
+			return "", "", err
+		}
+	}
+	// /dev tmpfs with minimal nodes. mknod of device nodes is
+	// refused in userns on this host (measured S1; AppArmor/kernel
+	// policy), so host nodes are bind-mounted via a staging mount
+	// (the bubblewrap approach) captured before the tmpfs overmount.
+	// /tmp tmpfs (scratch dies with cage).
+	if err := cageMount("tmpfs", "/tmp", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "size=256m"); err != nil {
+		return "", "", err
+	}
+	// /home tmpfs → cage home at /home/cage (host home invisible).
+	if err := cageMount("tmpfs", "/home", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=755"); err != nil {
+		return "", "", err
+	}
+	if err := os.MkdirAll("/home/cage", 0o700); err != nil {
+		return "", "", fmt.Errorf("mkdir /home/cage: %w", err)
 	}
 	// Stage binaries whose host paths the cover tmpfs mounts hide
 	// (e.g. go-build test binaries under /tmp): bind from the
@@ -799,10 +950,6 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 	if stageAgent, stageErr = stageOne(agentFd, "/run/agentid/.cage-agent"); stageErr != nil {
 		return "", "", stageErr
 	}
-	// /dev tmpfs with minimal nodes. mknod of device nodes is
-	// refused in userns on this host (measured S1; AppArmor/kernel
-	// policy), so host nodes are bind-mounted via a staging mount
-	// (the bubblewrap approach) captured before the tmpfs overmount.
 	// Stage each host node file (binding the whole /dev mount is
 	// refused on locked mounts; per-node binds work — measured).
 	// Stage binds stay mounted under /run tmpfs (locked mounts
@@ -1019,9 +1166,21 @@ func cageShimMain() int {
 	cmd.Dir = spec.Workspace
 	cmd.Env = agentEnv
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	var shimCleanup func()
+	if spec.GateSockPath != "" {
+		cleanup, err := cageShimForkMCPShim(spec, cmd)
+		if err != nil {
+			cageFail("CG-E109", "%v", err)
+			return cageInfraExit
+		}
+		shimCleanup = cleanup
+	}
 	if err := cmd.Start(); err != nil {
 		cageFail("CG-E108", "agent exec: %v", err)
 		return cageInfraExit
+	}
+	if shimCleanup != nil {
+		shimCleanup()
 	}
 	agentPid := cmd.Process.Pid
 	// Reap everything: the agent plus all adopted orphans. Exit with

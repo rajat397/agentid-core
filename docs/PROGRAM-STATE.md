@@ -374,6 +374,11 @@ declared, not per-call enforced context today).
   (locked) → per-node binds; cover tmpfs hides /tmp binaries +
   workspace source → /proc/self/fd staged binds. Q4 resolved:
   clone3 allowed (glibc pthread_create measured; design errata).
+- S2 DONE + re-review PASS (scoped; P3 residuals fixed round-4).
+- S3 DONE (pending adversarial): gate companion + handshake +
+  mcp.forward parity + foreign-cage rejection + cgofree build;
+  CLI --gate-config/--mandate-digest. Next: S3 review -> S4
+  exec service.
 - S1 review fixes round 2 applied (fail-fd CLOEXEC sweep +
   in-agent forge falsifier, thread-self check, symlink guard,
   drain-before-close, --limits validation, EXECUTE-allowlist

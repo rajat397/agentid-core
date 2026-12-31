@@ -249,12 +249,18 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   systemd-run scope, R3 RLIMIT_NPROC) with CAGE_RUN rung
   receipt; probe-fail seam is build-tagged (release ignores
   env). Round-4 falsifiers: subprocess systemd-probe cache,
-  r2 nonzero attribution, explicit-r3 label + side-effect.
-  env); fd exactness is measured-not-exact (Go-runtime anon
-  fds allowed).
-  Full §8 ladder implemented (R1 cgroup probe-faithful, R2
-  systemd-run scope with executed probe, R3 RLIMIT_NPROC)
-  with CAGE_RUN rung receipt; probe-fail seam is build-tagged.
+  r2 nonzero attribution, explicit-r3 label + side-effect;
+  fd exactness measured-not-exact (Go-runtime anon fds allowed).
+  Cage S3 shipped 2026-12-31: gate companion process (control
+  socketpair config, READY-gated), gate socket bind-mounted to
+  /run/agentid/gate.sock, HMAC handshake (cage_id + mandate
+  digest + nonces, ed25519 gate proof; K_client via sealed
+  memfd, never env), mcp.forward via shipped HandleRPC with
+  verdict parity falsifier, foreign-cage handshake rejection,
+  CGO_ENABLED=0 core-binary build falsifier. Transport
+  encryption NOT implemented (0700 socket dir + bind-mount is
+  the boundary in S3; session-key derivation deferred).
+  Exec/egress channels are S4/S5, not shipped.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

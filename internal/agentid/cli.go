@@ -40,6 +40,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	if args[0] == "__cage-shim" {
 		return cageShimMain()
 	}
+	if args[0] == "__cage-gate" {
+		return cageGateMain()
+	}
+	if args[0] == "__cage-mcp-shim" {
+		return cageMCPShimMain()
+	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
 		return handler(args[1:], stdout, stderr)
 	}
