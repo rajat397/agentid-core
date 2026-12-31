@@ -109,7 +109,7 @@ target re-derived: arch 3/2, deny→ERRNO last, clonejf→ALLOW).
 - All other binds: MS_BIND|MS_PRIVATE (locked, private).
 - tmpfs: /tmp `nosuid,nodev,noexec,size=256m`; /home
   `nosuid,nodev,noexec,mode=755`; /run `nosuid,nodev,mode=755`;
-  /dev `nosuid,mode=755` (nodev deliberately absent);
+  /dev `nosuid,strictatime,mode=755` (nodev deliberately absent);
   mask dirs `nosuid,nodev,mode=700`.
 - Workspace remount: `MS_REMOUNT|MS_BIND|nosuid,nodev` (+noexec
   unless WorkspaceExec).
@@ -117,6 +117,7 @@ target re-derived: arch 3/2, deny→ERRNO last, clonejf→ALLOW).
 - devpts: `gid=0,ptmxmode=0666`.
 
 Propagation falsifier: agent mountinfo contains no `shared:`
+or `master:`
 (`TestCageFdExactnessAndRunMask`).
 
 ## Falsifier map (implemented rows)

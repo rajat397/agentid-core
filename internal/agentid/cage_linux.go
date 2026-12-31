@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -88,8 +89,8 @@ func cageExecAllowlist(spec CageSpec) (paths, skipMissing []string, err error) {
 		if serr != nil {
 			return fmt.Errorf("exec allowlist path %s: %w", p, serr)
 		}
-		if st.IsDir() {
-			return fmt.Errorf("exec allowlist path %s is a directory; list binary files", p)
+		if st.IsDir() || !st.Mode().IsRegular() {
+			return fmt.Errorf("exec allowlist path %s is not a regular file; list binary files", p)
 		}
 		rp, rerr := filepath.EvalSymlinks(p)
 		if rerr != nil {
@@ -171,7 +172,10 @@ func cageCloseInheritedFds(keep int) {
 	}
 }
 
-// cageDelegatedCgroupWritable probes R1 (one mkdir+write+rmdir).
+// cageDelegatedCgroupWritable probes R1 faithfully: same
+// memory.max+pids.max writes the bootstrap join performs
+// (probe weaker than join caused false-r1 -> hard CG-E104
+// instead of falling through to r2, S2 review).
 func cageDelegatedCgroupWritable() bool {
 	base := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice", os.Getuid())
 	dir := filepath.Join(base, fmt.Sprintf("agentid-probe-%d", os.Getpid()))
@@ -179,18 +183,35 @@ func cageDelegatedCgroupWritable() bool {
 		return false
 	}
 	defer os.Remove(dir)
-	if err := os.WriteFile(filepath.Join(dir, "pids.max"), []byte("1024"), 0o600); err != nil {
-		return false
+	for name, val := range map[string]string{"memory.max": "536870912", "pids.max": "1024"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(val), 0o600); err != nil {
+			return false
+		}
 	}
 	return true
 }
 
+var cageSystemdProbeOnce sync.Once
+
+// cageSystemdRunAvailable actually RUNS the P7 probe once per
+// process (bus-file existence alone proved insufficient: spawn
+// failure was later misattributed as agent exit code).
 func cageSystemdRunAvailable() bool {
 	if _, err := exec.LookPath("systemd-run"); err != nil {
 		return false
 	}
-	_, err := os.Stat(fmt.Sprintf("/run/user/%d/bus", os.Getuid()))
-	return err == nil
+	if _, err := os.Stat(fmt.Sprintf("/run/user/%d/bus", os.Getuid())); err != nil {
+		return false
+	}
+	ok := false
+	cageSystemdProbeOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "systemd-run", "--user", "--scope", "--", "/bin/true")
+		cmd.Env = append(os.Environ(), fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", os.Getuid()))
+		ok = cmd.Run() == nil
+	})
+	return ok
 }
 
 // cageSelectRung picks the §8 limits rung (auto: r1 -> r2 -> r3 ->
@@ -288,6 +309,8 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	limLabel := "required"
 	if spec.LimitsOptional {
 		limLabel = "optional"
+	} else if rung == "r3" {
+		limLabel = "required-explicit-r3"
 	}
 	rungLine := fmt.Sprintf("CAGE_RUN rung=%s limits=%s\n", rung, limLabel)
 	if forced {
@@ -295,6 +318,10 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	}
 	specJSON, err := cageSpecJSON(spec, execPaths, execSkip, rung)
 	if err != nil {
+		var ce *CageError
+		if errors.As(err, &ce) {
+			return 0, ce
+		}
 		return 0, &CageError{"CG-E108", err.Error()}
 	}
 	env := append(CageScrubEnv(cageHostEnv(spec), spec.EnvAllow),
@@ -344,7 +371,9 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	go func() {
 		defer close(writerDone)
 		for chunk := range stderrQ {
-			stderr.Write(chunk)
+			if _, err := stderr.Write(chunk); err != nil {
+				return // consumer broken: drop remaining queue fast
+			}
 		}
 	}()
 	go func() {
@@ -364,9 +393,10 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 			}
 			if err != nil {
 				if dropped > 0 {
+					marker := []byte(fmt.Sprintf("CAGE_STDERR_DROPPED bytes=%d\n", dropped))
 					select {
-					case stderrQ <- []byte(fmt.Sprintf("CAGE_STDERR_DROPPED bytes=%d\n", dropped)):
-					default:
+					case stderrQ <- marker:
+					case <-time.After(2 * time.Second):
 					}
 				}
 				return
@@ -693,7 +723,9 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 		if err := cageMount("tmpfs", "/var/run", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=755"); err != nil {
 			return "", "", err
 		}
-		_ = os.Symlink("/run/agentid", "/var/run/agentid")
+		if err := os.Symlink("/run/agentid", "/var/run/agentid"); err != nil {
+			return "", "", fmt.Errorf("symlink /var/run/agentid: %w", err)
+		}
 	}
 	// Stage binaries whose host paths the cover tmpfs mounts hide
 	// (e.g. go-build test binaries under /tmp): bind from the

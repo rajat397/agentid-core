@@ -242,6 +242,9 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   probe-fail seam. Interpreter-mediated execution of readable
   scripts remains possible until the S2 allowlist gates
   interpreter binaries per mandate (operator allowlists knowingly).
+  Full §8 ladder implemented (R1 cgroup probe-faithful, R2
+  systemd-run scope with executed probe, R3 RLIMIT_NPROC)
+  with CAGE_RUN rung receipt; probe-fail seam is build-tagged.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

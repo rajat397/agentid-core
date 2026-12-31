@@ -86,6 +86,7 @@ type cageSmokeReport struct {
 	ExecHome         string
 	MemfdExec        string
 	ExecViaLoader    string
+	VarRunEntries    []string
 	ExecSh           string
 	ExecEnv          string
 	FdList           []string
@@ -200,10 +201,22 @@ func cageSmokeAgentMain() int {
 	}
 	// Loader-as-executor probe (labelled equivalence, S2 review
 	// P1): invoking ld.so directly on a non-allowlisted binary.
-	if out, err := exec.Command("/lib64/ld-linux-x86-64.so.2", "/usr/bin/env").Output(); err == nil && strings.Contains(string(out), "PATH=") {
+	loaderPath := "/lib64/ld-linux-x86-64.so.2"
+	if runtime.GOARCH == "arm64" {
+		loaderPath = "/lib64/ld-linux-aarch64.so.1"
+	}
+	if _, err := os.Stat(loaderPath); err != nil {
+		rep.ExecViaLoader = "absent"
+	} else if out, err := exec.Command(loaderPath, "/usr/bin/env").Output(); err == nil && strings.Contains(string(out), "PATH=") {
 		rep.ExecViaLoader = "EXECUTED"
 	} else if err != nil {
 		rep.ExecViaLoader = "err:" + err.Error()
+	}
+	if ents, err := os.ReadDir("/var/run"); err == nil {
+		for _, e := range ents {
+			rep.VarRunEntries = append(rep.VarRunEntries, e.Name())
+		}
+		sort.Strings(rep.VarRunEntries)
 	}
 	// Symlink escape probes: workspace symlink -> /etc/shadow
 	// reads masked content; symlink -> /etc write denied.
@@ -800,7 +813,7 @@ func TestCageExecAllowlistBounded(t *testing.T) {
 	if rep.ExecSh != "EXECSH-OK" {
 		t.Fatalf("allowlisted /bin/sh exec = %q, want EXECSH-OK", rep.ExecSh)
 	}
-	if rep.ExecViaLoader != "EXECUTED" {
+	if rep.ExecViaLoader != "absent" && rep.ExecViaLoader != "EXECUTED" {
 		t.Fatalf("loader-as-executor probe = %q, want EXECUTED (documented equivalence: loader is an allowlisted interpreter class)", rep.ExecViaLoader)
 	}
 	if rep.ExecEnv == "" || strings.HasPrefix(rep.ExecEnv, "EXECUTED") || !strings.Contains(rep.ExecEnv, "permission denied") {
@@ -873,7 +886,7 @@ func TestCageWorkspaceSymlinkEscapeDenied(t *testing.T) {
 		hostShadow = st.Size()
 	}
 	rep, _ := runCageSmoke(t, nil)
-	if hostShadow == 0 {
+	if hostShadow <= 0 {
 		t.Skip("host /etc/shadow empty: symlink-shadow assert vacuous")
 	}
 	if rep.SymlinkShadow != 0 {
@@ -908,7 +921,77 @@ func TestCageFdExactnessAndRunMask(t *testing.T) {
 	if len(rep.RunEntries) != 1 || rep.RunEntries[0] != "agentid" {
 		t.Fatalf("/run entries = %v, want exactly [agentid] (host sockets masked)", rep.RunEntries)
 	}
+	for _, e := range rep.VarRunEntries {
+		if e != "agentid" {
+			t.Fatalf("/var/run entry %q present (want only agentid; subset = host sockets masked)", e)
+		}
+	}
 	if rep.SharedMounts {
 		t.Fatal("shared mounts present inside cage (propagation must be private)")
+	}
+}
+
+// TestCageExecAllowlistValidation: operator entries must be
+// absolute regular files outside cover mounts (fail-closed).
+func TestCageExecAllowlistValidation(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fakebin")
+	if err := os.WriteFile(bin, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	argv := []string{"/bin/true"}
+	cases := []struct {
+		name string
+		spec CageSpec
+	}{
+		{"directory entry", CageSpec{AgentArgv: argv, ExecAllow: []string{dir}}},
+		{"relative entry", CageSpec{AgentArgv: argv, ExecAllow: []string{"bin/sh"}}},
+		{"covered entry", CageSpec{AgentArgv: argv, ExecAllow: []string{"/tmp/somebin"}}},
+		{"missing entry", CageSpec{AgentArgv: argv, ExecAllow: []string{"/usr/bin/definitely-missing-xyz"}}},
+		{"argv0 is dir", CageSpec{AgentArgv: []string{dir}}},
+	}
+	for _, tc := range cases {
+		if _, _, err := cageExecAllowlist(tc.spec); err == nil {
+			t.Fatalf("%s: expected error, got nil", tc.name)
+		}
+	}
+	// FIFO entry is not a regular file.
+	fifo := filepath.Join(dir, "fifo")
+	if err := unix.Mkfifo(fifo, 0o600); err == nil {
+		if _, _, err := cageExecAllowlist(CageSpec{AgentArgv: argv, ExecAllow: []string{fifo}}); err == nil {
+			t.Fatal("fifo entry: expected error, got nil")
+		}
+	}
+	// Valid: agent + loader candidates resolved, no error.
+	paths, _, err := cageExecAllowlist(CageSpec{AgentArgv: argv, ExecAllow: []string{"/bin/sh"}})
+	if err != nil {
+		t.Fatalf("valid allowlist: %v", err)
+	}
+	found := map[string]bool{}
+	for _, p := range paths {
+		found[p] = true
+	}
+	if !found["/usr/bin/true"] && !found["/bin/true"] {
+		t.Fatalf("agent path missing from allowlist: %v", paths)
+	}
+}
+
+func TestCageMaskHomeUnresolvableRefuses(t *testing.T) {
+	t.Setenv("HOME", "")
+	_, err := RunCage(context.Background(), CageSpec{Workspace: t.TempDir(), AgentArgv: []string{"/bin/true"}, LimitsOptional: true})
+	var ce *CageError
+	if !errors.As(err, &ce) || ce.Code != "CG-E108" {
+		t.Fatalf("err=%v, want CG-E108 (fail-closed masks)", err)
+	}
+	if strings.Contains(err.Error(), "CG-E108: CG-E108") {
+		t.Fatalf("double code prefix in error: %v", err)
+	}
+}
+
+func TestCageCLIAllowExec(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	code := CageCLI([]string{"run", "--workspace", t.TempDir(), "--limits", "optional", "--allow-exec", "/bin/sh", "--", "/bin/true"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("CLI allow-exec run code=%d, want 0 (stderr=%q)", code, errBuf.String())
 	}
 }

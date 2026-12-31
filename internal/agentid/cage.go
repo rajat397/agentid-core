@@ -361,7 +361,7 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	if *limitsBackend != "" && *limitsBackend != "r2" && *limitsBackend != "r3" {
+	if *limitsBackend != "" && *limitsBackend != "auto" && *limitsBackend != "r2" && *limitsBackend != "r3" {
 		fmt.Fprintf(stderr, "cage: --limits-backend must be auto|r2|r3, got %q\n", *limitsBackend)
 		fs.Usage()
 		return 2
