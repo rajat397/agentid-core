@@ -68,6 +68,82 @@ func cageReadBoundedLine(r *bufio.Reader, max int) (string, error) {
 	}
 }
 
+// cageExecAllowlist computes the §20.1 EXECUTE allowlist:
+// agent binary (resolved), dynamic-loader paths enumerated
+// concretely (existing candidates only, symlink-resolved), the
+// staged-agent path when the argv0 path is cover-mounted, and
+// operator ExecAllow entries (must exist host-side).
+func cageExecAllowlist(spec CageSpec) ([]string, error) {
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(p string) error {
+		rp, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			return fmt.Errorf("exec allowlist path %s: %w", p, err)
+		}
+		if !seen[rp] {
+			seen[rp] = true
+			out = append(out, rp)
+		}
+		return nil
+	}
+	argv0 := spec.AgentArgv[0]
+	if !filepath.IsAbs(argv0) {
+		if lp, err := exec.LookPath(argv0); err == nil {
+			argv0 = lp
+		}
+	}
+	if err := add(argv0); err != nil {
+		return nil, err
+	}
+	if cagePathCovered(argv0) {
+		// Bootstrap stages the agent binary here (fd bind).
+		if !seen["/run/agentid/.cage-agent"] {
+			seen["/run/agentid/.cage-agent"] = true
+			out = append(out, "/run/agentid/.cage-agent")
+		}
+	}
+	for _, c := range []string{
+		"/lib64/ld-linux-x86-64.so.2", "/lib/ld-linux.so.2",
+		"/lib64/ld-linux-aarch64.so.1", "/lib/ld-linux-aarch64.so.1",
+	} {
+		if _, err := os.Stat(c); err == nil {
+			_ = add(c)
+		}
+	}
+	for _, p := range spec.ExecAllow {
+		if err := add(p); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// cageCloseInheritedFds closes INHERITED fds >2 except keep (the
+// shim fail fd): those without FD_CLOEXEC other than keep.
+// Go-runtime-created fds (epoll/eventfd) carry CLOEXEC and are
+// left alone — closing them crashes the runtime netpoll (measured
+// S2: epollwait EBADF). Best-effort: EBADF races ignored.
+func cageCloseInheritedFds(keep int) {
+	ents, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		n, err := strconv.Atoi(e.Name())
+		if err != nil || n <= 2 || n == keep {
+			continue
+		}
+		flags, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(n), unix.F_GETFD, 0)
+		if errno != 0 {
+			continue
+		}
+		if flags&unix.FD_CLOEXEC == 0 {
+			_ = unix.Close(n)
+		}
+	}
+}
+
 func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	if len(spec.AgentArgv) == 0 {
 		return 0, &CageError{"CG-E108", "agent argv empty"}
@@ -107,7 +183,15 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	}
 	testMode := cageIsTestBinary(binPath)
 
-	specJSON, err := cageSpecJSON(spec)
+	execPaths, err := cageExecAllowlist(spec)
+	if err != nil {
+		return 0, &CageError{"CG-E108", err.Error()}
+	}
+	forceProbeFail := ""
+	if testMode && os.Getenv("AGENTID_CAGE_FORCE_PROBE_FAIL") == "P4" {
+		forceProbeFail = "P4"
+	}
+	specJSON, err := cageSpecJSON(spec, execPaths, forceProbeFail)
 	if err != nil {
 		return 0, &CageError{"CG-E108", err.Error()}
 	}
@@ -286,7 +370,13 @@ func cageBootstrapMain() int {
 		return cageInfraExit
 	}
 	// Actor step 2: cgroup join BEFORE any mount work (§20.15).
-	cleanup, cgErr := cageJoinCgroup(spec)
+	var cleanup func()
+	var cgErr error
+	if spec.ForceProbeFail == "P4" {
+		cgErr = fmt.Errorf("forced probe fail P4 (test seam, §20.8)")
+	} else {
+		cleanup, cgErr = cageJoinCgroup(spec)
+	}
 	if cgErr != nil {
 		if spec.RequireLimits {
 			cageFail("CG-E104", "cgroup delegation refused: %v", cgErr)
@@ -403,7 +493,7 @@ func cageMount(src, tgt, fstype string, flags uintptr, data string) error {
 }
 
 func cageBindEmptyFile(tgt string) error {
-	return cageMount("/dev/null", tgt, "", unix.MS_BIND, "")
+	return cageMount("/dev/null", tgt, "", unix.MS_BIND|unix.MS_PRIVATE, "")
 }
 
 func cagePathCovered(p string) bool {
@@ -459,7 +549,7 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 			return "", fmt.Errorf("stage create %s: %w", dst, err)
 		}
 		f.Close()
-		if err := cageMount(fmt.Sprintf("/proc/self/fd/%d", fd.Fd()), dst, "", unix.MS_BIND, ""); err != nil {
+		if err := cageMount(fmt.Sprintf("/proc/self/fd/%d", fd.Fd()), dst, "", unix.MS_BIND|unix.MS_PRIVATE, ""); err != nil {
 			return "", err
 		}
 		return dst, nil
@@ -493,7 +583,7 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 			return "", "", fmt.Errorf("create stage %s: %w", dst, err)
 		}
 		f.Close()
-		if err := cageMount(src, dst, "", unix.MS_BIND, ""); err != nil {
+		if err := cageMount(src, dst, "", unix.MS_BIND|unix.MS_PRIVATE, ""); err != nil {
 			return "", "", err
 		}
 	}
@@ -513,7 +603,7 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 			return "", "", fmt.Errorf("create mountpoint %s: %w", tgt, err)
 		}
 		f.Close()
-		if err := cageMount(filepath.Join(stage, name), tgt, "", unix.MS_BIND, ""); err != nil {
+		if err := cageMount(filepath.Join(stage, name), tgt, "", unix.MS_BIND|unix.MS_PRIVATE, ""); err != nil {
 			return "", "", err
 		}
 	}
@@ -529,10 +619,10 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 	if wsFd != nil {
 		wsSource = fmt.Sprintf("/proc/self/fd/%d", wsFd.Fd())
 	}
-	if err := cageMount(wsSource, spec.Workspace, "", unix.MS_BIND, ""); err != nil {
+	if err := cageMount(wsSource, spec.Workspace, "", unix.MS_BIND|unix.MS_PRIVATE, ""); err != nil {
 		return "", "", err
 	}
-	remount := uintptr(unix.MS_REMOUNT | unix.MS_BIND)
+	remount := uintptr(unix.MS_REMOUNT | unix.MS_BIND | unix.MS_NOSUID | unix.MS_NODEV)
 	if !spec.WorkspaceExec {
 		remount |= unix.MS_NOEXEC
 	}
@@ -652,6 +742,15 @@ func cageShimMain() int {
 		return cageInfraExit
 	}
 	// Fork the agent with the scrubbed env (internals stripped).
+	// fd exactness (§20.8): close every inherited fd >2 except the
+	// fail fd (kept in shim, CLOEXEC so the agent never inherits).
+	keepFd := -1
+	if v := os.Getenv(envCageFailFD); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			keepFd = n
+		}
+	}
+	cageCloseInheritedFds(keepFd)
 	agentEnv := make([]string, 0, len(os.Environ()))
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, cageInternalPfx) {
@@ -741,15 +840,31 @@ func cageLandlockRestrict(spec cageBootstrapSpec) error {
 		mask uint64
 		path string
 	}{
-		{exec_ | rdFile | rdDir, "/"},
+		{rdFile | rdDir, "/"},
 		{wsMask, spec.Workspace},
 		{wsMask &^ exec_, "/tmp"},
 		{wsMask &^ exec_, "/home/cage"},
 		{rdFile | wrFile, "/dev"},
 		{rdFile | wrFile | rdDir, "/dev/pts"},
 	}
+	// §20.1 EXECUTE allowlist: only enumerated paths may execute
+	// (agent binary, loader paths, operator allowlist). Missing
+	// paths are skipped (host path covered by staging variant).
+	for _, p := range spec.ExecPaths {
+		mask := uint64(exec_ | rdFile)
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			mask |= rdDir // READ_DIR on a regular file is EINVAL
+		}
+		rules = append(rules, struct {
+			mask uint64
+			path string
+		}{mask, p})
+	}
 	for _, r := range rules {
 		if err := addRule(r.mask, r.path); err != nil {
+			if errors.Is(err, unix.ENOENT) {
+				continue
+			}
 			return err
 		}
 	}

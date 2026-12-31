@@ -1,0 +1,122 @@
+# Cage S2 normative tables (2026-12-31)
+
+Exact Landlock FS rules, seccomp deny set, and mount flags as
+implemented (`internal/agentid/cage_linux.go`), per design §20.3.
+These tables are the S2-exit deliverable; generated-code EXECUTE
+posture is stated precisely (Landlock union vs mount layer).
+
+## Landlock FS ruleset (handled accesses, ABI4)
+
+Handled: EXECUTE, WRITE_FILE, READ_FILE, READ_DIR, REMOVE_DIR,
+REMOVE_FILE, MAKE_REG, MAKE_DIR, MAKE_SOCK, MAKE_SYM, MAKE_FIFO,
+TRUNCATE. (No WRITE_DIR bit exists at ABI4 — creation rights are
+the MAKE_* bits; MAKE_SOCK included. REFER is ABI5+, excluded.)
+
+| Path | Rights | Source |
+|---|---|---|
+| `/` | READ_FILE, READ_DIR | ro root (no EXECUTE) |
+| each ExecPaths entry | EXECUTE, READ_FILE (+READ_DIR if dir) | §20.1 allowlist (below) |
+| workspace | READ*, WRITE_FILE, REMOVE_*, MAKE_*, TRUNCATE (+EXECUTE iff WorkspaceExec) | §4 |
+| `/tmp` | READ*, WRITE_FILE, REMOVE_*, MAKE_*, TRUNCATE | scratch tmpfs |
+| `/home/cage` | READ*, WRITE_FILE, REMOVE_*, MAKE_*, TRUNCATE | scratch home |
+| `/dev` | READ_FILE, WRITE_FILE | enumerated nodes |
+| `/dev/pts` | READ_FILE, WRITE_FILE, READ_DIR | devpts |
+
+Union semantics (measured, stated plainly): Landlock path rules
+union — a path under `/` also matches the `/` rule, so EXECUTE
+denial is enforced by (a) absence of EXECUTE in the `/` rule plus
+per-path EXECUTE grants only in the table above, and (b) MS_NOEXEC
+mount flags on `/tmp`, `/home`, and the workspace bind (default).
+A binary copied onto an exec-capable mount outside ExecPaths
+(ro root is read-only, so no writable exec-capable surface exists
+in S1/S2 except WorkspaceExec-opt-in) cannot be created by the
+agent; interpreter-mediated execution of readable scripts remains
+possible and is bounded by the S2 allowlist for interpreter
+binaries themselves (operators allowlist `sh`/`python3` knowingly).
+
+### EXECUTE allowlist generation (supervisor, host-side)
+
+1. Agent argv[0]: PATH-resolved if relative, then
+   symlink-resolved absolute path. Must exist (CG-E108).
+2. Staged path `/run/agentid/.cage-agent` when argv0 is under a
+   cover mount (`/tmp`, `/home`, `/run`) — bootstrap stage-binds
+   the binary there; the rule is added for that path.
+3. Dynamic loader candidates, existing only, symlink-resolved:
+   `/lib64/ld-linux-x86-64.so.2`, `/lib/ld-linux.so.2`,
+   `/lib64/ld-linux-aarch64.so.1`, `/lib/ld-linux-aarch64.so.1`.
+   Measured on the S2 dev host (kernel 6.8, Ubuntu):
+   `/lib64/ld-linux-x86-64.so.2` → `/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2`;
+   `/lib/ld-linux.so.2` → `/usr/lib/i386-linux-gnu/ld-linux.so.2`
+   (i386 loader also enumerated — matching ldconfig -p output).
+4. Operator `CageSpec.ExecAllow` entries (must exist host-side,
+   symlink-resolved; CLI `--allow-exec` repeatable).
+
+Deliberate deviation from §20.1's list: the supervisor binary
+itself is NOT allowlisted (shim exec happens pre-restriction;
+granting it would let the agent re-enter supervisor entry modes
+unreceipted). Recorded S1 review.
+
+Missing allowlist paths at bootstrap (covered host paths whose
+staged variant exists) are skipped ENOENT-only; other errors fail
+CG-E102.
+
+## Seccomp deny set (classic BPF, nr/args only)
+
+Arch check first (LD arch; mismatch → ERRNO EPERM). Deny → EPERM:
+
+mount, umount2, pivot_root, move_mount, open_tree, fsopen,
+fsmount, mount_setattr, unshare, setns, ptrace,
+process_vm_readv, process_vm_writev, bpf, io_uring_setup,
+perf_event_open, open_by_handle_at, add_key, keyctl, request_key,
+kexec_load, kexec_file_load, init_module, finit_module,
+delete_module, swapon, swapoff, reboot, userfaultfd, personality,
+pidfd_getfd, memfd_create.
+
+Plus: `clone` with any of NEWNS|NEWUTS|NEWIPC|NEWUSER|NEWPID|
+NEWNET|NEWCGROUP in args[0] → EPERM (JSET mask check).
+
+`clone3` is ALLOWED (S1 measured deviation, design §20.15
+errata): glibc pthread_create uses clone3; classic BPF cannot
+dereference clone_args. Nested namespaces inherit this filter +
+Landlock + mounts.
+
+Layout is locked by `TestCageSeccompFilterLayout` (every jump
+target re-derived: arch 3/2, deny→ERRNO last, clonejf→ALLOW).
+
+## Mount flags (normative, §20.9)
+
+- Root: MS_REC|MS_PRIVATE, recursive bind, remount
+  MS_REMOUNT|MS_BIND|MS_REC|MS_RDONLY.
+- All other binds: MS_BIND|MS_PRIVATE (locked, private).
+- tmpfs: /tmp `nosuid,nodev,noexec,size=256m`; /home
+  `nosuid,nodev,noexec,mode=755`; /run `nosuid,nodev,mode=755`;
+  /dev `nosuid,mode=755` (nodev deliberately absent);
+  mask dirs `nosuid,nodev,mode=700`.
+- Workspace remount: `MS_REMOUNT|MS_BIND|nosuid,nodev` (+noexec
+  unless WorkspaceExec).
+- /proc: fresh procfs `hidepid=2` mounted by shim in pidns.
+- devpts: `gid=0,ptmxmode=0666`.
+
+Propagation falsifier: agent mountinfo contains no `shared:`
+(`TestCageFdExactnessAndRunMask`).
+
+## Falsifier map (implemented rows)
+
+| Design row | Slice | Test | Precondition / seam |
+|---|---|---|---|
+| §20.1 EXECUTE allowlist | S2 | TestCageExecAllowlistBounded (+ExecHome/Memfd probes in smoke) | host loaders present |
+| §20.3 seccomp table | S2 | TestCageSeccompFilterLayout, clone probes in smoke | — |
+| §20.3 Landlock table | S2 | TestCageExecAllowlistBounded, TestCageWriteOutsideWorkspaceDenied | — |
+| §20.8 fd exactness | S2 | TestCageFdExactnessAndRunMask | — |
+| §20.8 probe-fail seam P4 | S2 | TestCageLimitsLadderRefusesWhenRequiredUnavailable (`AGENTID_CAGE_FORCE_PROBE_FAIL=P4`, test-mode only) | test binary |
+| §20.9 /run mask + propagation | S2 | TestCageFdExactnessAndRunMask | — |
+| §4 masks absent | S2 | TestCageMaskedCredentialPathsAbsent (`/var/tmp` distinguishing tree) | /var/tmp writable else SKIP |
+| §4 symlink escape | S2 | TestCageWorkspaceSymlinkEscapeDenied | — |
+| §9 CG-E104 | S2 | TestCageLimitsLadderRefusesWhenRequiredUnavailable | seam |
+| §9 CG-E101/102/103/108 | S1 | exercised via smoke refusal paths (guard tests for E108) | — |
+| §12 S1 smoke suite | S1 | TestCageSmoke*, TestCagePid1ReapsGrandchildren, TestCageMountTableMatchesOracle | userns available else SKIP CG-E101 |
+
+Forward rows (named at their slice exits): CG-E105/E106/E107
+preflight probes (S3), CG-E201/E202 handshake (S3), CG-E203
+(S3/S6), CG-E305/E306 exec timeout/truncation (S4), CG-E401/
+CG-E402 egress (S5), pidns-collapse (S6).

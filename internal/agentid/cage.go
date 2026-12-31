@@ -40,6 +40,15 @@ const (
 // infrastructure refusals (distinct from propagated agent codes).
 const cageInfraExit = 125
 
+// cageStringListFlag collects repeatable string flags.
+type cageStringListFlag []string
+
+func (f *cageStringListFlag) String() string { return strings.Join(*f, ",") }
+func (f *cageStringListFlag) Set(v string) error {
+	*f = append(*f, v)
+	return nil
+}
+
 // CageError is a startup-refusal with a design §9 code (CG-E1xx).
 // The agent never execs when a CageError is returned.
 type CageError struct {
@@ -67,6 +76,11 @@ type CageSpec struct {
 	// MaskPaths are extra host paths overmounted empty in-cage
 	// (dirs tmpfs, files bound to /dev/null; absent paths skipped).
 	MaskPaths []string
+	// ExecAllow lists additional absolute binary paths granted
+	// EXECUTE by Landlock (§20.1 allowlist; agent binary, shim
+	// loader paths are added automatically). Operator entries
+	// must exist host-side (refused CG-E108 otherwise).
+	ExecAllow []string
 	// MaskHome overrides the home root for default mask expansion
 	// (empty = real $HOME). Tests use it to plant a distinguishing
 	// fake credential tree outside cover tmpfs mounts.
@@ -92,13 +106,15 @@ type CageSpec struct {
 // cageBootstrapSpec is the supervisor→bootstrap state, passed via
 // env (JSON) and stripped by the shim before agent exec.
 type cageBootstrapSpec struct {
-	Workspace     string   `json:"workspace"`
-	AgentArgv     []string `json:"agent_argv"`
-	RequireLimits bool     `json:"require_limits"`
-	WorkspaceExec bool     `json:"workspace_exec"`
-	MaskDirs      []string `json:"mask_dirs,omitempty"`
-	MaskFiles     []string `json:"mask_files,omitempty"`
-	HostUID       int      `json:"host_uid"`
+	Workspace      string   `json:"workspace"`
+	AgentArgv      []string `json:"agent_argv"`
+	RequireLimits  bool     `json:"require_limits"`
+	WorkspaceExec  bool     `json:"workspace_exec"`
+	MaskDirs       []string `json:"mask_dirs,omitempty"`
+	MaskFiles      []string `json:"mask_files,omitempty"`
+	ExecPaths      []string `json:"exec_paths,omitempty"`
+	ForceProbeFail string   `json:"force_probe_fail,omitempty"`
+	HostUID        int      `json:"host_uid"`
 }
 
 // RunCage runs one confined agent to completion and returns the
@@ -240,7 +256,7 @@ func cageDefaultMasks(maskHome string) (dirs, files []string) {
 	return dirs, files
 }
 
-func cageSpecJSON(spec CageSpec) (string, error) {
+func cageSpecJSON(spec CageSpec, execPaths []string, forceProbeFail string) (string, error) {
 	dirs, files := cageDefaultMasks(spec.MaskHome)
 	// Split operator MaskPaths by on-host type: dirs tmpfs-mask,
 	// files bind-empty. (All-dir treatment silently no-opped file
@@ -254,13 +270,15 @@ func cageSpecJSON(spec CageSpec) (string, error) {
 		}
 	}
 	b, err := json.Marshal(cageBootstrapSpec{
-		Workspace:     spec.Workspace,
-		AgentArgv:     spec.AgentArgv,
-		RequireLimits: !spec.LimitsOptional,
-		WorkspaceExec: spec.WorkspaceExec,
-		MaskDirs:      dirs,
-		MaskFiles:     files,
-		HostUID:       os.Getuid(),
+		Workspace:      spec.Workspace,
+		AgentArgv:      spec.AgentArgv,
+		RequireLimits:  !spec.LimitsOptional,
+		WorkspaceExec:  spec.WorkspaceExec,
+		MaskDirs:       dirs,
+		MaskFiles:      files,
+		ExecPaths:      execPaths,
+		ForceProbeFail: forceProbeFail,
+		HostUID:        os.Getuid(),
 	})
 	if err != nil {
 		return "", err
@@ -318,6 +336,8 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 	ws := fs.String("workspace", "", "operator workspace dir bind-mounted rw (default: cwd)")
 	limits := fs.String("limits", "required", "resource limits: required (fail-closed CG-E104) | optional (labelled degrade)")
 	wsExec := fs.Bool("workspace-exec", false, "allow EXECUTE on workspace bind (weaker, receipted)")
+	var execAllow cageStringListFlag
+	fs.Var(&execAllow, "allow-exec", "additional absolute binary path granted EXECUTE (repeatable)")
 	timeoutSec := fs.Int("timeout", 1800, "supervisor wall-clock timeout in seconds (default 30m, §20.4)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
@@ -351,6 +371,7 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 		Workspace:      workspace,
 		AgentArgv:      argv,
 		LimitsOptional: *limits == "optional",
+		ExecAllow:      execAllow,
 		WorkspaceExec:  *wsExec,
 		Stdin:          os.Stdin,
 		Stdout:         stdout,

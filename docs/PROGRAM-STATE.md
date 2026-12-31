@@ -378,3 +378,8 @@ declared, not per-call enforced context today).
   in-agent forge falsifier, thread-self check, symlink guard,
   drain-before-close, --limits validation, EXECUTE-allowlist
   deferral recorded S2). Next: re-review, then S2 FS jail.
+- S1 re-review PASS (scoped). S2 DONE (pending adversarial):
+  EXECUTE allowlist + loader enumeration, normative tables doc,
+  fd close-all (non-CLOEXEC inherited only), /run+propagation,
+  masked-creds distinguishing falsifier, symlink escape, limits
+  seam P4. Next: S2 review -> S3 gate socket + mcp.forward.

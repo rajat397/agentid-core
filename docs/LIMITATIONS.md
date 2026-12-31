@@ -231,7 +231,15 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   Round-3 review fixes: resolved-workspace guard, fail-closed
   fd sweep, unified drain; round-4 alias/drain/selfcheck
   falsifiers landed; MaskPaths symlink-resolved before
-  marshaling, MaskHome override added for mask tests.
+  marshaling, MaskHome override added for mask tests. Cage S2
+  shipped 2026-12-31: EXECUTE allowlist (agent+loader+operator
+  paths only; / rule grants no EXECUTE), normative Landlock/
+  seccomp/mount tables (`docs/architecture/cage-s2-normative-tables.md`),
+  fd exactness + /run mask + private propagation, distinguishing
+  masked-credential falsifier, symlink-escape falsifier, limits
+  probe-fail seam. Interpreter-mediated execution of readable
+  scripts remains possible until the S2 allowlist gates
+  interpreter binaries per mandate (operator allowlists knowingly).
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

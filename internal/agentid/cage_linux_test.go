@@ -85,6 +85,14 @@ type cageSmokeReport struct {
 	FailFdWriteErrno int
 	ExecHome         string
 	MemfdExec        string
+	ExecSh           string
+	ExecEnv          string
+	FdList           []string
+	RunEntries       []string
+	SharedMounts     bool
+	SymlinkShadow    int64
+	SymlinkWrite     string
+	MaskPathSizes    map[string]int64
 	CloneProbe       string
 	MountTargets     []string
 }
@@ -161,6 +169,66 @@ func cageSmokeAgentMain() int {
 		_, err := os.Stat(filepath.Join("/proc", strconv.Itoa(rep.OrphanPid)))
 		rep.OrphanPresent = err == nil
 	}
+	// fd exactness snapshot at agent start (inherited set).
+	if dir, err := os.Open("/proc/self/fd"); err == nil {
+		names, _ := dir.Readdirnames(-1)
+		for _, name := range names {
+			tgt, _ := os.Readlink(filepath.Join("/proc/self/fd", name))
+			rep.FdList = append(rep.FdList, name+"="+tgt)
+		}
+		dir.Close()
+		sort.Strings(rep.FdList)
+	}
+	if ents, err := os.ReadDir("/run"); err == nil {
+		for _, e := range ents {
+			rep.RunEntries = append(rep.RunEntries, e.Name())
+		}
+		sort.Strings(rep.RunEntries)
+	}
+	// EXECUTE allowlist probes (S2): allowlisted /bin/sh runs;
+	// non-allowlisted /usr/bin/env must fail EACCES.
+	if out, err := exec.Command("/bin/sh", "-c", "echo EXECSH-OK").Output(); err == nil {
+		rep.ExecSh = strings.TrimSpace(string(out))
+	} else {
+		rep.ExecSh = "err:" + err.Error()
+	}
+	if out, err := exec.Command("/usr/bin/env").Output(); err == nil {
+		rep.ExecEnv = "EXECUTED:" + strings.TrimSpace(string(out))
+	} else {
+		rep.ExecEnv = "err:" + err.Error()
+	}
+	// Symlink escape probes: workspace symlink -> /etc/shadow
+	// reads masked content; symlink -> /etc write denied.
+	_ = os.Symlink("/etc/shadow", "esc-shadow")
+	if st, err := os.Stat("esc-shadow"); err == nil {
+		rep.SymlinkShadow = st.Size()
+	} else {
+		rep.SymlinkShadow = -1
+	}
+	_ = os.Symlink("/etc", "esc-dir")
+	if err := os.WriteFile("esc-dir/cage-escape-probe", []byte("x"), 0o600); err != nil {
+		rep.SymlinkWrite = "denied:" + err.Error()
+	} else {
+		rep.SymlinkWrite = "WROTE"
+	}
+	// Masked-paths probe (colon list via env): dirs report entry
+	// counts, files report sizes, absent reports -1.
+	if list := rep.Env["CAGE_TEST_MASKPATHS"]; list != "" {
+		rep.MaskPathSizes = map[string]int64{}
+		for _, p := range strings.Split(list, ":") {
+			st, err := os.Stat(p)
+			if err != nil {
+				rep.MaskPathSizes[p] = -1
+				continue
+			}
+			if st.IsDir() {
+				ents, _ := os.ReadDir(p)
+				rep.MaskPathSizes[p] = int64(len(ents))
+			} else {
+				rep.MaskPathSizes[p] = st.Size()
+			}
+		}
+	}
 	// Forge probe: fd 3 must NOT be open in the agent (fail-fd
 	// CLOEXEC sweep in the shim). A successful write here would
 	// also forge a supervisor CageError and fail the harness run.
@@ -203,6 +271,7 @@ func cageSmokeAgentMain() int {
 		rep.CloneProbe = "err:" + err.Error() + " out:" + string(out)
 	}
 	if b, err := os.ReadFile("/proc/self/mountinfo"); err == nil {
+		rep.SharedMounts = strings.Contains(string(b), " shared:")
 		seen := map[string]bool{}
 		for _, line := range strings.Split(string(b), "\n") {
 			f := strings.Fields(line)
@@ -273,6 +342,7 @@ func runCageSmoke(t *testing.T, mutate func(*CageSpec)) (cageSmokeReport, string
 			"CAGE_SMOKE_AGENT=1",
 		},
 		EnvAllow:       []string{"SAFE_KEEP", "CAGE_TEST_HOSTHOME", "CAGE_SMOKE_AGENT", "FAKE_SECRET_TOKEN"},
+		ExecAllow:      []string{"/bin/sh"},
 		MaskPaths:      []string{filepath.Join(fakeHome, ".ssh")},
 		LimitsOptional: true,
 		Stdout:         &stdout,
@@ -705,5 +775,134 @@ func TestCageMountTableMatchesOracle(t *testing.T) {
 		if x == realHome {
 			t.Fatalf("host home %s exposed as mount target in cage: %v", realHome, targets)
 		}
+	}
+}
+
+// --- S2 falsifiers -----------------------------------------------------------
+
+func TestCageExecAllowlistBounded(t *testing.T) {
+	rep, _ := runCageSmoke(t, nil)
+	if rep.ExecSh != "EXECSH-OK" {
+		t.Fatalf("allowlisted /bin/sh exec = %q, want EXECSH-OK", rep.ExecSh)
+	}
+	if rep.ExecEnv == "" || strings.HasPrefix(rep.ExecEnv, "EXECUTED") || !strings.Contains(rep.ExecEnv, "permission denied") {
+		t.Fatalf("non-allowlisted /usr/bin/env exec = %q, want permission denied (EXECUTE allowlist)", rep.ExecEnv)
+	}
+}
+
+func TestCageMaskedCredentialPathsAbsent(t *testing.T) {
+	fakeHome, err := os.MkdirTemp("/var/tmp", "cagefakehome")
+	if err != nil {
+		t.Skipf("/var/tmp not writable for distinguishing mask tree: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(fakeHome) })
+	dirs := []string{".ssh", ".aws", ".gnupg", ".kube", ".config/gh"}
+	files := []string{".docker/config.json", ".netrc", ".git-credentials"}
+	for _, d := range dirs {
+		if err := os.MkdirAll(filepath.Join(fakeHome, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(fakeHome, d, "secret"), []byte("SECRET"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range files {
+		p := filepath.Join(fakeHome, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("SECRET"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := []string{"/etc/shadow", "/etc/gshadow"}
+	for _, d := range dirs {
+		paths = append(paths, filepath.Join(fakeHome, d))
+	}
+	for _, f := range files {
+		paths = append(paths, filepath.Join(fakeHome, f))
+	}
+	rep, _ := runCageSmoke(t, func(spec *CageSpec) {
+		spec.MaskHome = fakeHome
+		spec.HostEnv = append(spec.HostEnv, "CAGE_TEST_MASKPATHS="+strings.Join(paths, ":"))
+		spec.EnvAllow = append(spec.EnvAllow, "CAGE_TEST_MASKPATHS")
+	})
+	if rep.MaskPathSizes == nil {
+		t.Fatal("agent mask probe missing (CAGE_TEST_MASKPATHS env not passed?)")
+	}
+	for _, p := range paths {
+		if got := rep.MaskPathSizes[p]; got != 0 {
+			t.Fatalf("mask path %s = %d, want 0 (masked empty; 6=secret visible, -1=absent would mean mask skipped)", p, got)
+		}
+	}
+}
+
+func TestCageWriteOutsideWorkspaceDenied(t *testing.T) {
+	rep, _ := runCageSmoke(t, nil)
+	if rep.OutsideWrite == "WROTE" || !strings.HasPrefix(rep.OutsideWrite, "denied:") {
+		t.Fatalf("outside write = %q, want denied (ro root)", rep.OutsideWrite)
+	}
+	if _, err := os.Stat("/etc/cage-escape-probe"); !os.IsNotExist(err) {
+		t.Fatalf("host-side escape file exists (stat err=%v) — cage write leaked", err)
+	}
+}
+
+func TestCageWorkspaceSymlinkEscapeDenied(t *testing.T) {
+	rep, _ := runCageSmoke(t, nil)
+	if rep.SymlinkShadow != 0 {
+		t.Fatalf("symlink->/etc/shadow size=%d, want 0 (mask over resolved path)", rep.SymlinkShadow)
+	}
+	if rep.SymlinkWrite == "WROTE" || !strings.HasPrefix(rep.SymlinkWrite, "denied:") {
+		t.Fatalf("symlink->/etc write = %q, want denied", rep.SymlinkWrite)
+	}
+}
+
+func TestCageLimitsLadderRefusesWhenRequiredUnavailable(t *testing.T) {
+	// §20.8 probe-failure seam: deterministic on any host.
+	t.Setenv("AGENTID_CAGE_FORCE_PROBE_FAIL", "P4")
+	ws := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	_, err := RunCage(context.Background(), CageSpec{
+		Workspace:      ws,
+		AgentArgv:      []string{"/bin/sh", "-c", "touch SHOULD_NOT_EXIST"},
+		LimitsOptional: false,
+		Stdout:         &stdout,
+		Stderr:         &stderr,
+	})
+	var ce *CageError
+	if !errors.As(err, &ce) || ce.Code != "CG-E104" {
+		t.Fatalf("err=%v, want CG-E104 refusal (stderr=%q)", err, stderr.String())
+	}
+	if _, serr := os.Stat(filepath.Join(ws, "SHOULD_NOT_EXIST")); !os.IsNotExist(serr) {
+		t.Fatalf("agent ran despite limits refusal (marker stat err=%v)", serr)
+	}
+}
+
+func TestCageFdExactnessAndRunMask(t *testing.T) {
+	rep, _ := runCageSmoke(t, nil)
+	for _, ent := range rep.FdList {
+		nStr, tgt, _ := strings.Cut(ent, "=")
+		n, err := strconv.Atoi(nStr)
+		if err != nil {
+			t.Fatalf("bad fd entry %q", ent)
+		}
+		if n <= 2 {
+			continue
+		}
+		// Only Go-runtime-internal anon fds may exist post-exec;
+		// the transient ReadDir fd (target /proc/self/fd) is the
+		// agent's own listing artifact.
+		if strings.HasPrefix(tgt, "/proc/") && strings.HasSuffix(tgt, "/fd") {
+			continue // agent's own listing dir fd
+		}
+		if !strings.Contains(tgt, "anon_inode") {
+			t.Fatalf("agent inherited fd %s -> %s (exact-set violation; only stdio + runtime anon fds allowed)", nStr, tgt)
+		}
+	}
+	if len(rep.RunEntries) != 1 || rep.RunEntries[0] != "agentid" {
+		t.Fatalf("/run entries = %v, want exactly [agentid] (host sockets masked)", rep.RunEntries)
+	}
+	if rep.SharedMounts {
+		t.Fatal("shared mounts present inside cage (propagation must be private)")
 	}
 }
