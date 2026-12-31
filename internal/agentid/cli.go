@@ -46,6 +46,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	if args[0] == "__cage-mcp-shim" {
 		return cageMCPShimMain()
 	}
+	if args[0] == "__cage-egress-shim" {
+		return cageEgressShimMain()
+	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
 		return handler(args[1:], stdout, stderr)
 	}

@@ -17,19 +17,29 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,15 +59,17 @@ const cageFrameMax = 16 << 20
 var errCageFrameOversize = errors.New("cage frame oversize")
 
 type cageGateConfig struct {
-	SocketPath        string          `json:"socket_path"`
-	CageID            string          `json:"cage_id"`
-	MandateDigest     string          `json:"mandate_digest"`
-	ProtocolVersion   int             `json:"protocol_version"`
-	KClientHex        string          `json:"k_client_hex"`
-	GateSignKeyHex    string          `json:"gate_sign_key_hex"`
-	WrapperConfigPath string          `json:"wrapper_config_path"`
-	WorkspacePath     string          `json:"workspace_path"`
-	ExecAllow         []CageExecEntry `json:"exec_allow,omitempty"`
+	SocketPath        string            `json:"socket_path"`
+	CageID            string            `json:"cage_id"`
+	MandateDigest     string            `json:"mandate_digest"`
+	ProtocolVersion   int               `json:"protocol_version"`
+	KClientHex        string            `json:"k_client_hex"`
+	GateSignKeyHex    string            `json:"gate_sign_key_hex"`
+	WrapperConfigPath string            `json:"wrapper_config_path"`
+	WorkspacePath     string            `json:"workspace_path"`
+	ExecAllow         []CageExecEntry   `json:"exec_allow,omitempty"`
+	CAPath            string            `json:"ca_path,omitempty"`
+	Egress            []CageEgressEntry `json:"egress,omitempty"`
 }
 
 type cageShimConfig struct {
@@ -142,6 +154,139 @@ func cageWriteSealed(w io.Writer, gcm cipher.AEAD, plain []byte) error {
 	}
 	body := append(nonce, gcm.Seal(nil, nonce, plain, nil)...)
 	return cageWriteFrame(w, 0x02, body)
+}
+
+// Inner sealed-payload types (inside the AEAD envelope):
+// 0x01 JSON control, 0x02 DATA (streamID||bytes),
+// 0x03 RST (streamID), 0x04 FIN (streamID).
+const (
+	cageInnerJSON = 0x01
+	cageInnerData = 0x02
+	cageInnerRST  = 0x03
+	cageInnerFIN  = 0x04
+)
+
+func cageWriteSealedFrame(w io.Writer, gcm cipher.AEAD, innerType byte, streamID uint64, body []byte) error {
+	var plain []byte
+	plain = append(plain, innerType)
+	if innerType != cageInnerJSON {
+		var idb [8]byte
+		binary.BigEndian.PutUint64(idb[:], streamID)
+		plain = append(plain, idb[:]...)
+	}
+	plain = append(plain, body...)
+	return cageWriteSealed(w, gcm, plain)
+}
+
+func cageParseInner(plain []byte) (innerType byte, streamID uint64, body []byte, err error) {
+	if len(plain) == 0 {
+		return 0, 0, nil, fmt.Errorf("empty sealed payload")
+	}
+	innerType = plain[0]
+	if innerType == cageInnerJSON {
+		return innerType, 0, plain[1:], nil
+	}
+	if len(plain) < 9 {
+		return 0, 0, nil, fmt.Errorf("short stream frame")
+	}
+	streamID = binary.BigEndian.Uint64(plain[1:9])
+	return innerType, streamID, plain[9:], nil
+}
+
+// cageGateClientConnect dials the gate socket and runs the client
+// half of the handshake (shared by mcp-shim and egress-shim).
+func cageGateClientConnect(cfg cageShimConfig) (net.Conn, cipher.AEAD, cipher.AEAD, error) {
+	pub, err := hex.DecodeString(cfg.GatePubHex)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return nil, nil, nil, fmt.Errorf("bad gate pubkey")
+	}
+	kClient, err := hex.DecodeString(cfg.KClientHex)
+	if err != nil || len(kClient) != 32 {
+		return nil, nil, nil, fmt.Errorf("bad client key")
+	}
+	md, err := hex.DecodeString(cfg.MandateDigest)
+	if err != nil || len(md) != 32 {
+		return nil, nil, nil, fmt.Errorf("bad mandate digest")
+	}
+	conn, err := net.Dial("unix", cfg.SocketPath)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("dial gate: %w", err)
+	}
+	fail := func(err error) (net.Conn, cipher.AEAD, cipher.AEAD, error) {
+		conn.Close()
+		return nil, nil, nil, err
+	}
+	nonceC := make([]byte, 16)
+	if _, err := rand.Read(nonceC); err != nil {
+		return fail(err)
+	}
+	hello, _ := json.Marshal(map[string]any{"channel": "handshake", "client_hello": map[string]any{
+		"cage_id": cfg.CageID, "mandate_digest": cfg.MandateDigest,
+		"protocol_version": cageProtocolVersion, "nonce_c": hex.EncodeToString(nonceC),
+	}})
+	if err := cageWriteFrame(conn, 0x01, hello); err != nil {
+		return fail(err)
+	}
+	typ, payload, err := cageReadFrame(conn)
+	if err != nil || typ != 0x01 {
+		return fail(fmt.Errorf("handshake challenge: %v", err))
+	}
+	var ch map[string]any
+	if err := json.Unmarshal(payload, &ch); err != nil {
+		return fail(fmt.Errorf("bad challenge JSON: %v", err))
+	}
+	if code, _ := ch["error_code"].(string); code != "" {
+		return fail(fmt.Errorf("gate handshake refused %s", code))
+	}
+	if !cageExactKeys(ch, "channel", "gate_challenge") {
+		return fail(fmt.Errorf("malformed challenge frame"))
+	}
+	gc, _ := ch["gate_challenge"].(map[string]any)
+	if !cageExactKeys(gc, "nonce_g") {
+		return fail(fmt.Errorf("malformed gate_challenge fields"))
+	}
+	nonceGHex, _ := gc["nonce_g"].(string)
+	nonceG, err := hex.DecodeString(nonceGHex)
+	if err != nil || len(nonceG) != 16 {
+		return fail(fmt.Errorf("bad nonce_g in challenge"))
+	}
+	proof := cageClientProof(kClient, cfg.CageID, nonceC, nonceG, md)
+	pm, _ := json.Marshal(map[string]any{"channel": "handshake", "client_proof": hex.EncodeToString(proof)})
+	if err := cageWriteFrame(conn, 0x01, pm); err != nil {
+		return fail(err)
+	}
+	typ, payload, err = cageReadFrame(conn)
+	if err != nil || typ != 0x01 {
+		return fail(fmt.Errorf("handshake proof: %v", err))
+	}
+	var gp map[string]any
+	if err := json.Unmarshal(payload, &gp); err != nil {
+		return fail(fmt.Errorf("bad gate_proof JSON: %v", err))
+	}
+	if code, _ := gp["error_code"].(string); code != "" {
+		return fail(fmt.Errorf("gate handshake refused %s", code))
+	}
+	if !cageExactKeys(gp, "channel", "gate_proof") {
+		return fail(fmt.Errorf("malformed gate_proof frame"))
+	}
+	sigHex, _ := gp["gate_proof"].(string)
+	sig, err := hex.DecodeString(sigHex)
+	if err != nil || !ed25519.Verify(ed25519.PublicKey(pub), cageGateProofInput(nonceG, nonceC, cfg.CageID, md), sig) {
+		return fail(fmt.Errorf("gate proof verification failed"))
+	}
+	c2sKey, s2cKey, err := cageSessionKeys(kClient, nonceC, nonceG, cfg.CageID)
+	if err != nil {
+		return fail(err)
+	}
+	gcmOut, err := cageAEAD(c2sKey)
+	if err != nil {
+		return fail(err)
+	}
+	gcmIn, err := cageAEAD(s2cKey)
+	if err != nil {
+		return fail(err)
+	}
+	return conn, gcmIn, gcmOut, nil
 }
 
 func cageOpenSealed(gcm cipher.AEAD, body []byte) ([]byte, error) {
@@ -338,6 +483,15 @@ func cageGateMain() int {
 		fmt.Fprintf(os.Stderr, "cage-gate: listen: %v\n", err)
 		return cageInfraExit
 	}
+	var ca *cageGateCA
+	if cfg.CAPath != "" {
+		var err error
+		ca, err = cageNewGateCA(cfg.CAPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "cage-gate: CA generate: %v\n", err)
+			return cageInfraExit
+		}
+	}
 	defer ln.Close()
 	_ = os.Chmod(cfg.SocketPath, 0o600)
 	st := &cageGateExecState{ctl: ctl, priv: priv, pending: map[uint64]chan map[string]any{}, execConns: map[string]*os.File{}}
@@ -358,7 +512,7 @@ func cageGateMain() int {
 			case connSem <- struct{}{}:
 				go func(c net.Conn) {
 					defer func() { <-connSem }()
-					cageGateServeConn(c, cfg, wrapper, priv, kClient, md, st)
+					cageGateServeConn(c, cfg, wrapper, priv, kClient, md, st, ca)
 				}(conn)
 			default:
 				_ = conn.Close()
@@ -440,7 +594,7 @@ func cageGateServeExecFD(st *cageGateExecState, digest string, f *os.File, wrapp
 	}
 }
 
-func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, kClient, mandateDigest []byte, st *cageGateExecState) {
+func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, kClient, mandateDigest []byte, st *cageGateExecState, ca *cageGateCA) {
 	defer conn.Close()
 	if uc, ok := conn.(*net.UnixConn); ok {
 		if sc, err := uc.SyscallConn(); err == nil {
@@ -557,7 +711,24 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
-	// Stage 2: sealed mcp.forward frames only.
+	// Stage 2: sealed inner frames (JSON control + stream DATA/FIN/RST).
+	var wmu sync.Mutex
+	writeSealed := func(innerType byte, streamID uint64, body []byte) error {
+		wmu.Lock()
+		defer wmu.Unlock()
+		return cageWriteSealedFrame(conn, gcmOut, innerType, streamID, body)
+	}
+	writeJSON := func(payload []byte) error { return writeSealed(cageInnerJSON, 0, payload) }
+	streams := map[uint64]*cageGateStream{}
+	var streamsMu sync.Mutex
+	var streamSeq atomic.Uint64
+	defer func() {
+		streamsMu.Lock()
+		for _, s := range streams {
+			s.closeUp()
+		}
+		streamsMu.Unlock()
+	}()
 	for {
 		typ, body, err := cageReadFrame(conn)
 		if err != nil {
@@ -575,19 +746,69 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 			fmt.Fprintln(os.Stderr, "cage-gate CG-E202 sealed frame authentication failed")
 			return
 		}
-		dec := json.NewDecoder(strings.NewReader(string(plain)))
+		innerType, streamID, payload, perr := cageParseInner(plain)
+		if perr != nil {
+			fmt.Fprintln(os.Stderr, "cage-gate CG-E202 malformed inner frame")
+			return
+		}
+		switch innerType {
+		case cageInnerData:
+			streamsMu.Lock()
+			s := streams[streamID]
+			streamsMu.Unlock()
+			if s == nil {
+				continue
+			}
+			select {
+			case s.in <- payload:
+			case <-s.fin:
+			}
+			continue
+		case cageInnerFIN:
+			streamsMu.Lock()
+			s := streams[streamID]
+			streamsMu.Unlock()
+			if s != nil {
+				s.closeIn()
+			}
+			continue
+		case cageInnerRST:
+			streamsMu.Lock()
+			s := streams[streamID]
+			streamsMu.Unlock()
+			if s != nil {
+				s.closeUp()
+			}
+			continue
+		case cageInnerJSON:
+		default:
+			fmt.Fprintln(os.Stderr, "cage-gate CG-E202 unknown inner type")
+			return
+		}
+		dec := json.NewDecoder(strings.NewReader(string(payload)))
 		dec.UseNumber()
 		var frame map[string]any
 		if err := dec.Decode(&frame); err != nil {
 			fmt.Fprintln(os.Stderr, "cage-gate CG-E202 malformed frame")
 			return
 		}
-		if frame["channel"] == "exec.request" {
-			cageGateHandleExec(conn, cfg, wrapper, priv, st, frame, gcmOut)
+		switch frame["channel"] {
+		case "exec.request":
+			cageGateHandleExec(cfg, wrapper, priv, st, frame, writeJSON)
 			continue
-		}
-		if frame["channel"] != "mcp.forward" || !cageExactKeys(frame, "channel", "req_id", "rpc") {
-			fmt.Fprintln(os.Stderr, "cage-gate CG-E202 malformed/unknown forward frame")
+		case "http.request":
+			go cageGateHandleHTTPRequest(cfg, wrapper, priv, frame, writeJSON)
+			continue
+		case "http.connect":
+			go cageGateHandleConnect(cfg, wrapper, frame, &streams, &streamsMu, &streamSeq, writeJSON, writeSealed, ca)
+			continue
+		case "mcp.forward":
+			if !cageExactKeys(frame, "channel", "req_id", "rpc") {
+				fmt.Fprintln(os.Stderr, "cage-gate CG-E202 malformed forward frame")
+				return
+			}
+		default:
+			fmt.Fprintln(os.Stderr, "cage-gate CG-E202 unknown channel")
 			return
 		}
 		rpcMap, _ := frame["rpc"].(map[string]any)
@@ -604,7 +825,7 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 		resp := wrapper.HandleRPC(ctx, rpcMap)
 		cancel()
 		out, _ := json.Marshal(map[string]any{"channel": "mcp.forward", "req_id": frame["req_id"], "rpc": resp})
-		if err := cageWriteSealed(conn, gcmOut, out); err != nil {
+		if err := writeJSON(out); err != nil {
 			if errors.Is(err, errCageFrameOversize) {
 				fmt.Fprintln(os.Stderr, "cage-gate CG-E201 response frame oversize")
 			}
@@ -613,10 +834,6 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 	}
 }
 
-// cageMCPShimMain is the mcp-shim entry (`__cage-mcp-shim`): bridges
-// agent stdio (newline JSON-RPC) to gate-socket mcp.forward frames.
-// Lockstep request/response (recorded limitation: pipelining
-// clients are serialized, functionally correct).
 func cageMCPShimMain() int {
 	// Dumpable does not reliably survive exec (measured: environ
 	// readable without this); shim holds K_client in memory.
@@ -632,109 +849,12 @@ func cageMCPShimMain() int {
 		fmt.Fprintf(os.Stderr, "cage-mcp-shim: parse config: %v\n", err)
 		return cageInfraExit
 	}
-	pub, err := hex.DecodeString(cfg.GatePubHex)
-	if err != nil || len(pub) != ed25519.PublicKeySize {
-		fmt.Fprintf(os.Stderr, "cage-mcp-shim: bad gate pubkey\n")
-		return cageInfraExit
-	}
-	kClient, err := hex.DecodeString(cfg.KClientHex)
-	if err != nil || len(kClient) != 32 {
-		fmt.Fprintf(os.Stderr, "cage-mcp-shim: bad client key\n")
-		return cageInfraExit
-	}
-	md, err := hex.DecodeString(cfg.MandateDigest)
-	if err != nil || len(md) != 32 {
-		fmt.Fprintf(os.Stderr, "cage-mcp-shim: bad mandate digest\n")
-		return cageInfraExit
-	}
-	conn, err := net.Dial("unix", cfg.SocketPath)
+	conn, gcmIn, gcmOut, err := cageGateClientConnect(cfg)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cage-mcp-shim: dial gate: %v\n", err)
+		fmt.Fprintf(os.Stderr, "cage-mcp-shim: %v\n", err)
 		return cageInfraExit
 	}
 	defer conn.Close()
-	nonceC := make([]byte, 16)
-	if _, err := rand.Read(nonceC); err != nil {
-		return cageInfraExit
-	}
-	hello, _ := json.Marshal(map[string]any{"channel": "handshake", "client_hello": map[string]any{
-		"cage_id": cfg.CageID, "mandate_digest": cfg.MandateDigest,
-		"protocol_version": cageProtocolVersion, "nonce_c": hex.EncodeToString(nonceC),
-	}})
-	if err := cageWriteFrame(conn, 0x01, hello); err != nil {
-		return cageInfraExit
-	}
-	typ, payload, err := cageReadFrame(conn)
-	if err != nil || typ != 0x01 {
-		fmt.Fprintf(os.Stderr, "cage-mcp-shim: handshake challenge: %v\n", err)
-		return cageInfraExit
-	}
-	var ch map[string]any
-	if err := json.Unmarshal(payload, &ch); err != nil {
-		fmt.Fprintf(os.Stderr, "cage-mcp-shim: bad challenge JSON: %v\n", err)
-		return cageInfraExit
-	}
-	if code, _ := ch["error_code"].(string); code != "" {
-		fmt.Fprintf(os.Stderr, "cage-mcp-shim: gate handshake refused %s\n", code)
-		return cageInfraExit
-	}
-	if !cageExactKeys(ch, "channel", "gate_challenge") {
-		fmt.Fprintln(os.Stderr, "cage-mcp-shim: malformed challenge frame")
-		return cageInfraExit
-	}
-	gc, _ := ch["gate_challenge"].(map[string]any)
-	if !cageExactKeys(gc, "nonce_g") {
-		fmt.Fprintln(os.Stderr, "cage-mcp-shim: malformed gate_challenge fields")
-		return cageInfraExit
-	}
-	nonceGHex, _ := gc["nonce_g"].(string)
-	nonceG, err := hex.DecodeString(nonceGHex)
-	if err != nil || len(nonceG) != 16 {
-		fmt.Fprintln(os.Stderr, "cage-mcp-shim: bad nonce_g in challenge")
-		return cageInfraExit
-	}
-	proof := cageClientProof(kClient, cfg.CageID, nonceC, nonceG, md)
-	pm, _ := json.Marshal(map[string]any{"channel": "handshake", "client_proof": hex.EncodeToString(proof)})
-	if err := cageWriteFrame(conn, 0x01, pm); err != nil {
-		return cageInfraExit
-	}
-	typ, payload, err = cageReadFrame(conn)
-	if err != nil || typ != 0x01 {
-		fmt.Fprintf(os.Stderr, "cage-mcp-shim: handshake proof: %v\n", err)
-		return cageInfraExit
-	}
-	var gp map[string]any
-	if err := json.Unmarshal(payload, &gp); err != nil {
-		fmt.Fprintf(os.Stderr, "cage-mcp-shim: bad gate_proof JSON: %v\n", err)
-		return cageInfraExit
-	}
-	if code, _ := gp["error_code"].(string); code != "" {
-		fmt.Fprintf(os.Stderr, "cage-mcp-shim: gate handshake refused %s\n", code)
-		return cageInfraExit
-	}
-	if !cageExactKeys(gp, "channel", "gate_proof") {
-		fmt.Fprintln(os.Stderr, "cage-mcp-shim: malformed gate_proof frame")
-		return cageInfraExit
-	}
-	sigHex, _ := gp["gate_proof"].(string)
-	sig, err := hex.DecodeString(sigHex)
-	if err != nil || !ed25519.Verify(ed25519.PublicKey(pub), cageGateProofInput(nonceG, nonceC, cfg.CageID, md), sig) {
-		fmt.Fprintln(os.Stderr, "cage-mcp-shim: gate proof verification failed")
-		return cageInfraExit
-	}
-	// Sealed session established.
-	c2sKey, s2cKey, err := cageSessionKeys(kClient, nonceC, nonceG, cfg.CageID)
-	if err != nil {
-		return cageInfraExit
-	}
-	gcmOut, err := cageAEAD(c2sKey)
-	if err != nil {
-		return cageInfraExit
-	}
-	gcmIn, err := cageAEAD(s2cKey)
-	if err != nil {
-		return cageInfraExit
-	}
 	// Readiness byte to pid1-shim (fd 4 when present).
 	if _, err := os.Stat("/proc/self/fd/4"); err == nil {
 		_, _ = os.NewFile(4, "cage-ready").WriteString("R")
@@ -752,30 +872,6 @@ func cageMCPShimMain() int {
 			fmt.Fprintf(os.Stderr, "cage-mcp-shim: bad agent JSON: %v\n", jerr)
 			return cageInfraExit
 		}
-		if rpcObj["channel"] == "exec.request" && !oversize {
-			// exec.request passthrough: agent-originated gate
-			// channel frame (sealed), response written verbatim.
-			if _, hasID := rpcObj["req_id"]; !hasID {
-				reqSeq++
-				rpcObj["req_id"] = reqSeq
-			}
-			frame, _ := json.Marshal(rpcObj)
-			if err := cageWriteSealed(conn, gcmOut, frame); err != nil {
-				return cageInfraExit
-			}
-			typ, body, err := cageReadFrame(conn)
-			if err != nil || typ != 0x02 {
-				return cageInfraExit
-			}
-			plain, err := cageOpenSealed(gcmIn, body)
-			if err != nil {
-				return cageInfraExit
-			}
-			if _, err := os.Stdout.Write(append(plain, '\n')); err != nil {
-				return cageInfraExit
-			}
-			continue
-		}
 		reqSeq++
 		if oversize {
 			// Coded local error instead of killing the bridge
@@ -787,8 +883,17 @@ func cageMCPShimMain() int {
 			}
 			continue
 		}
-		frame, _ := json.Marshal(map[string]any{"channel": "mcp.forward", "req_id": reqSeq, "rpc": rpcObj})
-		if err := cageWriteSealed(conn, gcmOut, frame); err != nil {
+		isExec := rpcObj["channel"] == "exec.request"
+		var frame []byte
+		if isExec {
+			if _, hasID := rpcObj["req_id"]; !hasID {
+				rpcObj["req_id"] = reqSeq
+			}
+			frame, _ = json.Marshal(rpcObj)
+		} else {
+			frame, _ = json.Marshal(map[string]any{"channel": "mcp.forward", "req_id": reqSeq, "rpc": rpcObj})
+		}
+		if err := cageWriteSealedFrame(conn, gcmOut, cageInnerJSON, 0, frame); err != nil {
 			return cageInfraExit
 		}
 		typ, body, err := cageReadFrame(conn)
@@ -797,11 +902,24 @@ func cageMCPShimMain() int {
 		}
 		plain, err := cageOpenSealed(gcmIn, body)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "cage-mcp-shim: sealed response authentication failed")
+			return cageInfraExit
+		}
+		innerType, _, payload, err := cageParseInner(plain)
+		if err != nil || innerType != cageInnerJSON {
 			return cageInfraExit
 		}
 		var respFrame map[string]any
-		if err := json.Unmarshal(plain, &respFrame); err != nil || !cageExactKeys(respFrame, "channel", "req_id", "rpc") {
+		if err := json.Unmarshal(payload, &respFrame); err != nil {
+			return cageInfraExit
+		}
+		if respFrame["channel"] == "exec.result" {
+			// Exec results pass through verbatim.
+			if _, err := os.Stdout.Write(append(payload, '\n')); err != nil {
+				return cageInfraExit
+			}
+			continue
+		}
+		if !cageExactKeys(respFrame, "channel", "req_id", "rpc") {
 			fmt.Fprintln(os.Stderr, "cage-mcp-shim: malformed sealed response frame")
 			return cageInfraExit
 		}
@@ -843,7 +961,7 @@ func cageReadLineBounded(r *bufio.Reader, max int) ([]byte, error) {
 // surface on failure). Returns a cleanup closing pid1's copies
 // of the agent pipe ends (call after agent Start so EOF
 // propagates on agent exit).
-func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), int, error) {
+func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), int, int, string, error) {
 	keyFd := 4
 	if v := os.Getenv(envCageKeyFD); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 3 {
@@ -853,18 +971,18 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 	kf := os.NewFile(uintptr(keyFd), "cage-key")
 	if err := cageVerifySealedMemfd(kf); err != nil {
 		kf.Close()
-		return nil, -1, fmt.Errorf("key memfd seal verification: %w", err)
+		return nil, -1, -1, "", fmt.Errorf("key memfd seal verification: %w", err)
 	}
 	// Inherited memfd shares the supervisor's file offset (at EOF
 	// after its write): seek to 0 before reading.
 	if _, err := kf.Seek(0, io.SeekStart); err != nil {
 		kf.Close()
-		return nil, -1, fmt.Errorf("seek key memfd: %w", err)
+		return nil, -1, -1, "", fmt.Errorf("seek key memfd: %w", err)
 	}
 	kClient := make([]byte, 32)
 	if _, err := io.ReadFull(kf, kClient); err != nil {
 		kf.Close()
-		return nil, -1, fmt.Errorf("read key memfd: %w", err)
+		return nil, -1, -1, "", fmt.Errorf("read key memfd: %w", err)
 	}
 	kf.Close()
 	shimCfg := cageShimConfig{
@@ -878,7 +996,7 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 	cfgLine = append(cfgLine, '\n')
 	cfgR, cfgW, err := os.Pipe()
 	if err != nil {
-		return nil, -1, err
+		return nil, -1, -1, "", err
 	}
 	go func() {
 		_, _ = cfgW.Write(cfgLine)
@@ -886,15 +1004,15 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 	}()
 	readyR, readyW, err := os.Pipe()
 	if err != nil {
-		return nil, -1, err
+		return nil, -1, -1, "", err
 	}
 	agentOutR, agentOutW, err := os.Pipe() // agent stdout -> shim stdin
 	if err != nil {
-		return nil, -1, err
+		return nil, -1, -1, "", err
 	}
 	agentInR, agentInW, err := os.Pipe() // shim stdout -> agent stdin
 	if err != nil {
-		return nil, -1, err
+		return nil, -1, -1, "", err
 	}
 	selfPath, err := os.Executable()
 	if err != nil {
@@ -904,7 +1022,7 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 		agentOutW.Close()
 		agentInR.Close()
 		agentInW.Close()
-		return nil, -1, err
+		return nil, -1, -1, "", err
 	}
 	testMode := os.Getenv(envCageTestMode) == "1"
 	mcpCmd := exec.Command(selfPath, cageEntryArgs("__cage-mcp-shim", "TestCageMCPShimEntry", testMode)...)
@@ -921,7 +1039,7 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 		agentOutW.Close()
 		agentInR.Close()
 		agentInW.Close()
-		return nil, -1, fmt.Errorf("mcp-shim spawn: %w", err)
+		return nil, -1, -1, "", fmt.Errorf("mcp-shim spawn: %w", err)
 	}
 	cfgR.Close()
 	readyW.Close()
@@ -941,7 +1059,7 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 			readyR.Close()
 			agentInR.Close()
 			agentOutW.Close()
-			return nil, -1, fmt.Errorf("mcp-shim handshake failed: %w", err)
+			return nil, -1, -1, "", fmt.Errorf("mcp-shim handshake failed: %w", err)
 		}
 	case <-time.After(10 * time.Second):
 		_ = mcpCmd.Process.Kill()
@@ -949,7 +1067,7 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 		readyR.Close()
 		agentInR.Close()
 		agentOutW.Close()
-		return nil, -1, fmt.Errorf("mcp-shim handshake timeout")
+		return nil, -1, -1, "", fmt.Errorf("mcp-shim handshake timeout")
 	}
 	readyR.Close()
 	agentCmd.Stdin = agentInR
@@ -958,7 +1076,73 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 		agentInR.Close()
 		agentOutW.Close()
 	}
-	return cleanup, mcpCmd.Process.Pid, nil
+	// Egress-shim (gate mode): loopback proxy listener forked
+	// alongside mcp-shim; port reported on its ready pipe.
+	egressPid := -1
+	proxyURL := ""
+	if spec.GateSockPath != "" {
+		cfg2Line, _ := json.Marshal(shimCfg)
+		cfg2Line = append(cfg2Line, '\n')
+		cfg2R, cfg2W, err := os.Pipe()
+		if err != nil {
+			return nil, -1, -1, "", err
+		}
+		go func() {
+			_, _ = cfg2W.Write(cfg2Line)
+			cfg2W.Close()
+		}()
+		ready2R, ready2W, err := os.Pipe()
+		if err != nil {
+			return nil, -1, -1, "", err
+		}
+		egressCmd := exec.Command(selfPath, cageEntryArgs("__cage-egress-shim", "TestCageEgressShimEntry", testMode)...)
+		egressCmd.Stderr = os.Stderr
+		egressCmd.ExtraFiles = []*os.File{cfg2R, ready2W}
+		egressCmd.Env = append(os.Environ(), envCageEgressShim+"=1")
+		if err := egressCmd.Start(); err != nil {
+			cfg2R.Close()
+			readyR2Close(ready2R, ready2W)
+			return nil, -1, -1, "", fmt.Errorf("egress-shim spawn: %w", err)
+		}
+		cfg2R.Close()
+		ready2W.Close()
+		type portRes struct {
+			port int
+			err  error
+		}
+		portCh := make(chan portRes, 1)
+		go func() {
+			line, err := bufio.NewReader(ready2R).ReadString('\n')
+			if err != nil {
+				portCh <- portRes{0, err}
+				return
+			}
+			var p int
+			_, serr := fmt.Sscanf(line, "PORT %d", &p)
+			portCh <- portRes{p, serr}
+		}()
+		select {
+		case pr := <-portCh:
+			if pr.err != nil || pr.port == 0 {
+				_ = egressCmd.Process.Kill()
+				_ = egressCmd.Wait()
+				return nil, -1, -1, "", fmt.Errorf("egress-shim ready: %v", pr.err)
+			}
+			proxyURL = fmt.Sprintf("http://127.0.0.1:%d", pr.port)
+		case <-time.After(10 * time.Second):
+			_ = egressCmd.Process.Kill()
+			_ = egressCmd.Wait()
+			return nil, -1, -1, "", fmt.Errorf("egress-shim ready timeout")
+		}
+		ready2R.Close()
+		egressPid = egressCmd.Process.Pid
+	}
+	return cleanup, mcpCmd.Process.Pid, egressPid, proxyURL, nil
+}
+
+func readyR2Close(a, b *os.File) {
+	a.Close()
+	b.Close()
 }
 
 // cageSealedKeyMemfd creates the K_client memfd and seals it
@@ -1377,7 +1561,7 @@ func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]an
 	return dec, ""
 }
 
-func cageGateHandleExec(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, st *cageGateExecState, frame map[string]any, gcmOut cipher.AEAD) {
+func cageGateHandleExec(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, st *cageGateExecState, frame map[string]any, writeJSON func([]byte) error) {
 	var dec cageExecDecision
 	reply := func(m map[string]any) {
 		if dec.Entry.Interpreter {
@@ -1388,7 +1572,7 @@ func cageGateHandleExec(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, 
 			m["req_id"] = frame["req_id"]
 		}
 		out, _ := json.Marshal(m)
-		_ = cageWriteSealed(conn, gcmOut, out)
+		_ = writeJSON(out)
 	}
 	var deny string
 	dec, deny = cageDecideExec(cfg, wrapper, frame)
@@ -1690,4 +1874,1145 @@ func (d *cageExecDeps) handleSpawn(frame map[string]any) {
 		delete(res, "error_code")
 	}
 	d.reply(id, res)
+}
+
+// --- §3.4 egress: CA, SNI peek, pinned resolve -------------------------------
+
+type cageGateCA struct {
+	cert   *x509.Certificate
+	key    *ecdsa.PrivateKey
+	mu     sync.Mutex
+	leaves map[string]tls.Certificate
+}
+
+func cageNewGateCA(path string) (*cageGateCA, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	serial := make([]byte, 16)
+	_, _ = rand.Read(serial)
+	tmpl := &x509.Certificate{
+		SerialNumber:          new(big.Int).SetBytes(serial),
+		Subject:               pkix.Name{CommonName: "agentid-cage-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(30 * 24 * time.Hour),
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return nil, err
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	if path != "" {
+		pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+		if err := os.WriteFile(path, pemBytes, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	return &cageGateCA{cert: cert, key: key, leaves: map[string]tls.Certificate{}}, nil
+}
+
+func (ca *cageGateCA) leaf(host string) (tls.Certificate, error) {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	if c, ok := ca.leaves[host]; ok {
+		return c, nil
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	serial := make([]byte, 16)
+	_, _ = rand.Read(serial)
+	tmpl := &x509.Certificate{
+		SerialNumber: new(big.Int).SetBytes(serial),
+		Subject:      pkix.Name{CommonName: host},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		tmpl.IPAddresses = []net.IP{ip}
+	} else {
+		tmpl.DNSNames = []string{host}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	c := tls.Certificate{Certificate: [][]byte{der, ca.cert.Raw}, PrivateKey: key}
+	ca.leaves[host] = c
+	return c, nil
+}
+
+// cageParseClientHelloSNI extracts SNI from the first TLS record
+// in buf. complete=false means more bytes are needed (fragment -ed
+// hello); ech reports an ECH extension (0xfe0d) presence.
+func cageParseClientHelloSNI(buf []byte) (sni string, ech bool, complete bool, err error) {
+	if len(buf) < 5 {
+		return "", false, false, nil
+	}
+	if buf[0] != 0x16 {
+		return "", false, true, fmt.Errorf("not a TLS record")
+	}
+	reclen := int(binary.BigEndian.Uint16(buf[3:5]))
+	if len(buf) < 5+reclen {
+		return "", false, false, nil
+	}
+	rec := buf[5 : 5+reclen]
+	// Handshake: type(1) len(3) version(2) random(32) sid...
+	if len(rec) < 4+2+32+1 {
+		return "", false, true, fmt.Errorf("short ClientHello")
+	}
+	if rec[0] != 0x01 {
+		return "", false, true, fmt.Errorf("not ClientHello")
+	}
+	hsLen := int(rec[1])<<16 | int(rec[2])<<8 | int(rec[3])
+	if hsLen+4 > len(rec) {
+		return "", false, false, nil
+	}
+	p := rec[4:]
+	p = p[2+32:] // version + random
+	if len(p) < 1 {
+		return "", false, true, fmt.Errorf("short session id")
+	}
+	p = p[1+int(p[0]):]
+	if len(p) < 2 {
+		return "", false, true, fmt.Errorf("short cipher suites")
+	}
+	csLen := int(binary.BigEndian.Uint16(p[:2]))
+	p = p[2:]
+	if len(p) < csLen+1 {
+		return "", false, true, fmt.Errorf("short cipher suites body")
+	}
+	p = p[csLen:]
+	p = p[1+int(p[0]):] // compression methods
+	if len(p) < 2 {
+		return "", false, true, fmt.Errorf("short extensions")
+	}
+	extTotal := int(binary.BigEndian.Uint16(p[:2]))
+	p = p[2:]
+	if len(p) < extTotal {
+		return "", false, true, fmt.Errorf("short extensions body")
+	}
+	p = p[:extTotal]
+	for len(p) >= 4 {
+		etype := binary.BigEndian.Uint16(p[:2])
+		elen := int(binary.BigEndian.Uint16(p[2:4]))
+		p = p[4:]
+		if len(p) < elen {
+			return "", false, true, fmt.Errorf("short extension body")
+		}
+		ext := p[:elen]
+		switch etype {
+		case 0xfe0d:
+			ech = true
+		case 0x0000: // server_name
+			if len(ext) < 5 {
+				return "", false, true, fmt.Errorf("short server_name")
+			}
+			listLen := int(binary.BigEndian.Uint16(ext[:2]))
+			q := ext[2:]
+			if listLen+2 > len(ext) || len(q) < 3 {
+				return "", false, true, fmt.Errorf("short server_name list")
+			}
+			nameLen := int(binary.BigEndian.Uint16(q[1:3]))
+			if len(q) < 3+nameLen {
+				return "", false, true, fmt.Errorf("short server_name host")
+			}
+			sni = string(q[3 : 3+nameLen])
+		}
+		p = p[elen:]
+	}
+	return sni, ech, true, nil
+}
+
+func cageIPBlocked(ip netip.Addr) bool {
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	if ip.Is4() {
+		b := ip.As4()
+		if b[0] == 100 && (b[1]&0xc0) == 0x40 {
+			return true // CGNAT 100.64/10
+		}
+		if b[0] == 0 {
+			return true // 0.0.0.0/8
+		}
+	}
+	return false
+}
+
+// cageResolvePinned resolves host gate-side and blocks
+// private/link-local/metadata ranges unless entry.AllowPrivate.
+func cageResolvePinned(ctx context.Context, host string, entry CageEgressEntry) (netip.Addr, string) {
+	var ip netip.Addr
+	if parsed, err := netip.ParseAddr(host); err == nil {
+		ip = parsed
+	} else {
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil || len(ips) == 0 {
+			return netip.Addr{}, "CG-E401"
+		}
+		ip, _ = netipxFromAddr(ips)
+	}
+	if !ip.IsValid() {
+		return ip, "CG-E401"
+	}
+	if !entry.AllowPrivate && cageIPBlocked(ip) {
+		return ip, "CG-E401"
+	}
+	return ip, ""
+}
+
+func netipxFromAddr(ips []net.IPAddr) (netip.Addr, bool) {
+	for _, a := range ips {
+		if ip, ok := netip.AddrFromSlice(a.IP); ok && ip.Is4() {
+			return ip, true
+		}
+	}
+	for _, a := range ips {
+		if ip, ok := netip.AddrFromSlice(a.IP); ok {
+			return ip, true
+		}
+	}
+	return netip.Addr{}, false
+}
+
+func cageMatchEgress(entries []CageEgressEntry, scheme, host string, port int) *CageEgressEntry {
+	for i := range entries {
+		e := &entries[i]
+		if e.Scheme != "" && scheme != "" && !strings.EqualFold(e.Scheme, scheme) {
+			continue
+		}
+		if !strings.EqualFold(e.Host, host) {
+			continue
+		}
+		ep := e.Port
+		if ep == 0 {
+			if strings.EqualFold(scheme, "http") {
+				ep = 80
+			} else {
+				ep = 443
+			}
+		}
+		if ep != port {
+			continue
+		}
+		return e
+	}
+	return nil
+}
+
+// --- gate streams (http.connect tunnels) --------------------------------------
+
+type cageGateStream struct {
+	id      uint64
+	in      chan []byte
+	fin     chan struct{}
+	finOnce sync.Once
+	mu      sync.Mutex
+	up      net.Conn
+	closed  bool
+}
+
+func (s *cageGateStream) closeIn() {
+	s.finOnce.Do(func() { close(s.fin) })
+}
+
+func (s *cageGateStream) closeUp() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.up != nil && !s.closed {
+		s.closed = true
+		s.up.Close()
+	}
+}
+
+func (s *cageGateStream) setUp(c net.Conn) {
+	s.mu.Lock()
+	s.up = c
+	s.mu.Unlock()
+}
+
+// cageStreamAdapter adapts a gate stream to net.Conn for TLS MITM.
+type cageStreamAdapter struct {
+	st        *cageGateStream
+	writeData func([]byte) error
+	rbuf      []byte
+	deadline  time.Time
+}
+
+func (a *cageStreamAdapter) Read(p []byte) (int, error) {
+	if len(a.rbuf) > 0 {
+		n := copy(p, a.rbuf)
+		a.rbuf = a.rbuf[n:]
+		return n, nil
+	}
+	timeout := time.Second * 30
+	if !a.deadline.IsZero() {
+		timeout = time.Until(a.deadline)
+		if timeout < 0 {
+			timeout = 0
+		}
+	}
+	select {
+	case chunk := <-a.st.in:
+		a.rbuf = chunk
+		n := copy(p, a.rbuf)
+		a.rbuf = a.rbuf[n:]
+		return n, nil
+	case <-a.st.fin:
+		return 0, io.EOF
+	case <-time.After(timeout):
+		return 0, fmt.Errorf("stream read deadline")
+	}
+}
+
+func (a *cageStreamAdapter) Write(p []byte) (int, error) {
+	if err := a.writeData(p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (a *cageStreamAdapter) Close() error {
+	return nil // FIN sent by relay teardown (replyStream)
+}
+
+func (a *cageStreamAdapter) LocalAddr() net.Addr  { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
+func (a *cageStreamAdapter) RemoteAddr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
+func (a *cageStreamAdapter) SetDeadline(t time.Time) error {
+	a.deadline = t
+	return nil
+}
+func (a *cageStreamAdapter) SetReadDeadline(t time.Time) error {
+	a.deadline = t
+	return nil
+}
+func (a *cageStreamAdapter) SetWriteDeadline(t time.Time) error { return nil }
+
+// --- §3.4 egress: buffered http.request + CONNECT tunnels ---------------------
+
+func cageEgressDialPinned(ctx context.Context, ip netip.Addr, port int) (net.Conn, error) {
+	var d net.Dialer
+	return d.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), fmt.Sprint(port)))
+}
+
+func cageDPoPProof(priv ed25519.PrivateKey, method, urlStr, accessToken string) string {
+	jtiBytes := make([]byte, 16)
+	_, _ = rand.Read(jtiBytes)
+	payload := map[string]any{
+		"jti": hex.EncodeToString(jtiBytes),
+		"htm": method,
+		"htu": urlStr,
+		"iat": time.Now().Unix(),
+	}
+	if accessToken != "" {
+		ath := sha256.Sum256([]byte(accessToken))
+		payload["ath"] = base64.RawURLEncoding.EncodeToString(ath[:])
+	}
+	enc := func(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+	hdr, _ := json.Marshal(map[string]any{"typ": "dpop+jwt", "alg": "EdDSA", "kid": "cage-gate"})
+	pl, _ := json.Marshal(payload)
+	unsigned := enc(hdr) + "." + enc(pl)
+	sig := ed25519.Sign(priv, []byte(unsigned))
+	return unsigned + "." + enc(sig)
+}
+
+// cageMatchPlaceholder reports whether value matches the entry
+// placeholder (trimmed; Bearer scheme case-insensitive preserved
+// on replacement by caller via cageInjectValue).
+func cageMatchPlaceholder(value, placeholder string) (matched bool, scheme string) {
+	v := strings.TrimSpace(value)
+	p := strings.TrimSpace(placeholder)
+	// Scheme prefix preserved on replacement whenever the sent
+	// value carries one (Bearer canonical form).
+	if len(v) > 7 && strings.EqualFold(v[:7], "bearer ") {
+		scheme = v[:6]
+	}
+	if strings.EqualFold(v, p) {
+		return true, scheme
+	}
+	strip := func(s string) string {
+		if len(s) > 7 && strings.EqualFold(s[:7], "bearer ") {
+			return strings.TrimSpace(s[7:])
+		}
+		return s
+	}
+	if strip(v) == strip(p) {
+		return true, scheme
+	}
+	return false, ""
+}
+
+func cageGateHandleHTTPRequest(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, frame map[string]any, writeJSON func([]byte) error) {
+	reply := func(m map[string]any) {
+		m["channel"] = "http.response"
+		if _, ok := m["req_id"]; !ok {
+			m["req_id"] = frame["req_id"]
+		}
+		b, _ := json.Marshal(m)
+		_ = writeJSON(b)
+	}
+	method, _ := frame["method"].(string)
+	urlStr, _ := frame["url"].(string)
+	if method == "" || urlStr == "" {
+		reply(map[string]any{"error_code": "CG-E401", "message": "bad http.request", "status": 0})
+		return
+	}
+	u, err := url.Parse(urlStr)
+	if err != nil {
+		reply(map[string]any{"error_code": "CG-E401", "message": "bad url", "status": 0})
+		return
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := u.Hostname()
+	port := 0
+	if ps := u.Port(); ps != "" {
+		fmt.Sscanf(ps, "%d", &port)
+	} else if scheme == "http" {
+		port = 80
+	} else {
+		port = 443
+	}
+	entry := cageMatchEgress(cfg.Egress, scheme, host, port)
+	if entry == nil {
+		reply(map[string]any{"error_code": "CG-E401", "message": "host not allowlisted", "status": 0})
+		return
+	}
+	if wrapper.reputation != nil {
+		if denied, _ := wrapper.reputation.ReputationDenied([]string{host, urlStr}, wrapper.now()); denied {
+			fmt.Fprintf(os.Stderr, "cage-gate egress reputation_denied host=%s\n", host)
+			reply(map[string]any{"error_code": "CG-E401", "message": "reputation denied", "status": 0})
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ip, denyCode := cageResolvePinned(ctx, host, *entry)
+	if denyCode != "" {
+		reply(map[string]any{"error_code": denyCode, "message": "resolution blocked", "status": 0})
+		return
+	}
+	var body []byte
+	if b64, ok := frame["body_b64"].(string); ok && b64 != "" {
+		body, _ = base64.StdEncoding.DecodeString(b64)
+	}
+	req, err := http.NewRequest(method, urlStr, bytes.NewReader(body))
+	if err != nil {
+		reply(map[string]any{"error_code": "CG-E401", "message": "bad request", "status": 0})
+		return
+	}
+	headers := [][2]string{}
+	if raw, ok := frame["headers"].([]any); ok {
+		for _, h := range raw {
+			if pair, ok := h.([]any); ok && len(pair) == 2 {
+				k, _ := pair[0].(string)
+				v, _ := pair[1].(string)
+				headers = append(headers, [2]string{k, v})
+			}
+		}
+	}
+	// Injection (exact (scheme,host,header,placeholder-digest)).
+	injected := false
+	if entry.InjectHeader != "" {
+		secret := os.Getenv(entry.InjectSecretEnv)
+		for i, kv := range headers {
+			if strings.EqualFold(kv[0], entry.InjectHeader) {
+				if matched, schemePfx := cageMatchPlaceholder(kv[1], entry.InjectPlaceholder); matched {
+					if secret != "" {
+						repl := secret
+						if schemePfx != "" {
+							repl = schemePfx + " " + secret
+						}
+						headers[i][1] = repl
+						injected = true
+					} else {
+						fmt.Fprintf(os.Stderr, "cage-gate credential.injection_miss host=%s reason=no-secret-env\n", host)
+					}
+				}
+			}
+		}
+	}
+	for _, kv := range headers {
+		req.Header.Set(kv[0], kv[1])
+	}
+	_ = injected
+	authTok := req.Header.Get("Authorization")
+	if entry.DPoP {
+		req.Header.Set("DPoP", cageDPoPProof(priv, method, urlStr, authTok))
+	}
+	tr := &http.Transport{
+		DialContext: func(ctx2 context.Context, network, addr string) (net.Conn, error) {
+			return cageEgressDialPinned(ctx2, ip, port)
+		},
+		TLSClientConfig: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: cageUpstreamRoots()},
+	}
+	client := &http.Client{Transport: tr, Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		reply(map[string]any{"error_code": "CG-E402", "message": "upstream: " + err.Error(), "status": 0})
+		return
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, (8<<20)+1))
+	truncated := len(respBody) > (8 << 20)
+	if truncated {
+		respBody = respBody[:(8 << 20)]
+	}
+	hdrPairs := [][2]string{}
+	for k, vs := range resp.Header {
+		for _, v := range vs {
+			hdrPairs = append(hdrPairs, [2]string{k, v})
+		}
+	}
+	reply(map[string]any{
+		"status": resp.StatusCode, "headers": hdrPairs,
+		"body_b64":  base64.StdEncoding.EncodeToString(respBody),
+		"truncated": truncated,
+	})
+}
+
+// cageGateHandleConnect decides and establishes one CONNECT
+// tunnel (blind relay or MITM for injectHosts), then relays.
+func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]any, streams *map[uint64]*cageGateStream, streamsMu *sync.Mutex, streamSeq *atomic.Uint64, writeJSON func([]byte) error, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA) {
+	reply := func(m map[string]any) {
+		m["channel"] = "http.connect"
+		if _, ok := m["req_id"]; !ok {
+			m["req_id"] = frame["req_id"]
+		}
+		b, _ := json.Marshal(m)
+		_ = writeJSON(b)
+	}
+	hostRaw, _ := frame["host"].(string)
+	portF, _ := cageFrameFloat(frame, "port")
+	host := hostRaw
+	port := int(portF)
+	if port == 0 {
+		port = 443
+	}
+	// CONNECT matches entries by host+port (scheme-agnostic when
+	// entry.Scheme is empty; https entries match CONNECT TLS).
+	entry := cageMatchEgress(cfg.Egress, "https", host, port)
+	if entry == nil {
+		// Also try scheme-less match (blind entries may omit scheme).
+		entry = cageMatchEgress(cfg.Egress, "", host, port)
+	}
+	if entry == nil {
+		fmt.Fprintf(os.Stderr, "cage-gate CG-E401 connect host not allowlisted %s:%d\n", host, port)
+		reply(map[string]any{"error_code": "CG-E401", "message": "host not allowlisted"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ip, denyCode := cageResolvePinned(ctx, host, *entry)
+	if denyCode != "" {
+		fmt.Fprintf(os.Stderr, "cage-gate %s connect resolution blocked host=%s\n", denyCode, host)
+		reply(map[string]any{"error_code": denyCode, "message": "resolution blocked"})
+		return
+	}
+	if wrapper.reputation != nil {
+		if denied, _ := wrapper.reputation.ReputationDenied([]string{host}, wrapper.now()); denied {
+			fmt.Fprintf(os.Stderr, "cage-gate egress reputation_denied host=%s\n", host)
+			reply(map[string]any{"error_code": "CG-E401", "message": "reputation denied"})
+			return
+		}
+	}
+	id := streamSeq.Add(1)
+	st := &cageGateStream{id: id, in: make(chan []byte, 64), fin: make(chan struct{})}
+	streamsMu.Lock()
+	(*streams)[id] = st
+	streamsMu.Unlock()
+	replyStream := func(code string) {
+		streamsMu.Lock()
+		delete(*streams, id)
+		streamsMu.Unlock()
+		st.closeIn()
+		st.closeUp()
+		if code != "" {
+			_ = writeSealed(cageInnerRST, id, nil)
+		}
+	}
+	reply(map[string]any{"stream_open": true, "stream_id": id})
+	// SNI peek (10s / 16KiB) before forwarding any bytes (§20.11-N4).
+	var peeked []byte
+	var sni string
+	var ech bool
+	peekDeadline := time.After(10 * time.Second)
+	for {
+		s, e, complete, perr := cageParseClientHelloSNI(peeked)
+		if perr != nil {
+			fmt.Fprintf(os.Stderr, "cage-gate CG-E402 sni peek: %v\n", perr)
+			replyStream("CG-E402")
+			return
+		}
+		if complete {
+			sni, ech = s, e
+			break
+		}
+		if len(peeked) > 16<<10 {
+			fmt.Fprintln(os.Stderr, "cage-gate CG-E402 sni peek oversize")
+			replyStream("CG-E402")
+			return
+		}
+		select {
+		case chunk := <-st.in:
+			peeked = append(peeked, chunk...)
+		case <-st.fin:
+			replyStream("CG-E402")
+			return
+		case <-peekDeadline:
+			fmt.Fprintln(os.Stderr, "cage-gate CG-E402 sni peek timeout")
+			replyStream("CG-E402")
+			return
+		}
+	}
+	if ech {
+		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 ECH extendsion denied (cannot verify; buffered path remains)")
+		replyStream("CG-E402")
+		return
+	}
+	if !strings.EqualFold(sni, entry.Host) {
+		fmt.Fprintf(os.Stderr, "cage-gate CG-E402 sni mismatch sni=%s want=%s\n", sni, entry.Host)
+		replyStream("CG-E402")
+		return
+	}
+	if entry.InjectHost {
+		cageGateMITMRelay(st, cfg, *entry, ip, port, peeked, writeSealed, ca, replyStream)
+		return
+	}
+	// Blind tunnel: dial pinned, forward peeked bytes, relay.
+	up, err := cageEgressDialPinned(ctx, ip, port)
+	if err != nil {
+		replyStream("CG-E402")
+		return
+	}
+	st.setUp(up)
+	if _, err := up.Write(peeked); err != nil {
+		replyStream("CG-E402")
+		return
+	}
+	cageGateRelayBlind(st, up, writeSealed, replyStream)
+}
+
+// cageGateRelayBlind relays agent->up via st.in consumption is done
+// by the caller's goroutine pattern below; upstream->agent here.
+func cageGateRelayBlind(st *cageGateStream, up net.Conn, writeSealed func(byte, uint64, []byte) error, replyStream func(string)) {
+	defer replyStream("")
+	// agent -> upstream
+	go func() {
+		for {
+			select {
+			case chunk := <-st.in:
+				if _, err := up.Write(chunk); err != nil {
+					st.closeUp()
+					return
+				}
+			case <-st.fin:
+				if tc, ok := up.(*net.TCPConn); ok {
+					_ = tc.CloseWrite()
+				}
+				return
+			}
+		}
+	}()
+	// upstream -> agent (inline)
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := up.Read(buf)
+		if n > 0 {
+			if werr := writeSealed(cageInnerData, st.id, append([]byte{}, buf[:n]...)); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			_ = writeSealed(cageInnerFIN, st.id, nil)
+			return
+		}
+	}
+}
+
+func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, entry CageEgressEntry, ip netip.Addr, port int, peeked []byte, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA, replyStream func(string)) {
+	defer replyStream("")
+	if ca == nil {
+		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 MITM requested but no cage CA configured")
+		return
+	}
+	leaf, err := ca.leaf(entry.Host)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 leaf issue: "+err.Error())
+		return
+	}
+	adapter := &cageStreamAdapter{st: st, rbuf: peeked, writeData: func(b []byte) error {
+		return writeSealed(cageInnerData, st.id, b)
+	}}
+	tlsConn := tls.Server(adapter, &tls.Config{
+		Certificates: []tls.Certificate{leaf},
+		MinVersion:   tls.VersionTLS12,
+	})
+	hsDone := make(chan error, 1)
+	go func() { hsDone <- tlsConn.Handshake() }()
+	select {
+	case herr := <-hsDone:
+		if herr != nil {
+			fmt.Fprintln(os.Stderr, "cage-gate CG-E402 mitm handshake: "+herr.Error())
+			return
+		}
+	case <-time.After(10 * time.Second):
+		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 mitm handshake timeout")
+		_ = tlsConn.Close()
+		return
+	}
+	// Dial upstream TLS pinned.
+	upTCP, err := cageEgressDialPinned(context.Background(), ip, port)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 mitm upstream dial: "+err.Error())
+		return
+	}
+	defer upTCP.Close()
+	upTLS := tls.Client(upTCP, &tls.Config{ServerName: entry.Host, MinVersion: tls.VersionTLS12, RootCAs: cageUpstreamRoots()})
+	if err := upTLS.Handshake(); err != nil {
+		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 upstream tls: "+err.Error())
+		return
+	}
+	st.setUp(upTLS)
+	// Read request head from decrypted client stream; inject.
+	br := bufio.NewReader(tlsConn)
+	_ = br
+	var head strings.Builder
+	contentLen := 0
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return
+		}
+		head.WriteString(line)
+		if strings.HasPrefix(strings.ToLower(line), "content-length:") {
+			fmt.Sscanf(strings.TrimSpace(strings.TrimPrefix(line, "Content-Length:")), "%d", &contentLen)
+			if contentLen < 0 {
+				contentLen = 0
+			}
+		}
+		if line == "\r\n" {
+			break
+		}
+		if head.Len() > 1<<20 {
+			return
+		}
+	}
+	headStr := head.String()
+	if entry.InjectHeader != "" {
+		headStr = cageInjectHeaderLine(headStr, entry)
+	}
+	if _, err := upTLS.Write([]byte(headStr)); err != nil {
+		return
+	}
+	// Relay bodies both ways. Responses go THROUGH tlsConn (the
+	// MITM server encrypts toward the client); writing plaintext
+	// straight to the adapter would corrupt the record layer.
+	go func() {
+		if contentLen > 0 {
+			_, _ = io.CopyN(upTLS, br, int64(contentLen))
+		}
+	}()
+	_, _ = io.Copy(tlsConn, upTLS)
+}
+
+// cageInjectHeaderLine replaces the placeholder value on the
+// named header line inside a raw HTTP head (MITM path).
+func cageInjectHeaderLine(head string, entry CageEgressEntry) string {
+	secret := os.Getenv(entry.InjectSecretEnv)
+	if secret == "" {
+		if strings.Contains(head, entry.InjectPlaceholder) {
+			fmt.Fprintf(os.Stderr, "cage-gate credential.injection_miss host=%s reason=no-secret-env\n", entry.Host)
+		}
+		return head
+	}
+	lines := strings.SplitAfter(head, "\n")
+	for i, ln := range lines {
+		trimmed := strings.TrimRight(ln, "\r\n")
+		colon := strings.Index(trimmed, ":")
+		if colon < 0 {
+			continue
+		}
+		name := strings.TrimSpace(trimmed[:colon])
+		if !strings.EqualFold(name, entry.InjectHeader) {
+			continue
+		}
+		value := strings.TrimSpace(trimmed[colon+1:])
+		if matched, schemePfx := cageMatchPlaceholder(value, entry.InjectPlaceholder); matched {
+			repl := secret
+			if schemePfx != "" {
+				repl = schemePfx + " " + secret
+			}
+			lines[i] = name + ": " + repl + "\r\n"
+		}
+	}
+	return strings.Join(lines, "")
+}
+
+// --- egress-shim (loopback proxy bridge) --------------------------------------
+
+type cageEgressShimState struct {
+	conn    net.Conn
+	gcmOut  cipher.AEAD
+	wmu     sync.Mutex
+	seq     atomic.Uint64
+	mu      sync.Mutex
+	pending map[uint64]chan map[string]any
+	streams map[uint64]net.Conn
+}
+
+func (s *cageEgressShimState) writeJSON(payload []byte) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return cageWriteSealedFrame(s.conn, s.gcmOut, cageInnerJSON, 0, payload)
+}
+
+func (s *cageEgressShimState) writeData(streamID uint64, b []byte) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return cageWriteSealedFrame(s.conn, s.gcmOut, cageInnerData, streamID, b)
+}
+
+func (s *cageEgressShimState) writeInner(innerType byte, streamID uint64) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return cageWriteSealedFrame(s.conn, s.gcmOut, innerType, streamID, nil)
+}
+
+// cageEgressShimMain is the egress-shim entry (`__cage-egress-shim`):
+// loopback TCP listener classifying CONNECT / absolute-form / raw.
+func cageEgressShimMain() int {
+	_ = unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
+	cfgR := bufio.NewReader(os.NewFile(3, "cage-shim-config"))
+	line, err := cfgR.ReadString('\n')
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cage-egress-shim: read config: %v\n", err)
+		return cageInfraExit
+	}
+	var cfg cageShimConfig
+	if err := json.Unmarshal([]byte(line), &cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "cage-egress-shim: parse config: %v\n", err)
+		return cageInfraExit
+	}
+	conn, gcmIn, gcmOut, err := cageGateClientConnect(cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cage-egress-shim: %v\n", err)
+		return cageInfraExit
+	}
+	defer conn.Close()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cage-egress-shim: listen: %v\n", err)
+		return cageInfraExit
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	if _, err := os.Stat("/proc/self/fd/4"); err == nil {
+		_, _ = fmt.Fprintf(os.NewFile(4, "cage-ready"), "PORT %d\n", port)
+	}
+	st := &cageEgressShimState{
+		conn: conn, gcmOut: gcmOut,
+		pending: map[uint64]chan map[string]any{},
+		streams: map[uint64]net.Conn{},
+	}
+	go cageEgressDispatch(st, gcmIn)
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return cageInfraExit
+		}
+		go cageEgressHandleConn(st, c)
+	}
+}
+
+func cageEgressDispatch(st *cageEgressShimState, gcmIn cipher.AEAD) {
+	for {
+		typ, body, err := cageReadFrame(st.conn)
+		if err != nil || typ != 0x02 {
+			return
+		}
+		plain, err := cageOpenSealed(gcmIn, body)
+		if err != nil {
+			return
+		}
+		innerType, streamID, payload, err := cageParseInner(plain)
+		if err != nil {
+			return
+		}
+		switch innerType {
+		case cageInnerJSON:
+			var frame map[string]any
+			if err := json.Unmarshal(payload, &frame); err != nil {
+				continue
+			}
+			idF, _ := frame["req_id"].(float64)
+			st.mu.Lock()
+			ch := st.pending[uint64(idF)]
+			st.mu.Unlock()
+			if ch != nil {
+				ch <- frame
+			}
+		case cageInnerData:
+			st.mu.Lock()
+			c := st.streams[streamID]
+			st.mu.Unlock()
+			if c != nil {
+				_, _ = c.Write(payload)
+			}
+		case cageInnerFIN, cageInnerRST:
+			st.mu.Lock()
+			c := st.streams[streamID]
+			delete(st.streams, streamID)
+			st.mu.Unlock()
+			if c != nil {
+				c.Close()
+			}
+		}
+	}
+}
+
+// cageEgressRegisterPending must be called BEFORE sending the
+// request frame (a fast gate reply would otherwise arrive before
+// registration and be dropped by dispatch).
+func cageEgressRegisterPending(st *cageEgressShimState, reqID uint64) chan map[string]any {
+	ch := make(chan map[string]any, 1)
+	st.mu.Lock()
+	st.pending[reqID] = ch
+	st.mu.Unlock()
+	return ch
+}
+
+func cageEgressWaitResponse(st *cageEgressShimState, reqID uint64, ch chan map[string]any, timeout time.Duration) (map[string]any, bool) {
+	defer func() {
+		st.mu.Lock()
+		delete(st.pending, reqID)
+		st.mu.Unlock()
+	}()
+	select {
+	case resp := <-ch:
+		return resp, true
+	case <-time.After(timeout):
+		return nil, false
+	}
+}
+
+func cageEgress502(conn net.Conn) {
+	_, _ = conn.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+}
+
+func cageEgressHandleConn(st *cageEgressShimState, conn net.Conn) {
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(60 * time.Second))
+	br := bufio.NewReader(conn)
+	for {
+		firstLine, err := cageReadLineBounded(br, 8192)
+		if len(firstLine) == 0 && err != nil {
+			return
+		}
+		fields := strings.Fields(string(firstLine))
+		if len(fields) >= 2 && fields[0] == "CONNECT" {
+			// Consume remaining CONNECT headers (Host:, blank line)
+			// BEFORE tunneling, else they poison the SNI peek.
+			for i := 0; i < 64; i++ {
+				l, err := cageReadLineBounded(br, 8192)
+				if len(l) == 0 && err != nil {
+					return
+				}
+				if strings.TrimRight(string(l), "\r\n") == "" {
+					break
+				}
+			}
+			if !cageEgressConnect(st, conn, br, fields[1]) {
+				return
+			}
+			return // tunnel owns conn until EOF both ways (helper blocks)
+		}
+		if len(fields) >= 3 && strings.Contains(fields[1], "://") {
+			if !cageEgressBuffered(st, conn, br, fields) {
+				return
+			}
+			continue // keep-alive next request
+		}
+		cageEgress502(conn)
+		return
+	}
+}
+
+// cageEgressConnect handles one CONNECT tunnel; returns when the
+// tunnel ends (always false: conn is consumed).
+func cageEgressConnect(st *cageEgressShimState, conn net.Conn, br *bufio.Reader, authority string) bool {
+	host, portStr, err := net.SplitHostPort(authority)
+	if err != nil {
+		host = authority
+		portStr = "443"
+	}
+	var port int
+	fmt.Sscanf(portStr, "%d", &port)
+	reqID := st.seq.Add(1)
+	respCh := cageEgressRegisterPending(st, reqID)
+	frame, _ := json.Marshal(map[string]any{"channel": "http.connect", "req_id": reqID, "host": host, "port": port})
+	if err := st.writeJSON(frame); err != nil {
+		cageEgress502(conn)
+		return false
+	}
+	resp, ok := cageEgressWaitResponse(st, reqID, respCh, 15*time.Second)
+	if !ok {
+		cageEgress502(conn)
+		return false
+	}
+	if resp["error_code"] != nil {
+		cageEgress502(conn)
+		return false
+	}
+	sidF, _ := resp["stream_id"].(float64)
+	streamID := uint64(sidF)
+	st.mu.Lock()
+	st.streams[streamID] = conn
+	st.mu.Unlock()
+	defer func() {
+		st.mu.Lock()
+		delete(st.streams, streamID)
+		st.mu.Unlock()
+	}()
+	if _, err := conn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
+		return false
+	}
+	// Client -> gate DATA (inline; gate->client via dispatch).
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := br.Read(buf)
+		if n > 0 {
+			if werr := st.writeData(streamID, append([]byte{}, buf[:n]...)); werr != nil {
+				return false
+			}
+		}
+		if err != nil {
+			_ = st.writeInner(cageInnerFIN, streamID)
+			return false
+		}
+	}
+}
+
+// cageEgressBuffered handles one absolute-form request; returns
+// false when the client connection should close.
+func cageEgressBuffered(st *cageEgressShimState, conn net.Conn, br *bufio.Reader, firstFields []string) bool {
+	method := firstFields[0]
+	rawURL := firstFields[1]
+	headers := [][2]string{}
+	contentLen := 0
+	closeAfter := false
+	for {
+		line, err := cageReadLineBounded(br, 64<<10)
+		if len(line) == 0 && err != nil {
+			return false
+		}
+		trimmed := strings.TrimRight(string(line), "\r\n")
+		if trimmed == "" {
+			break
+		}
+		colon := strings.Index(trimmed, ":")
+		if colon < 0 {
+			cageEgress502(conn)
+			return false
+		}
+		name := strings.TrimSpace(trimmed[:colon])
+		value := strings.TrimSpace(trimmed[colon+1:])
+		if strings.EqualFold(name, "Content-Length") {
+			fmt.Sscanf(value, "%d", &contentLen)
+		}
+		if strings.EqualFold(name, "Connection") && strings.Contains(strings.ToLower(value), "close") {
+			closeAfter = true
+		}
+		if strings.EqualFold(name, "Transfer-Encoding") && strings.Contains(strings.ToLower(value), "chunked") {
+			cageEgress502(conn) // chunked unsupported in Phase 1 buffered path
+			return false
+		}
+		headers = append(headers, [2]string{name, value})
+	}
+	if contentLen < 0 || contentLen > 8<<20 {
+		cageEgress502(conn)
+		return false
+	}
+	body := make([]byte, contentLen)
+	if contentLen > 0 {
+		if _, err := io.ReadFull(br, body); err != nil {
+			return false
+		}
+	}
+	reqID := st.seq.Add(1)
+	respCh := cageEgressRegisterPending(st, reqID)
+	hdrPairs := make([][]string, 0, len(headers))
+	for _, h := range headers {
+		hdrPairs = append(hdrPairs, []string{h[0], h[1]})
+	}
+	frame, _ := json.Marshal(map[string]any{
+		"channel": "http.request", "req_id": reqID, "method": method, "url": rawURL,
+		"headers": hdrPairs, "body_b64": base64.StdEncoding.EncodeToString(body),
+	})
+	if err := st.writeJSON(frame); err != nil {
+		cageEgress502(conn)
+		return false
+	}
+	resp, ok := cageEgressWaitResponse(st, reqID, respCh, 35*time.Second)
+	if !ok || resp["error_code"] != nil {
+		cageEgress502(conn)
+		return false
+	}
+	statusF, _ := resp["status"].(float64)
+	status := int(statusF)
+	respBody, _ := base64.StdEncoding.DecodeString(fmt.Sprint(resp["body_b64"]))
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "HTTP/1.1 %d %s\r\n", status, http.StatusText(status))
+	if raw, ok := resp["headers"].([]any); ok {
+		for _, h := range raw {
+			if pair, ok := h.([]any); ok && len(pair) == 2 {
+				k, _ := pair[0].(string)
+				v, _ := pair[1].(string)
+				if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Connection") {
+					continue
+				}
+				fmt.Fprintf(&sb, "%s: %s\r\n", k, v)
+			}
+		}
+	}
+	fmt.Fprintf(&sb, "Content-Length: %d\r\n", len(respBody))
+	if resp["truncated"] == true {
+		sb.WriteString("X-Cage-Truncated: 1\r\n")
+	}
+	sb.WriteString("\r\n")
+	if _, err := conn.Write([]byte(sb.String())); err != nil {
+		return false
+	}
+	if len(respBody) > 0 {
+		if _, err := conn.Write(respBody); err != nil {
+			return false
+		}
+	}
+	return !closeAfter
+}
+
+// cageUpstreamRoots builds the gate's upstream trust pool:
+// system roots plus any SSL_CERT_FILE operator roots (explicit
+// load — the MITM test CA and enterprise roots ride this path).
+func cageUpstreamRoots() *x509.CertPool {
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if f := os.Getenv("SSL_CERT_FILE"); f != "" {
+		if b, err := os.ReadFile(f); err == nil {
+			pool.AppendCertsFromPEM(b)
+		}
+	}
+	return pool
 }

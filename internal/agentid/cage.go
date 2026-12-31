@@ -27,17 +27,18 @@ import (
 // the whole AGENTID_CAGE_ prefix before exec'ing the agent, so no
 // internal state ever reaches the agent environment.
 const (
-	envCageSpec      = "AGENTID_CAGE_SPEC"
-	envCageBootstrap = "AGENTID_CAGE_BOOTSTRAP"
-	envCageShim      = "AGENTID_CAGE_SHIM"
-	envCageTestMode  = "AGENTID_CAGE_TESTMODE"
-	envCageAgentBin  = "AGENTID_CAGE_AGENT_BIN"
-	envCageFailFD    = "AGENTID_CAGE_FAIL_FD"
-	envCageGatePub   = "AGENTID_CAGE_GATE_PUB"
-	envCageKeyFD     = "AGENTID_CAGE_KEY_FD"
-	envCageMCPShim   = "AGENTID_CAGE_MCP_SHIM"
-	envCageExecFD    = "AGENTID_CAGE_EXEC_FD"
-	cageInternalPfx  = "AGENTID_CAGE_"
+	envCageSpec       = "AGENTID_CAGE_SPEC"
+	envCageBootstrap  = "AGENTID_CAGE_BOOTSTRAP"
+	envCageShim       = "AGENTID_CAGE_SHIM"
+	envCageTestMode   = "AGENTID_CAGE_TESTMODE"
+	envCageAgentBin   = "AGENTID_CAGE_AGENT_BIN"
+	envCageFailFD     = "AGENTID_CAGE_FAIL_FD"
+	envCageGatePub    = "AGENTID_CAGE_GATE_PUB"
+	envCageKeyFD      = "AGENTID_CAGE_KEY_FD"
+	envCageMCPShim    = "AGENTID_CAGE_MCP_SHIM"
+	envCageExecFD     = "AGENTID_CAGE_EXEC_FD"
+	envCageEgressShim = "AGENTID_CAGE_EGRESS_SHIM"
+	cageInternalPfx   = "AGENTID_CAGE_"
 )
 
 // cageInfraExit is the supervisor/bootstrap/shim exit code for
@@ -146,9 +147,27 @@ type CageGateSpec struct {
 	MandateDigest string
 	// ExecAllow is the §3.3 exec allowlist evaluated by the gate.
 	ExecAllow []CageExecEntry
+	// Egress is the §3.4 egress allowlist evaluated by the gate.
+	Egress []CageEgressEntry
 	// GateSockPath is set by the supervisor at spawn time (host
 	// socket path); callers leave it empty.
 	GateSockPath string `json:"-"`
+	// GateCAPath is set by the supervisor at spawn time (host
+	// cage-CA cert path for bind-mount into the cage).
+	GateCAPath string `json:"-"`
+}
+
+// CageEgressEntry is one §3.4 egress allowlist entry.
+type CageEgressEntry struct {
+	Scheme            string `json:"scheme,omitempty"`
+	Host              string `json:"host"`
+	Port              int    `json:"port,omitempty"`
+	AllowPrivate      bool   `json:"allow_private,omitempty"`
+	InjectHost        bool   `json:"inject_host,omitempty"`
+	InjectHeader      string `json:"inject_header,omitempty"`
+	InjectPlaceholder string `json:"inject_placeholder,omitempty"`
+	InjectSecretEnv   string `json:"inject_secret_env,omitempty"`
+	DPoP              bool   `json:"dpop,omitempty"`
 }
 
 // CageExecEntry is one §3.3 exec allowlist entry (gate-evaluated).
@@ -175,6 +194,7 @@ type cageBootstrapSpec struct {
 	MaskFiles       []string        `json:"mask_files,omitempty"`
 	ExecPaths       []string        `json:"exec_paths,omitempty"`
 	GateSockPath    string          `json:"gate_sock_path,omitempty"`
+	GateCAPath      string          `json:"gate_ca_path,omitempty"`
 	CageID          string          `json:"cage_id,omitempty"`
 	MandateDigest   string          `json:"mandate_digest,omitempty"`
 	ExecSkipMissing []string        `json:"exec_skip_missing,omitempty"`
@@ -342,9 +362,9 @@ func cageSpecJSON(spec CageSpec, execPaths, execSkip []string, rung string) (str
 			dirs = append(dirs, p)
 		}
 	}
-	gateSockPath, gateCageID, gateMD := "", "", ""
+	gateSockPath, gateCageID, gateMD, gateCAPath := "", "", "", ""
 	if spec.Gate != nil {
-		gateSockPath, gateCageID, gateMD = spec.Gate.GateSockPath, spec.Gate.CageID, spec.Gate.MandateDigest
+		gateSockPath, gateCageID, gateMD, gateCAPath = spec.Gate.GateSockPath, spec.Gate.CageID, spec.Gate.MandateDigest, spec.Gate.GateCAPath
 	}
 	cwd := spec.Cwd
 	var execAllow []CageExecEntry
@@ -362,6 +382,7 @@ func cageSpecJSON(spec CageSpec, execPaths, execSkip []string, rung string) (str
 		MaskFiles:       files,
 		ExecPaths:       execPaths,
 		GateSockPath:    gateSockPath,
+		GateCAPath:      gateCAPath,
 		CageID:          gateCageID,
 		MandateDigest:   gateMD,
 		ExecSkipMissing: execSkip,

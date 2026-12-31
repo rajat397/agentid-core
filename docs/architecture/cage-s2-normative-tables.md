@@ -156,6 +156,10 @@ or `master:`
 | §3.3 socket absence | S4 | fdprobe nofd FDPROBE-NOSOCK (dial gate.sock refused) | — |
 | §3.5/§9 CG-E110 deaths | S3 | TestCageGateDeathDetected, TestCageShimDeathDetected | — |
 
+| §3.4 egress resolve/pin/block | S5 | TestCageEgressAllScenarios (private 502 CG-E401) | — |
+| §5.2 placeholder injection + DPoP | S5 | TestCageEgressAllScenarios (exact-host inject, plain unchanged, DPoP distinct) | — |
+| §20.11-N4 SNI peek | S5 | fragmented/ECH/non-TLS/mismatch outcomes | — |
+| §20.14 MITM injectHosts | S5 | mitm scenario (cage CA + injected bearer reaches stub) | — |
+
 Forward rows (named at their slice exits): CG-E105/E106/E107
-preflight probes (S3), CG-E203 (S3/S6),
-CG-E401/CG-E402 egress (S5), pidns-collapse (S6).
+preflight probes (S3), CG-E203 (S3/S6), pidns-collapse (S6).

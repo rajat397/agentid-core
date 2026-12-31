@@ -424,6 +424,8 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		}
 		gateCfg := cageGateConfig{
 			SocketPath:        filepath.Join(gateRuntimeDir, "gate.sock"),
+			CAPath:            filepath.Join(gateRuntimeDir, "cage-ca.pem"),
+			Egress:            spec.Gate.Egress,
 			CageID:            cageID,
 			MandateDigest:     spec.Gate.MandateDigest,
 			ProtocolVersion:   cageProtocolVersion,
@@ -434,6 +436,7 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 			ExecAllow:         spec.Gate.ExecAllow,
 		}
 		spec.Gate.GateSockPath = gateCfg.SocketPath
+		spec.Gate.GateCAPath = gateCfg.CAPath
 		// Gate stderr joins the SAME pump pipe as bootstrap/shim
 		// stderr: single-writer serialization (concurrent direct
 		// writes to spec.Stderr raced and lost lines — measured).
@@ -514,6 +517,18 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		gateEnvExtra = []string{
 			envCageGatePub + "=" + hex.EncodeToString(gatePub),
 			envCageKeyFD + "=4",
+		}
+		// MITM trust anchors for agent runtimes (§20.14): appended
+		// post-scrub by the supervisor env builder when any
+		// injectHosts entry exists.
+		for _, e := range spec.Gate.Egress {
+			if e.InjectHost {
+				gateEnvExtra = append(gateEnvExtra,
+					"SSL_CERT_FILE=/run/agentid/cage-ca.pem",
+					"REQUESTS_CA_BUNDLE=/run/agentid/cage-ca.pem",
+					"NODE_EXTRA_CA_CERTS=/run/agentid/cage-ca.pem")
+				break
+			}
 		}
 	}
 	specJSON, err := cageSpecJSON(spec, execPaths, execSkip, rung)
@@ -821,6 +836,23 @@ func cageStartedMarker() {
 	}
 }
 
+// cageBringLoUp sets IFF_UP|IFF_RUNNING on lo inside the cage netns.
+func cageBringLoUp() error {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	var req [40]byte
+	copy(req[:], "lo")
+	req[16] = 0x41 // IFF_UP (0x1) | IFF_RUNNING (0x40), little-endian short
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(unix.SIOCSIFFLAGS), uintptr(unsafe.Pointer(&req[0])))
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
 func cageBootstrapMain() int {
 	spec, err := cageParseSpec()
 	if err != nil {
@@ -880,6 +912,14 @@ func cageBootstrapMain() int {
 	shimPath := binPath
 	if stageBin != "" {
 		shimPath = stageBin
+	}
+	if spec.GateSockPath != "" {
+		// Loopback up for the egress-shim listener (§20.15 step 4;
+		// no other addresses exist — netns still has no route out).
+		if err := cageBringLoUp(); err != nil {
+			cageFail("CG-E108", "lo up: %v", err)
+			return cageInfraExit
+		}
 	}
 	cmd := exec.Command(shimPath, cageEntryArgs("__cage-shim", "TestCageShimEntry", testMode)...)
 	cmd.Env = append(os.Environ(), envCageShim+"=1")
@@ -1024,6 +1064,34 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 		if err := cageMount(stageSock, tgt, "", unix.MS_BIND|unix.MS_PRIVATE, ""); err != nil {
 			return "", "", err
 		}
+		if spec.GateCAPath != "" {
+			stageCA := "/run/agentid/.ca-stage"
+			f3, err := os.OpenFile(stageCA, os.O_CREATE|os.O_WRONLY, 0o600)
+			if err != nil {
+				return "", "", fmt.Errorf("ca stage mountpoint: %w", err)
+			}
+			f3.Close()
+			if err := cageMount(spec.GateCAPath, stageCA, "", unix.MS_BIND|unix.MS_PRIVATE, ""); err != nil {
+				return "", "", err
+			}
+			tgtCA := "/run/agentid/cage-ca.pem"
+			f4, err := os.OpenFile(tgtCA, os.O_CREATE|os.O_WRONLY, 0o600)
+			if err != nil {
+				return "", "", fmt.Errorf("cage-ca.pem mountpoint: %w", err)
+			}
+			f4.Close()
+			if err := cageMount(stageCA, tgtCA, "", unix.MS_BIND|unix.MS_PRIVATE, ""); err != nil {
+				return "", "", err
+			}
+		}
+		// Stage binds are ours (not locked): drop them so
+		// /run/agentid exposes only gate.sock + cage-ca.pem.
+		_ = unix.Unmount(stageSock, 0)
+		_ = os.Remove(stageSock)
+		if spec.GateCAPath != "" {
+			_ = unix.Unmount("/run/agentid/.ca-stage", 0)
+			_ = os.Remove("/run/agentid/.ca-stage")
+		}
 	}
 	// /dev tmpfs with minimal nodes. mknod of device nodes is
 	// refused in userns on this host (measured S1; AppArmor/kernel
@@ -1110,6 +1178,13 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 	if err := os.Symlink("pts/ptmx", "/dev/ptmx"); err != nil {
 		return "", "", fmt.Errorf("symlink /dev/ptmx: %w", err)
 	}
+	// Drop dev staging binds (ours, unmountable): /run/agentid
+	// must not accumulate stage leftovers.
+	for i := len(devNodes) - 1; i >= 0; i-- {
+		_ = unix.Unmount(filepath.Join(stage, devNodes[i]), 0)
+		_ = os.Remove(filepath.Join(stage, devNodes[i]))
+	}
+	_ = os.Remove(stage)
 	// Workspace rw bind at its host path (recreate parents inside
 	// tmpfs mounts where needed, e.g. workspaces under /tmp or /home).
 	if err := os.MkdirAll(spec.Workspace, 0o755); err != nil {
@@ -1297,14 +1372,24 @@ func cageShimMain() int {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	var shimCleanup func()
 	mcpPid := -1
+	egressPid := -1
 	if spec.GateSockPath != "" {
-		cleanup, pid, err := cageShimForkMCPShim(spec, cmd)
+		cleanup, pid, epid, proxyURL, err := cageShimForkMCPShim(spec, cmd)
 		if err != nil {
 			cageFail("CG-E109", "%v", err)
 			return cageInfraExit
 		}
 		shimCleanup = cleanup
 		mcpPid = pid
+		egressPid = epid
+		if proxyURL != "" {
+			agentEnv = append(agentEnv,
+				"HTTP_PROXY="+proxyURL,
+				"HTTPS_PROXY="+proxyURL,
+				"NO_PROXY=",
+			)
+			cmd.Env = agentEnv
+		}
 	}
 	if err := cmd.Start(); err != nil {
 		cageFail("CG-E108", "agent exec: %v", err)
@@ -1327,7 +1412,7 @@ func cageShimMain() int {
 		if err != nil {
 			continue
 		}
-		if pid == mcpPid && mcpPid > 0 {
+		if (mcpPid > 0 && pid == mcpPid) || (egressPid > 0 && pid == egressPid) {
 			// Clean-exit race: agent may have exited first (its
 			// stdout EOF ends the shim cleanly). Peek before
 			// declaring shim death.

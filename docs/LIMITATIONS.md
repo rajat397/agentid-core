@@ -282,7 +282,18 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   library-configured (CageGateSpec.ExecAllow);
   CLI mandate-file binding lands with S7. Egress is S5.
   Exec receipts (shape entries) land with S6 supervisor.log
-  anchoring; S4 emits coded results only. Output cap is a
+  anchoring; S4 emits coded results only. Cage S5 shipped
+  2026-12-31: egress-shim (loopback proxy: CONNECT tunnels +
+  buffered absolute-form), gate resolve-at-gate pinning +
+  private-range block (CG-E401), reputation pre-check,
+  placeholder injection on exact (scheme,host,header) match
+  (secret via gate-process env InjectSecretEnv — broker
+  SecretForBinding swap deferred), DPoP proofs (gate-signed,
+  jti unique per request), SNI peek state machine (fragmented
+  reassembly, ECH/non-TLS/mismatch deny CG-E402), MITM
+  injectHosts (per-cage CA, leaf per SNI host, cage-ca.pem
+  bind-mounted + SSL_CERT_FILE env). Blind tunnels carry the
+  labelled SNI-honesty residual (S2 lesson). Output cap is a
   combined stdout+stderr budget (2MiB clamp for control packet;
   reserve-under-lock across check+write). Exec sub-cages run
   the r3 rung directly (no systemd-run wrapper noise).
