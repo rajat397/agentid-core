@@ -34,6 +34,16 @@ agent; interpreter-mediated execution of readable scripts remains
 possible and is bounded by the S2 allowlist for interpreter
 binaries themselves (operators allowlist `sh`/`python3` knowingly).
 
+**Loader-as-interpreter equivalence (measured S2, labelled):**
+the dynamic loader is on the allowlist (necessary for every
+dynamic binary's PT_INTERP launch — measured: confined `dash`
+runs only with the loader rule). Invoking the loader directly
+(`ld.so /usr/bin/env`) therefore executes non-allowlisted
+dynamic binaries: the loader is an allowlisted interpreter
+class. Direct `execve` of non-allowlisted binaries still fails
+EACCES (falsifier `TestCageExecAllowlistBounded` +
+`ExecViaLoader` probe measuring this labelled residual).
+
 ### EXECUTE allowlist generation (supervisor, host-side)
 
 1. Agent argv[0]: PATH-resolved if relative, then
@@ -75,6 +85,15 @@ pidfd_getfd, memfd_create.
 Plus: `clone` with any of NEWNS|NEWUTS|NEWIPC|NEWUSER|NEWPID|
 NEWNET|NEWCGROUP in args[0] → EPERM (JSET mask check).
 
+**Shape deviation (labelled):** this is a DENYLIST with
+default-ALLOW, interim shape. §20.3 requires allowlist-first
+(default ERRNO); re-evaluation is deferred to the S8
+seccomp-notify rework (owner: S8). Until then, newly dangerous
+syscalls are allowed by default and must be added here when
+identified. The deny set above is exact vs code
+(`TestCageSeccompFilterLayout` asserts full equality with
+`cageSeccompDenyList`).
+
 `clone3` is ALLOWED (S1 measured deviation, design §20.15
 errata): glibc pthread_create uses clone3; classic BPF cannot
 dereference clone_args. Nested namespaces inherit this filter +
@@ -113,6 +132,7 @@ Propagation falsifier: agent mountinfo contains no `shared:`
 | §4 masks absent | S2 | TestCageMaskedCredentialPathsAbsent (`/var/tmp` distinguishing tree) | /var/tmp writable else SKIP |
 | §4 symlink escape | S2 | TestCageWorkspaceSymlinkEscapeDenied | — |
 | §9 CG-E104 | S2 | TestCageLimitsLadderRefusesWhenRequiredUnavailable | seam |
+| §8 ladder R1/R2/R3 + rung receipt | S2 | TestCageLimitsLadder* (tagged cageprobefail suite in commit-check) | seam P4 / systemd availability |
 | §9 CG-E101/102/103/108 | S1 | exercised via smoke refusal paths (guard tests for E108) | — |
 | §12 S1 smoke suite | S1 | TestCageSmoke*, TestCagePid1ReapsGrandchildren, TestCageMountTableMatchesOracle | userns available else SKIP CG-E101 |
 

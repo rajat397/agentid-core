@@ -68,33 +68,53 @@ func cageReadBoundedLine(r *bufio.Reader, max int) (string, error) {
 	}
 }
 
-// cageExecAllowlist computes the §20.1 EXECUTE allowlist:
-// agent binary (resolved), dynamic-loader paths enumerated
-// concretely (existing candidates only, symlink-resolved), the
-// staged-agent path when the argv0 path is cover-mounted, and
-// operator ExecAllow entries (must exist host-side).
-func cageExecAllowlist(spec CageSpec) ([]string, error) {
+// cageExecAllowlist computes the §20.1 EXECUTE allowlist and the
+// subset whose absence in-cage is tolerable (ExecSkipMissing):
+// agent binary (resolved; host path may be cover-mounted, staged
+// variant covers), dynamic-loader paths enumerated concretely
+// (existing candidates only, symlink-resolved), operator
+// ExecAllow entries (must be absolute regular files, exist
+// host-side, and NOT be cover-mounted — refuse loudly instead of
+// staging silently or granting a directory subtree).
+func cageExecAllowlist(spec CageSpec) (paths, skipMissing []string, err error) {
 	seen := map[string]bool{}
 	out := []string{}
-	add := func(p string) error {
-		rp, err := filepath.EvalSymlinks(p)
-		if err != nil {
-			return fmt.Errorf("exec allowlist path %s: %w", p, err)
+	skip := map[string]bool{}
+	add := func(p string, tolerant bool) error {
+		if !filepath.IsAbs(p) {
+			return fmt.Errorf("exec allowlist path %q must be absolute", p)
+		}
+		st, serr := os.Stat(p)
+		if serr != nil {
+			return fmt.Errorf("exec allowlist path %s: %w", p, serr)
+		}
+		if st.IsDir() {
+			return fmt.Errorf("exec allowlist path %s is a directory; list binary files", p)
+		}
+		rp, rerr := filepath.EvalSymlinks(p)
+		if rerr != nil {
+			return fmt.Errorf("exec allowlist path %s: %w", p, rerr)
 		}
 		if !seen[rp] {
 			seen[rp] = true
 			out = append(out, rp)
+			if tolerant {
+				skip[rp] = true
+			}
 		}
 		return nil
 	}
 	argv0 := spec.AgentArgv[0]
 	if !filepath.IsAbs(argv0) {
-		if lp, err := exec.LookPath(argv0); err == nil {
+		if lp, lerr := exec.LookPath(argv0); lerr == nil {
 			argv0 = lp
 		}
 	}
-	if err := add(argv0); err != nil {
-		return nil, err
+	if abs, aerr := filepath.Abs(argv0); aerr == nil {
+		argv0 = abs
+	}
+	if err := add(argv0, true); err != nil {
+		return nil, nil, err
 	}
 	if cagePathCovered(argv0) {
 		// Bootstrap stages the agent binary here (fd bind).
@@ -107,16 +127,23 @@ func cageExecAllowlist(spec CageSpec) ([]string, error) {
 		"/lib64/ld-linux-x86-64.so.2", "/lib/ld-linux.so.2",
 		"/lib64/ld-linux-aarch64.so.1", "/lib/ld-linux-aarch64.so.1",
 	} {
-		if _, err := os.Stat(c); err == nil {
-			_ = add(c)
+		if _, serr := os.Stat(c); serr == nil {
+			_ = add(c, true)
 		}
 	}
 	for _, p := range spec.ExecAllow {
-		if err := add(p); err != nil {
-			return nil, err
+		if cagePathCovered(p) {
+			return nil, nil, fmt.Errorf("exec allowlist path %s is under a cover mount (/tmp, /home, /run); move the binary to a visible path", p)
+		}
+		if err := add(p, false); err != nil {
+			return nil, nil, err
 		}
 	}
-	return out, nil
+	skipList := make([]string, 0, len(skip))
+	for p := range skip {
+		skipList = append(skipList, p)
+	}
+	return out, skipList, nil
 }
 
 // cageCloseInheritedFds closes INHERITED fds >2 except keep (the
@@ -142,6 +169,65 @@ func cageCloseInheritedFds(keep int) {
 			_ = unix.Close(n)
 		}
 	}
+}
+
+// cageDelegatedCgroupWritable probes R1 (one mkdir+write+rmdir).
+func cageDelegatedCgroupWritable() bool {
+	base := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice", os.Getuid())
+	dir := filepath.Join(base, fmt.Sprintf("agentid-probe-%d", os.Getpid()))
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return false
+	}
+	defer os.Remove(dir)
+	if err := os.WriteFile(filepath.Join(dir, "pids.max"), []byte("1024"), 0o600); err != nil {
+		return false
+	}
+	return true
+}
+
+func cageSystemdRunAvailable() bool {
+	if _, err := exec.LookPath("systemd-run"); err != nil {
+		return false
+	}
+	_, err := os.Stat(fmt.Sprintf("/run/user/%d/bus", os.Getuid()))
+	return err == nil
+}
+
+// cageSelectRung picks the §8 limits rung (auto: r1 -> r2 -> r3 ->
+// refuse). forced (probe-fail seam) makes the delegation probe
+// report false deterministically.
+func cageSelectRung(spec CageSpec, forced bool) (string, error) {
+	switch spec.LimitsBackend {
+	case "", "auto", "r2", "r3":
+	default:
+		return "", &CageError{"CG-E108", fmt.Sprintf("unknown limits backend %q", spec.LimitsBackend)}
+	}
+	if spec.LimitsBackend == "r3" {
+		return "r3", nil
+	}
+	// forced seam (P4): ALL probes report unavailable, so the
+	// ladder deterministically reaches r3 (optional) or refuses
+	// CG-E104 (required) on any host.
+	sysdOK := !forced && cageSystemdRunAvailable()
+	if spec.LimitsBackend == "r2" {
+		if sysdOK {
+			return "r2", nil
+		}
+		if !spec.LimitsOptional {
+			return "", &CageError{"CG-E104", "limits backend r2 requested but systemd-run/user bus unavailable"}
+		}
+		return "r3", nil
+	}
+	if !forced && cageDelegatedCgroupWritable() {
+		return "r1", nil
+	}
+	if sysdOK {
+		return "r2", nil
+	}
+	if !spec.LimitsOptional {
+		return "", &CageError{"CG-E104", "no resource-limits rung available (cgroup undelegated, no systemd-run scope)"}
+	}
+	return "r3", nil
 }
 
 func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
@@ -183,15 +269,31 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	}
 	testMode := cageIsTestBinary(binPath)
 
-	execPaths, err := cageExecAllowlist(spec)
+	execPaths, execSkip, err := cageExecAllowlist(spec)
 	if err != nil {
 		return 0, &CageError{"CG-E108", err.Error()}
 	}
-	forceProbeFail := ""
-	if testMode && os.Getenv("AGENTID_CAGE_FORCE_PROBE_FAIL") == "P4" {
-		forceProbeFail = "P4"
+	forced := cageProbeFailSeamEnabled && os.Getenv("AGENTID_CAGE_FORCE_PROBE_FAIL") == "P4"
+	stderrW := spec.Stderr
+	if stderrW == nil {
+		stderrW = os.Stderr
 	}
-	specJSON, err := cageSpecJSON(spec, execPaths, forceProbeFail)
+	rung, rerr := cageSelectRung(spec, forced)
+	if rerr != nil {
+		if forced {
+			fmt.Fprintf(stderrW, "CAGE_PROBE_FORCED P4\n")
+		}
+		return 0, rerr
+	}
+	limLabel := "required"
+	if spec.LimitsOptional {
+		limLabel = "optional"
+	}
+	rungLine := fmt.Sprintf("CAGE_RUN rung=%s limits=%s\n", rung, limLabel)
+	if forced {
+		rungLine = "CAGE_PROBE_FORCED P4\n" + rungLine
+	}
+	specJSON, err := cageSpecJSON(spec, execPaths, execSkip, rung)
 	if err != nil {
 		return 0, &CageError{"CG-E108", err.Error()}
 	}
@@ -231,19 +333,52 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	failCh := make(chan *CageError, 1)
 	doneCh := make(chan struct{})
 	failDoneCh := make(chan struct{})
+	// Decoupled stderr pump: reader goroutine never blocks on the
+	// consumer (bounded queue, drops counted); writer goroutine
+	// may lag/block freely without stalling cmd.Wait via pipe
+	// backpressure (measured S2: blocked consumer + r2 scope hung
+	// supervisor when forwarding was synchronous).
+	stderrQ := make(chan []byte, 32)
+	var dropped int64
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		for chunk := range stderrQ {
+			stderr.Write(chunk)
+		}
+	}()
 	go func() {
 		defer close(doneCh)
+		defer close(stderrQ)
 		buf := make([]byte, 8192)
 		for {
 			n, err := pr.Read(buf)
 			if n > 0 {
-				stderr.Write(buf[:n])
+				cp := make([]byte, n)
+				copy(cp, buf[:n])
+				select {
+				case stderrQ <- cp:
+				default:
+					dropped += int64(n)
+				}
 			}
 			if err != nil {
+				if dropped > 0 {
+					select {
+					case stderrQ <- []byte(fmt.Sprintf("CAGE_STDERR_DROPPED bytes=%d\n", dropped)):
+					default:
+					}
+				}
 				return
 			}
 		}
 	}()
+	// Rung line goes through the pump queue (never a synchronous
+	// write to a potentially blocked consumer).
+	select {
+	case stderrQ <- []byte(rungLine):
+	default:
+	}
 	go func() {
 		defer close(failDoneCh)
 		r := bufio.NewReader(failR)
@@ -278,8 +413,28 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		}
 	}
 
-	cmd := exec.Command(binPath, cageEntryArgs("__cage-bootstrap", "TestCageBootstrapEntry", testMode)...)
+	entryArgs := cageEntryArgs("__cage-bootstrap", "TestCageBootstrapEntry", testMode)
+	var cmd *exec.Cmd
+	if rung == "r2" {
+		sdArgs := append([]string{"--user", "--scope", "-p", "MemoryMax=512M", "-p", "TasksMax=1024", "--", binPath}, entryArgs...)
+		cmd = exec.Command("systemd-run", sdArgs...)
+	} else {
+		cmd = exec.Command(binPath, entryArgs...)
+	}
 	cmd.Env = env
+	if rung == "r2" {
+		// systemd-run --user needs the session runtime dir; the
+		// scrubbed agent env deliberately lacks it.
+		hasXDG := false
+		for _, kv := range cmd.Env {
+			if strings.HasPrefix(kv, "XDG_RUNTIME_DIR=") {
+				hasXDG = true
+			}
+		}
+		if !hasXDG {
+			cmd.Env = append(cmd.Env, fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", os.Getuid()))
+		}
+	}
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = pw
@@ -303,6 +458,7 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		pw.Close()
 		failW.Close()
 		drain(doneCh, pr.Close)
+		drain(writerDone, func() error { return nil })
 		drain(failDoneCh, failR.Close)
 		eno := errnoOf(err)
 		if eno == int(unix.EPERM) || eno == int(unix.EINVAL) {
@@ -331,6 +487,7 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	// daemon descendant holding the pipes or a reader blocked in
 	// Write — identical on cancel and normal paths.
 	drain(doneCh, pr.Close)
+	drain(writerDone, func() error { return nil })
 	drain(failDoneCh, failR.Close)
 
 	select {
@@ -369,21 +526,15 @@ func cageBootstrapMain() int {
 		cageFail("CG-E108", "%s", err)
 		return cageInfraExit
 	}
-	// Actor step 2: cgroup join BEFORE any mount work (§20.15).
-	var cleanup func()
-	var cgErr error
-	if spec.ForceProbeFail == "P4" {
-		cgErr = fmt.Errorf("forced probe fail P4 (test seam, §20.8)")
-	} else {
-		cleanup, cgErr = cageJoinCgroup(spec)
-	}
-	if cgErr != nil {
-		if spec.RequireLimits {
+	// Actor step 2: cgroup join BEFORE any mount work (§20.15),
+	// only on the r1 rung (supervisor preflight already probed
+	// writability; failure here is a hard CG-E104, not degrade).
+	if spec.Rung == "r1" {
+		cleanup, cgErr := cageJoinCgroup(spec)
+		if cgErr != nil {
 			cageFail("CG-E104", "cgroup delegation refused: %v", cgErr)
 			return cageInfraExit
 		}
-		fmt.Fprintf(os.Stderr, "CAGE_DEGRADE rung=none reason=cgroup-unwritable err=%v\n", cgErr)
-	} else {
 		defer cleanup()
 	}
 	// Open binary fds BEFORE cover mounts (/tmp, /home, /run tmpfs
@@ -506,7 +657,7 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 	}
 	const (
 		priv    = unix.MS_REC | unix.MS_PRIVATE
-		bindRec = unix.MS_BIND | unix.MS_REC
+		bindRec = unix.MS_BIND | unix.MS_REC | unix.MS_PRIVATE
 		roRec   = unix.MS_REMOUNT | unix.MS_BIND | unix.MS_REC | unix.MS_RDONLY
 	)
 	if err := cageMount("", "/", "", priv, ""); err != nil {
@@ -535,6 +686,14 @@ func cageSetupMounts(spec cageBootstrapSpec, selfFd, agentFd, wsFd *os.File) (st
 	}
 	if err := os.MkdirAll("/run/agentid", 0o755); err != nil {
 		return "", "", fmt.Errorf("mkdir /run/agentid: %w", err)
+	}
+	// /var/run: symlink to /run on most hosts (covered); real dir
+	// gets its own empty tmpfs + agentid symlink (§20.9).
+	if st, err := os.Lstat("/var/run"); err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 {
+		if err := cageMount("tmpfs", "/var/run", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=755"); err != nil {
+			return "", "", err
+		}
+		_ = os.Symlink("/run/agentid", "/var/run/agentid")
 	}
 	// Stage binaries whose host paths the cover tmpfs mounts hide
 	// (e.g. go-build test binaries under /tmp): bind from the
@@ -741,6 +900,22 @@ func cageShimMain() int {
 		cageFail("CG-E103", "post-install self-check failed: seccomp filter or no_new_privs not active on shim thread")
 		return cageInfraExit
 	}
+	// Rung r3 (§8): RLIMIT_NPROC in-shim (per-process, labelled
+	// weaker at the supervisor CAGE_RUN line). RLIMIT_AS only
+	// when explicitly requested (Go agents reserve huge VA).
+	if spec.Rung == "r3" {
+		if err := unix.Setrlimit(unix.RLIMIT_NPROC, &unix.Rlimit{Cur: 1024, Max: 1024}); err != nil {
+			cageFail("CG-E104", "RLIMIT_NPROC: %v", err)
+			return cageInfraExit
+		}
+		if spec.RlimitASMB > 0 {
+			lim := uint64(spec.RlimitASMB) << 20
+			if err := unix.Setrlimit(unix.RLIMIT_AS, &unix.Rlimit{Cur: lim, Max: lim}); err != nil {
+				cageFail("CG-E104", "RLIMIT_AS: %v", err)
+				return cageInfraExit
+			}
+		}
+	}
 	// Fork the agent with the scrubbed env (internals stripped).
 	// fd exactness (§20.8): close every inherited fd >2 except the
 	// fail fd (kept in shim, CLOEXEC so the agent never inherits).
@@ -860,9 +1035,13 @@ func cageLandlockRestrict(spec cageBootstrapSpec) error {
 			path string
 		}{mask, p})
 	}
+	skipMissing := map[string]bool{}
+	for _, p := range spec.ExecSkipMissing {
+		skipMissing[p] = true
+	}
 	for _, r := range rules {
 		if err := addRule(r.mask, r.path); err != nil {
-			if errors.Is(err, unix.ENOENT) {
+			if errors.Is(err, unix.ENOENT) && skipMissing[r.path] {
 				continue
 			}
 			return err

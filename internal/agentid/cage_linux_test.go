@@ -85,6 +85,7 @@ type cageSmokeReport struct {
 	FailFdWriteErrno int
 	ExecHome         string
 	MemfdExec        string
+	ExecViaLoader    string
 	ExecSh           string
 	ExecEnv          string
 	FdList           []string
@@ -197,6 +198,13 @@ func cageSmokeAgentMain() int {
 	} else {
 		rep.ExecEnv = "err:" + err.Error()
 	}
+	// Loader-as-executor probe (labelled equivalence, S2 review
+	// P1): invoking ld.so directly on a non-allowlisted binary.
+	if out, err := exec.Command("/lib64/ld-linux-x86-64.so.2", "/usr/bin/env").Output(); err == nil && strings.Contains(string(out), "PATH=") {
+		rep.ExecViaLoader = "EXECUTED"
+	} else if err != nil {
+		rep.ExecViaLoader = "err:" + err.Error()
+	}
 	// Symlink escape probes: workspace symlink -> /etc/shadow
 	// reads masked content; symlink -> /etc write denied.
 	_ = os.Symlink("/etc/shadow", "esc-shadow")
@@ -271,7 +279,7 @@ func cageSmokeAgentMain() int {
 		rep.CloneProbe = "err:" + err.Error() + " out:" + string(out)
 	}
 	if b, err := os.ReadFile("/proc/self/mountinfo"); err == nil {
-		rep.SharedMounts = strings.Contains(string(b), " shared:")
+		rep.SharedMounts = strings.Contains(string(b), " shared:") || strings.Contains(string(b), " master:")
 		seen := map[string]bool{}
 		for _, line := range strings.Split(string(b), "\n") {
 			f := strings.Fields(line)
@@ -589,9 +597,16 @@ func TestCageSeccompFilterLayout(t *testing.T) {
 	if dst(cloneIdx, f[cloneIdx].Jf) != lastAllow {
 		t.Fatalf("clone JEQ jf->%d, want RET ALLOW at %d (off-by-one regression)", dst(cloneIdx, f[cloneIdx].Jf), lastAllow)
 	}
-	for _, nr := range []uintptr{unix.SYS_PIDFD_GETFD, unix.SYS_MOUNT_SETATTR, unix.SYS_USERFAULTFD, unix.SYS_PERSONALITY, unix.SYS_KEXEC_FILE_LOAD, unix.SYS_UNSHARE, unix.SYS_MOUNT, unix.SYS_SETNS, unix.SYS_MEMFD_CREATE} {
-		if !denied[uint32(nr)] {
-			t.Fatalf("syscall %d missing from deny set", nr)
+	want := map[uint32]bool{}
+	for _, nr := range cageSeccompDenyList() {
+		want[uint32(nr)] = true
+	}
+	if len(denied) != len(want) {
+		t.Fatalf("deny-set size = %d, want %d (full equality with cageSeccompDenyList)", len(denied), len(want))
+	}
+	for nr := range want {
+		if !denied[nr] {
+			t.Fatalf("syscall %d missing from filter deny set", nr)
 		}
 	}
 	if denied[unix.SYS_CLONE3] {
@@ -785,6 +800,9 @@ func TestCageExecAllowlistBounded(t *testing.T) {
 	if rep.ExecSh != "EXECSH-OK" {
 		t.Fatalf("allowlisted /bin/sh exec = %q, want EXECSH-OK", rep.ExecSh)
 	}
+	if rep.ExecViaLoader != "EXECUTED" {
+		t.Fatalf("loader-as-executor probe = %q, want EXECUTED (documented equivalence: loader is an allowlisted interpreter class)", rep.ExecViaLoader)
+	}
 	if rep.ExecEnv == "" || strings.HasPrefix(rep.ExecEnv, "EXECUTED") || !strings.Contains(rep.ExecEnv, "permission denied") {
 		t.Fatalf("non-allowlisted /usr/bin/env exec = %q, want permission denied (EXECUTE allowlist)", rep.ExecEnv)
 	}
@@ -848,33 +866,21 @@ func TestCageWriteOutsideWorkspaceDenied(t *testing.T) {
 }
 
 func TestCageWorkspaceSymlinkEscapeDenied(t *testing.T) {
+	// Positive control: host shadow is non-empty here, so size 0
+	// in-cage can only be the mask (assert-or-skip).
+	hostShadow := int64(-1)
+	if st, err := os.Stat("/etc/shadow"); err == nil {
+		hostShadow = st.Size()
+	}
 	rep, _ := runCageSmoke(t, nil)
+	if hostShadow == 0 {
+		t.Skip("host /etc/shadow empty: symlink-shadow assert vacuous")
+	}
 	if rep.SymlinkShadow != 0 {
 		t.Fatalf("symlink->/etc/shadow size=%d, want 0 (mask over resolved path)", rep.SymlinkShadow)
 	}
 	if rep.SymlinkWrite == "WROTE" || !strings.HasPrefix(rep.SymlinkWrite, "denied:") {
 		t.Fatalf("symlink->/etc write = %q, want denied", rep.SymlinkWrite)
-	}
-}
-
-func TestCageLimitsLadderRefusesWhenRequiredUnavailable(t *testing.T) {
-	// §20.8 probe-failure seam: deterministic on any host.
-	t.Setenv("AGENTID_CAGE_FORCE_PROBE_FAIL", "P4")
-	ws := t.TempDir()
-	var stdout, stderr bytes.Buffer
-	_, err := RunCage(context.Background(), CageSpec{
-		Workspace:      ws,
-		AgentArgv:      []string{"/bin/sh", "-c", "touch SHOULD_NOT_EXIST"},
-		LimitsOptional: false,
-		Stdout:         &stdout,
-		Stderr:         &stderr,
-	})
-	var ce *CageError
-	if !errors.As(err, &ce) || ce.Code != "CG-E104" {
-		t.Fatalf("err=%v, want CG-E104 refusal (stderr=%q)", err, stderr.String())
-	}
-	if _, serr := os.Stat(filepath.Join(ws, "SHOULD_NOT_EXIST")); !os.IsNotExist(serr) {
-		t.Fatalf("agent ran despite limits refusal (marker stat err=%v)", serr)
 	}
 }
 

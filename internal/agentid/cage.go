@@ -76,6 +76,15 @@ type CageSpec struct {
 	// MaskPaths are extra host paths overmounted empty in-cage
 	// (dirs tmpfs, files bound to /dev/null; absent paths skipped).
 	MaskPaths []string
+	// LimitsBackend selects the resource-limits rung (§8):
+	// "" (auto: R1 delegated cgroup -> R2 systemd-run -> R3
+	// RLIMIT_NPROC -> refuse), "r2" (systemd-run scope), "r3"
+	// (RLIMIT_NPROC in-shim, labelled weaker). Unknown values
+	// refuse CG-E108.
+	LimitsBackend string
+	// RlimitASMB, when >0, also applies RLIMIT_AS (MiB) on the
+	// r3 rung. Default 0 (skip): Go agents reserve huge VA.
+	RlimitASMB int
 	// ExecAllow lists additional absolute binary paths granted
 	// EXECUTE by Landlock (§20.1 allowlist; agent binary, shim
 	// loader paths are added automatically). Operator entries
@@ -106,15 +115,17 @@ type CageSpec struct {
 // cageBootstrapSpec is the supervisor→bootstrap state, passed via
 // env (JSON) and stripped by the shim before agent exec.
 type cageBootstrapSpec struct {
-	Workspace      string   `json:"workspace"`
-	AgentArgv      []string `json:"agent_argv"`
-	RequireLimits  bool     `json:"require_limits"`
-	WorkspaceExec  bool     `json:"workspace_exec"`
-	MaskDirs       []string `json:"mask_dirs,omitempty"`
-	MaskFiles      []string `json:"mask_files,omitempty"`
-	ExecPaths      []string `json:"exec_paths,omitempty"`
-	ForceProbeFail string   `json:"force_probe_fail,omitempty"`
-	HostUID        int      `json:"host_uid"`
+	Workspace       string   `json:"workspace"`
+	AgentArgv       []string `json:"agent_argv"`
+	RequireLimits   bool     `json:"require_limits"`
+	WorkspaceExec   bool     `json:"workspace_exec"`
+	MaskDirs        []string `json:"mask_dirs,omitempty"`
+	MaskFiles       []string `json:"mask_files,omitempty"`
+	ExecPaths       []string `json:"exec_paths,omitempty"`
+	ExecSkipMissing []string `json:"exec_skip_missing,omitempty"`
+	Rung            string   `json:"rung"`
+	RlimitASMB      int      `json:"rlimit_as_mb,omitempty"`
+	HostUID         int      `json:"host_uid"`
 }
 
 // RunCage runs one confined agent to completion and returns the
@@ -230,13 +241,15 @@ func cageResolveMask(p string) string {
 	return p
 }
 
-func cageDefaultMasks(maskHome string) (dirs, files []string) {
+func cageDefaultMasks(maskHome string) (dirs, files []string, err error) {
 	files = []string{"/etc/shadow", "/etc/gshadow"}
 	home := maskHome
 	if home == "" {
-		h, err := os.UserHomeDir()
-		if err != nil || h == "" {
-			return nil, files
+		h, herr := os.UserHomeDir()
+		if herr != nil || h == "" {
+			// Fail closed: unresolvable home must not silently
+			// drop the default credential masks (S2 review P2).
+			return nil, files, &CageError{"CG-E108", "cannot resolve operator home for default masks; set CageSpec.MaskHome"}
 		}
 		home = h
 	}
@@ -253,11 +266,14 @@ func cageDefaultMasks(maskHome string) (dirs, files []string) {
 		filepath.Join(home, ".netrc"),
 		filepath.Join(home, ".git-credentials"),
 	)
-	return dirs, files
+	return dirs, files, nil
 }
 
-func cageSpecJSON(spec CageSpec, execPaths []string, forceProbeFail string) (string, error) {
-	dirs, files := cageDefaultMasks(spec.MaskHome)
+func cageSpecJSON(spec CageSpec, execPaths, execSkip []string, rung string) (string, error) {
+	dirs, files, err := cageDefaultMasks(spec.MaskHome)
+	if err != nil {
+		return "", err
+	}
 	// Split operator MaskPaths by on-host type: dirs tmpfs-mask,
 	// files bind-empty. (All-dir treatment silently no-opped file
 	// masks outside cover mounts — S1 review finding.)
@@ -270,15 +286,17 @@ func cageSpecJSON(spec CageSpec, execPaths []string, forceProbeFail string) (str
 		}
 	}
 	b, err := json.Marshal(cageBootstrapSpec{
-		Workspace:      spec.Workspace,
-		AgentArgv:      spec.AgentArgv,
-		RequireLimits:  !spec.LimitsOptional,
-		WorkspaceExec:  spec.WorkspaceExec,
-		MaskDirs:       dirs,
-		MaskFiles:      files,
-		ExecPaths:      execPaths,
-		ForceProbeFail: forceProbeFail,
-		HostUID:        os.Getuid(),
+		Workspace:       spec.Workspace,
+		AgentArgv:       spec.AgentArgv,
+		RequireLimits:   !spec.LimitsOptional,
+		WorkspaceExec:   spec.WorkspaceExec,
+		MaskDirs:        dirs,
+		MaskFiles:       files,
+		ExecPaths:       execPaths,
+		ExecSkipMissing: execSkip,
+		Rung:            rung,
+		RlimitASMB:      spec.RlimitASMB,
+		HostUID:         os.Getuid(),
 	})
 	if err != nil {
 		return "", err
@@ -336,10 +354,16 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 	ws := fs.String("workspace", "", "operator workspace dir bind-mounted rw (default: cwd)")
 	limits := fs.String("limits", "required", "resource limits: required (fail-closed CG-E104) | optional (labelled degrade)")
 	wsExec := fs.Bool("workspace-exec", false, "allow EXECUTE on workspace bind (weaker, receipted)")
+	limitsBackend := fs.String("limits-backend", "", "limits rung: auto|r2 (systemd-run)|r3 (RLIMIT_NPROC)")
 	var execAllow cageStringListFlag
 	fs.Var(&execAllow, "allow-exec", "additional absolute binary path granted EXECUTE (repeatable)")
 	timeoutSec := fs.Int("timeout", 1800, "supervisor wall-clock timeout in seconds (default 30m, §20.4)")
 	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if *limitsBackend != "" && *limitsBackend != "r2" && *limitsBackend != "r3" {
+		fmt.Fprintf(stderr, "cage: --limits-backend must be auto|r2|r3, got %q\n", *limitsBackend)
+		fs.Usage()
 		return 2
 	}
 	if *limits != "required" && *limits != "optional" {
@@ -371,6 +395,7 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 		Workspace:      workspace,
 		AgentArgv:      argv,
 		LimitsOptional: *limits == "optional",
+		LimitsBackend:  *limitsBackend,
 		ExecAllow:      execAllow,
 		WorkspaceExec:  *wsExec,
 		Stdin:          os.Stdin,

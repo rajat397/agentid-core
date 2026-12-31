@@ -225,7 +225,9 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   read+execute on the ro root (any binary on exec mounts; the
   EXECUTE allowlist is S2) with
   noexec mounts on /tmp, /home and workspace (default) as the
-  interim generated-code barrier; memfd_create is
+  interim generated-code barrier (loader-as-interpreter
+  equivalence labelled in S2 tables; seccomp is denylist-first
+  interim, allowlist-first deferred to S8); memfd_create is
   seccomp-denied (measured fexecve bypass of noexec mounts;
   agents lose memfd_create in Phase 1).
   Round-3 review fixes: resolved-workspace guard, fail-closed
