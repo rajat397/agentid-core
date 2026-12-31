@@ -61,6 +61,8 @@ const cageFrameMax = 16 << 20
 var errCageFrameOversize = errors.New("cage frame oversize")
 
 type cageGateConfig struct {
+	ReceiptsPath      string            `json:"receipts_path,omitempty"`
+	SupervisorLogPath string            `json:"supervisor_log_path,omitempty"`
 	SocketPath        string            `json:"socket_path"`
 	CageID            string            `json:"cage_id"`
 	MandateDigest     string            `json:"mandate_digest"`
@@ -390,12 +392,15 @@ func cageStartGate(binPath string, testMode bool, cfg cageGateConfig, stderr io.
 // cageGateExecState tracks supervisor control interactions:
 // pending exec.spawn results and registered exec-fd conns.
 type cageGateExecState struct {
-	ctl       *os.File
-	priv      ed25519.PrivateKey
-	mu        sync.Mutex
-	pending   map[uint64]chan map[string]any
-	execConns map[string]*os.File // token digest hex -> conn fd
-	seq       atomic.Uint64
+	receipts   *cageGateReceipts
+	supLogPath string
+	anchorOnce sync.Once
+	ctl        *os.File
+	priv       ed25519.PrivateKey
+	mu         sync.Mutex
+	pending    map[uint64]chan map[string]any
+	execConns  map[string]*os.File // token digest hex -> conn fd
+	seq        atomic.Uint64
 }
 
 func (st *cageGateExecState) dispatchResult(frame map[string]any) {
@@ -497,7 +502,17 @@ func cageGateMain() int {
 	}
 	defer ln.Close()
 	_ = os.Chmod(cfg.SocketPath, 0o600)
-	st := &cageGateExecState{ctl: ctl, priv: priv, pending: map[uint64]chan map[string]any{}, execConns: map[string]*os.File{}}
+	var receipts *cageGateReceipts
+	if cfg.ReceiptsPath != "" {
+		rf, rerr := os.OpenFile(cfg.ReceiptsPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if rerr != nil {
+			fmt.Fprintf(os.Stderr, "cage-gate: receipts open: %v\n", rerr)
+			return cageInfraExit
+		}
+		defer rf.Close()
+		receipts = &cageGateReceipts{f: rf, priv: priv}
+	}
+	st := &cageGateExecState{ctl: ctl, priv: priv, pending: map[uint64]chan map[string]any{}, execConns: map[string]*os.File{}, receipts: receipts, supLogPath: cfg.SupervisorLogPath}
 	if err := cageControlWritePacket(ctl, []byte("READY\n"), nil); err != nil {
 		return cageInfraExit
 	}
@@ -715,6 +730,15 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 	if err := cageWriteFrame(conn, 0x01, gp); err != nil {
 		return
 	}
+	// Anchoring (§20.15): first handshaked conn countersigns the
+	// supervisor log's cage.start entry into the gate chain.
+	st.anchorOnce.Do(func() {
+		head := cageAnchorLogHead(st.supLogPath)
+		st.receipts.append("cage.start", map[string]any{"log_head": head})
+	})
+	defer func() {
+		st.receipts.append("cage.session_end", map[string]any{"cause": "agent_eof"})
+	}()
 	// Session keys established; switch to sealed frames.
 	c2sKey, s2cKey, err := cageSessionKeys(kClient, nonceC, nonceG, cfg.CageID)
 	if err != nil {
@@ -821,7 +845,7 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 						fmt.Fprintf(os.Stderr, "cage-gate CG-E402 http handler panic recovered: %v\n", r)
 					}
 				}()
-				cageGateHandleHTTPRequest(cfg, wrapper, priv, frame, writeJSON)
+				cageGateHandleHTTPRequest(cfg, wrapper, priv, st, frame, writeJSON)
 			}()
 			continue
 		case "http.connect":
@@ -831,7 +855,7 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 						fmt.Fprintf(os.Stderr, "cage-gate CG-E402 connect handler panic recovered: %v\n", r)
 					}
 				}()
-				cageGateHandleConnect(cfg, wrapper, priv, frame, &streams, &streamsMu, &streamSeq, writeJSON, writeSealed, ca)
+				cageGateHandleConnect(cfg, wrapper, priv, st, frame, &streams, &streamsMu, &streamSeq, writeJSON, writeSealed, ca)
 			}()
 			continue
 		case "mcp.forward":
@@ -1438,6 +1462,9 @@ func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]an
 	if _, hasCmd := frame["command"]; hasCmd {
 		return dec, "CG-E301"
 	}
+	if msg := cageKillSwitchHit(wrapper); msg != "" {
+		return dec, "LC-E006"
+	}
 	resolved, err := cageResolveExecBinary(argv[0])
 	if err != nil {
 		return dec, "CG-E302"
@@ -1599,6 +1626,17 @@ func cageGateHandleExec(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.Pr
 		if dec.Entry.Interpreter {
 			m["interpreter"] = true
 		}
+		{
+			ec, _ := m["error_code"].(string)
+			outcome := "allow"
+			if ec != "" && ec != "CG-E306" {
+				outcome = "deny"
+			}
+			if ec == "" {
+				ec = "-"
+			}
+			st.receipts.append("exec.decision", map[string]any{"outcome": outcome, "code": ec, "effect": dec.EffectClass})
+		}
 		ec, _ := m["error_code"].(string)
 		outcome := "allow"
 		if ec != "" && ec != "CG-E306" {
@@ -1739,7 +1777,7 @@ type cageExecDeps struct {
 	limitsBackend  string
 	seenMu         sync.Mutex
 	seen           map[string]bool
-	nonceLog       *os.File
+	supLog         *cageSupLog
 	ackMu          sync.Mutex
 	ackWaiters     map[uint64]chan struct{}
 	ackSeq         atomic.Uint64
@@ -1788,15 +1826,11 @@ func (d *cageExecDeps) handleSpawn(frame map[string]any) {
 		replyErr("CG-E302", verr.Error())
 		return
 	}
-	// Nonce append+fsync BEFORE spawn ack (§20.14 replay store);
-	// any log error refuses fail-closed (no spawn).
-	if d.nonceLog != nil {
-		if _, err := d.nonceLog.WriteString("nonce=" + hex.EncodeToString(tok.Nonce) + " cage=" + tok.CageID + "\n"); err != nil {
-			replyErr("CG-E108", "nonce log write: "+err.Error())
-			return
-		}
-		if err := d.nonceLog.Sync(); err != nil {
-			replyErr("CG-E108", "nonce log sync: "+err.Error())
+	// Nonce append+fsync BEFORE spawn ack (§20.14 replay store,
+	// now the unified supervisor.log chain); log error refuses.
+	if d.supLog != nil {
+		if err := d.supLog.append("exec.nonce", map[string]any{"nonce": hex.EncodeToString(tok.Nonce), "cage": tok.CageID}); err != nil {
+			replyErr("CG-E108", "nonce log: "+err.Error())
 			return
 		}
 	}
@@ -2327,7 +2361,7 @@ func cageMatchPlaceholder(value, placeholder string) (matched bool, scheme strin
 	return false, ""
 }
 
-func cageGateHandleHTTPRequest(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, frame map[string]any, writeJSON func([]byte) error) {
+func cageGateHandleHTTPRequest(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, st *cageGateExecState, frame map[string]any, writeJSON func([]byte) error) {
 	reply := func(m map[string]any) {
 		m["channel"] = "http.response"
 		if _, ok := m["req_id"]; !ok {
@@ -2340,6 +2374,9 @@ func cageGateHandleHTTPRequest(cfg cageGateConfig, wrapper *MCPWrapper, priv ed2
 	deny := func(code, msg string) {
 		fmt.Fprintf(os.Stderr, "cage-gate %s http.request %s\n", code, msg)
 		fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=deny code=%s\n", host, code)
+		if st != nil {
+			st.receipts.append("http.decision", map[string]any{"host": host, "outcome": "deny", "code": code})
+		}
 		reply(map[string]any{"error_code": code, "message": msg, "status": 0})
 	}
 	headB64, _ := frame["head_b64"].(string)
@@ -2359,6 +2396,10 @@ func cageGateHandleHTTPRequest(cfg cageGateConfig, wrapper *MCPWrapper, priv ed2
 	}
 	if parsed.ContentLen >= 0 && int64(len(body)) != parsed.ContentLen {
 		deny("CG-E402", "body length != Content-Length")
+		return
+	}
+	if msg := cageKillSwitchHit(wrapper); msg != "" {
+		deny("LC-E006", msg)
 		return
 	}
 	scheme, port := parsed.Scheme, parsed.Port
@@ -2472,6 +2513,9 @@ func cageGateHandleHTTPRequest(cfg cageGateConfig, wrapper *MCPWrapper, priv ed2
 	}
 	trailersDropped := len(resp.Trailer)
 	fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=- inject=%v\n", host, injected)
+	if st != nil {
+		st.receipts.append("http.decision", map[string]any{"host": host, "outcome": "allow", "code": "-", "inject": injected})
+	}
 	reply(map[string]any{
 		"status":           resp.StatusCode,
 		"headers":          hdrPairs,
@@ -2505,7 +2549,7 @@ func cageResolveInjectSecret(wrapper *MCPWrapper, entry CageEgressEntry) (string
 	return v, v != ""
 }
 
-func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, frame map[string]any, streams *map[uint64]*cageGateStream, streamsMu *sync.Mutex, streamSeq *atomic.Uint64, writeJSON func([]byte) error, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA) {
+func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, estate *cageGateExecState, frame map[string]any, streams *map[uint64]*cageGateStream, streamsMu *sync.Mutex, streamSeq *atomic.Uint64, writeJSON func([]byte) error, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA) {
 	host := ""
 	reply := func(m map[string]any) {
 		if ec, ok := m["error_code"].(string); ok && ec != "" {
@@ -2524,6 +2568,11 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519
 	port := int(portF)
 	if port == 0 {
 		port = 443
+	}
+	if msg := cageKillSwitchHit(wrapper); msg != "" {
+		fmt.Fprintf(os.Stderr, "cage-gate %s connect\n", msg)
+		reply(map[string]any{"error_code": "LC-E006", "message": msg})
+		return
 	}
 	// CONNECT is TLS by construction: match https/empty-scheme
 	// entries only (an http entry never matches a CONNECT).
@@ -2615,6 +2664,7 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519
 		// (relay emits its own deny receipts on failure paths via
 		// replyStream; success here = tunneled to upstream).
 		fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=- mitm=true\n", host)
+		estate.receipts.append("http.decision", map[string]any{"host": host, "outcome": "allow", "code": "-", "mitm": true})
 		return
 	}
 	// Blind tunnel: dial pinned, forward peeked bytes, relay.
@@ -2629,6 +2679,7 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519
 		return
 	}
 	fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=-\n", host)
+	estate.receipts.append("http.decision", map[string]any{"host": host, "outcome": "allow", "code": "-"})
 	cageGateRelayBlind(st, up, writeSealed, replyStream)
 }
 
@@ -3478,4 +3529,74 @@ func cageURLPort(u *url.URL) int {
 		return 80
 	}
 	return 443
+}
+
+// --- gate receipt chain (§7/§20.15: gate-signed, hash-chained) ----------------
+
+type cageGateReceipts struct {
+	f    *os.File
+	priv ed25519.PrivateKey
+	mu   sync.Mutex
+	prev string
+	seq  int
+}
+
+func (r *cageGateReceipts) append(kind string, fields map[string]any) {
+	if r == nil || r.f == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry := map[string]any{"seq": r.seq, "ts": time.Now().Unix(), "kind": kind, "fields": fields, "prev": r.prev}
+	canon, _ := json.Marshal(entry)
+	sig := ed25519.Sign(r.priv, canon)
+	entry["sig"] = hex.EncodeToString(sig)
+	line, _ := json.Marshal(entry)
+	if _, err := r.f.Write(append(line, '\n')); err != nil {
+		fmt.Fprintf(os.Stderr, "cage-gate receipt write: %v\n", err)
+		return
+	}
+	_ = r.f.Sync()
+	r.prev = entry["sig"].(string)
+	r.seq++
+}
+
+// cageAnchorLogHead finds the cage.start entry MAC in the
+// supervisor log (anchoring target for the gate countersignature).
+func cageAnchorLogHead(supLogPath string) string {
+	data, err := os.ReadFile(supLogPath)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" {
+			continue
+		}
+		var e map[string]any
+		if json.Unmarshal([]byte(line), &e) != nil {
+			continue
+		}
+		if e["kind"] == "cage.start" {
+			if mac, ok := e["mac"].(string); ok {
+				return mac
+			}
+		}
+	}
+	return ""
+}
+
+// cageKillSwitchHit mirrors the mcp.go kill-switch gate: any hit
+// or unreadable state denies (LC-E006), empty when inactive.
+func cageKillSwitchHit(wrapper *MCPWrapper) string {
+	if wrapper.config.KillSwitches == nil {
+		return ""
+	}
+	rec, hit, kerr := wrapper.config.KillSwitches.Check(wrapper.chainAgentIDs(), wrapper.config.MandateDigest)
+	switch {
+	case kerr != nil:
+		return fmt.Sprintf("LC-E006 kill switch state unreadable/corrupt: %v", kerr)
+	case hit:
+		return fmt.Sprintf("LC-E006 kill switch active scope=%s receipt=%s", rec.Scope, rec.ReceiptID)
+	}
+	return ""
 }

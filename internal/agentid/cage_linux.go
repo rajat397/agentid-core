@@ -15,10 +15,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -301,7 +304,118 @@ func cageSelectRung(spec CageSpec, forced bool) (string, error) {
 	return "r3", nil
 }
 
+// cageSupLog is the supervisor-attested append-only log (§20.11-N5
+// receipt rule): HMAC-chained entries, fsync per entry. The gate
+// anchors cage.start by referencing the entry MAC in its signed
+// receipt chain; without gate contact entries stay
+// supervisor_attested forever (labelled, never upgraded).
+type cageSupLog struct {
+	f    *os.File
+	path string
+	key  []byte
+	mu   sync.Mutex
+	prev string
+	seq  int
+}
+
+func (l *cageSupLog) append(kind string, fields map[string]any) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entry := map[string]any{"seq": l.seq, "ts": time.Now().Unix(), "kind": kind, "fields": fields, "prev": l.prev}
+	canon, _ := json.Marshal(entry)
+	mac := hmac.New(sha256.New, l.key)
+	mac.Write(canon)
+	entry["mac"] = hex.EncodeToString(mac.Sum(nil))
+	line, _ := json.Marshal(entry)
+	if _, err := l.f.Write(append(line, '\n')); err != nil {
+		return err
+	}
+	if err := l.f.Sync(); err != nil {
+		return err
+	}
+	l.prev = entry["mac"].(string)
+	l.seq++
+	return nil
+}
+
+type cageRunEnv struct {
+	runDir string
+	cageID string
+	master []byte
+	supLog *cageSupLog
+}
+
 func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
+	// Per-run directory: persisted under ReceiptDir when set,
+	// otherwise a temp dir removed at return.
+	runDir := ""
+	removeRunDir := false
+	if spec.ReceiptDir != "" {
+		if err := os.MkdirAll(spec.ReceiptDir, 0o700); err != nil {
+			return 0, &CageError{"CG-E108", fmt.Sprintf("receipt dir: %v", err)}
+		}
+		d, err := os.MkdirTemp(spec.ReceiptDir, "cage-*")
+		if err != nil {
+			return 0, &CageError{"CG-E108", fmt.Sprintf("run dir: %v", err)}
+		}
+		runDir = d
+	} else {
+		d, err := os.MkdirTemp("", "agentid-cage-*")
+		if err != nil {
+			return 0, &CageError{"CG-E108", fmt.Sprintf("run dir: %v", err)}
+		}
+		runDir = d
+		removeRunDir = true
+	}
+	if removeRunDir {
+		defer os.RemoveAll(runDir)
+	}
+	cageID := ""
+	if spec.Gate != nil && spec.Gate.CageID != "" {
+		cageID = spec.Gate.CageID
+	} else {
+		b := make([]byte, 16)
+		_, _ = rand.Read(b)
+		cageID = hex.EncodeToString(b)
+	}
+	if spec.Gate != nil {
+		spec.Gate.CageID = cageID
+	}
+	master := make([]byte, 32)
+	_, _ = rand.Read(master)
+	defer clear(master)
+	logKey, err := hkdf.Key(sha256.New, master, []byte(cageID), "cage-log", 32)
+	if err != nil {
+		return 0, &CageError{"CG-E108", fmt.Sprintf("log key derive: %v", err)}
+	}
+	logPath := filepath.Join(runDir, "supervisor.log")
+	lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, &CageError{"CG-E108", fmt.Sprintf("supervisor log: %v", err)}
+	}
+	supLog := &cageSupLog{f: lf, path: logPath, key: logKey}
+	defer lf.Close()
+	env := &cageRunEnv{runDir: runDir, cageID: cageID, master: master, supLog: supLog}
+	code, err := runCageInner(ctx, spec, env)
+	outcome := "agent_exit"
+	if err != nil {
+		var ce *CageError
+		if errors.As(err, &ce) && ce.Code == "CG-E110" {
+			outcome = "gate_death"
+		} else if errors.As(err, &ce) {
+			outcome = "refused"
+			_ = supLog.append("probe_fail", map[string]any{"code": ce.Code, "msg": ce.Msg})
+		} else if ctx.Err() != nil {
+			outcome = "cancelled"
+		} else {
+			outcome = "error"
+		}
+	}
+	_ = supLog.append("cage.session_end", map[string]any{"outcome": outcome, "exit_code": code})
+	return code, err
+}
+
+func runCageInner(ctx context.Context, spec CageSpec, runEnv *cageRunEnv) (int, error) {
 	if len(spec.AgentArgv) == 0 {
 		return 0, &CageError{"CG-E108", "agent argv empty"}
 	}
@@ -366,6 +480,9 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	if forced {
 		rungLine = "CAGE_PROBE_FORCED P4\n" + rungLine
 	}
+	if err := runEnv.supLog.append("cage.start", map[string]any{"rung": rung, "workspace": wsAbs, "cage_id": runEnv.cageID}); err != nil {
+		return 0, &CageError{"CG-E108", fmt.Sprintf("supervisor log cage.start: %v", err)}
+	}
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		return 0, &CageError{"CG-E108", fmt.Sprintf("pipe: %v", err)}
@@ -405,26 +522,20 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		if derr != nil || len(mdBytes) != 32 {
 			return 0, &CageError{"CG-E108", "gate mandate digest must be 64 hex chars"}
 		}
-		cageID := spec.Gate.CageID
-		if cageID == "" {
-			b := make([]byte, 16)
-			_, _ = rand.Read(b)
-			cageID = hex.EncodeToString(b)
-			spec.Gate.CageID = cageID
-		}
+		cageID := runEnv.cageID
 		gateRuntimeDir, err := os.MkdirTemp("", "agentid-cage-gate-*")
 		if err != nil {
 			return 0, &CageError{"CG-E109", fmt.Sprintf("gate runtime dir: %v", err)}
 		}
 		defer os.RemoveAll(gateRuntimeDir)
-		master := make([]byte, 32)
-		_, _ = rand.Read(master)
-		kClient, err := hkdf.Key(sha256.New, master, []byte(cageID), "cage-client", 32)
-		clear(master) // supervisor-only; never forwarded (§20.14)
+		kClient, err := hkdf.Key(sha256.New, runEnv.master, []byte(cageID), "cage-client", 32)
 		if err != nil {
 			return 0, &CageError{"CG-E109", fmt.Sprintf("key derivation: %v", err)}
 		}
 		gatePub, gatePriv, err := ed25519.GenerateKey(rand.Reader)
+		if pubDER, perr := x509.MarshalPKIXPublicKey(gatePub); perr == nil {
+			_ = os.WriteFile(filepath.Join(runEnv.runDir, "gate.pub"), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}), 0o644)
+		}
 		if err != nil {
 			return 0, &CageError{"CG-E109", fmt.Sprintf("gate keygen: %v", err)}
 		}
@@ -453,6 +564,8 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 			}
 		}
 		gateCfg := cageGateConfig{
+			ReceiptsPath:      filepath.Join(runEnv.runDir, "gate-receipts.jsonl"),
+			SupervisorLogPath: runEnv.supLog.path,
 			SocketPath:        filepath.Join(gateRuntimeDir, "gate.sock"),
 			CAPath:            gateCAPathFor(spec.Gate.Egress, gateRuntimeDir),
 			Egress:            spec.Gate.Egress,
@@ -502,12 +615,7 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 			hostEnv: cageHostEnv(spec), envAllow: spec.EnvAllow,
 			seen: map[string]bool{}, ackWaiters: map[uint64]chan struct{}{},
 		}
-		lf, lerr := os.OpenFile(filepath.Join(gateRuntimeDir, "supervisor.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		if lerr != nil {
-			return 0, &CageError{"CG-E108", fmt.Sprintf("nonce log open: %v", lerr)}
-		}
-		deps.nonceLog = lf
-		defer lf.Close()
+		deps.supLog = runEnv.supLog
 		go func() {
 			for {
 				pkt, _, err := cageControlReadPacket(gateCtl)

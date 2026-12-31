@@ -589,7 +589,7 @@ func TestCageExecNonceLogFailureRefuses(t *testing.T) {
 	deps := &cageExecDeps{
 		ctl: ctlSrv, pub: pub, workspace: t.TempDir(), cageID: "cage-nonce-test",
 		seen: map[string]bool{}, ackWaiters: map[uint64]chan struct{}{},
-		nonceLog: lf,
+		supLog: &cageSupLog{f: lf, key: []byte("test-log-key"), prev: ""},
 	}
 	nonce := make([]byte, 16)
 	_, _ = rand.Read(nonce)

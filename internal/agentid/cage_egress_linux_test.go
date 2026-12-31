@@ -891,7 +891,7 @@ func TestCageEgressBrokerInjection(t *testing.T) {
 	frame := map[string]any{"channel": "http.request", "req_id": 1,
 		"head_b64": base64.StdEncoding.EncodeToString([]byte(head)), "body_b64": ""}
 	var captured []byte
-	cageGateHandleHTTPRequest(cfg, wrapper, priv, frame, func(b []byte) error {
+	cageGateHandleHTTPRequest(cfg, wrapper, priv, nil, frame, func(b []byte) error {
 		captured = b
 		return nil
 	})

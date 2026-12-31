@@ -388,6 +388,8 @@ declared, not per-call enforced context today).
   fd close-all (non-CLOEXEC inherited only), /run+propagation,
   masked-creds distinguishing falsifier, symlink escape, limits
   seam P4. Next: S2 review -> S3 gate socket + mcp.forward.
+- S6 DONE (pending adversarial): receipts chain + anchoring,
+  killswitch denies, kill-9 collapse falsifier.
 - S5 DONE (pending adversarial): egress proxy complete
   (buffered + CONNECT blind/MITM, resolve-pin-block, inject,
   DPoP, SNI peek). Next: S5 review -> S6 receipts + kill.

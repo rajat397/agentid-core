@@ -282,7 +282,15 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   library-configured (CageGateSpec.ExecAllow);
   CLI mandate-file binding lands with S7. Egress is S5.
   Exec receipts (shape entries) land with S6 supervisor.log
-  anchoring; S4 emits coded results only. Cage S5 shipped
+  anchoring; S4 emits coded results only. Cage S6 shipped
+  2026-12-31: supervisor-attested supervisor.log
+  (HMAC-chained, fsync per entry; cage.start anchored by
+  gate-signed receipt chain in gate-receipts.jsonl, gate.pub
+  published per run), exec/http decision receipts,
+  session_end records, killswitch LC-E006 denies exec+http,
+  supervisor kill-9 tree-collapse falsifier (pdeathsig chain
+  + pidns invariant). Receipts persist under --receipt-dir
+  (CLI default user cache); temp runs delete theirs. Cage S5 shipped
   2026-12-31: egress-shim (loopback proxy: CONNECT tunnels +
   buffered absolute-form), gate resolve-at-gate pinning +
   private-range block (CG-E401), reputation pre-check,

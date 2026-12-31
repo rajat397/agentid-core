@@ -112,6 +112,10 @@ type CageSpec struct {
 	// modes. Empty means os.Executable(). Tests point it at the
 	// test binary (auto-detected via the .test suffix).
 	BinPath string
+	// ReceiptDir, when set, receives per-run supervisor.log +
+	// gate-receipts.jsonl under a fresh cage-* subdirectory
+	// (persisted). Empty = temp run dir removed at return.
+	ReceiptDir string
 	// Cwd, when set, is the agent's in-cage working directory
 	// (supervisor-validated under Workspace; empty = Workspace).
 	Cwd string
@@ -455,6 +459,7 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 	limitsBackend := fs.String("limits-backend", "", "limits rung: auto|r2 (systemd-run)|r3 (RLIMIT_NPROC)")
 	gateConfig := fs.String("gate-config", "", "gate wrapper config file (enables gate socket + mcp.forward)")
 	gateDigest := fs.String("mandate-digest", "", "hex SHA-256 mandate digest for gate handshake (required with --gate-config)")
+	receiptDirFlag := fs.String("receipt-dir", "", "persist supervisor.log + gate receipts here (default: user cache agentid/cages)")
 	var execAllow cageStringListFlag
 	fs.Var(&execAllow, "allow-exec", "additional absolute binary path granted EXECUTE (repeatable)")
 	timeoutSec := fs.Int("timeout", 1800, "supervisor wall-clock timeout in seconds (default 30m, §20.4)")
@@ -499,7 +504,14 @@ func CageCLI(args []string, stdout, stderr io.Writer) int {
 	if *gateConfig != "" {
 		gateSpec = &CageGateSpec{ConfigPath: *gateConfig, MandateDigest: *gateDigest}
 	}
+	receiptDir := *receiptDirFlag
+	if receiptDir == "" {
+		if cache, cerr := os.UserCacheDir(); cerr == nil {
+			receiptDir = filepath.Join(cache, "agentid", "cages")
+		}
+	}
 	code, err := RunCage(ctx, CageSpec{
+		ReceiptDir:     receiptDir,
 		Gate:           gateSpec,
 		Workspace:      workspace,
 		AgentArgv:      argv,
