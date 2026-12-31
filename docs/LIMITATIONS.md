@@ -230,7 +230,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   agents lose memfd_create in Phase 1).
   Round-3 review fixes: resolved-workspace guard, fail-closed
   fd sweep, unified drain; round-4 alias/drain/selfcheck
-  falsifiers landed.
+  falsifiers landed; MaskPaths symlink-resolved before
+  marshaling, MaskHome override added for mask tests.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

@@ -1163,6 +1163,8 @@ The base text's "shell becomes exec service" (§1.3/§19) is
   frozen list lands in the S1 ruleset table),
   and every binary named in the mandate's exec allowlist. All other
   paths get no EXECUTE right → direct `execve` fails `EACCES`.
+  (S1 interim, S2-exit closes: EXECUTE layer-wide via `/` rule
+  until the allowlist below lands — §20.10 errata.)
   Rules are applied pre-exec irreversible (fds opened before restriction are
   unrestricted by Landlock semantics — supervisor opens nothing for
   the agent before restricting).

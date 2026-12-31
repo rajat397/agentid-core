@@ -584,7 +584,7 @@ func TestCageSmokeMaskAliasWorkspace(t *testing.T) {
 		spec.EnvAllow = append(spec.EnvAllow, "CAGE_TEST_MASKFILE")
 	})
 	if rep.MaskFileSize != 0 {
-		t.Fatalf("alias-workspace masked file size=%d, want 0 (resolved bind + mask; 11=alias evasion, -1=absent)", rep.MaskFileSize)
+		t.Fatalf("alias-workspace masked file size=%d, want 0 (resolved bind + mask; nonzero = alias evasion or absence)", rep.MaskFileSize)
 	}
 }
 

@@ -67,6 +67,10 @@ type CageSpec struct {
 	// MaskPaths are extra host paths overmounted empty in-cage
 	// (dirs tmpfs, files bound to /dev/null; absent paths skipped).
 	MaskPaths []string
+	// MaskHome overrides the home root for default mask expansion
+	// (empty = real $HOME). Tests use it to plant a distinguishing
+	// fake credential tree outside cover tmpfs mounts.
+	MaskHome string
 	// LimitsOptional opts OUT of the fail-closed limits default:
 	// zero value (false) means limits are REQUIRED and a cage
 	// without an available rung refuses CG-E104 (§8 ladder,
@@ -203,12 +207,24 @@ func cageHostEnv(spec CageSpec) []string {
 // cageDefaultMasks expands the §4 credential mask list under the
 // operator home (dirs and files separated; existence rechecked
 // bootstrap-side, absent paths skipped).
-func cageDefaultMasks() (dirs, files []string) {
-	files = []string{"/etc/shadow", "/etc/gshadow"}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return nil, files
+func cageResolveMask(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
 	}
+	return p
+}
+
+func cageDefaultMasks(maskHome string) (dirs, files []string) {
+	files = []string{"/etc/shadow", "/etc/gshadow"}
+	home := maskHome
+	if home == "" {
+		h, err := os.UserHomeDir()
+		if err != nil || h == "" {
+			return nil, files
+		}
+		home = h
+	}
+	home = cageResolveMask(home)
 	dirs = []string{
 		filepath.Join(home, ".ssh"),
 		filepath.Join(home, ".aws"),
@@ -225,11 +241,12 @@ func cageDefaultMasks() (dirs, files []string) {
 }
 
 func cageSpecJSON(spec CageSpec) (string, error) {
-	dirs, files := cageDefaultMasks()
+	dirs, files := cageDefaultMasks(spec.MaskHome)
 	// Split operator MaskPaths by on-host type: dirs tmpfs-mask,
 	// files bind-empty. (All-dir treatment silently no-opped file
 	// masks outside cover mounts — S1 review finding.)
 	for _, p := range spec.MaskPaths {
+		p = cageResolveMask(p)
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			files = append(files, p)
 		} else {
