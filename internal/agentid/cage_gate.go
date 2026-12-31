@@ -73,6 +73,8 @@ type cageGateConfig struct {
 	WorkspacePath     string            `json:"workspace_path"`
 	ExecAllow         []CageExecEntry   `json:"exec_allow,omitempty"`
 	ResolverAddr      string            `json:"resolver_addr,omitempty"`
+	SupervisorDigest  string            `json:"supervisor_digest,omitempty"`
+	AllowAnyPeer      bool              `json:"allow_any_peer,omitempty"`
 	CAPath            string            `json:"ca_path,omitempty"`
 	Egress            []CageEgressEntry `json:"egress,omitempty"`
 }
@@ -470,6 +472,24 @@ func cageGateMain() int {
 		fmt.Fprintf(os.Stderr, "cage-gate CG-E108 mandate digest mismatch wrapper=%s handshake=%s\n", wd, cfg.MandateDigest)
 		return cageInfraExit
 	}
+	if cfg.SupervisorDigest != "" {
+		selfPath, serr := os.Executable()
+		if serr != nil {
+			fmt.Fprintf(os.Stderr, "cage-gate CG-E106 supervisor digest check: %v\n", serr)
+			return cageInfraExit
+		}
+		sb, serr := os.ReadFile(selfPath)
+		if serr != nil {
+			fmt.Fprintf(os.Stderr, "cage-gate CG-E106 supervisor digest read: %v\n", serr)
+			return cageInfraExit
+		}
+		sum := sha256.Sum256(sb)
+		if hex.EncodeToString(sum[:]) != cfg.SupervisorDigest {
+			_ = cageControlWritePacket(ctl, []byte("CG-E106 binary digest pair mismatch\n"), nil)
+			fmt.Fprintln(os.Stderr, "cage-gate CG-E106 binary digest pair mismatch")
+			return cageInfraExit
+		}
+	}
 	seed, err := hex.DecodeString(cfg.GateSignKeyHex)
 	if err != nil || len(seed) != ed25519.SeedSize {
 		fmt.Fprintf(os.Stderr, "cage-gate: bad sign key\n")
@@ -624,6 +644,26 @@ func cageGateServeExecFD(st *cageGateExecState, digest string, f *os.File, wrapp
 	}
 }
 
+// cagePeerIsShim reports whether host pid's cmdline identifies a
+// cage shim process (mcp-shim or egress-shim, production or test
+// entry form). CG-E203 enforcement (§20.15 pid-set): only shim
+// pids may open gate-socket conns; the agent itself never dials
+// (its road is stdio/fd plumbing), so any other peer is refused
+// before the hello is even read.
+func cagePeerIsShim(pid int) bool {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		return false
+	}
+	s := string(b)
+	for _, marker := range []string{"__cage-mcp-shim", "__cage-egress-shim", "TestCageMCPShimEntry", "TestCageEgressShimEntry"} {
+		if strings.Contains(s, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, kClient, mandateDigest []byte, st *cageGateExecState, ca *cageGateCA) {
 	defer conn.Close()
 	defer func() {
@@ -639,6 +679,11 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 			})
 			if ucred != nil {
 				fmt.Fprintf(os.Stderr, "cage-gate peer pid=%d uid=%d\n", ucred.Pid, ucred.Uid)
+				if !cfg.AllowAnyPeer && ucred.Pid > 0 && !cagePeerIsShim(int(ucred.Pid)) {
+					fmt.Fprintf(os.Stderr, "cage-gate CG-E203 unexpected peer pid=%d\n", ucred.Pid)
+					st.receipts.append("http.decision", map[string]any{"outcome": "deny", "code": "CG-E203", "cause": "unexpected_peer"})
+					return
+				}
 			}
 		}
 	}
@@ -1637,7 +1682,11 @@ func cageGateHandleExec(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.Pr
 			if ec == "" {
 				ec = "-"
 			}
-			st.receipts.append("exec.decision", map[string]any{"outcome": outcome, "code": ec, "effect": dec.EffectClass})
+			effect := dec.EffectClass
+			if effect == "" {
+				effect = "exec"
+			}
+			st.receipts.append("exec.decision", map[string]any{"outcome": outcome, "code": ec, "effect": effect})
 		}
 		ec, _ := m["error_code"].(string)
 		outcome := "allow"
@@ -2558,6 +2607,7 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519
 	reply := func(m map[string]any) {
 		if ec, ok := m["error_code"].(string); ok && ec != "" {
 			fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=deny code=%s\n", host, ec)
+			estate.receipts.append("http.decision", map[string]any{"host": host, "outcome": "deny", "code": ec})
 		}
 		m["channel"] = "http.connect"
 		if _, ok := m["req_id"]; !ok {
@@ -2614,6 +2664,7 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519
 		st.closeIn()
 		st.closeUp()
 		if code != "" {
+			estate.receipts.append("http.decision", map[string]any{"host": host, "outcome": "deny", "code": code})
 			_ = writeSealed(cageInnerRST, id, nil)
 			fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=deny code=%s\n", host, code)
 		}
@@ -3577,11 +3628,12 @@ func cageURLPort(u *url.URL) int {
 // --- gate receipt chain (§7/§20.15: gate-signed, hash-chained) ----------------
 
 type cageGateReceipts struct {
-	f    *os.File
-	priv ed25519.PrivateKey
-	mu   sync.Mutex
-	prev string
-	seq  int
+	f       *os.File
+	priv    ed25519.PrivateKey
+	mu      sync.Mutex
+	prev    string
+	seq     int
+	dropped int
 }
 
 func (r *cageGateReceipts) append(kind string, fields map[string]any) {
@@ -3590,13 +3642,21 @@ func (r *cageGateReceipts) append(kind string, fields map[string]any) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.dropped > 0 {
+		if fields == nil {
+			fields = map[string]any{}
+		}
+		fields["_dropped_before"] = r.dropped
+		r.dropped = 0
+	}
 	entry := map[string]any{"seq": r.seq, "ts": time.Now().Unix(), "kind": kind, "fields": fields, "prev": r.prev}
 	canon, _ := json.Marshal(entry)
 	sig := ed25519.Sign(r.priv, canon)
 	entry["sig"] = hex.EncodeToString(sig)
 	line, _ := json.Marshal(entry)
 	if _, err := r.f.Write(append(line, '\n')); err != nil {
-		fmt.Fprintf(os.Stderr, "cage-gate receipt write: %v\n", err)
+		r.dropped++
+		fmt.Fprintf(os.Stderr, "cage-gate receipt write: %v (dropped=%d)\n", err, r.dropped)
 		return
 	}
 	_ = r.f.Sync()
@@ -3647,14 +3707,18 @@ func cageKillSwitchHit(wrapper *MCPWrapper) string {
 // --- embedded stub launch channel (§6.3, fd 3) --------------------------------
 
 type cageEmbeddedSpec struct {
-	Workspace      string   `json:"workspace"`
-	Argv           []string `json:"argv"`
-	EnvAllow       []string `json:"env_allow,omitempty"`
-	HostEnv        []string `json:"host_env,omitempty"`
-	LimitsOptional bool     `json:"limits_optional,omitempty"`
-	ReceiptDir     string   `json:"receipt_dir,omitempty"`
-	GateConfig     string   `json:"gate_config,omitempty"`
-	MandateDigest  string   `json:"mandate_digest,omitempty"`
+	Workspace      string            `json:"workspace"`
+	Argv           []string          `json:"argv"`
+	EnvAllow       []string          `json:"env_allow,omitempty"`
+	HostEnv        []string          `json:"host_env,omitempty"`
+	LimitsOptional bool              `json:"limits_optional,omitempty"`
+	ReceiptDir     string            `json:"receipt_dir,omitempty"`
+	GateConfig     string            `json:"gate_config,omitempty"`
+	MandateDigest  string            `json:"mandate_digest,omitempty"`
+	ExecAllow      []CageExecEntry   `json:"exec_allow,omitempty"`
+	Egress         []CageEgressEntry `json:"egress,omitempty"`
+	LimitsBackend  string            `json:"limits_backend,omitempty"`
+	WorkspaceExec  bool              `json:"workspace_exec,omitempty"`
 }
 
 type cageEmbeddedResult struct {
@@ -3689,13 +3753,18 @@ func cageEmbeddedMain() int {
 		HostEnv:        espec.HostEnv,
 		EnvAllow:       espec.EnvAllow,
 		LimitsOptional: espec.LimitsOptional,
+		LimitsBackend:  espec.LimitsBackend,
+		WorkspaceExec:  espec.WorkspaceExec,
 		ReceiptDir:     espec.ReceiptDir,
 		Stdin:          os.Stdin,
 		Stdout:         os.Stdout,
 		Stderr:         os.Stderr,
 	}
 	if espec.GateConfig != "" {
-		spec.Gate = &CageGateSpec{ConfigPath: espec.GateConfig, MandateDigest: espec.MandateDigest}
+		spec.Gate = &CageGateSpec{
+			ConfigPath: espec.GateConfig, MandateDigest: espec.MandateDigest,
+			ExecAllow: espec.ExecAllow, Egress: espec.Egress,
+		}
 	}
 	code, rerr := RunCage(context.Background(), spec)
 	res := cageEmbeddedResult{ExitCode: code}
@@ -3715,4 +3784,11 @@ func cageEmbeddedMain() int {
 		return cageInfraExit
 	}
 	return code
+}
+
+// cageProbeMain is the namespace-availability probe entry
+// (`__cage-probe`): reaching main under the probe cloneflags is
+// itself the proof (supervisor preflight, CG-E105).
+func cageProbeMain() int {
+	return 0
 }

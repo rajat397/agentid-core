@@ -112,6 +112,12 @@ type CageSpec struct {
 	// modes. Empty means os.Executable(). Tests point it at the
 	// test binary (auto-detected via the .test suffix).
 	BinPath string
+	// RequireCPU demands the CPU rung (R1 cpu.max via delegated
+	// cgroup); without a LimitsWaiver its absence refuses CG-E107.
+	RequireCPU bool
+	// LimitsWaiver, when non-empty, explicitly waives a ladder
+	// rung (recorded in the cage.start supervisor log entry).
+	LimitsWaiver string
 	// ReceiptDir, when set, receives per-run supervisor.log +
 	// gate-receipts.jsonl under a fresh cage-* subdirectory
 	// (persisted). Empty = temp run dir removed at return.

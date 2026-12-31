@@ -148,3 +148,37 @@ func TestCageLimitsLadderR2Backend(t *testing.T) {
 		t.Fatalf("agent did not run under r2: %v", serr)
 	}
 }
+
+func TestCageCPURungWaiver(t *testing.T) {
+	t.Setenv("AGENTID_CAGE_FORCE_PROBE_FAIL", "P4")
+	ws := t.TempDir()
+	_, err := RunCage(context.Background(), CageSpec{
+		Workspace:      ws,
+		AgentArgv:      []string{"/bin/sh", "-c", "printf x > SHOULD_NOT_EXIST"},
+		LimitsOptional: true,
+		RequireCPU:     true,
+	})
+	var ce *CageError
+	if !errors.As(err, &ce) || ce.Code != "CG-E107" {
+		t.Fatalf("err=%v want CG-E107 (CPU rung unavailable, no waiver)", err)
+	}
+	if _, serr := os.Stat(filepath.Join(ws, "SHOULD_NOT_EXIST")); !os.IsNotExist(serr) {
+		t.Fatalf("agent ran despite CG-E107 refusal")
+	}
+	// Waiver recorded + r3 rung proceeds.
+	ws2 := t.TempDir()
+	code, err := RunCage(context.Background(), CageSpec{
+		Workspace:      ws2,
+		AgentArgv:      []string{"/bin/sh", "-c", "printf x > RAN_OK"},
+		LimitsOptional: true,
+		RequireCPU:     true,
+		LimitsWaiver:   "test-waived-cpu",
+		ReceiptDir:     t.TempDir(),
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("waived run code=%d err=%v", code, err)
+	}
+	if _, serr := os.Stat(filepath.Join(ws2, "RAN_OK")); serr != nil {
+		t.Fatalf("waived agent did not run: %v", serr)
+	}
+}

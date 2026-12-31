@@ -20,6 +20,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -1071,5 +1072,60 @@ func TestCageParseClientHelloBounds(t *testing.T) {
 	// Truncated buffer: incomplete, no error (need more).
 	if _, _, complete, err := cageParseClientHelloSNI(good[:10]); complete || err != nil {
 		t.Fatalf("truncated hello: complete=%v err=%v, want incomplete no-error", complete, err)
+	}
+}
+
+func TestCagePeerEnforcementRejectsNonShim(t *testing.T) {
+	configPath := cageGateMintConfig(t)
+	dir := t.TempDir()
+	sockPath := filepath.Join(dir, "gate.sock")
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kClient := make([]byte, 32)
+	_, _ = rand.Read(kClient)
+	cfg := cageGateConfig{
+		SocketPath:        sockPath,
+		CageID:            "cage-peer-test",
+		MandateDigest:     cageGateTestDigest(),
+		ProtocolVersion:   1,
+		KClientHex:        hex.EncodeToString(kClient),
+		GateSignKeyHex:    hex.EncodeToString(priv.Seed()),
+		WrapperConfigPath: configPath,
+	}
+	var gateLog cageSyncBuffer
+	ctl, _, gateCmd, err := cageStartGate(os.Args[0], true, cfg, &gateLog)
+	if err != nil {
+		t.Fatalf("start gate: %v", err)
+	}
+	defer func() {
+		_ = cageControlWriteFrame(ctl, 0x01, []byte(`{"channel":"control.shutdown"}`), nil)
+		_ = gateCmd.Process.Kill()
+		_ = gateCmd.Wait()
+	}()
+	conn, err := net.Dial("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	// Even a well-formed hello must be refused pre-handshake for
+	// non-shim peers (CG-E203 unexpected_peer).
+	hello := map[string]any{"channel": "handshake", "client_hello": map[string]any{
+		"cage_id": "cage-peer-test", "mandate_digest": cageGateTestDigest(),
+		"protocol_version": 1, "nonce_c": strings.Repeat("ab", 16),
+	}}
+	hb, _ := json.Marshal(hello)
+	_ = cageWriteFrame(conn, 0x01, hb)
+	if _, _, err := cageReadFrame(conn); err == nil {
+		t.Fatal("non-shim peer handshake accepted, want CG-E203 close at accept")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for !strings.Contains(gateLog.String(), "CG-E203") {
+		if time.Now().After(deadline) {
+			t.Fatalf("gate log missing CG-E203:\n%s", gateLog.String())
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

@@ -239,8 +239,10 @@ gate (allowlist-only, signed tokens, sub-cage exec children);
 network goes through the egress proxy (gate-resolved DNS pinning,
 placeholder credential injection, DPoP). MCP calls route through
 the gate socket as before. Receipts are hash-chained and
-gate-anchored. Direct execve outside the allowlist fails; the
-agent has no outward road except the gate.
+gate-anchored. Direct execve outside the allowlist fails (the allowlisted
+dynamic loader can itself invoke readable binaries — a
+labelled residual in [docs/LIMITATIONS.md](docs/LIMITATIONS.md));
+the agent has no outward road except the gate.
 See [docs/vision/v2-cage-confinement.md](docs/vision/v2-cage-confinement.md)
 and [docs/architecture/cage-design.md](docs/architecture/cage-design.md).
 

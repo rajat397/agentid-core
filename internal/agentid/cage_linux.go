@@ -415,6 +415,24 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	return code, err
 }
 
+// cageProbeNamespaces runs the probe entry under the full
+// cloneflags word; any spawn failure classifies CG-E105
+// (namespace creation unavailable on this host).
+func cageProbeNamespaces(binPath string, testMode bool) string {
+	cmd := exec.Command(binPath, cageEntryArgs("__cage-probe", "TestCageProbeEntry", testMode)...)
+	cmd.Env = append(os.Environ(), "AGENTID_CAGE_PROBE=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWNET |
+			unix.CLONE_NEWIPC | unix.CLONE_NEWUTS | unix.CLONE_NEWCGROUP,
+		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+	}
+	if err := cmd.Run(); err != nil {
+		return "CG-E105"
+	}
+	return ""
+}
+
 func runCageInner(ctx context.Context, spec CageSpec, runEnv *cageRunEnv) (int, error) {
 	if len(spec.AgentArgv) == 0 {
 		return 0, &CageError{"CG-E108", "agent argv empty"}
@@ -454,6 +472,9 @@ func runCageInner(ctx context.Context, spec CageSpec, runEnv *cageRunEnv) (int, 
 	}
 	testMode := cageIsTestBinary(binPath)
 
+	if code := cageProbeNamespaces(binPath, testMode); code != "" {
+		return 0, &CageError{code, "namespace preflight probe failed (CG-E105 netns/userns unavailable)"}
+	}
 	execPaths, execSkip, err := cageExecAllowlist(spec, binPath)
 	if err != nil {
 		return 0, &CageError{"CG-E108", err.Error()}
@@ -464,6 +485,9 @@ func runCageInner(ctx context.Context, spec CageSpec, runEnv *cageRunEnv) (int, 
 		stderrW = os.Stderr
 	}
 	rung, rerr := cageSelectRung(spec, forced)
+	if rerr == nil && spec.RequireCPU && rung != "r1" && spec.LimitsWaiver == "" {
+		return 0, &CageError{"CG-E107", "CPU rung unavailable (r1 cgroup required) and no limits waiver"}
+	}
 	if rerr != nil {
 		if forced && !spec.suppressRunLine {
 			fmt.Fprintf(stderrW, "CAGE_PROBE_FORCED P4\n")
@@ -480,7 +504,11 @@ func runCageInner(ctx context.Context, spec CageSpec, runEnv *cageRunEnv) (int, 
 	if forced {
 		rungLine = "CAGE_PROBE_FORCED P4\n" + rungLine
 	}
-	if err := runEnv.supLog.append("cage.start", map[string]any{"rung": rung, "workspace": wsAbs, "cage_id": runEnv.cageID}); err != nil {
+	startFields := map[string]any{"rung": rung, "workspace": wsAbs, "cage_id": runEnv.cageID}
+	if spec.LimitsWaiver != "" {
+		startFields["limits_waiver"] = spec.LimitsWaiver
+	}
+	if err := runEnv.supLog.append("cage.start", startFields); err != nil {
 		return 0, &CageError{"CG-E108", fmt.Sprintf("supervisor log cage.start: %v", err)}
 	}
 	pr, pw, err := os.Pipe()
@@ -563,7 +591,13 @@ func runCageInner(ctx context.Context, spec CageSpec, runEnv *cageRunEnv) (int, 
 				}
 			}
 		}
+		binDigest := ""
+		if binBytes, rerr := os.ReadFile(binPath); rerr == nil {
+			sum := sha256.Sum256(binBytes)
+			binDigest = hex.EncodeToString(sum[:])
+		}
 		gateCfg := cageGateConfig{
+			SupervisorDigest:  binDigest,
 			ReceiptsPath:      filepath.Join(runEnv.runDir, "gate-receipts.jsonl"),
 			SupervisorLogPath: runEnv.supLog.path,
 			SocketPath:        filepath.Join(gateRuntimeDir, "gate.sock"),
@@ -586,6 +620,9 @@ func runCageInner(ctx context.Context, spec CageSpec, runEnv *cageRunEnv) (int, 
 		// writes to spec.Stderr raced and lost lines — measured).
 		ctl, _, gcmd, err := cageStartGate(binPath, testMode, gateCfg, pw)
 		if err != nil {
+			if strings.Contains(err.Error(), "CG-E106") {
+				return 0, &CageError{"CG-E106", fmt.Sprintf("gate start: %v", err)}
+			}
 			return 0, &CageError{"CG-E109", fmt.Sprintf("gate start: %v", err)}
 		}
 		gateCtl, gateCmd = ctl, gcmd

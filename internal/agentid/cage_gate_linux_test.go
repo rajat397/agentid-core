@@ -413,6 +413,7 @@ func TestCageHandshakeRejectsForeignCage(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := cageGateConfig{
+		AllowAnyPeer:      true, // test-process dials are not shim processes (enforcement falsified separately)
 		SocketPath:        sockPath,
 		CageID:            "cage-real",
 		MandateDigest:     cageGateTestDigest(),

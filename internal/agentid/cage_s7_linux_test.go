@@ -266,3 +266,61 @@ func TestCageCLICageSpecFile(t *testing.T) {
 		t.Fatalf("bogus cage-spec exit=%v out=%s, want exit 2", berr, badOut)
 	}
 }
+
+// Embedded stub with gate exec parity: spec-file fields reach the
+// gate (exec_allow + egress-shaped disposition through fd3).
+func TestCageEmbeddedStubGateParity(t *testing.T) {
+	configPath := cageGateMintConfig(t)
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostEnd := os.NewFile(uintptr(pair[0]), "host-end")
+	childEnd := os.NewFile(uintptr(pair[1]), "child-end")
+	defer hostEnd.Close()
+	ws := t.TempDir()
+	specJSON, _ := json.Marshal(cageEmbeddedSpec{
+		Workspace:      ws,
+		Argv:           []string{os.Args[0], "-test.run=^TestCageExecProbeEntry$", "-test.v=false"},
+		EnvAllow:       []string{"CAGE_EXEC_AGENT"},
+		HostEnv:        []string{"PATH=/usr/bin:/bin", "HOME=/home/rajat", "CAGE_EXEC_AGENT=1"},
+		LimitsOptional: true,
+		ReceiptDir:     t.TempDir(),
+		GateConfig:     configPath,
+		MandateDigest:  cageGateTestDigest(),
+		ExecAllow: []CageExecEntry{
+			{Binary: "/bin/sh", ArgvPrefix: []string{"/bin/sh", "-c", "printf EXEC-OK"}, EffectClass: "write", TimeoutS: 5},
+		},
+	})
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCageEmbeddedEntry$", "-test.v=false")
+	cmd.Env = append(os.Environ(), "AGENTID_CAGE_EMBEDDED=1")
+	cmd.ExtraFiles = []*os.File{childEnd}
+	cmd.Stdout = &bytes.Buffer{}
+	var stderrBuf cageSyncBuffer
+	cmd.Stderr = &stderrBuf
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	childEnd.Close()
+	if _, err := hostEnd.Write(append(specJSON, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	hostEnd.SetReadDeadline(time.Now().Add(90 * time.Second))
+	line, err := bufio.NewReader(hostEnd).ReadString('\n')
+	if err != nil {
+		t.Fatalf("read embedded result: %v (stderr=%q)", err, stderrBuf.String())
+	}
+	var res cageEmbeddedResult
+	if err := json.Unmarshal([]byte(line), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("embedded result=%+v (stderr=%q)", res, stderrBuf.String())
+	}
+	if !strings.Contains(stderrBuf.String(), "RVhFQy1PSw==") { // EXEC-OK b64 in probe report
+		t.Fatalf("embedded exec probe did not run allowed exec (stderr=%q)", stderrBuf.String())
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("embedded wait: %v", err)
+	}
+}

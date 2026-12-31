@@ -8,3 +8,4 @@ func cageGateMain() int       { return cageInfraExit }
 func cageMCPShimMain() int    { return cageInfraExit }
 func cageEgressShimMain() int { return cageInfraExit }
 func cageEmbeddedMain() int   { return cageInfraExit }
+func cageProbeMain() int      { return cageInfraExit }

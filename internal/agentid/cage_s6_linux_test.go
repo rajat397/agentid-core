@@ -305,3 +305,36 @@ func TestCageKillSwitchDeniesChannels(t *testing.T) {
 		t.Fatalf("fleet kill switch msg=%q want LC-E006 active", msg)
 	}
 }
+
+func TestCageProbeEntry(t *testing.T) {
+	if os.Getenv("AGENTID_CAGE_PROBE") == "1" {
+		os.Exit(cageProbeMain())
+	}
+}
+
+func TestCageNamespaceProbeClassifies(t *testing.T) {
+	if code := cageProbeNamespaces("/nonexistent-cage-bin-xyz", false); code != "CG-E105" {
+		t.Fatalf("bogus bin probe code=%q want CG-E105", code)
+	}
+	if code := cageProbeNamespaces(os.Args[0], true); code != "" {
+		t.Fatalf("self probe code=%q want ok (host supports namespaces)", code)
+	}
+}
+
+func TestCageDigestPairMismatchIsCG_E106(t *testing.T) {
+	configPath := cageGateMintConfig(t)
+	cfg := cageGateConfig{
+		SocketPath:        filepath.Join(t.TempDir(), "gate.sock"),
+		CageID:            "cage-e106-test",
+		MandateDigest:     cageGateTestDigest(),
+		ProtocolVersion:   1,
+		KClientHex:        "00",
+		GateSignKeyHex:    "00",
+		WrapperConfigPath: configPath,
+		SupervisorDigest:  strings.Repeat("00", 32),
+	}
+	_, _, _, err := cageStartGate(os.Args[0], true, cfg, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "CG-E106") {
+		t.Fatalf("start err=%v want CG-E106 digest-pair refusal", err)
+	}
+}

@@ -375,7 +375,7 @@ declared, not per-call enforced context today).
   workspace source → /proc/self/fd staged binds. Q4 resolved:
   clone3 allowed (glibc pthread_create measured; design errata).
 - S2 DONE + re-review PASS (scoped; P3 residuals fixed round-4).
-- S3 DONE (pending adversarial): gate companion + handshake +
+- S3 DONE (rounds applied; final spot-checks in commits): gate companion + handshake +
   mcp.forward parity + foreign-cage rejection + cgofree build;
   CLI --gate-config/--mandate-digest. Next: S3 review -> S4
   exec service.
@@ -383,27 +383,27 @@ declared, not per-call enforced context today).
   in-agent forge falsifier, thread-self check, symlink guard,
   drain-before-close, --limits validation, EXECUTE-allowlist
   deferral recorded S2). Next: re-review, then S2 FS jail.
-- S1 re-review PASS (scoped). S2 DONE (pending adversarial):
+- S1 re-review PASS (scoped). S2 DONE (rounds applied; final spot-checks in commits):
   EXECUTE allowlist + loader enumeration, normative tables doc,
   fd close-all (non-CLOEXEC inherited only), /run+propagation,
   masked-creds distinguishing falsifier, symlink escape, limits
   seam P4. Next: S2 review -> S3 gate socket + mcp.forward.
-- S6 DONE (pending adversarial): receipts chain + anchoring,
+- S6 DONE (rounds applied; final spot-checks in commits): receipts chain + anchoring,
   killswitch denies, kill-9 collapse falsifier.
-- S7 DONE (pending adversarial): embedded stub fd3 channel,
+- S7 DONE (rounds applied; final spot-checks in commits): embedded stub fd3 channel,
   in-cage labelling refusal, CI-binding escape suite
   (synthetic/local), CLI --cage-spec mandate binding.
   Cage program S0-S7 implementation complete on this host;
   ephemeral-runner CI proof + pilot evidence remain owed
   (external-evidence class).
-- S5 DONE (pending adversarial): egress proxy complete
+- S5 DONE (rounds applied; final spot-checks in commits): egress proxy complete
   (buffered + CONNECT blind/MITM, resolve-pin-block, inject,
   DPoP, SNI peek). Next: S5 review -> S6 receipts + kill.
 - S2 DONE + re-review PASS (scoped). S3 DONE + spot re-review
   PASS (scoped; rounds 2-4 fixed).
 - S4 review fixes applied (req caps via json.Number, basename/
   tie/global matching, timeout taint join, tok.Argv binding,
-  covered-canonical identity). S4 DONE (pending re-review):
+  covered-canonical identity). S4 DONE (rounds applied; final spot-checks in commits):
   exec service end-to-end
   (gate decision, signed token, sub-cage spawn, timeout/cap,
   gate_access fd, taint join). Next: S4 review -> S5 egress.

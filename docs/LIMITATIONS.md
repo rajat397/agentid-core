@@ -302,8 +302,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   buffered absolute-form), gate resolve-at-gate pinning +
   private-range block (CG-E401), reputation pre-check,
   placeholder injection on exact (scheme,host,header) match
-  (secret via gate-process env InjectSecretEnv — broker
-  SecretForBinding swap deferred), DPoP proofs (gate-signed,
+  (broker SecretForBinding when the entry leases one,
+  else gate-process env InjectSecretEnv), DPoP proofs (gate-signed,
   jti unique per request), SNI peek state machine (fragmented
   reassembly, ECH/non-TLS/mismatch deny CG-E402), MITM
   injectHosts (per-cage CA, leaf per SNI host, cage-ca.pem
@@ -329,6 +329,13 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   Residual: supervisor gateDone peek + 200ms grace cannot
   fully exclude simultaneous gate/bootstrap exit ordering
   (started-marker mapping decides; microseconds window).
+  In-cage labelling refusal (CG-E108) can false-positive on
+  hardened rootless-container processes (seccomp+NNP+created
+  userns triple): legitimate in-container RunCage use must run
+  the embedded stub supervisor from outside the container.
+  Final-round fixes: CONNECT denial receipts in signed chain,
+  CG-E203 peer enforcement, CG-E105/E106/E107 preflight codes,
+  embedded exec/egress parity fields.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

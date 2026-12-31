@@ -52,6 +52,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	if args[0] == "__cage-embedded" {
 		return cageEmbeddedMain()
 	}
+	if args[0] == "__cage-probe" {
+		return cageProbeMain()
+	}
 	if handler, ok := EnterpriseCommand(args[0]); ok {
 		return handler(args[1:], stdout, stderr)
 	}
