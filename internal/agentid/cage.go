@@ -350,7 +350,7 @@ func cageFail(code, format string, args ...any) {
 // CageCLI implements `agentid cage run [flags] -- argv...`.
 func CageCLI(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "run" {
-		fmt.Fprintln(stderr, "usage: agentid cage run [--workspace DIR] [--limits required|optional] [--workspace-exec] [--timeout SECONDS] -- argv...")
+		fmt.Fprintln(stderr, "usage: agentid cage run [--workspace DIR] [--limits required|optional] [--limits-backend auto|r2|r3] [--workspace-exec] [--allow-exec PATH] [--timeout SECONDS] -- argv...")
 		return 2
 	}
 	fs := flag.NewFlagSet("cage run", flag.ContinueOnError)

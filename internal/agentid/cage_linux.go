@@ -180,7 +180,11 @@ func cageCloseInheritedFds(keep int) {
 // cageDelegatedCgroupWritable probes R1 faithfully: same
 // memory.max+pids.max writes the bootstrap join performs
 // (probe weaker than join caused false-r1 -> hard CG-E104
-// instead of falling through to r2, S2 review).
+// instead of falling through to r2, S2 review). Residual:
+// the cgroup.procs self-move the join also performs is NOT
+// probed (moving the supervisor process is not free); a
+// procs-only failure still hard-refuses CG-E104 at join —
+// fail-closed, accepted residual.
 func cageDelegatedCgroupWritable() bool {
 	base := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice", os.Getuid())
 	dir := filepath.Join(base, fmt.Sprintf("agentid-probe-%d", os.Getpid()))

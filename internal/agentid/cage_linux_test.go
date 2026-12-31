@@ -1000,6 +1000,16 @@ func TestCageExecAllowlistValidation(t *testing.T) {
 		if !loaderSkipped {
 			t.Fatalf("loader paths must be in skip-missing set: %v", skip)
 		}
+		// Operator entries are never skip-tolerant.
+		if _, skip2, err := cageExecAllowlist(CageSpec{AgentArgv: argv, ExecAllow: []string{"/bin/sh"}}); err != nil {
+			t.Fatal(err)
+		} else {
+			for _, p := range skip2 {
+				if p == "/usr/bin/dash" || p == "/bin/sh" {
+					t.Fatalf("operator entry %s must not be skip-tolerant: %v", p, skip2)
+				}
+			}
+		}
 	}
 	// Valid: agent + loader candidates resolved, no error.
 	paths, _, err := cageExecAllowlist(CageSpec{AgentArgv: argv, ExecAllow: []string{"/bin/sh"}})
@@ -1035,13 +1045,32 @@ func TestCageCLIAllowExec(t *testing.T) {
 	}
 }
 
-func TestCageSystemdProbeCached(t *testing.T) {
-	first := cageSystemdRunAvailable()
-	second := cageSystemdRunAvailable()
-	if first != second {
-		t.Fatalf("systemd probe cache inconsistent: first=%v second=%v (call-local Once bug)", first, second)
+func TestCageSystemdProbeEntry(t *testing.T) {
+	if os.Getenv("CAGE_SYSDBL") != "1" {
+		return
 	}
-	if !first {
+	fmt.Printf("P1=%v P2=%v\n", cageSystemdRunAvailable(), cageSystemdRunAvailable())
+	os.Exit(0)
+}
+
+// Fresh-subprocess falsifier: the Once cache bug (call-local ok)
+// made the SECOND call return false; in-process the Once is
+// already consumed by earlier tests so equality alone is vacuous.
+func TestCageSystemdProbeCached(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCageSystemdProbeEntry$", "-test.v=false")
+	cmd.Env = append(os.Environ(), "CAGE_SYSDBL=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("probe child: %v\n%s", err, out)
+	}
+	s := string(out)
+	if strings.Contains(s, "P1=true") && !strings.Contains(s, "P2=true") {
+		t.Fatalf("probe cache bug: first=true second=false in %q", s)
+	}
+	if strings.Contains(s, "P1=false") && strings.Contains(s, "P2=true") {
+		t.Fatalf("probe cache inconsistent: %q", s)
+	}
+	if strings.Contains(s, "P1=false") {
 		t.Skip("systemd-run unavailable on this host")
 	}
 }

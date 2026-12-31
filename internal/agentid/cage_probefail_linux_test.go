@@ -96,6 +96,33 @@ func TestCageLimitsLadderExplicitR3Label(t *testing.T) {
 	if !strings.Contains(stderr, "limits=required-explicit-r3") {
 		t.Fatalf("stderr missing required-explicit-r3 label:\n%s", stderr)
 	}
+	if _, serr := os.Stat(filepath.Join(ws, "RAN_OK")); serr != nil {
+		t.Fatalf("agent did not run under explicit r3: %v", serr)
+	}
+}
+
+// R2 attribution: agent nonzero exit under the r2 wrapper must
+// propagate as the agent code (started marker survived
+// systemd-run), NOT be misread as a wrapper failure.
+func TestCageLimitsLadderR2NonzeroAttribution(t *testing.T) {
+	if !cageSystemdRunAvailable() {
+		t.Skip("systemd-run unavailable on this host")
+	}
+	var stdout, stderr bytes.Buffer
+	code, err := RunCage(context.Background(), CageSpec{
+		Workspace:      t.TempDir(),
+		AgentArgv:      []string{"/bin/sh", "-c", "exit 7"},
+		LimitsOptional: true,
+		LimitsBackend:  "r2",
+		Stdout:         &stdout,
+		Stderr:         &stderr,
+	})
+	if err != nil {
+		t.Fatalf("err=%v, want nil with agent code 7 propagated (stderr=%q)", err, stderr.String())
+	}
+	if code != 7 {
+		t.Fatalf("code=%d, want 7 (agent exit propagated through r2 wrapper)", code)
+	}
 }
 
 // Forced r2 backend: labelled rung=r2 and the agent runs confined

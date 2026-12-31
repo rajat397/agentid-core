@@ -248,6 +248,8 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   implemented (R1 probe-faithful cgroup join, R2 executed-probe
   systemd-run scope, R3 RLIMIT_NPROC) with CAGE_RUN rung
   receipt; probe-fail seam is build-tagged (release ignores
+  env). Round-4 falsifiers: subprocess systemd-probe cache,
+  r2 nonzero attribution, explicit-r3 label + side-effect.
   env); fd exactness is measured-not-exact (Go-runtime anon
   fds allowed).
   Full §8 ladder implemented (R1 cgroup probe-faithful, R2
