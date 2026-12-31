@@ -973,14 +973,14 @@ func TestCageExecAllowlistValidation(t *testing.T) {
 		{"argv0 is dir", CageSpec{AgentArgv: []string{subdir}}},
 	}
 	for _, tc := range cases {
-		if _, _, err := cageExecAllowlist(tc.spec); err == nil {
+		if _, _, err := cageExecAllowlist(tc.spec, ""); err == nil {
 			t.Fatalf("%s: expected error, got nil", tc.name)
 		}
 	}
 	// FIFO entry is not a regular file (non-covered location).
 	fifo := filepath.Join(vdir, "fifo")
 	if err := unix.Mkfifo(fifo, 0o600); err == nil {
-		if _, _, err := cageExecAllowlist(CageSpec{AgentArgv: argv, ExecAllow: []string{fifo}}); err == nil {
+		if _, _, err := cageExecAllowlist(CageSpec{AgentArgv: argv, ExecAllow: []string{fifo}}, ""); err == nil {
 			t.Fatal("fifo entry: expected error, got nil")
 		}
 	}
@@ -988,7 +988,7 @@ func TestCageExecAllowlistValidation(t *testing.T) {
 	// operator entries: covered operator entries refuse outright
 	// (asserted above); skip-scoping: with no ExecAllow, loader
 	// paths are skip-tolerant and operator-style paths are not.
-	if _, skip, err := cageExecAllowlist(CageSpec{AgentArgv: argv}); err != nil {
+	if _, skip, err := cageExecAllowlist(CageSpec{AgentArgv: argv}, ""); err != nil {
 		t.Fatal(err)
 	} else {
 		loaderSkipped := false
@@ -1001,7 +1001,7 @@ func TestCageExecAllowlistValidation(t *testing.T) {
 			t.Fatalf("loader paths must be in skip-missing set: %v", skip)
 		}
 		// Operator entries are never skip-tolerant.
-		if _, skip2, err := cageExecAllowlist(CageSpec{AgentArgv: argv, ExecAllow: []string{"/bin/sh"}}); err != nil {
+		if _, skip2, err := cageExecAllowlist(CageSpec{AgentArgv: argv, ExecAllow: []string{"/bin/sh"}}, ""); err != nil {
 			t.Fatal(err)
 		} else {
 			for _, p := range skip2 {
@@ -1012,7 +1012,7 @@ func TestCageExecAllowlistValidation(t *testing.T) {
 		}
 	}
 	// Valid: agent + loader candidates resolved, no error.
-	paths, _, err := cageExecAllowlist(CageSpec{AgentArgv: argv, ExecAllow: []string{"/bin/sh"}})
+	paths, _, err := cageExecAllowlist(CageSpec{AgentArgv: argv, ExecAllow: []string{"/bin/sh"}}, "")
 	if err != nil {
 		t.Fatalf("valid allowlist: %v", err)
 	}

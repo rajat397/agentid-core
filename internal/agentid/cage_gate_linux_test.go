@@ -30,6 +30,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -141,6 +143,10 @@ func cageMCPProbeMain() int {
 			break
 		}
 		responses = append(responses, strings.TrimSpace(line))
+		if os.Getenv("CAGE_AGENT_SIGTERM") == "1" {
+			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+			time.Sleep(5 * time.Second)
+		}
 	}
 	js, _ := json.Marshal(responses)
 	fmt.Fprintf(os.Stderr, "CAGE_MCP_REPORT=%s\n", js)
@@ -169,10 +175,17 @@ func runCageGateProbe(t *testing.T) ([]map[string]any, string, string) {
 	// Patch the first tool's downstream to a local stub so the
 	// allowed tools/call exercises a REAL gated downstream call
 	// (receipted) identically on direct and cage paths.
+	var stubAuth atomic.Value // string
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stubAuth.Store(r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ticket_id":"T-1","status":"ok"}`))
 	}))
+	t.Cleanup(func() {
+		if v, _ := stubAuth.Load().(string); !strings.Contains(v, "test-token") {
+			t.Errorf("downstream stub Authorization = %q, want containing test-token (credential presentation broken)", v)
+		}
+	})
 	t.Cleanup(stub.Close)
 	t.Setenv("TRYIT_DOWNSTREAM_TOKEN", "test-token")
 	{
@@ -368,6 +381,25 @@ func TestCageMCPForwardRepeatStable(t *testing.T) {
 	}
 }
 
+// cageSyncBuffer is a mutex-guarded buffer for racing
+// gate-stderr writers vs test pollers.
+type cageSyncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *cageSyncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *cageSyncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
 func TestCageHandshakeRejectsForeignCage(t *testing.T) {
 	configPath := cageGateMintConfig(t)
 	dir := t.TempDir()
@@ -389,7 +421,7 @@ func TestCageHandshakeRejectsForeignCage(t *testing.T) {
 		GateSignKeyHex:    hex.EncodeToString(priv.Seed()),
 		WrapperConfigPath: configPath,
 	}
-	var gateLog bytes.Buffer
+	var gateLog cageSyncBuffer
 	ctl, _, gateCmd, err := cageStartGate(os.Args[0], true, cfg, &gateLog)
 	if err != nil {
 		t.Fatalf("start gate: %v", err)
@@ -521,6 +553,21 @@ func TestCageHandshakeRejectsForeignCage(t *testing.T) {
 	}
 	if _, closed := tryHandshake("cage-real", 1, false, true); !closed {
 		t.Fatal("tampered sealed frame: gate did not close connection")
+	}
+	// Version 1.9 (float): int-exact parse must reject CG-E202.
+	{
+		conn, err := net.Dial("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		rawHello := fmt.Sprintf(`{"channel":"handshake","client_hello":{"cage_id":"cage-real","mandate_digest":"%s","protocol_version":1.9,"nonce_c":"%s"}}`, cageGateTestDigest(), strings.Repeat("ab", 16))
+		_ = cageWriteFrame(conn, 0x01, []byte(rawHello))
+		typ, payload, err := cageReadFrame(conn)
+		if err != nil || typ != 0x01 || !strings.Contains(string(payload), "CG-E202") {
+			t.Fatalf("version 1.9: got typ=%d err=%v payload=%s, want CG-E202 refusal", typ, err, payload)
+		}
 	}
 	// Oversize: header advertising >cap length must close + CG-E201.
 	{
@@ -821,4 +868,39 @@ func TestCageGateMandateAnchoring(t *testing.T) {
 	_, _ = ctl.WriteString("SHUTDOWN\n")
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
+}
+
+// Signaled-agent simultaneous exit: agent dies by signal right
+// as the shim exits cleanly (stdin EOF). Pid1 must report the
+// AGENT's signal (128+15=143), never the shim's clean exit.
+func TestCageAgentSignaledExitAttribution(t *testing.T) {
+	configPath := cageGateMintConfig(t)
+	for i := 0; i < 3; i++ {
+		var stdout, stderr bytes.Buffer
+		spec := CageSpec{
+			Workspace: t.TempDir(),
+			AgentArgv: []string{os.Args[0], "-test.run=^TestCageMCPProbeEntry$", "-test.v=false"},
+			HostEnv: []string{
+				"PATH=/usr/bin:/bin",
+				"CAGE_MCP_AGENT=1",
+				"CAGE_AGENT_SIGTERM=1",
+			},
+			EnvAllow:       []string{"CAGE_MCP_AGENT", "CAGE_AGENT_SIGTERM"},
+			LimitsOptional: true,
+			Stdout:         &stdout,
+			Stderr:         &stderr,
+			Gate: &CageGateSpec{
+				ConfigPath:    configPath,
+				CageID:        "cage-sig-test",
+				MandateDigest: cageGateTestDigest(),
+			},
+		}
+		code, err := RunCage(context.Background(), spec)
+		if err != nil {
+			t.Fatalf("iter %d: err=%v (stderr=%q)", i, err, stderr.String())
+		}
+		if code != 143 {
+			t.Fatalf("iter %d: code=%d, want 143 (128+SIGTERM agent-attributed)", i, code)
+		}
+	}
 }

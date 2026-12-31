@@ -537,6 +537,7 @@ func cageMCPShimMain() int {
 	}
 	var ch map[string]any
 	if err := json.Unmarshal(payload, &ch); err != nil {
+		fmt.Fprintf(os.Stderr, "cage-mcp-shim: bad challenge JSON: %v\n", err)
 		return cageInfraExit
 	}
 	if code, _ := ch["error_code"].(string); code != "" {
@@ -555,6 +556,7 @@ func cageMCPShimMain() int {
 	nonceGHex, _ := gc["nonce_g"].(string)
 	nonceG, err := hex.DecodeString(nonceGHex)
 	if err != nil || len(nonceG) != 16 {
+		fmt.Fprintln(os.Stderr, "cage-mcp-shim: bad nonce_g in challenge")
 		return cageInfraExit
 	}
 	proof := cageClientProof(kClient, cfg.CageID, nonceC, nonceG, md)
@@ -569,6 +571,7 @@ func cageMCPShimMain() int {
 	}
 	var gp map[string]any
 	if err := json.Unmarshal(payload, &gp); err != nil {
+		fmt.Fprintf(os.Stderr, "cage-mcp-shim: bad gate_proof JSON: %v\n", err)
 		return cageInfraExit
 	}
 	if code, _ := gp["error_code"].(string); code != "" {
@@ -644,7 +647,11 @@ func cageMCPShimMain() int {
 			fmt.Fprintln(os.Stderr, "cage-mcp-shim: malformed sealed response frame")
 			return cageInfraExit
 		}
-		rpcResp, _ := respFrame["rpc"].(map[string]any)
+		rpcResp, ok := respFrame["rpc"].(map[string]any)
+		if !ok {
+			fmt.Fprintln(os.Stderr, "cage-mcp-shim: gate response missing rpc object")
+			return cageInfraExit
+		}
 		outLine, _ := json.Marshal(rpcResp)
 		if _, err := os.Stdout.Write(append(outLine, '\n')); err != nil {
 			return cageInfraExit
@@ -733,6 +740,12 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 	}
 	selfPath, err := os.Executable()
 	if err != nil {
+		cfgR.Close()
+		readyR.Close()
+		agentOutR.Close()
+		agentOutW.Close()
+		agentInR.Close()
+		agentInW.Close()
 		return nil, -1, err
 	}
 	testMode := os.Getenv(envCageTestMode) == "1"
@@ -745,6 +758,7 @@ func cageShimForkMCPShim(spec cageBootstrapSpec, agentCmd *exec.Cmd) (func(), in
 	if err := mcpCmd.Start(); err != nil {
 		cfgR.Close()
 		readyR.Close()
+		readyW.Close()
 		agentOutR.Close()
 		agentOutW.Close()
 		agentInR.Close()

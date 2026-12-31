@@ -350,6 +350,8 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	}
 	failR, failW, err := os.Pipe()
 	if err != nil {
+		pr.Close()
+		pw.Close()
 		return 0, &CageError{"CG-E108", fmt.Sprintf("pipe: %v", err)}
 	}
 	spawned := false
@@ -658,12 +660,18 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	case <-gateDone:
 		// Simultaneous-exit race: if bootstrap already exited,
 		// prefer its result (started-marker mapping decides).
+		// Bounded grace re-peek: Wait goroutine may lag the
+		// zombie becoming waitable by microseconds.
 		select {
 		case waitErr = <-waitCh:
-		default:
-			gateDied = true
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			waitErr = <-waitCh
+		case <-time.After(200 * time.Millisecond):
+			select {
+			case waitErr = <-waitCh:
+			default:
+				gateDied = true
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				waitErr = <-waitCh
+			}
 		}
 	case waitErr = <-waitCh:
 	}
@@ -1232,7 +1240,7 @@ func cageShimMain() int {
 			var aru syscall.Rusage
 			if apid, err := syscall.Wait4(agentPid, &aws, syscall.WNOHANG, &aru); err == nil && apid == agentPid {
 				if aws.Signaled() {
-					return 128 + int(ws.Signal())
+					return 128 + int(aws.Signal())
 				}
 				return aws.ExitStatus()
 			}

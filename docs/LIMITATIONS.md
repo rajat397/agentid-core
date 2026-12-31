@@ -265,7 +265,9 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   (HKDF salt=cage_id; derivation recorded in S2 tables
   errata), CG-E201/CG-E202 coded handshake refusals, gate/
   shim death detection (CG-E110). Exec/egress channels are
-  S4/S5, not shipped.
+  S4/S5, not shipped. Round-4: reap signal attribution,
+  grace re-peek, shim CG surfacing, subprocess cache +
+  r2-attribution falsifiers.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

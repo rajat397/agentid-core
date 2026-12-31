@@ -140,7 +140,7 @@ or `master:`
 | Key derivation (recorded) | S3 | K_client = HKDF-SHA256(master, salt=cage_id, info="cage-client", 32); session keys HKDF-SHA256(IKM=K_client‖nonce_c‖nonce_g, salt=cage_id, info="cage-session-c2g"/"cage-session-g2c", 32); master+kClient zeroized supervisor-side after distribution | code cage_linux.go/cage_gate.go |
 | Truncate exception | S3 | mcp.forward oversize RESPONSE: gate closes + CG-E201 (no truncate+flag; frozen truncate semantics apply to S5 http buffered channel) | — |
 | Gate conn cap | S3 | TestCageGateConnectionCap (8 concurrent, excess closed at accept) | — |
-| Stage socket residual | S3 | /run/agentid/.gate-stage bind remains agent-dialable (same trust domain, 0600 dir); stale bind after gate death dials refused (fail-closed) | — |
+| Stage socket residual | S3 | /run/agentid/.gate-stage bind remains agent-dialable (same trust domain; /run/agentid dir 0755, stage/socket files 0600); stale bind after gate death dials refused (fail-closed) | — |
 | §3.2 mcp.forward parity + receipts | S3 | TestCageMCPForwardVerdictParity (deep: id/code/tools/receipt + downstream stub) | mint-dev config |
 | §20.14 sealed memfd | S3 | TestCageSealedMemfd | — |
 | §3.5/§9 CG-E110 death detection | S3 | TestCageGateDeathDetected, TestCageShimDeathDetected | gate/shim kill seams |
