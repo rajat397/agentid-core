@@ -515,6 +515,11 @@ func cageGateMain() int {
 			case connSem <- struct{}{}:
 				go func(c net.Conn) {
 					defer func() { <-connSem }()
+					defer func() {
+						if r := recover(); r != nil {
+							fmt.Fprintf(os.Stderr, "cage-gate CG-E402 conn handler panic recovered: %v\n", r)
+						}
+					}()
 					cageGateServeConn(c, cfg, wrapper, priv, kClient, md, st, ca)
 				}(conn)
 			default:
@@ -810,10 +815,24 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 			cageGateHandleExec(cfg, wrapper, priv, st, frame, writeJSON)
 			continue
 		case "http.request":
-			go cageGateHandleHTTPRequest(cfg, wrapper, priv, frame, writeJSON)
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						fmt.Fprintf(os.Stderr, "cage-gate CG-E402 http handler panic recovered: %v\n", r)
+					}
+				}()
+				cageGateHandleHTTPRequest(cfg, wrapper, priv, frame, writeJSON)
+			}()
 			continue
 		case "http.connect":
-			go cageGateHandleConnect(cfg, wrapper, priv, frame, &streams, &streamsMu, &streamSeq, writeJSON, writeSealed, ca)
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						fmt.Fprintf(os.Stderr, "cage-gate CG-E402 connect handler panic recovered: %v\n", r)
+					}
+				}()
+				cageGateHandleConnect(cfg, wrapper, priv, frame, &streams, &streamsMu, &streamSeq, writeJSON, writeSealed, ca)
+			}()
 			continue
 		case "mcp.forward":
 			if !cageExactKeys(frame, "channel", "req_id", "rpc") {
@@ -2186,6 +2205,8 @@ func (s *cageGateStream) setUp(c net.Conn) {
 type cageStreamAdapter struct {
 	st        *cageGateStream
 	writeData func([]byte) error
+	writeFIN  func() error
+	finOnce   sync.Once
 	rbuf      []byte
 	deadline  time.Time
 }
@@ -2224,7 +2245,12 @@ func (a *cageStreamAdapter) Write(p []byte) (int, error) {
 }
 
 func (a *cageStreamAdapter) Close() error {
-	return nil // FIN sent by relay teardown (replyStream)
+	a.finOnce.Do(func() {
+		if a.writeFIN != nil {
+			_ = a.writeFIN()
+		}
+	})
+	return nil
 }
 
 func (a *cageStreamAdapter) LocalAddr() net.Addr  { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
@@ -2484,8 +2510,6 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519
 	reply := func(m map[string]any) {
 		if ec, ok := m["error_code"].(string); ok && ec != "" {
 			fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=deny code=%s\n", host, ec)
-		} else if m["stream_open"] == true {
-			fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=-\n", host)
 		}
 		m["channel"] = "http.connect"
 		if _, ok := m["req_id"]; !ok {
@@ -2538,6 +2562,7 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519
 		st.closeUp()
 		if code != "" {
 			_ = writeSealed(cageInnerRST, id, nil)
+			fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=deny code=%s\n", host, code)
 		}
 	}
 	reply(map[string]any{"stream_open": true, "stream_id": id})
@@ -2586,6 +2611,10 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519
 	}
 	if entry.InjectHost {
 		cageGateMITMRelay(st, cfg, wrapper, priv, *entry, ip, port, peeked, writeSealed, ca, replyStream)
+		// Allow receipt only after MITM bind+handshake path ran
+		// (relay emits its own deny receipts on failure paths via
+		// replyStream; success here = tunneled to upstream).
+		fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=- mitm=true\n", host)
 		return
 	}
 	// Blind tunnel: dial pinned, forward peeked bytes, relay.
@@ -2599,6 +2628,7 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519
 		replyStream("CG-E402")
 		return
 	}
+	fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=-\n", host)
 	cageGateRelayBlind(st, up, writeSealed, replyStream)
 }
 
@@ -2652,6 +2682,8 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapp
 	}
 	adapter := &cageStreamAdapter{st: st, rbuf: peeked, writeData: func(b []byte) error {
 		return writeSealed(cageInnerData, st.id, b)
+	}, writeFIN: func() error {
+		return writeSealed(cageInnerFIN, st.id, nil)
 	}}
 	tlsConn := tls.Server(adapter, &tls.Config{
 		Certificates: []tls.Certificate{leaf},
@@ -2687,6 +2719,11 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapp
 	// Upstream -> client pump (responses encrypt via tlsConn).
 	pumpDone := make(chan struct{})
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				fmt.Fprintf(os.Stderr, "cage-gate CG-E402 mitm pump panic recovered: %v\n", r)
+			}
+		}()
 		defer close(pumpDone)
 		_, _ = io.Copy(tlsConn, upTLS)
 		_ = tlsConn.CloseWrite()
@@ -2712,7 +2749,7 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapp
 			return
 		}
 		if entry.InjectHeader != "" {
-			headStr = cageInjectHeaderLine(headStr, entry)
+			headStr = cageInjectHeaderLine(headStr, entry, wrapper)
 		}
 		if entry.DPoP {
 			headStr = cageInsertDPoPLine(headStr, priv, entry, parsed)
@@ -2774,23 +2811,12 @@ func cageReadMITMHead(br *bufio.Reader) (string, cageRawHeadParsed, error) {
 
 // cageInsertDPoPLine appends a DPoP header before the blank line.
 func cageInsertDPoPLine(head string, priv ed25519.PrivateKey, entry CageEgressEntry, parsed cageRawHeadParsed) string {
+	// ath binds the POST-injection Authorization value: re-read
+	// it from the injected head lines.
 	authTok := ""
-	for _, kv := range parsed.Headers {
-		if strings.EqualFold(kv[0], "Authorization") {
-			authTok = kv[1]
-		}
-	}
-	// Post-injection token value for ath when Authorization was
-	// the injected header.
-	if entry.InjectHeader != "" && strings.EqualFold(entry.InjectHeader, "Authorization") {
-		if secret := os.Getenv(entry.InjectSecretEnv); secret != "" {
-			if matched, schemePfx := cageMatchPlaceholder(authTok, entry.InjectPlaceholder); matched {
-				if schemePfx != "" {
-					authTok = schemePfx + " " + secret
-				} else {
-					authTok = secret
-				}
-			}
+	for _, ln := range strings.Split(head, "\n") {
+		if strings.HasPrefix(strings.ToLower(ln), "authorization:") {
+			authTok = strings.TrimSpace(ln[strings.Index(ln, ":")+1:])
 		}
 	}
 	proof := cageDPoPProof(priv, parsed.Method, "https://"+entry.Host+parsed.Target, authTok)
@@ -2841,12 +2867,9 @@ func cageRelayChunkedRaw(br *bufio.Reader, w io.Writer) error {
 
 // cageInjectHeaderLine replaces the placeholder value on the
 // named header line inside a raw HTTP head (MITM path).
-func cageInjectHeaderLine(head string, entry CageEgressEntry) string {
-	secret := os.Getenv(entry.InjectSecretEnv)
-	if secret == "" {
-		if strings.Contains(head, entry.InjectPlaceholder) {
-			fmt.Fprintf(os.Stderr, "cage-gate credential.injection_miss host=%s reason=no-secret-env\n", entry.Host)
-		}
+func cageInjectHeaderLine(head string, entry CageEgressEntry, wrapper *MCPWrapper) string {
+	secret, ok := cageResolveInjectSecret(wrapper, entry)
+	if !ok {
 		return head
 	}
 	lines := strings.SplitAfter(head, "\n")
@@ -3112,6 +3135,20 @@ func cageEgressConnect(st *cageEgressShimState, conn net.Conn, br *bufio.Reader,
 		}
 		if err != nil {
 			_ = st.writeInner(cageInnerFIN, streamID)
+			// Half-close drain: gate may still be sending response
+			// bytes for this stream; wait (bounded) for its FIN/RST
+			// removal before the deferred conn.Close destroys the
+			// read side.
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				st.mu.Lock()
+				_, alive := st.streams[streamID]
+				st.mu.Unlock()
+				if !alive {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
 			return false
 		}
 	}
@@ -3228,11 +3265,13 @@ func cageEgressBuffered(st *cageEgressShimState, conn net.Conn, br *bufio.Reader
 	// §20.16 write rules.
 	switch {
 	case truncated:
-		sb.WriteString("X-Cage-Truncated: 1\r\nConnection: close\r\n")
+		sb.WriteString("x-agentid-truncated: 1\r\nConnection: close\r\n")
 		closeAfter = true
 	case method == "HEAD" || status == 304:
 		if upCL >= 0 {
 			fmt.Fprintf(&sb, "Content-Length: %d\r\n", upCL)
+		} else {
+			sb.WriteString("Content-Length: 0\r\n") // synthesize-0 determinate keepalive (§20.16)
 		}
 	case status == 204 || (status >= 100 && status < 200):
 		sb.WriteString("Content-Length: 0\r\n")

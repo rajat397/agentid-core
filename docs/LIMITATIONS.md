@@ -299,7 +299,10 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   final binds. S5 review fixes: parser bounds+recover,
   redirect suppression, gate raw-head authority, s20.16
   framing, MITM keepalive/chunked loop, DPoP jwk+ath,
-  fake-DNS pinning falsifiers, broker injection path. Output cap is a
+  fake-DNS pinning falsifiers, broker injection path.
+  Round-3: SNI parser bounds + goroutine recovers, MITM
+  keepalive/chunked loop, combined-budget race fix, shim
+  half-close drain, broker on MITM path. Output cap is a
   combined stdout+stderr budget (2MiB clamp for control packet;
   reserve-under-lock across check+write). Exec sub-cages run
   the r3 rung directly (no systemd-run wrapper noise).

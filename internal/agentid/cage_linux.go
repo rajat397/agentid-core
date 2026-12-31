@@ -444,8 +444,8 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 				return 0, &CageError{"CG-E108", fmt.Sprintf("egress entry %s port %d invalid", e.Host, e.Port)}
 			}
 			if e.InjectHeader != "" {
-				if e.InjectPlaceholder == "" || e.InjectSecretEnv == "" {
-					return 0, &CageError{"CG-E108", fmt.Sprintf("egress entry %s injection requires placeholder + secret env", e.Host)}
+				if e.InjectPlaceholder == "" || (e.InjectSecretEnv == "" && e.InjectLeaseID == "") {
+					return 0, &CageError{"CG-E108", fmt.Sprintf("egress entry %s injection requires placeholder + (secret env or broker lease)", e.Host)}
 				}
 				if e.Scheme != "https" {
 					return 0, &CageError{"CG-E108", fmt.Sprintf("egress entry %s injection requires https scheme (plain-http injection forbidden)", e.Host)}
