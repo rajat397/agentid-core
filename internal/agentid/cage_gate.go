@@ -13,6 +13,7 @@ package agentid
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -21,6 +22,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -30,8 +32,12 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -43,13 +49,15 @@ const cageFrameMax = 16 << 20
 var errCageFrameOversize = errors.New("cage frame oversize")
 
 type cageGateConfig struct {
-	SocketPath        string `json:"socket_path"`
-	CageID            string `json:"cage_id"`
-	MandateDigest     string `json:"mandate_digest"`
-	ProtocolVersion   int    `json:"protocol_version"`
-	KClientHex        string `json:"k_client_hex"`
-	GateSignKeyHex    string `json:"gate_sign_key_hex"`
-	WrapperConfigPath string `json:"wrapper_config_path"`
+	SocketPath        string          `json:"socket_path"`
+	CageID            string          `json:"cage_id"`
+	MandateDigest     string          `json:"mandate_digest"`
+	ProtocolVersion   int             `json:"protocol_version"`
+	KClientHex        string          `json:"k_client_hex"`
+	GateSignKeyHex    string          `json:"gate_sign_key_hex"`
+	WrapperConfigPath string          `json:"wrapper_config_path"`
+	WorkspacePath     string          `json:"workspace_path"`
+	ExecAllow         []CageExecEntry `json:"exec_allow,omitempty"`
 }
 
 type cageShimConfig struct {
@@ -165,11 +173,12 @@ func cageGateProofInput(nonceG, nonceC []byte, cageID string, mandateDigest []by
 	return h.Sum(nil)
 }
 
-// cageStartGate spawns the gate companion on a control socketpair:
-// writes the JSON config line, waits for READY (15s). Returns the
-// supervisor control end (kept for SHUTDOWN).
+// cageStartGate spawns the gate companion on a SEQPACKET control
+// socketpair: writes the JSON config packet, waits for READY
+// (15s). Returns the supervisor control end (kept for framed
+// control messages incl. SCM_RIGHTS exec-fd registration).
 func cageStartGate(binPath string, testMode bool, cfg cageGateConfig, stderr io.Writer) (*os.File, string, *exec.Cmd, error) {
-	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("socketpair: %w", err)
 	}
@@ -193,7 +202,7 @@ func cageStartGate(binPath string, testMode bool, cfg cageGateConfig, stderr io.
 	}
 	ctlGate.Close()
 	cfgLine, _ := json.Marshal(cfg)
-	if _, err := ctlSrv.Write(append(cfgLine, '\n')); err != nil {
+	if err := cageControlWritePacket(ctlSrv, append(cfgLine, '\n'), nil); err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		ctlSrv.Close()
@@ -201,13 +210,13 @@ func cageStartGate(binPath string, testMode bool, cfg cageGateConfig, stderr io.
 	}
 	readyCh := make(chan error, 1)
 	go func() {
-		line, err := bufio.NewReader(ctlSrv).ReadString('\n')
+		pkt, _, err := cageControlReadPacket(ctlSrv)
 		if err != nil {
 			readyCh <- err
 			return
 		}
-		if strings.TrimSpace(line) != "READY" {
-			readyCh <- fmt.Errorf("unexpected gate greeting %q", line)
+		if strings.TrimSpace(string(pkt)) != "READY" {
+			readyCh <- fmt.Errorf("unexpected gate greeting %q", pkt)
 			return
 		}
 		readyCh <- nil
@@ -230,16 +239,77 @@ func cageStartGate(binPath string, testMode bool, cfg cageGateConfig, stderr io.
 }
 
 // cageGateMain is the gate companion entry (`__cage-gate`).
+// cageGateExecState tracks supervisor control interactions:
+// pending exec.spawn results and registered exec-fd conns.
+type cageGateExecState struct {
+	ctl        *os.File
+	priv       ed25519.PrivateKey
+	mu         sync.Mutex
+	pending    map[uint64]chan map[string]any
+	ackPending map[uint64]chan struct{}
+	execConns  map[string]*os.File // token digest hex -> conn fd
+	seq        atomic.Uint64
+}
+
+func (st *cageGateExecState) dispatchResult(frame map[string]any) {
+	idF, _ := frame["req_id"].(float64)
+	st.mu.Lock()
+	ch := st.pending[uint64(idF)]
+	delete(st.pending, uint64(idF))
+	st.mu.Unlock()
+	if ch != nil {
+		ch <- frame
+	}
+}
+
+func (st *cageGateExecState) dispatchAck(frame map[string]any) {
+	idF, _ := frame["req_id"].(float64)
+	st.mu.Lock()
+	ch := st.ackPending[uint64(idF)]
+	delete(st.ackPending, uint64(idF))
+	st.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+}
+
+// spawnAndWait sends exec.spawn on the control channel and waits
+// for exec.result (bounded by exec timeout + 30s grace).
+func (st *cageGateExecState) spawnAndWait(dec cageExecDecision, tok cageExecToken, argv []string) map[string]any {
+	id := st.seq.Add(1)
+	ch := make(chan map[string]any, 1)
+	st.mu.Lock()
+	if st.pending == nil {
+		st.pending = map[uint64]chan map[string]any{}
+	}
+	st.pending[id] = ch
+	st.mu.Unlock()
+	frame, _ := json.Marshal(map[string]any{
+		"channel": "exec.spawn", "req_id": id, "token": tok,
+		"argv": argv, "cwd": dec.Cwd, "env_add": dec.EnvAdd,
+		"max_output_bytes": dec.MaxOut,
+	})
+	if err := cageControlWriteFrame(st.ctl, 0x01, frame, nil); err != nil {
+		return map[string]any{"error_code": "CG-E109", "exit_code": -1}
+	}
+	timeout := time.Duration(dec.TimeoutMs)*time.Millisecond + 30*time.Second
+	select {
+	case res := <-ch:
+		return res
+	case <-time.After(timeout):
+		return map[string]any{"error_code": "CG-E305", "exit_code": -1, "timeout": true}
+	}
+}
+
 func cageGateMain() int {
 	ctl := os.NewFile(3, "cage-control")
-	r := bufio.NewReader(ctl)
-	line, err := r.ReadString('\n')
+	pkt, _, err := cageControlReadPacket(ctl)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cage-gate: read config: %v\n", err)
 		return cageInfraExit
 	}
 	var cfg cageGateConfig
-	if err := json.Unmarshal([]byte(line), &cfg); err != nil {
+	if err := json.Unmarshal(pkt, &cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "cage-gate: parse config: %v\n", err)
 		return cageInfraExit
 	}
@@ -278,7 +348,8 @@ func cageGateMain() int {
 	}
 	defer ln.Close()
 	_ = os.Chmod(cfg.SocketPath, 0o600)
-	if _, err := ctl.WriteString("READY\n"); err != nil {
+	st := &cageGateExecState{ctl: ctl, priv: priv, pending: map[uint64]chan map[string]any{}, ackPending: map[uint64]chan struct{}{}, execConns: map[string]*os.File{}}
+	if err := cageControlWritePacket(ctl, []byte("READY\n"), nil); err != nil {
 		return cageInfraExit
 	}
 	// Bounded connections (agent is the adversary; gate is host
@@ -295,7 +366,7 @@ func cageGateMain() int {
 			case connSem <- struct{}{}:
 				go func(c net.Conn) {
 					defer func() { <-connSem }()
-					cageGateServeConn(c, cfg, wrapper, priv, kClient, md)
+					cageGateServeConn(c, cfg, wrapper, priv, kClient, md, st)
 				}(conn)
 			default:
 				_ = conn.Close()
@@ -303,14 +374,78 @@ func cageGateMain() int {
 		}
 	}()
 	for {
-		line, err := r.ReadString('\n')
-		if err != nil || strings.TrimSpace(line) == "SHUTDOWN" {
+		pkt, fds, err := cageControlReadPacket(ctl)
+		if err != nil {
 			return 0
+		}
+		_, payload, ferr := cageReadFrame(strings.NewReader(string(pkt)))
+		if ferr != nil {
+			continue
+		}
+		var frame map[string]any
+		if err := json.Unmarshal(payload, &frame); err != nil {
+			continue
+		}
+		switch frame["channel"] {
+		case "control.shutdown":
+			return 0
+		case "exec.result":
+			st.dispatchResult(frame)
+		case "exec.fd_registered":
+			st.dispatchAck(frame)
+		case "exec.fd_register":
+			// Supervisor passes one end of a socketpair by
+			// SCM_RIGHTS; register by token digest and ack.
+			if len(fds) == 0 {
+				continue
+			}
+			digest, _ := frame["token_digest"].(string)
+			f := os.NewFile(uintptr(fds[0]), "cage-exec-fd")
+			st.mu.Lock()
+			st.execConns[digest] = f
+			st.mu.Unlock()
+			go cageGateServeExecFD(f, wrapper)
+			reqID, _ := frame["req_id"].(float64)
+			ack, _ := json.Marshal(map[string]any{"channel": "exec.fd_registered", "req_id": uint64(reqID)})
+			_ = cageControlWriteFrame(ctl, 0x01, ack, nil)
 		}
 	}
 }
 
-func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, kClient, mandateDigest []byte) {
+// cageGateServeExecFD serves one gate_access exec-fd connection:
+// line-delimited JSON frames authenticated by fd possession at
+// spawn (token-registered), no handshake, no session keys.
+func cageGateServeExecFD(f *os.File, wrapper *MCPWrapper) {
+	defer f.Close()
+	r := bufio.NewReader(f)
+	for {
+		line, err := cageReadLineBounded(r, cageFrameMax)
+		if len(line) == 0 && err != nil {
+			return
+		}
+		var frame map[string]any
+		if err := json.Unmarshal(line, &frame); err != nil {
+			return
+		}
+		if frame["channel"] != "mcp.forward" {
+			return
+		}
+		rpcMap, _ := frame["rpc"].(map[string]any)
+		if rpcMap == nil {
+			return
+		}
+		for _, k := range []string{"principal", "actor", "subject", "system"} {
+			delete(rpcMap, k)
+		}
+		resp := wrapper.HandleRPC(context.Background(), rpcMap)
+		out, _ := json.Marshal(map[string]any{"channel": "mcp.forward", "req_id": frame["req_id"], "rpc": resp})
+		if _, err := f.Write(append(out, '\n')); err != nil {
+			return
+		}
+	}
+}
+
+func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, kClient, mandateDigest []byte, st *cageGateExecState) {
 	defer conn.Close()
 	if uc, ok := conn.(*net.UnixConn); ok {
 		if sc, err := uc.SyscallConn(); err == nil {
@@ -448,12 +583,16 @@ func cageGateServeConn(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, p
 		dec := json.NewDecoder(strings.NewReader(string(plain)))
 		dec.UseNumber()
 		var frame map[string]any
-		if err := dec.Decode(&frame); err != nil || !cageExactKeys(frame, "channel", "req_id", "rpc") {
-			fmt.Fprintln(os.Stderr, "cage-gate CG-E202 malformed forward frame")
+		if err := dec.Decode(&frame); err != nil {
+			fmt.Fprintln(os.Stderr, "cage-gate CG-E202 malformed frame")
 			return
 		}
-		if frame["channel"] != "mcp.forward" {
-			fmt.Fprintln(os.Stderr, "cage-gate CG-E202 unknown channel")
+		if frame["channel"] == "exec.request" {
+			cageGateHandleExec(conn, cfg, wrapper, priv, st, frame, gcmOut)
+			continue
+		}
+		if frame["channel"] != "mcp.forward" || !cageExactKeys(frame, "channel", "req_id", "rpc") {
+			fmt.Fprintln(os.Stderr, "cage-gate CG-E202 malformed/unknown forward frame")
 			return
 		}
 		rpcMap, _ := frame["rpc"].(map[string]any)
@@ -617,6 +756,30 @@ func cageMCPShimMain() int {
 		if jerr := json.Unmarshal(lineBytes, &rpcObj); jerr != nil && !oversize {
 			fmt.Fprintf(os.Stderr, "cage-mcp-shim: bad agent JSON: %v\n", jerr)
 			return cageInfraExit
+		}
+		if rpcObj["channel"] == "exec.request" && !oversize {
+			// exec.request passthrough: agent-originated gate
+			// channel frame (sealed), response written verbatim.
+			if _, hasID := rpcObj["req_id"]; !hasID {
+				reqSeq++
+				rpcObj["req_id"] = reqSeq
+			}
+			frame, _ := json.Marshal(rpcObj)
+			if err := cageWriteSealed(conn, gcmOut, frame); err != nil {
+				return cageInfraExit
+			}
+			typ, body, err := cageReadFrame(conn)
+			if err != nil || typ != 0x02 {
+				return cageInfraExit
+			}
+			plain, err := cageOpenSealed(gcmIn, body)
+			if err != nil {
+				return cageInfraExit
+			}
+			if _, err := os.Stdout.Write(append(plain, '\n')); err != nil {
+				return cageInfraExit
+			}
+			continue
 		}
 		reqSeq++
 		if oversize {
@@ -833,4 +996,568 @@ func cageVerifySealedMemfd(f *os.File) error {
 		return fmt.Errorf("key memfd not sealed (seals=0x%x)", seals)
 	}
 	return nil
+}
+
+// --- §3.3 exec tokens (§20.14 canonical encoding) ---------------------------
+
+type cageExecToken struct {
+	CageID      string            `json:"cage_id"`
+	Binary      string            `json:"binary"`
+	Argv        []string          `json:"argv"`
+	Cwd         string            `json:"cwd"`
+	EnvAdd      map[string]string `json:"env_add"`
+	TimeoutMs   uint64            `json:"timeout_ms"`
+	GateAccess  bool              `json:"gate_access"`
+	EffectClass string            `json:"effect_class"`
+	Expiry      int64             `json:"expiry"`
+	Nonce       []byte            `json:"nonce"`
+	Signature   []byte            `json:"signature"`
+}
+
+func cageExecTokenCanonical(t cageExecToken) []byte {
+	// env-hash over sorted env_add entries (deviation recorded:
+	// over the filtered additions map the gate minted, since the
+	// supervisor-built base env is recomputed identically from
+	// the same scrub inputs on both sides).
+	keys := make([]string, 0, len(t.EnvAdd))
+	for k := range t.EnvAdd {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	envHash := sha256.New()
+	for _, k := range keys {
+		envHash.Write([]byte(k + "=" + t.EnvAdd[k] + "\x00"))
+	}
+	ga := byte(0)
+	if t.GateAccess {
+		ga = 1
+	}
+	var tb [8]byte
+	fields := [][]byte{
+		[]byte(t.CageID),
+		[]byte(t.Binary),
+		[]byte(strings.Join(t.Argv, "\x00")),
+		[]byte(t.Cwd),
+		envHash.Sum(nil),
+		func() []byte {
+			binary.BigEndian.PutUint64(tb[:], t.TimeoutMs)
+			b := make([]byte, 8)
+			copy(b, tb[:])
+			return b
+		}(),
+		{ga},
+		[]byte(t.EffectClass),
+		func() []byte {
+			binary.BigEndian.PutUint64(tb[:], uint64(t.Expiry))
+			b := make([]byte, 8)
+			copy(b, tb[:])
+			return b
+		}(),
+		t.Nonce,
+	}
+	var out []byte
+	for _, f := range fields {
+		var lb [4]byte
+		binary.BigEndian.PutUint32(lb[:], uint32(len(f)))
+		out = append(out, lb[:]...)
+		out = append(out, f...)
+	}
+	return out
+}
+
+func cageMintExecToken(priv ed25519.PrivateKey, t cageExecToken) cageExecToken {
+	t.Signature = ed25519.Sign(priv, cageExecTokenCanonical(t))
+	return t
+}
+
+// cageVerifyExecToken checks signature, expiry, and nonce
+// freshness; on success the nonce is recorded in seen.
+func cageVerifyExecToken(t cageExecToken, pub ed25519.PublicKey, now time.Time, seen map[string]bool) error {
+	if !ed25519.Verify(pub, cageExecTokenCanonical(t), t.Signature) {
+		return fmt.Errorf("token signature invalid")
+	}
+	if t.Expiry <= now.Unix() {
+		return fmt.Errorf("token expired")
+	}
+	nonceKey := hex.EncodeToString(t.Nonce)
+	if seen[nonceKey] {
+		return fmt.Errorf("token nonce replay")
+	}
+	seen[nonceKey] = true
+	return nil
+}
+
+// cageResolveExecBinary resolves argv0 against the fixed in-cage
+// PATH (agent PATH ignored, §3.3) and canonicalizes covered
+// paths to the staged in-cage location.
+func cageResolveExecBinary(argv0 string) (string, error) {
+	resolved := argv0
+	if !filepath.IsAbs(resolved) {
+		found := ""
+		for _, d := range []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"} {
+			cand := filepath.Join(d, resolved)
+			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+				found = cand
+				break
+			}
+		}
+		if found == "" {
+			return "", fmt.Errorf("binary %q not found on fixed PATH", argv0)
+		}
+		resolved = found
+	}
+	if rp, err := filepath.EvalSymlinks(resolved); err == nil {
+		resolved = rp
+	}
+	if cagePathCovered(resolved) {
+		return "/run/agentid/.cage-agent", nil
+	}
+	return resolved, nil
+}
+
+// --- control channel packets (SEQPACKET + SCM_RIGHTS) -----------------------
+
+// cageControlWritePacket sends one packet (optional fd rights).
+func cageControlWritePacket(f *os.File, payload []byte, rights []int) error {
+	var oob []byte
+	if len(rights) > 0 {
+		oob = unix.UnixRights(rights...)
+	}
+	return unix.Sendmsg(int(f.Fd()), payload, oob, nil, 0)
+}
+
+// cageControlWriteFrame sends one framed packet (hdr||type||payload).
+func cageControlWriteFrame(f *os.File, typ byte, payload []byte, rights []int) error {
+	var hdr [4]byte
+	binary.BigEndian.PutUint32(hdr[:], uint32(len(payload)+1))
+	pkt := append(hdr[:], typ)
+	pkt = append(pkt, payload...)
+	return cageControlWritePacket(f, pkt, rights)
+}
+
+// cageControlReadPacket receives one packet plus any passed fds.
+func cageControlReadPacket(f *os.File) ([]byte, []int, error) {
+	buf := make([]byte, 4<<20)
+	oob := make([]byte, unix.CmsgSpace(4*4))
+	n, oobn, _, _, err := unix.Recvmsg(int(f.Fd()), buf, oob, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	var fds []int
+	if oobn > 0 {
+		if msgs, err := unix.ParseSocketControlMessage(oob[:oobn]); err == nil {
+			for _, m := range msgs {
+				if ints, err := unix.ParseUnixRights(&m); err == nil {
+					fds = append(fds, ints...)
+				}
+			}
+		}
+	}
+	return buf[:n], fds, nil
+}
+
+// --- exec decision (§3.3) -----------------------------------------------------
+
+type cageExecDecision struct {
+	Entry       CageExecEntry
+	Binary      string // canonical in-cage resolved path
+	TimeoutMs   uint64
+	MaxOut      int
+	GateAccess  bool
+	EffectClass string
+	EnvAdd      map[string]string
+	Cwd         string // canonical absolute in-cage path
+}
+
+func cagePrefixMatch(prefix, argv []string) bool {
+	if len(prefix) > len(argv) {
+		return false
+	}
+	for i, p := range prefix {
+		if argv[i] != p {
+			return false
+		}
+	}
+	return true
+}
+
+// cageDecideExec evaluates one exec.request frame. Returns
+// (decision, denyCode) — denyCode "" iff allowed.
+func cageDecideExec(cfg cageGateConfig, wrapper *MCPWrapper, frame map[string]any) (cageExecDecision, string) {
+	var dec cageExecDecision
+	argvRaw, _ := frame["argv"].([]any)
+	if len(argvRaw) == 0 {
+		return dec, "CG-E301"
+	}
+	argv := make([]string, 0, len(argvRaw))
+	for _, a := range argvRaw {
+		s, ok := a.(string)
+		if !ok {
+			return dec, "CG-E301"
+		}
+		argv = append(argv, s)
+	}
+	if _, hasCmd := frame["command"]; hasCmd {
+		return dec, "CG-E301"
+	}
+	for _, tok := range argv {
+		if strings.ContainsAny(tok, ";|&><`$\n") || strings.Contains(tok, "$(") || strings.Contains(tok, "${") {
+			return dec, "CG-E301"
+		}
+	}
+	resolved, err := cageResolveExecBinary(argv[0])
+	if err != nil {
+		return dec, "CG-E302"
+	}
+	type cand struct {
+		e      CageExecEntry
+		prefix int
+	}
+	var cands []cand
+	for _, e := range cfg.ExecAllow {
+		canon := e.Binary
+		if rp, err := filepath.EvalSymlinks(canon); err == nil {
+			canon = rp
+		}
+		if cagePathCovered(canon) {
+			canon = "/run/agentid/.cage-agent"
+		}
+		if canon != resolved {
+			continue
+		}
+		plen := -1
+		if len(e.ArgvPrefix) == 0 || cagePrefixMatch(e.ArgvPrefix, argv) {
+			plen = len(e.ArgvPrefix)
+		}
+		if plen >= 0 {
+			cands = append(cands, cand{e, plen})
+		}
+	}
+	if len(cands) == 0 {
+		return dec, "CG-E302"
+	}
+	for _, c := range cands {
+		for _, deny := range c.e.DenyArgvPrefix {
+			if cagePrefixMatch(deny, argv) {
+				return dec, "CG-E302"
+			}
+		}
+	}
+	winner := cands[0]
+	for _, c := range cands[1:] {
+		if c.prefix > winner.prefix {
+			winner = c
+		}
+	}
+	dec.Entry = winner.e
+	dec.Binary = resolved
+	dec.EffectClass = winner.e.EffectClass
+	// gate_access: winner's explicit value wins; any tied
+	// candidate explicitly false forces false (deny wins).
+	dec.GateAccess = winner.e.GateAccess != nil && *winner.e.GateAccess
+	for _, c := range cands {
+		if c.prefix == winner.prefix && c.e.GateAccess != nil && !*c.e.GateAccess {
+			dec.GateAccess = false
+		}
+	}
+	// cwd jail.
+	reqCwd, _ := frame["cwd"].(string)
+	if reqCwd == "" {
+		reqCwd = "."
+	}
+	if filepath.IsAbs(reqCwd) {
+		return dec, "CG-E304"
+	}
+	joined := filepath.Join(cfg.WorkspacePath, reqCwd)
+	if joined != cfg.WorkspacePath && !strings.HasPrefix(joined, cfg.WorkspacePath+"/") {
+		return dec, "CG-E304"
+	}
+	dec.Cwd = joined
+	// Timeout: min(req, entry) positive, cap 600s, default entry 30s.
+	entryMs := uint64(winner.e.TimeoutS) * 1000
+	if entryMs == 0 {
+		entryMs = 30000
+	}
+	timeoutMs := entryMs
+	if rv, ok := frame["timeout_s"].(float64); ok && rv > 0 {
+		if uint64(rv*1000) < timeoutMs {
+			timeoutMs = uint64(rv * 1000)
+		}
+	}
+	if timeoutMs > 600000 {
+		timeoutMs = 600000
+	}
+	dec.TimeoutMs = timeoutMs
+	// Output cap.
+	maxOut := winner.e.MaxOutputBytes
+	if maxOut <= 0 {
+		maxOut = 1 << 20
+	}
+	if rv, ok := frame["max_output_bytes"].(float64); ok && rv > 0 && int(rv) < maxOut {
+		maxOut = int(rv)
+	}
+	dec.MaxOut = maxOut
+	// Env additions filtered by entry allowlist + always-deny.
+	dec.EnvAdd = map[string]string{}
+	if ea, ok := frame["env_add"].(map[string]any); ok {
+		allowed := map[string]bool{}
+		for _, n := range winner.e.EnvAllow {
+			allowed[n] = true
+		}
+		for k, v := range ea {
+			vs, ok := v.(string)
+			if ok && allowed[k] && !cageEnvDenied(k) {
+				dec.EnvAdd[k] = vs
+			}
+		}
+	}
+	// Taint join before (mirror mcp.go outward-effect logic).
+	if dec.EffectClass != "" && dec.EffectClass != "read" && !wrapper.shadowActive() {
+		key := wrapper.taintPrincipalKey()
+		if wrapper.taintTierOutsideClasses(key) {
+			return dec, "TN-E002"
+		}
+		if wrapper.taintUntrusted(key) {
+			return dec, "TN-E001"
+		}
+	}
+	return dec, ""
+}
+
+// cageGateHandleExec decides one exec.request (§3.3), mints the
+// token, and drives the supervisor spawn over the control
+// channel. Replies sealed exec.result on the agent conn.
+func cageGateHandleExec(conn net.Conn, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, st *cageGateExecState, frame map[string]any, gcmOut cipher.AEAD) {
+	reply := func(m map[string]any) {
+		m["channel"] = "exec.result"
+		if _, ok := m["req_id"]; !ok {
+			m["req_id"] = frame["req_id"]
+		}
+		out, _ := json.Marshal(m)
+		_ = cageWriteSealed(conn, gcmOut, out)
+	}
+	dec, deny := cageDecideExec(cfg, wrapper, frame)
+	if deny != "" {
+		reply(map[string]any{"error_code": deny, "exit_code": -1})
+		return
+	}
+	argvRaw, _ := frame["argv"].([]any)
+	argv := make([]string, 0, len(argvRaw))
+	for _, a := range argvRaw {
+		s, _ := a.(string)
+		argv = append(argv, s)
+	}
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		reply(map[string]any{"error_code": "CG-E109", "exit_code": -1})
+		return
+	}
+	tok := cageMintExecToken(priv, cageExecToken{
+		CageID:      cfg.CageID,
+		Binary:      dec.Binary,
+		Argv:        argv,
+		Cwd:         dec.Cwd,
+		EnvAdd:      dec.EnvAdd,
+		TimeoutMs:   dec.TimeoutMs,
+		GateAccess:  dec.GateAccess,
+		EffectClass: dec.EffectClass,
+		Expiry:      time.Now().Add(2 * time.Minute).Unix(),
+		Nonce:       nonce,
+	})
+	res := st.spawnAndWait(dec, tok, argv)
+	// Taint join after (§3.3 rule 7): executed output joins the
+	// principal as untrusted (shape only; content never receipted).
+	if _, hasErrCode := res["error_code"]; !hasErrCode {
+		wrapper.observeTaint(wrapper.taintPrincipalKey(), ProvenanceUntrusted, "")
+	}
+	if ec, ok := res["error_code"].(string); ok && ec != "" {
+		reply(map[string]any{"error_code": ec, "exit_code": -1,
+			"timeout": res["timeout"], "truncated": res["truncated"],
+			"stdout_b64": res["stdout_b64"], "stderr_b64": res["stderr_b64"]})
+		return
+	}
+	reply(map[string]any{
+		"exit_code": res["exit_code"], "stdout_b64": res["stdout_b64"],
+		"stderr_b64": res["stderr_b64"], "truncated": res["truncated"],
+		"timeout": res["timeout"],
+	})
+}
+
+// cageCapWriter caps captured output (truncation flagged, excess
+// discarded like io.Discard writes).
+type cageCapWriter struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (w *cageCapWriter) Write(p []byte) (int, error) {
+	rem := w.limit - w.buf.Len()
+	if rem <= 0 {
+		w.truncated = true
+		return len(p), nil
+	}
+	if len(p) > rem {
+		w.buf.Write(p[:rem])
+		w.truncated = true
+		return len(p), nil
+	}
+	return w.buf.Write(p)
+}
+
+// cageExecDeps anchors the supervisor-side exec spawn handler.
+type cageExecDeps struct {
+	ctl        *os.File
+	pub        ed25519.PublicKey
+	workspace  string
+	hostEnv    []string
+	envAllow   []string
+	seenMu     sync.Mutex
+	seen       map[string]bool
+	nonceLog   *os.File
+	ackMu      sync.Mutex
+	ackWaiters map[uint64]chan struct{}
+	ackSeq     atomic.Uint64
+}
+
+func (d *cageExecDeps) reply(id uint64, result map[string]any) {
+	result["channel"] = "exec.result"
+	result["req_id"] = id
+	b, _ := json.Marshal(result)
+	_ = cageControlWriteFrame(d.ctl, 0x01, b, nil)
+}
+
+func (d *cageExecDeps) handleSpawn(frame map[string]any) {
+	idF, _ := frame["req_id"].(float64)
+	id := uint64(idF)
+	replyErr := func(code, msg string) {
+		d.reply(id, map[string]any{"error_code": code, "exit_code": -1, "message": msg})
+	}
+	tokRaw, _ := json.Marshal(frame["token"])
+	var tok cageExecToken
+	if err := json.Unmarshal(tokRaw, &tok); err != nil {
+		replyErr("CG-E302", "bad exec token")
+		return
+	}
+	argv := []string{}
+	if arr, ok := frame["argv"].([]any); ok {
+		for _, a := range arr {
+			if s, ok := a.(string); ok {
+				argv = append(argv, s)
+			}
+		}
+	}
+	envAdd := map[string]string{}
+	if ea, ok := frame["env_add"].(map[string]any); ok {
+		for k, v := range ea {
+			if s, ok := v.(string); ok {
+				envAdd[k] = s
+			}
+		}
+	}
+	tok.EnvAdd = envAdd
+	d.seenMu.Lock()
+	verr := cageVerifyExecToken(tok, d.pub, time.Now(), d.seen)
+	d.seenMu.Unlock()
+	if verr != nil {
+		replyErr("CG-E302", verr.Error())
+		return
+	}
+	// Nonce append+fsync BEFORE spawn ack (§20.14 replay store).
+	if d.nonceLog != nil {
+		_, _ = d.nonceLog.WriteString("nonce=" + hex.EncodeToString(tok.Nonce) + " cage=" + tok.CageID + "\n")
+		_ = d.nonceLog.Sync()
+	}
+	resolved, err := cageResolveExecBinary(argv[0])
+	if err != nil || resolved != tok.Binary {
+		replyErr("CG-E302", "binary resolution mismatch")
+		return
+	}
+	var execChild *os.File
+	cleanupChild := func() {}
+	if tok.GateAccess {
+		pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+		if err != nil {
+			replyErr("CG-E109", "exec fd socketpair: "+err.Error())
+			return
+		}
+		childEnd := os.NewFile(uintptr(pair[1]), "cage-exec-child")
+		gateEndFd := pair[0]
+		cleanupChild = func() { childEnd.Close() }
+		ackID := d.ackSeq.Add(1)
+		ackCh := make(chan struct{}, 1)
+		d.ackMu.Lock()
+		d.ackWaiters[ackID] = ackCh
+		d.ackMu.Unlock()
+		sum := sha256.Sum256(tok.Signature)
+		fr, _ := json.Marshal(map[string]any{"channel": "exec.fd_register", "req_id": ackID, "token_digest": hex.EncodeToString(sum[:])})
+		werr := cageControlWriteFrame(d.ctl, 0x01, fr, []int{gateEndFd})
+		unix.Close(gateEndFd) // gate holds its dup via SCM_RIGHTS
+		if werr != nil {
+			replyErr("CG-E109", "exec fd register send: "+werr.Error())
+			cleanupChild()
+			return
+		}
+		select {
+		case <-ackCh:
+		case <-time.After(10 * time.Second):
+			replyErr("CG-E109", "exec fd register ack timeout")
+			cleanupChild()
+			return
+		}
+		execChild = childEnd
+	}
+	defer cleanupChild()
+	maxOut := 1 << 20
+	if fv, ok := frame["max_output_bytes"].(float64); ok && fv > 0 {
+		maxOut = int(fv)
+	}
+	outW := &cageCapWriter{limit: maxOut}
+	errW := &cageCapWriter{limit: maxOut}
+	envLines := append([]string{}, d.hostEnv...)
+	allowNames := append([]string{}, d.envAllow...)
+	for k, v := range envAdd {
+		envLines = append(envLines, k+"="+v)
+		allowNames = append(allowNames, k)
+	}
+	sub := CageSpec{
+		Workspace:      d.workspace,
+		Cwd:            tok.Cwd,
+		AgentArgv:      argv,
+		HostEnv:        envLines,
+		EnvAllow:       allowNames,
+		LimitsOptional: true,
+		Stdin:          strings.NewReader(""),
+		Stdout:         outW,
+		Stderr:         errW,
+		execFdFile:     execChild,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(tok.TimeoutMs)*time.Millisecond)
+	defer cancel()
+	code, rerr := runCageImpl(ctx, sub)
+	res := map[string]any{
+		"exit_code":  code,
+		"stdout_b64": base64.StdEncoding.EncodeToString(outW.buf.Bytes()),
+		"stderr_b64": base64.StdEncoding.EncodeToString(errW.buf.Bytes()),
+		"truncated":  outW.truncated || errW.truncated,
+		"timeout":    false,
+		"error_code": "",
+	}
+	if ctx.Err() != nil {
+		res["timeout"] = true
+		res["error_code"] = "CG-E305"
+		res["exit_code"] = -1
+	} else if rerr != nil {
+		var ce *CageError
+		if errors.As(rerr, &ce) {
+			res["error_code"] = ce.Code
+		} else {
+			res["error_code"] = "CG-E108"
+		}
+		res["exit_code"] = -1
+	}
+	if res["error_code"] == "" {
+		delete(res, "error_code")
+	}
+	d.reply(id, res)
 }

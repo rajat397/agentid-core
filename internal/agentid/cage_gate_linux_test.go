@@ -427,7 +427,7 @@ func TestCageHandshakeRejectsForeignCage(t *testing.T) {
 		t.Fatalf("start gate: %v", err)
 	}
 	defer func() {
-		_, _ = ctl.WriteString("SHUTDOWN\n")
+		_ = cageControlWriteFrame(ctl, 0x01, []byte(`{"channel":"control.shutdown"}`), nil)
 		_ = gateCmd.Process.Kill()
 		_ = gateCmd.Wait()
 	}()
@@ -781,7 +781,7 @@ func TestCageGateConnectionCap(t *testing.T) {
 		t.Fatalf("start gate: %v", err)
 	}
 	defer func() {
-		_, _ = ctl.WriteString("SHUTDOWN\n")
+		_ = cageControlWriteFrame(ctl, 0x01, []byte(`{"channel":"control.shutdown"}`), nil)
 		_ = gateCmd.Process.Kill()
 		_ = gateCmd.Wait()
 	}()
@@ -865,7 +865,7 @@ func TestCageGateMandateAnchoring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("matching digest: start failed: %v", err)
 	}
-	_, _ = ctl.WriteString("SHUTDOWN\n")
+	_ = cageControlWriteFrame(ctl, 0x01, []byte(`{"channel":"control.shutdown"}`), nil)
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 }

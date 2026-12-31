@@ -388,3 +388,8 @@ declared, not per-call enforced context today).
   fd close-all (non-CLOEXEC inherited only), /run+propagation,
   masked-creds distinguishing falsifier, symlink escape, limits
   seam P4. Next: S2 review -> S3 gate socket + mcp.forward.
+- S2 DONE + re-review PASS (scoped). S3 DONE + spot re-review
+  PASS (scoped; rounds 2-4 fixed).
+- S4 DONE (pending adversarial): exec service end-to-end
+  (gate decision, signed token, sub-cage spawn, timeout/cap,
+  gate_access fd, taint join). Next: S4 review -> S5 egress.

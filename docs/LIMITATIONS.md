@@ -267,7 +267,16 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   shim death detection (CG-E110). Exec/egress channels are
   S4/S5, not shipped. Round-4: reap signal attribution,
   grace re-peek, shim CG surfacing, subprocess cache +
-  r2-attribution falsifiers.
+  r2-attribution falsifiers. Cage S4 shipped 2026-12-31:
+  exec service — gate decides (compound CG-E301,
+  allowlist/prefix/deny CG-E302, cwd jail CG-E304, taint join
+  TN-E001/E002), ed25519 token (canonical S20.14 encoding;
+  env-hash over filtered env_add — recorded deviation),
+  supervisor verifies + nonce fsync-before-spawn + replay
+  denial, sub-cage exec with timeout CG-E305 + output cap
+  CG-E306, gate_access fd via SCM_RIGHTS registration.
+  Exec allowlist is library-configured (CageGateSpec.ExecAllow);
+  CLI mandate-file binding lands with S7. Egress is S5.
 - Cage vision documented 2026-12-27 (canonical: `docs/vision/v2-cage-confinement.md`;
   versioned folder rule in `docs/vision/README.md` — never overwrite,
   supersede by new versions; operator defaults approved incl.

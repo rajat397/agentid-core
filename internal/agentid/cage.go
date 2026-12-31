@@ -36,6 +36,7 @@ const (
 	envCageGatePub   = "AGENTID_CAGE_GATE_PUB"
 	envCageKeyFD     = "AGENTID_CAGE_KEY_FD"
 	envCageMCPShim   = "AGENTID_CAGE_MCP_SHIM"
+	envCageExecFD    = "AGENTID_CAGE_EXEC_FD"
 	cageInternalPfx  = "AGENTID_CAGE_"
 )
 
@@ -110,6 +111,13 @@ type CageSpec struct {
 	// modes. Empty means os.Executable(). Tests point it at the
 	// test binary (auto-detected via the .test suffix).
 	BinPath string
+	// Cwd, when set, is the agent's in-cage working directory
+	// (supervisor-validated under Workspace; empty = Workspace).
+	Cwd string
+	// execFd, when set, is passed to the bootstrap as an extra
+	// inherited fd (fd 4) and preserved into the agent exec
+	// (S4 gate_access channel). Supervisor-internal.
+	execFdFile *os.File
 	// Gate, when non-nil, enables the gate socket + mcp.forward
 	// path (S3): supervisor spawns the gate companion, pid1-shim
 	// forks an mcp-shim bridging agent stdio to the gate.
@@ -133,28 +141,45 @@ type CageGateSpec struct {
 	// MandateDigest is the hex SHA-256 mandate digest bound into
 	// the handshake transcript (required, 64 hex chars).
 	MandateDigest string
+	// ExecAllow is the §3.3 exec allowlist evaluated by the gate.
+	ExecAllow []CageExecEntry
 	// GateSockPath is set by the supervisor at spawn time (host
 	// socket path); callers leave it empty.
 	GateSockPath string `json:"-"`
 }
 
+// CageExecEntry is one §3.3 exec allowlist entry (gate-evaluated).
+type CageExecEntry struct {
+	Binary         string     `json:"binary"`
+	ArgvPrefix     []string   `json:"argv_prefix,omitempty"`
+	DenyArgvPrefix [][]string `json:"deny_argv_prefix,omitempty"`
+	TimeoutS       int        `json:"timeout_s,omitempty"`
+	MaxOutputBytes int        `json:"max_output_bytes,omitempty"`
+	EffectClass    string     `json:"effect_class,omitempty"`
+	GateAccess     *bool      `json:"gate_access,omitempty"`
+	EnvAllow       []string   `json:"env_allow,omitempty"`
+	Interpreter    bool       `json:"interpreter,omitempty"`
+}
+
 // cageBootstrapSpec is the supervisor→bootstrap state, passed via
 // env (JSON) and stripped by the shim before agent exec.
 type cageBootstrapSpec struct {
-	Workspace       string   `json:"workspace"`
-	AgentArgv       []string `json:"agent_argv"`
-	RequireLimits   bool     `json:"require_limits"`
-	WorkspaceExec   bool     `json:"workspace_exec"`
-	MaskDirs        []string `json:"mask_dirs,omitempty"`
-	MaskFiles       []string `json:"mask_files,omitempty"`
-	ExecPaths       []string `json:"exec_paths,omitempty"`
-	GateSockPath    string   `json:"gate_sock_path,omitempty"`
-	CageID          string   `json:"cage_id,omitempty"`
-	MandateDigest   string   `json:"mandate_digest,omitempty"`
-	ExecSkipMissing []string `json:"exec_skip_missing,omitempty"`
-	Rung            string   `json:"rung"`
-	RlimitASMB      int      `json:"rlimit_as_mb,omitempty"`
-	HostUID         int      `json:"host_uid"`
+	Workspace       string          `json:"workspace"`
+	AgentArgv       []string        `json:"agent_argv"`
+	RequireLimits   bool            `json:"require_limits"`
+	WorkspaceExec   bool            `json:"workspace_exec"`
+	MaskDirs        []string        `json:"mask_dirs,omitempty"`
+	MaskFiles       []string        `json:"mask_files,omitempty"`
+	ExecPaths       []string        `json:"exec_paths,omitempty"`
+	GateSockPath    string          `json:"gate_sock_path,omitempty"`
+	CageID          string          `json:"cage_id,omitempty"`
+	MandateDigest   string          `json:"mandate_digest,omitempty"`
+	ExecSkipMissing []string        `json:"exec_skip_missing,omitempty"`
+	Rung            string          `json:"rung"`
+	RlimitASMB      int             `json:"rlimit_as_mb,omitempty"`
+	HostUID         int             `json:"host_uid"`
+	Cwd             string          `json:"cwd,omitempty"`
+	ExecAllow       []CageExecEntry `json:"exec_allow,omitempty"`
 }
 
 // RunCage runs one confined agent to completion and returns the
@@ -318,7 +343,14 @@ func cageSpecJSON(spec CageSpec, execPaths, execSkip []string, rung string) (str
 	if spec.Gate != nil {
 		gateSockPath, gateCageID, gateMD = spec.Gate.GateSockPath, spec.Gate.CageID, spec.Gate.MandateDigest
 	}
+	cwd := spec.Cwd
+	var execAllow []CageExecEntry
+	if spec.Gate != nil {
+		execAllow = spec.Gate.ExecAllow
+	}
 	b, err := json.Marshal(cageBootstrapSpec{
+		Cwd:             cwd,
+		ExecAllow:       execAllow,
 		Workspace:       spec.Workspace,
 		AgentArgv:       spec.AgentArgv,
 		RequireLimits:   !spec.LimitsOptional,

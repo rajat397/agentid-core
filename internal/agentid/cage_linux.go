@@ -11,12 +11,14 @@ package agentid
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -172,7 +174,7 @@ func cageExecAllowlist(spec CageSpec, binPath string) (paths, skipMissing []stri
 // Go-runtime-created fds (epoll/eventfd) carry CLOEXEC and are
 // left alone — closing them crashes the runtime netpoll (measured
 // S2: epollwait EBADF). Best-effort: EBADF races ignored.
-func cageCloseInheritedFds(keep int) {
+func cageCloseInheritedFds(keep int, keep2 ...int) {
 	ents, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		return
@@ -180,6 +182,15 @@ func cageCloseInheritedFds(keep int) {
 	for _, e := range ents {
 		n, err := strconv.Atoi(e.Name())
 		if err != nil || n <= 2 || n == keep {
+			continue
+		}
+		skip := false
+		for _, k := range keep2 {
+			if n == k {
+				skip = true
+			}
+		}
+		if skip {
 			continue
 		}
 		flags, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(n), unix.F_GETFD, 0)
@@ -414,6 +425,8 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 			KClientHex:        hex.EncodeToString(kClient),
 			GateSignKeyHex:    hex.EncodeToString(gatePriv.Seed()),
 			WrapperConfigPath: spec.Gate.ConfigPath,
+			WorkspacePath:     wsAbs,
+			ExecAllow:         spec.Gate.ExecAllow,
 		}
 		spec.Gate.GateSockPath = gateCfg.SocketPath
 		// Gate stderr joins the SAME pump pipe as bootstrap/shim
@@ -431,7 +444,8 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		}()
 		gateShutdown = func() {
 			gateShutdownOnce.Do(func() {
-				_, _ = gateCtl.WriteString("SHUTDOWN\n")
+				shutdownFrame, _ := json.Marshal(map[string]any{"channel": "control.shutdown"})
+				_ = cageControlWriteFrame(gateCtl, 0x01, shutdownFrame, nil)
 				select {
 				case <-gateDone:
 				case <-time.After(5 * time.Second):
@@ -442,6 +456,46 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 			})
 		}
 		defer gateShutdown()
+		// Supervisor control loop: exec.spawn dispatch (S4).
+		deps := &cageExecDeps{
+			ctl: gateCtl, pub: gatePub, workspace: wsAbs,
+			hostEnv: cageHostEnv(spec), envAllow: spec.EnvAllow,
+			seen: map[string]bool{}, ackWaiters: map[uint64]chan struct{}{},
+		}
+		if lf, lerr := os.OpenFile(filepath.Join(gateRuntimeDir, "supervisor.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); lerr == nil {
+			deps.nonceLog = lf
+			defer lf.Close()
+		}
+		go func() {
+			for {
+				pkt, _, err := cageControlReadPacket(gateCtl)
+				if err != nil {
+					return
+				}
+				typ, payload, ferr := cageReadFrame(bytes.NewReader(pkt))
+				if ferr != nil || typ != 0x01 {
+					continue
+				}
+				var frame map[string]any
+				if err := json.Unmarshal(payload, &frame); err != nil {
+					continue
+				}
+				switch frame["channel"] {
+				case "exec.spawn":
+					go deps.handleSpawn(frame)
+				case "exec.fd_registered":
+					if idF, ok := frame["req_id"].(float64); ok {
+						deps.ackMu.Lock()
+						ch := deps.ackWaiters[uint64(idF)]
+						delete(deps.ackWaiters, uint64(idF))
+						deps.ackMu.Unlock()
+						if ch != nil {
+							close(ch)
+						}
+					}
+				}
+			}
+		}()
 		km, err := cageSealedKeyMemfd(kClient)
 		if err != nil {
 			return 0, &CageError{"CG-E109", fmt.Sprintf("key memfd: %v", err)}
@@ -612,6 +666,9 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	cmd.Stderr = pw
 	if spec.Gate != nil {
 		cmd.ExtraFiles = []*os.File{failW, keyMemfd}
+	} else if spec.execFdFile != nil {
+		cmd.ExtraFiles = []*os.File{failW, spec.execFdFile}
+		cmd.Env = append(cmd.Env, envCageExecFD+"=4")
 	} else {
 		cmd.ExtraFiles = []*os.File{failW}
 	}
@@ -820,6 +877,11 @@ func cageBootstrapMain() int {
 			}
 		}
 		cmd.ExtraFiles = append(cmd.ExtraFiles, os.NewFile(uintptr(keyFdNum), "cage-key"))
+	}
+	if v := os.Getenv(envCageExecFD); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 3 {
+			cmd.ExtraFiles = append(cmd.ExtraFiles, os.NewFile(uintptr(n), "cage-exec-fd"))
+		}
 	}
 	if stageAgent != "" {
 		cmd.Env = append(cmd.Env, envCageAgentBin+"="+stageAgent)
@@ -1185,7 +1247,18 @@ func cageShimMain() int {
 			keepFd = n
 		}
 	}
-	cageCloseInheritedFds(keepFd)
+	execFdNum := -1
+	if v := os.Getenv(envCageExecFD); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 3 {
+			execFdNum = n
+		}
+	}
+	cageCloseInheritedFds(keepFd, execFdNum)
+	if execFdNum >= 3 {
+		// Agent must inherit the exec fd across exec: clear CLOEXEC
+		// (the sweep set it on every inherited fd).
+		_, _, _ = unix.Syscall(unix.SYS_FCNTL, uintptr(execFdNum), unix.F_SETFD, 0)
+	}
 	agentEnv := make([]string, 0, len(os.Environ()))
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, cageInternalPfx) {
@@ -1198,6 +1271,9 @@ func cageShimMain() int {
 	}
 	cmd := exec.Command(agentPath, spec.AgentArgv[1:]...)
 	cmd.Dir = spec.Workspace
+	if spec.Cwd != "" {
+		cmd.Dir = spec.Cwd
+	}
 	cmd.Env = agentEnv
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	var shimCleanup func()
