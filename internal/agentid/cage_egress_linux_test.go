@@ -160,6 +160,14 @@ func cageEchoAuthStub(t *testing.T, ca *cageTestCA, dnsName string) *httptest.Se
 			w.Header().Set("Location", "http://127.0.0.1:9/dead")
 			w.WriteHeader(302)
 			return
+		case strings.HasSuffix(r.URL.Path, "/204cl"):
+			w.Header().Set("Content-Length", "123")
+			w.WriteHeader(204)
+			return
+		case strings.HasSuffix(r.URL.Path, "/big"):
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write(make([]byte, 9<<20))
+			return
 		case strings.HasSuffix(r.URL.Path, "/head"):
 			w.Header().Set("Content-Length", "999")
 			w.WriteHeader(200)
@@ -329,7 +337,14 @@ func cageEgressProbeMain() int {
 		} else {
 			body, _ = io.ReadAll(br)
 		}
-		res["body"] = string(body)
+		if len(body) > 64<<10 {
+			// Keep the stderr report line bounded: record length
+			// only (pump queue would drop chunks at this size).
+			res["body_len"] = len(body)
+			res["body"] = ""
+		} else {
+			res["body"] = string(body)
+		}
 		rep.Buffered[key] = res
 	}
 	doBuffered := func(key, rawURL, auth string) {
@@ -357,6 +372,53 @@ func cageEgressProbeMain() int {
 	doBufferedMethod("notmod", "GET", plainURL+"/notmod", "", "")
 	doBufferedMethod("wronghdr", "GET", injectURL, "", "X-Other: Bearer PLACEHOLDER\r\n")
 	doBufferedMethod("wrongscheme", "GET", "http://"+hostOf(injectURL)+"/x", "", "")
+	doBufferedMethod("204cl", "GET", plainURL+"/204cl", "", "")
+	doBufferedMethod("big", "GET", plainURL+"/big", "", "")
+	{
+		// Buffered chunked upload via proxy (shim de-chunks).
+		res := map[string]any{}
+		target, _ := url.Parse(injectURL)
+		conn, err := net.Dial("tcp", proxyAddr)
+		if err != nil {
+			res["err"] = err.Error()
+			rep.Buffered["bufferedchunked"] = res
+		} else {
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(20 * time.Second))
+			fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer PLACEHOLDER\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n", injectURL, target.Host)
+			br := bufio.NewReader(conn)
+			statusLine, rerr := br.ReadString('\n')
+			if rerr != nil {
+				res["err"] = rerr.Error()
+			} else {
+				parts := strings.Fields(statusLine)
+				code := 0
+				if len(parts) >= 2 {
+					fmt.Sscanf(parts[1], "%d", &code)
+				}
+				res["status"] = code
+				clen := -1
+				for {
+					l, herr := br.ReadString('\n')
+					if strings.HasPrefix(l, "Content-Length:") {
+						fmt.Sscanf(strings.TrimSpace(strings.TrimPrefix(l, "Content-Length:")), "%d", &clen)
+					}
+					if l == "\r\n" || herr != nil {
+						break
+					}
+				}
+				if clen >= 0 {
+					body := make([]byte, clen)
+					_, _ = io.ReadFull(br, body)
+					res["body"] = string(body)
+				} else {
+					body, _ := io.ReadAll(br)
+					res["body"] = string(body)
+				}
+			}
+			rep.Buffered["bufferedchunked"] = res
+		}
+	}
 	if pinURL := os.Getenv("CAGE_EGRESS_PIN_URL"); pinURL != "" {
 		doBufferedMethod("pin", "GET", pinURL, "", "")
 	}
@@ -548,7 +610,7 @@ func runCageEgressProbe(t *testing.T, mutate func(*CageSpec)) (cageEgressReport,
 			CageID:        "cage-s5-test",
 			MandateDigest: cageGateTestDigest(),
 			Egress: []CageEgressEntry{
-				{Scheme: "https", Host: "localhost", Port: injectPort, AllowPrivate: true, InjectHost: true, InjectHeader: "Authorization", InjectPlaceholder: "Bearer PLACEHOLDER", InjectSecretEnv: "TEST_REAL_SECRET"},
+				{Scheme: "https", Host: "localhost", Port: injectPort, AllowPrivate: true, InjectHost: true, InjectHeader: "Authorization", InjectPlaceholder: "Bearer PLACEHOLDER", InjectSecretEnv: "TEST_REAL_SECRET", DPoP: true},
 				{Scheme: "https", Host: "localhost", Port: plainPort, AllowPrivate: true},
 				{Scheme: "https", Host: "localhost", Port: dpopPort, AllowPrivate: true, DPoP: true},
 				{Scheme: "https", Host: "127.0.0.1", Port: injectPort},
@@ -668,6 +730,29 @@ func TestCageEgressAllScenarios(t *testing.T) {
 			t.Fatalf("%s outcome=%v want denied/killed", key, m)
 		}
 	}
+	// 204 with CL>0: Go stdlib strips it (deviation recorded);
+	// observable contract is a clean 204 to the client.
+	if stF, _ := rep.Buffered["204cl"].(map[string]any)["status"].(float64); int(stF) != 204 {
+		t.Fatalf("204cl status=%v want 204 (resp=%v)", stF, rep.Buffered["204cl"])
+	}
+	// Buffered truncate: >8MiB upstream body truncated at cap with
+	// x-agentid-truncated visible to the client.
+	bigRes, _ := rep.Buffered["big"].(map[string]any)
+	if !strings.Contains(strings.ToLower(fmt.Sprint(bigRes["head"])), "x-agentid-truncated") {
+		t.Fatalf("big resp head missing x-agentid-truncated: %v", bigRes["head"])
+	}
+	if blenF, _ := bigRes["body_len"].(float64); int64(blenF) != 8<<20 {
+		t.Fatalf("big body_len=%v want %d (cap)", blenF, 8<<20)
+	}
+	// Buffered chunked upload: shim de-chunks, gate injects.
+	bc := cageBufferedBody(t, rep, "bufferedchunked")
+	if bc["reqbody"] != "hello" || bc["auth"] != "Bearer real-secret-value" {
+		t.Fatalf("bufferedchunked body=%v want reqbody=hello + injected auth", bc)
+	}
+	// Decision receipts emitted on stderr (file chain asserted in S6 test).
+	if !strings.Contains(gateStderr, "kind=http.decision") {
+		t.Fatalf("gate stderr missing http.decision receipts:\n%s", gateStderr)
+	}
 	// MITM injectHosts: cage CA trusted, real secret injected inside TLS.
 	mitm, _ := rep.Connect["mitm"].(map[string]any)
 	if mitm["status"] != float64(200) {
@@ -679,6 +764,26 @@ func TestCageEgressAllScenarios(t *testing.T) {
 	}
 	if mitmBody["auth"] != "Bearer real-secret-value" {
 		t.Fatalf("mitm upstream auth=%v want real secret injected", mitmBody["auth"])
+	}
+	if mitmBody["dpop_ok"] != true {
+		t.Fatalf("mitm upstream dpop_ok=%v want true (MITM DPoP line verified by stub)", mitmBody["dpop_ok"])
+	}
+	// MITM keepalive: chunked + lowercase-CL requests on same conn.
+	chunkedRes, _ := mitm["chunked"].(map[string]any)
+	var chunkedBody map[string]any
+	if err := json.Unmarshal([]byte(fmt.Sprint(chunkedRes["body"])), &chunkedBody); err != nil {
+		t.Fatalf("mitm chunked body not JSON: %v (%v)", err, chunkedRes)
+	}
+	if chunkedBody["reqbody"] != "hello" || chunkedBody["auth"] != "Bearer real-secret-value" {
+		t.Fatalf("mitm chunked body=%v want reqbody=hello + injected auth", chunkedBody)
+	}
+	lowerRes, _ := mitm["lowercl"].(map[string]any)
+	var lowerBody map[string]any
+	if err := json.Unmarshal([]byte(fmt.Sprint(lowerRes["body"])), &lowerBody); err != nil {
+		t.Fatalf("mitm lowercl body not JSON: %v (%v)", err, lowerRes)
+	}
+	if lowerBody["reqbody"] != "world" {
+		t.Fatalf("mitm lowercl body=%v want reqbody=world (lowercase CL honored)", lowerBody)
 	}
 	// DPoP key never in cage: /run/agentid holds only gate.sock +
 	// cage-ca.pem; no env key mentions DPOP secret material.
@@ -907,5 +1012,64 @@ func TestCageEgressBrokerInjection(t *testing.T) {
 	}
 	if body["auth"] != "Bearer broker-secret" {
 		t.Fatalf("broker injection auth=%v want Bearer broker-secret", body["auth"])
+	}
+}
+
+// --- §20.14 raw-head parser rules (table-driven) ------------------------------
+
+func TestCageParseRawHeadRules(t *testing.T) {
+	good := "GET https://example.com:8443/x HTTP/1.1\r\nHost: example.com:8443\r\nAuthorization: Bearer PLACEHOLDER\r\nContent-Length: 5\r\n\r\n"
+	if _, err := cageParseRawHead([]byte(good)); err != nil {
+		t.Fatalf("good head rejected: %v", err)
+	}
+	cases := map[string]string{
+		"userinfo":      "GET https://user:pass@example.com/x HTTP/1.1\r\nHost: example.com\r\n\r\n",
+		"dup CL":        "GET https://example.com/x HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n",
+		"dup Host":      "GET https://example.com/x HTTP/1.1\r\nHost: example.com\r\nHost: example.com\r\n\r\n",
+		"CL+TE":         "GET https://example.com/x HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n",
+		"host mismatch": "GET https://example.com/x HTTP/1.1\r\nHost: other.example\r\n\r\n",
+		"bare LF":       "GET https://example.com/x HTTP/1.1\nHost: example.com\r\n\r\n",
+		"junk CL":       "GET https://example.com/x HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5junk\r\n\r\n",
+		"folded name":   "GET https://example.com/x HTTP/1.1\r\nBad Name: v\r\nHost: example.com\r\n\r\n",
+	}
+	for name, head := range cases {
+		if _, err := cageParseRawHead([]byte(head)); err == nil {
+			t.Fatalf("%s: parsed without error, want reject", name)
+		}
+	}
+	// Origin-form (MITM inner) parses with Host-derived authority.
+	origin := "GET /secure HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer X\r\n\r\n"
+	p, err := cageParseRawHead([]byte(origin))
+	if err != nil {
+		t.Fatalf("origin-form rejected: %v", err)
+	}
+	if p.Hostname != "localhost" {
+		t.Fatalf("origin-form hostname=%q want localhost", p.Hostname)
+	}
+}
+
+func TestCageParseClientHelloBounds(t *testing.T) {
+	good := cageBuildClientHello("localhost", false)
+	if sni, _, complete, err := cageParseClientHelloSNI(good); err != nil || !complete || sni != "localhost" {
+		t.Fatalf("good hello: sni=%q complete=%v err=%v", sni, complete, err)
+	}
+	// Oversized session-id length: record-complete but malformed ->
+	// deny error, never panic.
+	bad := cageBuildClientHello("localhost", false)
+	// sid len byte sits after version(2)+random(32) at handshake offset 4+2+32.
+	bad[5+4+2+32] = 200 // session-id length byte (record hdr + hs hdr + ver + random)
+	if _, _, complete, err := cageParseClientHelloSNI(bad); err == nil || !complete {
+		t.Fatalf("oversize sid: complete=%v err=%v, want malformed-complete deny", complete, err)
+	}
+	// Oversized compression length similarly.
+	bad2 := cageBuildClientHello("localhost", false)
+	// compression len byte: after sid(1+0) + cs(2+2): offset 4+2+32+1+2+2 = 43
+	bad2[5+4+2+32+1+2+2] = 200 // compression-methods length byte
+	if _, _, complete, err := cageParseClientHelloSNI(bad2); err == nil || !complete {
+		t.Fatalf("oversize compression: complete=%v err=%v, want malformed-complete deny", complete, err)
+	}
+	// Truncated buffer: incomplete, no error (need more).
+	if _, _, complete, err := cageParseClientHelloSNI(good[:10]); complete || err != nil {
+		t.Fatalf("truncated hello: complete=%v err=%v, want incomplete no-error", complete, err)
 	}
 }

@@ -545,6 +545,7 @@ func cageGateMain() int {
 	for {
 		pkt, fds, err := cageControlReadPacket(ctl)
 		if err != nil {
+			receipts.append("cage.session_end", map[string]any{"cause": "control_eof"})
 			return 0
 		}
 		_, payload, ferr := cageReadFrame(strings.NewReader(string(pkt)))
@@ -557,6 +558,7 @@ func cageGateMain() int {
 		}
 		switch frame["channel"] {
 		case "control.shutdown":
+			receipts.append("cage.session_end", map[string]any{"cause": "gate_shutdown"})
 			return 0
 		case "exec.result":
 			st.dispatchResult(frame)
@@ -1773,6 +1775,7 @@ type cageExecDeps struct {
 	cageID         string
 	hostEnv        []string
 	envAllow       []string
+	receiptDir     string
 	limitsOptional bool
 	limitsBackend  string
 	seenMu         sync.Mutex
@@ -1905,12 +1908,13 @@ func (d *cageExecDeps) handleSpawn(frame map[string]any) {
 		allowNames = append(allowNames, k)
 	}
 	sub := CageSpec{
+		ReceiptDir:     d.receiptDir,
 		Workspace:      d.workspace,
 		Cwd:            tok.Cwd,
 		AgentArgv:      argv,
 		HostEnv:        envLines,
 		EnvAllow:       allowNames,
-		LimitsOptional: true,
+		LimitsOptional: d.limitsOptional,
 		// Exec sub-cages always use the direct r3 rung: the
 		// systemd-run wrapper would pollute captured stderr
 		// with scope noise and starve the output budget.
@@ -2659,12 +2663,10 @@ func cageGateHandleConnect(cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519
 		return
 	}
 	if entry.InjectHost {
-		cageGateMITMRelay(st, cfg, wrapper, priv, *entry, ip, port, peeked, writeSealed, ca, replyStream)
-		// Allow receipt only after MITM bind+handshake path ran
-		// (relay emits its own deny receipts on failure paths via
-		// replyStream; success here = tunneled to upstream).
-		fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=- mitm=true\n", host)
-		estate.receipts.append("http.decision", map[string]any{"host": host, "outcome": "allow", "code": "-", "mitm": true})
+		if cageGateMITMRelay(st, cfg, wrapper, priv, *entry, ip, port, peeked, writeSealed, ca, replyStream) {
+			fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=- mitm=true\n", host)
+			estate.receipts.append("http.decision", map[string]any{"host": host, "outcome": "allow", "code": "-", "mitm": true})
+		}
 		return
 	}
 	// Blind tunnel: dial pinned, forward peeked bytes, relay.
@@ -2689,6 +2691,11 @@ func cageGateRelayBlind(st *cageGateStream, up net.Conn, writeSealed func(byte, 
 	defer replyStream("")
 	// agent -> upstream
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				fmt.Fprintf(os.Stderr, "cage-gate CG-E402 blind relay panic recovered: %v\n", r)
+			}
+		}()
 		for {
 			select {
 			case chunk := <-st.in:
@@ -2720,16 +2727,17 @@ func cageGateRelayBlind(st *cageGateStream, up net.Conn, writeSealed func(byte, 
 	}
 }
 
-func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, entry CageEgressEntry, ip netip.Addr, port int, peeked []byte, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA, replyStream func(string)) {
+func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapper, priv ed25519.PrivateKey, entry CageEgressEntry, ip netip.Addr, port int, peeked []byte, writeSealed func(byte, uint64, []byte) error, ca *cageGateCA, replyStream func(string)) bool {
+	bound := false
 	defer replyStream("")
 	if ca == nil {
 		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 MITM requested but no cage CA configured")
-		return
+		return bound
 	}
 	leaf, err := ca.leaf(entry.Host)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 leaf issue: "+err.Error())
-		return
+		return bound
 	}
 	adapter := &cageStreamAdapter{st: st, rbuf: peeked, writeData: func(b []byte) error {
 		return writeSealed(cageInnerData, st.id, b)
@@ -2741,31 +2749,43 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapp
 		MinVersion:   tls.VersionTLS12,
 	})
 	hsDone := make(chan error, 1)
-	go func() { hsDone <- tlsConn.Handshake() }()
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				hsDone <- fmt.Errorf("mitm handshake panic: %v", r)
+			}
+		}()
+		hsDone <- tlsConn.Handshake()
+	}()
 	select {
 	case herr := <-hsDone:
 		if herr != nil {
 			fmt.Fprintln(os.Stderr, "cage-gate CG-E402 mitm handshake: "+herr.Error())
-			return
+			return bound
 		}
 	case <-time.After(10 * time.Second):
 		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 mitm handshake timeout")
 		_ = tlsConn.Close()
-		return
+		return bound
 	}
 	// Dial upstream TLS pinned.
 	upTCP, err := cageEgressDialPinned(context.Background(), ip, port)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 mitm upstream dial: "+err.Error())
-		return
+		return bound
 	}
 	defer upTCP.Close()
 	upTLS := tls.Client(upTCP, &tls.Config{ServerName: entry.Host, MinVersion: tls.VersionTLS12, RootCAs: cageUpstreamRoots()})
 	if err := upTLS.Handshake(); err != nil {
 		fmt.Fprintln(os.Stderr, "cage-gate CG-E402 upstream tls: "+err.Error())
-		return
+		return bound
 	}
 	st.setUp(upTLS)
+	bound = true
+	fmt.Fprintf(os.Stderr, "CAGE_RECEIPT kind=http.decision host=%s outcome=allow code=- mitm=true\n", entry.Host)
+	// (file receipt emitted by relay caller via replyStream-once semantics;
+	// bind succeeded: upstream TLS established.)
+	_ = entry
 	defer upTLS.Close()
 	// Upstream -> client pump (responses encrypt via tlsConn).
 	pumpDone := make(chan struct{})
@@ -2782,9 +2802,14 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapp
 	}()
 	br := bufio.NewReader(tlsConn)
 	for {
+		if msg := cageKillSwitchHit(wrapper); msg != "" {
+			fmt.Fprintf(os.Stderr, "cage-gate %s mitm loop\n", msg)
+			replyStream("LC-E006")
+			return bound
+		}
 		headStr, parsed, herr := cageReadMITMHead(br)
 		if herr != nil {
-			return
+			return bound
 		}
 		// Inner Host binding (§20.14): inner Host must match the
 		// CONNECT/SNI entry host, else secret could land on a
@@ -2797,7 +2822,7 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapp
 		}
 		if !strings.EqualFold(innerHost, entry.Host) {
 			fmt.Fprintf(os.Stderr, "cage-gate CG-E402 mitm inner Host mismatch %q want %s\n", parsed.HostHeader, entry.Host)
-			return
+			return bound
 		}
 		if entry.InjectHeader != "" {
 			headStr = cageInjectHeaderLine(headStr, entry, wrapper)
@@ -2806,22 +2831,22 @@ func cageGateMITMRelay(st *cageGateStream, cfg cageGateConfig, wrapper *MCPWrapp
 			headStr = cageInsertDPoPLine(headStr, priv, entry, parsed)
 		}
 		if _, err := upTLS.Write([]byte(headStr)); err != nil {
-			return
+			return bound
 		}
 		if parsed.HasTE {
 			if err := cageRelayChunkedRaw(br, upTLS); err != nil {
-				return
+				return bound
 			}
 		} else if parsed.ContentLen > 0 {
 			if _, err := io.CopyN(upTLS, br, parsed.ContentLen); err != nil {
-				return
+				return bound
 			}
 		}
 		if cageHeadCloseAfter(parsed) {
 			// Drain the in-flight response before teardown
 			// (returning now would close upTCP mid-response).
 			<-pumpDone
-			return
+			return bound
 		}
 	}
 }
@@ -3424,6 +3449,21 @@ func cageCanonHostPort(hostport, scheme string) string {
 // CL+TE both present rejected, duplicate single-value headers
 // (Host/Content-Length/Transfer-Encoding) rejected, Host must
 // equal the absolute-URI authority (canonicalized).
+func cageValidHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, c := range name {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.ContainsRune("!#$%&'*+-.^_`|~", c):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func cageParseRawHead(head []byte) (cageRawHeadParsed, error) {
 	var out cageRawHeadParsed
 	out.ContentLen = -1
@@ -3470,6 +3510,9 @@ func cageParseRawHead(head []byte) (cageRawHeadParsed, error) {
 			return out, fmt.Errorf("bad header line")
 		}
 		name := strings.TrimSpace(ln[:colon])
+		if !cageValidHeaderName(name) {
+			return out, fmt.Errorf("invalid header name %q", name)
+		}
 		value := strings.TrimSpace(ln[colon+1:])
 		lname := strings.ToLower(name)
 		switch lname {
@@ -3483,8 +3526,8 @@ func cageParseRawHead(head []byte) (cageRawHeadParsed, error) {
 			hostHdr = value
 		}
 		if lname == "content-length" {
-			var cl int64
-			if _, err := fmt.Sscanf(value, "%d", &cl); err != nil || cl < 0 {
+			cl, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || cl < 0 {
 				return out, fmt.Errorf("bad Content-Length")
 			}
 			out.ContentLen = cl

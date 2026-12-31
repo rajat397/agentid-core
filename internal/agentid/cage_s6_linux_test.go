@@ -53,12 +53,16 @@ func cageFindRunSubdir(t *testing.T, receiptDir string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Exec sub-cages persist their own run dirs too; the OUTER
+	// run's dir is the one holding gate-receipts.jsonl.
 	for _, e := range entries {
 		if e.IsDir() {
-			return filepath.Join(receiptDir, e.Name())
+			if _, err := os.Stat(filepath.Join(receiptDir, e.Name(), "gate-receipts.jsonl")); err == nil {
+				return filepath.Join(receiptDir, e.Name())
+			}
 		}
 	}
-	t.Fatalf("no run subdir under %s", receiptDir)
+	t.Fatalf("no run subdir with gate-receipts.jsonl under %s", receiptDir)
 	return ""
 }
 

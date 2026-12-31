@@ -304,7 +304,12 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   labelled SNI-honesty residual (S2 lesson). Staged binary
   binds (.cage-bin/.cage-agent) persist in /run/agentid by
   design (exec targets); socket/CA/dev stages unmount after
-  final binds. S5 review fixes: parser bounds+recover,
+  final binds. S5 review fixes: SNI parser bounds + goroutine
+  recovers, redirect suppression, gate raw-head authority
+  (userinfo/dup/CL+TE/Host rules), s20.16 framing (304 CL
+  stdlib-strip deviation), MITM keepalive/chunked loop,
+  DPoP jwk+ath, broker injection (buffered+MITM), fake-DNS
+  pinning/private named falsifiers. S5 review fixes: parser bounds+recover,
   redirect suppression, gate raw-head authority, s20.16
   framing, MITM keepalive/chunked loop, DPoP jwk+ath,
   fake-DNS pinning falsifiers, broker injection path.

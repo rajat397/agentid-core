@@ -612,7 +612,7 @@ func runCageInner(ctx context.Context, spec CageSpec, runEnv *cageRunEnv) (int, 
 		deps := &cageExecDeps{
 			ctl: gateCtl, pub: gatePub, workspace: wsAbs, cageID: cageID,
 			limitsOptional: spec.LimitsOptional, limitsBackend: spec.LimitsBackend,
-			hostEnv: cageHostEnv(spec), envAllow: spec.EnvAllow,
+			hostEnv: cageHostEnv(spec), envAllow: spec.EnvAllow, receiptDir: spec.ReceiptDir,
 			seen: map[string]bool{}, ackWaiters: map[uint64]chan struct{}{},
 		}
 		deps.supLog = runEnv.supLog
