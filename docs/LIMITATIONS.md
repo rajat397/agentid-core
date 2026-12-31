@@ -241,7 +241,15 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   masked-credential falsifier, symlink-escape falsifier, limits
   probe-fail seam. Interpreter-mediated execution of readable
   scripts remains possible until the S2 allowlist gates
-  interpreter binaries per mandate (operator allowlists knowingly).
+  interpreter binaries per mandate (operator allowlists knowingly);
+  the loader itself executes non-allowlisted dynamic binaries
+  when invoked as `ld.so <target>` (allowlisted interpreter
+  class, measured + labelled in S2 tables). Full §8 ladder
+  implemented (R1 probe-faithful cgroup join, R2 executed-probe
+  systemd-run scope, R3 RLIMIT_NPROC) with CAGE_RUN rung
+  receipt; probe-fail seam is build-tagged (release ignores
+  env); fd exactness is measured-not-exact (Go-runtime anon
+  fds allowed).
   Full §8 ladder implemented (R1 cgroup probe-faithful, R2
   systemd-run scope with executed probe, R3 RLIMIT_NPROC)
   with CAGE_RUN rung receipt; probe-fail seam is build-tagged.

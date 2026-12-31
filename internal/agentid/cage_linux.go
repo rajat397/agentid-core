@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -133,8 +134,12 @@ func cageExecAllowlist(spec CageSpec) (paths, skipMissing []string, err error) {
 		}
 	}
 	for _, p := range spec.ExecAllow {
-		if cagePathCovered(p) {
-			return nil, nil, fmt.Errorf("exec allowlist path %s is under a cover mount (/tmp, /home, /run); move the binary to a visible path", p)
+		checkPath := p
+		if rp, rerr := filepath.EvalSymlinks(p); rerr == nil {
+			checkPath = rp
+		}
+		if cagePathCovered(checkPath) {
+			return nil, nil, fmt.Errorf("exec allowlist path %s (resolved %s) is under a cover mount (/tmp, /home, /run); move the binary to a visible path", p, checkPath)
 		}
 		if err := add(p, false); err != nil {
 			return nil, nil, err
@@ -191,11 +196,16 @@ func cageDelegatedCgroupWritable() bool {
 	return true
 }
 
-var cageSystemdProbeOnce sync.Once
+var (
+	cageSystemdProbeOnce sync.Once
+	cageSystemdProbeOK   bool
+)
 
 // cageSystemdRunAvailable actually RUNS the P7 probe once per
 // process (bus-file existence alone proved insufficient: spawn
-// failure was later misattributed as agent exit code).
+// failure was later misattributed as agent exit code). Result is
+// cached at package level — a call-local bool inside Once.Do is
+// lost on every later call (measured S2 review P1).
 func cageSystemdRunAvailable() bool {
 	if _, err := exec.LookPath("systemd-run"); err != nil {
 		return false
@@ -203,15 +213,14 @@ func cageSystemdRunAvailable() bool {
 	if _, err := os.Stat(fmt.Sprintf("/run/user/%d/bus", os.Getuid())); err != nil {
 		return false
 	}
-	ok := false
 	cageSystemdProbeOnce.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "systemd-run", "--user", "--scope", "--", "/bin/true")
 		cmd.Env = append(os.Environ(), fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", os.Getuid()))
-		ok = cmd.Run() == nil
+		cageSystemdProbeOK = cmd.Run() == nil
 	})
-	return ok
+	return cageSystemdProbeOK
 }
 
 // cageSelectRung picks the §8 limits rung (auto: r1 -> r2 -> r3 ->
@@ -358,6 +367,8 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		return 0, &CageError{"CG-E108", fmt.Sprintf("pipe: %v", err)}
 	}
 	failCh := make(chan *CageError, 1)
+	startedCh := make(chan struct{})
+	var startedOnce sync.Once
 	doneCh := make(chan struct{})
 	failDoneCh := make(chan struct{})
 	// Decoupled stderr pump: reader goroutine never blocks on the
@@ -366,13 +377,19 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	// backpressure (measured S2: blocked consumer + r2 scope hung
 	// supervisor when forwarding was synchronous).
 	stderrQ := make(chan []byte, 32)
-	var dropped int64
+	var dropped atomic.Int64
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
 		for chunk := range stderrQ {
 			if _, err := stderr.Write(chunk); err != nil {
-				return // consumer broken: drop remaining queue fast
+				// Consumer broken: count stranded queue bytes as
+				// dropped, then exit fast (marker may be lost;
+				// best-effort, labelled in tables).
+				for rest := range stderrQ {
+					dropped.Add(int64(len(rest)))
+				}
+				return
 			}
 		}
 	}()
@@ -388,12 +405,12 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 				select {
 				case stderrQ <- cp:
 				default:
-					dropped += int64(n)
+					dropped.Add(int64(n))
 				}
 			}
 			if err != nil {
-				if dropped > 0 {
-					marker := []byte(fmt.Sprintf("CAGE_STDERR_DROPPED bytes=%d\n", dropped))
+				if d := dropped.Load(); d > 0 {
+					marker := []byte(fmt.Sprintf("CAGE_STDERR_DROPPED bytes=%d (best-effort)\n", d))
 					select {
 					case stderrQ <- marker:
 					case <-time.After(2 * time.Second):
@@ -414,6 +431,9 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 		r := bufio.NewReader(failR)
 		for {
 			line, err := cageReadBoundedLine(r, 4096)
+			if line == "CAGE_STARTED" {
+				startedOnce.Do(func() { close(startedCh) })
+			}
 			if strings.HasPrefix(line, "CAGE_FAIL code=") {
 				rest := strings.TrimPrefix(line, "CAGE_FAIL code=")
 				code, msg, _ := strings.Cut(rest, " ")
@@ -528,6 +548,17 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 	if cancelled {
 		return cageInfraExit, fmt.Errorf("cage cancelled: %w", ctx.Err())
 	}
+	started := false
+	select {
+	case <-startedCh:
+		started = true
+	default:
+	}
+	if !started && waitErr != nil {
+		// Bootstrap never attested start: wrapper/spawn failure
+		// (e.g. systemd-run scope failure), NOT an agent exit.
+		return cageInfraExit, &CageError{"CG-E101", fmt.Sprintf("bootstrap never started (spawn/wrapper failure): %v", waitErr)}
+	}
 	if waitErr != nil {
 		var ee *exec.ExitError
 		if errors.As(waitErr, &ee) {
@@ -550,12 +581,24 @@ func runCageImpl(ctx context.Context, spec CageSpec) (int, error) {
 
 // --- bootstrap --------------------------------------------------------------
 
+// cageStartedMarker attests on the authenticated fail fd that
+// the bootstrap process actually started (distinguishes wrapper/
+// spawn failure from agent exit codes on the supervisor side).
+func cageStartedMarker() {
+	if v := os.Getenv(envCageFailFD); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 3 {
+			_, _ = os.NewFile(uintptr(n), "cage-fail").WriteString("CAGE_STARTED\n")
+		}
+	}
+}
+
 func cageBootstrapMain() int {
 	spec, err := cageParseSpec()
 	if err != nil {
 		cageFail("CG-E108", "%s", err)
 		return cageInfraExit
 	}
+	cageStartedMarker()
 	// Actor step 2: cgroup join BEFORE any mount work (§20.15),
 	// only on the r1 rung (supervisor preflight already probed
 	// writability; failure here is a hard CG-E104, not degrade).

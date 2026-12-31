@@ -80,6 +80,24 @@ func TestCageLimitsLadderSeamIgnoresOtherValues(t *testing.T) {
 	}
 }
 
+// Explicit r3 backend + required limits: receipt must label the
+// weaker rung honestly (required-explicit-r3), agent still runs.
+func TestCageLimitsLadderExplicitR3Label(t *testing.T) {
+	ws := t.TempDir()
+	stderr, err := cageLadderRun(t, CageSpec{
+		Workspace:      ws,
+		AgentArgv:      []string{"/bin/sh", "-c", "printf x > RAN_OK"},
+		LimitsOptional: false,
+		LimitsBackend:  "r3",
+	})
+	if err != nil {
+		t.Fatalf("err=%v, want nil (explicit r3 acceptance runs)", err)
+	}
+	if !strings.Contains(stderr, "limits=required-explicit-r3") {
+		t.Fatalf("stderr missing required-explicit-r3 label:\n%s", stderr)
+	}
+}
+
 // Forced r2 backend: labelled rung=r2 and the agent runs confined
 // (skips where systemd user session unavailable).
 func TestCageLimitsLadderR2Backend(t *testing.T) {

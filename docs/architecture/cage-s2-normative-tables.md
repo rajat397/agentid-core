@@ -37,7 +37,9 @@ binaries themselves (operators allowlist `sh`/`python3` knowingly).
 **Loader-as-interpreter equivalence (measured S2, labelled):**
 the dynamic loader is on the allowlist (necessary for every
 dynamic binary's PT_INTERP launch — measured: confined `dash`
-runs only with the loader rule). Invoking the loader directly
+runs only with the loader rule; host evidence:
+`readelf -l /bin/sh` → `[Requesting program interpreter:
+/lib64/ld-linux-x86-64.so.2]`, `/bin/sh` → dash symlink). Invoking the loader directly
 (`ld.so /usr/bin/env`) therefore executes non-allowlisted
 dynamic binaries: the loader is an allowlisted interpreter
 class. Direct `execve` of non-allowlisted binaries still fails
@@ -127,7 +129,7 @@ or `master:`
 | §20.1 EXECUTE allowlist | S2 | TestCageExecAllowlistBounded (+ExecHome/Memfd probes in smoke) | host loaders present |
 | §20.3 seccomp table | S2 | TestCageSeccompFilterLayout, clone probes in smoke | — |
 | §20.3 Landlock table | S2 | TestCageExecAllowlistBounded, TestCageWriteOutsideWorkspaceDenied | — |
-| §20.8 fd exactness | S2 | TestCageFdExactnessAndRunMask | — |
+| §20.8 fd exactness (measured-not-exact: Go-runtime anon fds allowed) | S2 | TestCageFdExactnessAndRunMask | — |
 | §20.8 probe-fail seam P4 | S2 | TestCageLimitsLadderRefusesWhenRequiredUnavailable (`AGENTID_CAGE_FORCE_PROBE_FAIL=P4`, test-mode only) | test binary |
 | §20.9 /run mask + propagation | S2 | TestCageFdExactnessAndRunMask | — |
 | §4 masks absent | S2 | TestCageMaskedCredentialPathsAbsent (`/var/tmp` distinguishing tree) | /var/tmp writable else SKIP |

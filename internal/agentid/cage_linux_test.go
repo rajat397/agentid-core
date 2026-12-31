@@ -217,6 +217,8 @@ func cageSmokeAgentMain() int {
 			rep.VarRunEntries = append(rep.VarRunEntries, e.Name())
 		}
 		sort.Strings(rep.VarRunEntries)
+	} else {
+		rep.VarRunEntries = []string{"ERR:" + err.Error()}
 	}
 	// Symlink escape probes: workspace symlink -> /etc/shadow
 	// reads masked content; symlink -> /etc write denied.
@@ -940,26 +942,63 @@ func TestCageExecAllowlistValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	argv := []string{"/bin/true"}
+	// Non-covered tree under /var/tmp isolates the regular-file
+	// branch from the cover check (TempDir is /tmp = covered).
+	vdir, verr := os.MkdirTemp("/var/tmp", "cagevalid")
+	if verr != nil {
+		t.Skipf("/var/tmp not writable: %v", verr)
+	}
+	t.Cleanup(func() { os.RemoveAll(vdir) })
+	subdir := filepath.Join(vdir, "subdir")
+	if err := os.MkdirAll(subdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("/tmp/cage-covered-target", []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove("/tmp/cage-covered-target") })
+	coverLink := filepath.Join(vdir, "coverlink")
+	if err := os.Symlink("/tmp/cage-covered-target", coverLink); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name string
 		spec CageSpec
 	}{
-		{"directory entry", CageSpec{AgentArgv: argv, ExecAllow: []string{dir}}},
+		{"directory entry", CageSpec{AgentArgv: argv, ExecAllow: []string{subdir}}},
 		{"relative entry", CageSpec{AgentArgv: argv, ExecAllow: []string{"bin/sh"}}},
 		{"covered entry", CageSpec{AgentArgv: argv, ExecAllow: []string{"/tmp/somebin"}}},
+		{"symlink-to-covered entry", CageSpec{AgentArgv: argv, ExecAllow: []string{coverLink}}},
 		{"missing entry", CageSpec{AgentArgv: argv, ExecAllow: []string{"/usr/bin/definitely-missing-xyz"}}},
-		{"argv0 is dir", CageSpec{AgentArgv: []string{dir}}},
+		{"argv0 is dir", CageSpec{AgentArgv: []string{subdir}}},
 	}
 	for _, tc := range cases {
 		if _, _, err := cageExecAllowlist(tc.spec); err == nil {
 			t.Fatalf("%s: expected error, got nil", tc.name)
 		}
 	}
-	// FIFO entry is not a regular file.
-	fifo := filepath.Join(dir, "fifo")
+	// FIFO entry is not a regular file (non-covered location).
+	fifo := filepath.Join(vdir, "fifo")
 	if err := unix.Mkfifo(fifo, 0o600); err == nil {
 		if _, _, err := cageExecAllowlist(CageSpec{AgentArgv: argv, ExecAllow: []string{fifo}}); err == nil {
 			t.Fatal("fifo entry: expected error, got nil")
+		}
+	}
+	// Covered target file itself must never appear in skip set for
+	// operator entries: covered operator entries refuse outright
+	// (asserted above); skip-scoping: with no ExecAllow, loader
+	// paths are skip-tolerant and operator-style paths are not.
+	if _, skip, err := cageExecAllowlist(CageSpec{AgentArgv: argv}); err != nil {
+		t.Fatal(err)
+	} else {
+		loaderSkipped := false
+		for _, p := range skip {
+			if strings.Contains(p, "ld-linux") {
+				loaderSkipped = true
+			}
+		}
+		if !loaderSkipped {
+			t.Fatalf("loader paths must be in skip-missing set: %v", skip)
 		}
 	}
 	// Valid: agent + loader candidates resolved, no error.
@@ -993,5 +1032,30 @@ func TestCageCLIAllowExec(t *testing.T) {
 	code := CageCLI([]string{"run", "--workspace", t.TempDir(), "--limits", "optional", "--allow-exec", "/bin/sh", "--", "/bin/true"}, &out, &errBuf)
 	if code != 0 {
 		t.Fatalf("CLI allow-exec run code=%d, want 0 (stderr=%q)", code, errBuf.String())
+	}
+}
+
+func TestCageSystemdProbeCached(t *testing.T) {
+	first := cageSystemdRunAvailable()
+	second := cageSystemdRunAvailable()
+	if first != second {
+		t.Fatalf("systemd probe cache inconsistent: first=%v second=%v (call-local Once bug)", first, second)
+	}
+	if !first {
+		t.Skip("systemd-run unavailable on this host")
+	}
+}
+
+func TestCageCLILimitsBackend(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	code := CageCLI([]string{"run", "--limits-backend", "bogus", "--", "/bin/true"}, &out, &errBuf)
+	if code != 2 {
+		t.Fatalf("bogus --limits-backend code=%d, want 2", code)
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = CageCLI([]string{"run", "--workspace", t.TempDir(), "--limits", "optional", "--limits-backend", "auto", "--", "/bin/true"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("--limits-backend auto code=%d, want 0 (stderr=%q)", code, errBuf.String())
 	}
 }

@@ -109,7 +109,11 @@ type CageSpec struct {
 	BinPath string
 	Stdin   io.Reader
 	Stdout  io.Writer
-	Stderr  io.Writer
+	// Stderr consumer may block: supervisor forwards through a
+	// bounded pump and abandons a blocked writer after bounded
+	// grace — after RunCage returns in the abandon case the
+	// caller must not reuse Stderr (a goroutine may still write).
+	Stderr io.Writer
 }
 
 // cageBootstrapSpec is the supervisor→bootstrap state, passed via
