@@ -1,8 +1,8 @@
 # agentid
 
-*An agent acted. Prove who authorized it.*
+*Every serious agent needs scoped authority, not master keys.*
 
-**Give agents scoped authority, not your credentials — on every call routed through the gate. Deny what exceeds it (enforce mode); prove the rest.**
+Replace the standing token with scoped, signed authority checked outside the agent before every routed tool call in enforce mode; unwired paths stay uncovered.
 
 Agentid is an authority broker for tool-using agents. A signed mandate
 defines what an agent may do. A gate outside the agent process checks
@@ -166,7 +166,7 @@ the [implementation tracker](docs/ideal-state/IMPLEMENTATION.md).
 
 The narrated walkthrough follows one purchase end to end.
 [Watch the full video](playground/public/flow-demo.mp4), or read the
-[flow page](https://rajat397.github.io/agentid-core/#flow). Recorded
+[flow page](https://rajat397.github.io/agentid-core/#proof). Recorded
 with [agenttape](https://github.com/rajat397/agenttape).
 
 [![The narrated flow walkthrough](playground/public/flow-preview.gif)](playground/public/flow-demo.mp4)

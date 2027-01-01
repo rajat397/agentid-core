@@ -34,18 +34,19 @@ Local CLI (`go run ./cmd/agentid ...`), Go 1.27 standard-library core with no ex
 - Open-core early access: Apache-2.0 interface; commercial operator layer by separate written license. No hosted verification path.
 - Hard boundary for this build: preserve every factual claim, generated capture marker, section anchor and URL. Copy, layout and motion may change.
 - Operator signoff 2027-01-01 (D1): the preservation boundary above is superseded for cage copy + section cuts — the cage is now described as shipped (S0–S7) with its residuals inline and a frozen local capture; every other claim, marker and anchor above still binds.
-- Operator resolved the count discrepancy: the page says "9 harnesses, 8 adapters, one CLI core" (nine entry points including the Claude Code hook; eight adapter modules, with SK/AutoGen sharing one docs row). README is unchanged.
+- Operator signoff 2027-01-01 (landing v3): hero repositioned to master-keys pain ("Your agents hold your master keys."); v2 frozen at `versions/v2/`; preservation boundary otherwise unchanged. (superseded by v3 final below)
+- Operator resolved the count discrepancy: the page says "9 harnesses, 8 adapters, one CLI core" (nine entry points including the Claude Code hook; eight adapter modules, with SK/AutoGen sharing one docs row). README is unchanged. (superseded by v3 final below)
 - Not claimed: certified product, tamper-proof storage, customer names, pricing, testimonials or benchmarks. None may be invented.
 
 ## Brand Commitments
 
-Name `agentid` (lowercase, `id` accented in the mark). Voice: "evidence, not adjectives" — precise, technical, no hype. Tagline: "An agent acted. Prove who authorized it." Legal posture: Apache-2.0 core, commercial operator layer by contact. No vendor service in the verification path.
+Name `agentid` (lowercase, `id` accented in the mark). Voice: "evidence, not adjectives" — precise, technical, no hype. Tagline: "Every serious agent needs scoped authority, not master keys." Legal posture: Apache-2.0 core, commercial operator layer by contact. No vendor service in the verification path.
 
 ## Evidence on Hand
 
 - `README.md`: product description, quickstart, adapter table, standards and limits.
 - `docs/reference/standards-matrix.md`, `docs/reference/verification-log.md`, `docs/security/threat-model.md`, `docs/reference/hardening.md`.
-- `playground/index.html` generated capture markers: `DEMO_CAPTURE`, `EVIDENCE_CAPTURE`, `PQ_CAPTURE`, `FLOW_ALLOW_DATA`, `DOWNLOAD_CAPTURE`, `HERO_INSTALL`; preserved by `scripts/sync-playground-captures.sh`
+- `playground/index.html` generated capture markers: `HERO_INSTALL`, `TRY_BREW`, `QUICKSTART_CAPTURE`, `QS_VERIFY_CAPTURE`, `SECOND_VERIFIER_CAPTURE`, `INSTALLER_CAPTURE`; preserved by `scripts/sync-playground-captures.sh`
 - Live CLI demo output and full guided-journey data are regenerated on deploy by `.github/workflows/pages.yml`.
 - Absent and must not be fabricated: customers, testimonials, pricing, production deployment claims, physical product photography.
 

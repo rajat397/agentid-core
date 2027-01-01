@@ -407,3 +407,39 @@ declared, not per-call enforced context today).
   exec service end-to-end
   (gate decision, signed token, sub-cage spawn, timeout/cap,
   gate_access fd, taint join). Next: S4 review -> S5 egress.
+
+## Checkpoint 2027-01-01 (page v3, section-by-section)
+- Cage S0-S7 + final round SHIPPED (through 4ad0258); page v1 (825d10d) and
+  v2 (88ed6f0) published; v2 frozen snapshot built locally in v3 draft tree.
+- Founder rejected v2 refund hero (too niche) and full-page rush builds.
+  New process: one section at a time — research/copy (best relevant agent) ->
+  founder approves copy -> next section. NO page build/publish until all
+  section copies approved.
+- Section 1 (hero) APPROVED Candidate A: "Every serious agent needs scoped
+  authority, not master keys." Category line after proof pane: "AgentID —
+  the runtime intent-based authorization layer every serious agent will
+  need." Wording: scoped/expiring (never universal single-use; resolves
+  adversarial P2). Bounds inline: routed paths (enforce mode), unwired
+  uncovered; cage Linux + residuals adjacent.
+- Sources: docs/authority-broker/MANIFESTO.md + CATEGORY.md (category,
+  six must-haves, two-question test), docs/vision/v1+v2 (MCP depth = hero
+  benefit beat; cage = only road out).
+- Uncommitted v3 draft in tree (master-keys H1, versions/v2 snapshot, og,
+  tests 26/26, claims PASS) is SUPERSEDED draft — rebuild from approved
+  section copies; do not publish as-is. Adeo email draft held at
+  /tmp/opencode/adeo-email-draft.md.
+- Next: Section 2 copy (problem/pain: ambient authority three layers).
+- UPDATE same day: S2-S7 copies APPROVED by founder (storyteller specs):
+  S2 "Accountability stops at the account. Harm does not." + 3 beats;
+  S3 "At the MCP boundary, outside your agent." 5-step walk + old/new table;
+  S4 "Outside the gate, there is no road out." beats + diagram labels +
+  adjacent residuals; S5 "Check the denial yourself." witness/verify/rerun
+  (verify cmd = agentid evidence verify --file; numbers policy drops naked
+  latency; denominator = Ryzen 3 3250U full label if used);
+  S6 "Where the answers are still no." 6-item coda;
+  S7 "Install it. Run one call. Read the denial." brew ladder, timing
+  microcopy WITHHELD until fresh-HOME brew falsifier passes.
+  Next: design-agent build spec -> frontend build -> verify -> local render
+  -> founder publish signoff. Open build risks: brew tap form freshness
+  UNKNOWN (reconcile via falsifier), downstream_calls=0 token may need
+  capture adaptation, og regen from new hero.
