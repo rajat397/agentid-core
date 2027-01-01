@@ -64,7 +64,7 @@
     <div class="hero-install">
       <div class="quickstart-bar mono"><span>bash · install (Homebrew)</span><button type="button" class="copy-btn" data-copy-source="hero-install-code" aria-label="Copy install commands">copy</button></div>
       <pre class="quickstart mono" id="hero-install-code"><!-- HERO_INSTALL_START -->
-brew install https://github.com/rajat397/agentid-core/releases/download/v0.5.0/agentid.rb
+brew install https://github.com/rajat397/agentid-core/releases/download/v0.5.1/agentid.rb
 agentid quickstart --out ./quickstart
 <!-- HERO_INSTALL_END --></pre>
     </div>
@@ -78,7 +78,7 @@ agentid quickstart --out ./quickstart
       <p class="receipt-reason mono">ad.credit.purchase · meta-ads</p>
       <p class="receipt-meta mono">verdict: denied before downstream</p>
       <p class="receipt-meta mono">downstream_calls_denied=0</p>
-      <p class="receipt-meta mono">receipt rcp_99f094a387c02a4a4f33151dca7512262da8868859d94ff125b9d2203c3462b2</p>
+      <p class="receipt-meta mono">receipt rcp_bfeb8a0d0fe79f017b0addd9b7316da0751b7ead051117814179b5fb5236b16e</p>
       <p class="receipt-meta mono">$4,500 over-mandate · bound $2,000</p>
       <p class="receipt-link"><a href="#proof">the deny step from the quickstart below</a></p>
     </div>
@@ -248,17 +248,17 @@ agentid quickstart --out ./quickstart
       <div class="quickstart-bar mono"><span>bash · witnessed deny</span><button type="button" class="copy-btn" data-copy-source="qs-cmd" aria-label="Copy quickstart command">copy</button></div>
       <pre class="quickstart mono" id="qs-cmd">agentid quickstart --out ./quickstart</pre>
       <pre class="mini-term" id="quickstart-capture"><!-- QUICKSTART_CAPTURE_START -->
-Regenerated at build · tag v0.5.0 · 2027-01-01 · source: agentid quickstart — rerun to reproduce; receipt ids and timings vary per run
-first receipt: rcp_99f094a387c02a4a4f33151dca7512262da8868859d94ff125b9d2203c3462b2
-first denied receipt: rcp_99f094a387c02a4a4f33151dca7512262da8868859d94ff125b9d2203c3462b2
-activation: method=agentid quickstart environment=in-process quickstart (loopback httptest downstream) time_to_first_denied=13ms denied_receipt=rcp_99f094a387c02a4a4f33151dca7512262da8868859d94ff125b9d2203c3462b2
+Regenerated at build · tag v0.5.1 · 2027-01-01 · source: agentid quickstart — rerun to reproduce; receipt ids and timings vary per run
+first receipt: rcp_bfeb8a0d0fe79f017b0addd9b7316da0751b7ead051117814179b5fb5236b16e
+first denied receipt: rcp_bfeb8a0d0fe79f017b0addd9b7316da0751b7ead051117814179b5fb5236b16e
+activation: method=agentid quickstart environment=in-process quickstart (loopback httptest downstream) time_to_first_denied=6ms denied_receipt=rcp_bfeb8a0d0fe79f017b0addd9b7316da0751b7ead051117814179b5fb5236b16e
 blocked calls: 1
 downstream executed: 1 call(s)
 downstream_calls_denied=0
 downstream_calls_allowed=1
 bundle: quickstart/quickstart-bundle.json
 verify: offline VERIFIED
-elapsed: 28ms
+elapsed: 15ms
 <!-- QUICKSTART_CAPTURE_END --></pre>
       <p class="value-note mono">$4,500 over-mandate call denied; downstream_calls_denied=0 (printed token, scoped to denied call; allowed call executes once — downstream_calls_allowed=1 also printed).</p>
     </div>
@@ -318,7 +318,7 @@ second-verifier: 4 entries, 0 mismatches, 1 pending-pq
       <h3>Brew</h3>
       <div class="quickstart-bar mono"><span>bash · brew</span><button type="button" class="copy-btn" data-copy-source="try-brew-code" aria-label="Copy brew install commands">copy</button></div>
       <pre class="quickstart mono" id="try-brew-code"><!-- TRY_BREW_START -->
-brew install https://github.com/rajat397/agentid-core/releases/download/v0.5.0/agentid.rb
+brew install https://github.com/rajat397/agentid-core/releases/download/v0.5.1/agentid.rb
 agentid quickstart --out ./quickstart
 <!-- TRY_BREW_END --></pre>
     </div>
@@ -327,12 +327,12 @@ agentid quickstart --out ./quickstart
       <h3>Signed installer</h3>
       <div class="quickstart-bar mono"><span>bash · signed installer</span><button type="button" class="copy-btn" data-copy-source="installer-code" aria-label="Copy signed installer commands">copy</button></div>
       <pre class="quickstart mono" id="installer-code"><!-- INSTALLER_CAPTURE_START -->
-AGENTID_VERSION=v0.5.0 bash &lt;(curl -fsSL https://github.com/rajat397/agentid-core/releases/download/v0.5.0/install.sh)
+AGENTID_VERSION=v0.5.1 bash &lt;(curl -fsSL https://github.com/rajat397/agentid-core/releases/download/v0.5.1/install.sh)
 export PATH="$HOME/.agentid/bin:$PATH"
 cosign verify-blob \
   --bundle SHA256SUMS.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp "^https://github.com/rajat397/agentid-core/.github/workflows/release.yml@refs/tags/v0.5.0$" \
+  --certificate-identity-regexp "^https://github.com/rajat397/agentid-core/.github/workflows/release.yml@refs/tags/v0.5.1$" \
   SHA256SUMS
 <!-- INSTALLER_CAPTURE_END --></pre>
     </div>
