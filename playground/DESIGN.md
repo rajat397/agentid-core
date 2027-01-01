@@ -37,9 +37,10 @@ Measured contrast (WCAG ratio, computed from hex): `--dim`/`--muted`
 - `h1`: `clamp(2.4rem, 4.4vw, 3.9rem)`, lh 1.04, ls −0.045em, 700, balance.
 - `h2`: `clamp(1.75rem, 2.5vw, 2.35rem)`, lh 1.16, ls −0.03em, 650, balance.
 - `.lead` 1rem/1.7 `--dim`; `.sub` 1.05rem/1.65; section numbers `.sec-num`
-  boxed 2rem `--line-2` squares in accent mono .68rem.
-- Taxonomy labels are mono uppercase tracked (`.receipt-k` .16em amber,
-  `.cap-pill` .1em tracking, renders as-written case) — see nav decision below.
+  boxed 2rem `--line-2` squares in accent mono .75rem (12px, pass #2).
+- Taxonomy labels are mono uppercase tracked (`.receipt-k` .16em amber;
+  `.cap-pill` .04em tracking, renders as-written case, pass #2) — see nav
+  decision below.
 - Per-section padding overrides exist (style.css section rules); check there
   before assuming the 5.5rem default. Proof-section command blocks:
   `#qs-cmd`, `#qs-verify-cmd`, `#rerun-cmd` (index.html proof beats).
@@ -89,7 +90,7 @@ Measured contrast (WCAG ratio, computed from hex): `--dim`/`--muted`
 - Honesty labels stay attached to claims (signer outage = unsigned, labelled;
   kernel-silent denials unreceipted; unwired paths uncovered). `docs/LIMITATIONS.md`
   is the limitation register; `scripts/check-claims.sh` gates claim wording.
-- Polish invents zero facts: no new claims, numbers, logos, testimonials.
+- Polish invents zero facts: no new claims, numbers, or logos; no testimonials.
 
 ## Polish gates (frontend-polisher protocol)
 
@@ -138,3 +139,59 @@ Measured contrast (WCAG ratio, computed from hex): `--dim`/`--muted`
   reserves wide tracking for exactly "short uppercase labels". Reducing nav
   alone would add a third tracking value without fixing a measured defect.
   This is the one recorded Reflex override for this page.
+
+## Recorded decisions (Polish Pass #2, 2027-01-01)
+
+- **Dimension chosen: type rhythm / legibility** (one-dimension rule). Why,
+  by evidence: `npx impeccable detect playground/index.html` returned the
+  page's only *failures* in this dimension — 3× `[wide-tracking]`
+  letter-spacing .10em on the sentence-length `.cap-pill` spans
+  (index.html:174–176) — plus 6× advisory `[undersized-ui-text]` 10.88px
+  `.sec-num` ("01"–"06", below the detector's 11px functional-text floor).
+  Rejected dimensions, measured: hero composition — fresh 1440/1100/768/390
+  screenshots all render headline + receipt proof + install in the first
+  viewport (1100px clamp band works: two columns, receipt wraps, no clip);
+  section rhythm — one uniform 5.5rem pad across live sections (the
+  `#system/#moat/...` overrides at style.css:580 name retired v2 ids, so no
+  live drift); motion — no frozen motion slot in copy to honour, and
+  motion-and-media.md bars decorative filler, so no animation was added.
+- **`.sec-num` size (Finish legibility):** `font-size: 0.68rem → 0.75rem`
+  (10.88px → 12px, +1.12px) at style.css:459 (canonical rule). `.75rem` is
+  the existing label ramp value (`.receipt-k`, `.cap-pill`), so no new token
+  is minted; the 2rem (32px) box is unchanged — two mono digits at 12px
+  (~14.4px wide) still sit well inside it. Contrast unchanged: accent
+  `#E6B667` on `--bg` = 9.43:1 (meta Floor ≥3:1).
+- **`.cap-pill` tracking (Reflex):** `letter-spacing: .1em → .04em` at
+  style.css:288. The four cage pills render as-written sentence case
+  ("Listed execution only (signed token)" etc.), i.e. body-length text, not
+  short uppercase labels. Measured refinement: a first trial at `.05em`
+  still flagged `[wide-tracking]` ×3 — the detector fires at ≥.05em despite
+  its "above 0.05em" message — so `.04em` is the smallest value that clears
+  the measured failure while keeping some label tracking. Widest pill
+  shrinks by ~26px (36 chars × 12px × .06em reduction); no pill wraps or
+  clips at 1440/768/390 (verified in after screenshots).
+- **Numbered section labels kept (advisory, with reason):** detector also
+  flags `[numbered-section-labels]` ×6. Kept deliberately: 01–06 is real
+  sequential taxonomy for this page's argument (problem → mechanism → cage
+  → proof → limits → try, mirroring nav order), the same class of reason as
+  the nav override above — but this is a *fix-the-size* disposition, not a
+  second silent override: the labels stay because they carry order, and now
+  meet the 11px floor. Removing them was rejected as a redesign (> smallest
+  diff) that deletes wayfinding the sec-head rule alone does not replace.
+- **1100px band (first measurement):** at 1100×900 the hero's
+  `minmax(480px,1.05fr)` clamp renders two columns, receipt pill wraps to
+  two lines with the word `receipt` alone on line 1 (`overflow-wrap:
+  anywhere`, style.css:692). No clipping, no page h-scroll — Floor holds.
+  Logged P3 for a future hero pass (label orphan in clamp band); not fixed
+  here (one-dimension rule).
+- Detector after: 0 failures (was 3); undersized advisories 6 → 0; remaining
+  advisories are the kept numbered labels above and frozen-copy em-dash
+  density (flag-only, founder copy untouchable). Known P3 `.rb` 3-char
+  fill-tail at 390px unchanged (pass #1 trialled `break-word`, identical
+  breaks — still logged debt).
+- Claims-gate repair (not a visual diff): `scripts/check-claims.sh` R5 was
+  red at clean HEAD `be0d622` on the frozen-boundaries line above — its
+  two-item negation missed the gate allowlist's contiguous
+  no-testimonials phrase; the line now ends "…or logos; no testimonials"
+  (allowlist phrase verbatim on the repaired line). Meaning unchanged;
+  verified by baseline worktree run + green re-run.

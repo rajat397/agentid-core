@@ -285,7 +285,7 @@ body.has-3d .journey-2d .sequence { max-height: 300px; overflow: auto; }
 .stat-val { font-family: "JetBrains Mono", monospace; font-size: 1.7rem; font-weight: 600; color: var(--ink); letter-spacing: -.04em; }
 .stat-desc { color: var(--dim); font-size: .78rem; }
 .cap-top { margin-bottom: .3rem; }
-.cap-pill { display: inline-block; font-family: "JetBrains Mono", monospace; font-size: .75rem; letter-spacing: .1em; padding: .2rem .5rem; border-radius: 999px; border: 1px solid var(--line-2); color: var(--dim); }
+.cap-pill { display: inline-block; font-family: "JetBrains Mono", monospace; font-size: .75rem; letter-spacing: .04em; padding: .2rem .5rem; border-radius: 999px; border: 1px solid var(--line-2); color: var(--dim); }
 .cap-pill.blue { color: var(--blue); border-color: rgba(96,165,250,.5); }
 .cap-pill.amber { color: var(--amber); border-color: rgba(251,191,36,.5); }
 .cap-pill.pink { color: #E77CB2; border-color: rgba(231,124,178,.5); }
@@ -456,7 +456,7 @@ section { border-top-color: var(--line-2); }
 .stat { border: 0; border-right: 1px solid var(--line); border-radius: 0; background: transparent; }
 .stat:last-child { border-right: 0; }
 .stat-val { font-variant-numeric: tabular-nums; }
-.sec-num { border: 1px solid var(--line-2); border-radius: 0; width: 2rem; height: 2rem; display: grid; place-items: center; font-size: 0.68rem; flex: none; }
+.sec-num { border: 1px solid var(--line-2); border-radius: 0; width: 2rem; height: 2rem; display: grid; place-items: center; font-size: 0.75rem; flex: none; }
 .thesis-links a { color: var(--accent); }
 .thesis-section,
 .moat-section,

@@ -465,6 +465,15 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   evidence only: the ephemeral-runner CI proof remains owed at pilot
   (S7 entry above unchanged). PRODUCT.md preservation boundary
   superseded for cage copy only (D1).
+- Polish pass #2 2027-01-01 (playground only; unpublished pending parent
+  review): type-legibility dimension — `.sec-num` 0.68rem→0.75rem
+  (10.88px→12px, clears detector 11px floor ×6) and `.cap-pill`
+  letter-spacing .1em→.04em (detector wide-tracking failures 3→0);
+  numbered-section labels kept with recorded sequential-taxonomy reason in
+  `playground/DESIGN.md`; 1100px hero clamp-band point screenshotted first
+  time (renders, receipt label wraps at 1100px — P3 logged); brew `.rb`
+  3-char tail at 390px remains logged P3 debt; em-dash density in frozen
+  copy flag-only. No claim, capability, or copy change.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product
