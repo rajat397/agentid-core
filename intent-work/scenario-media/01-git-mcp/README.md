@@ -1,11 +1,11 @@
 # 01-git-mcp - capture artifacts
 
-Recorded 2026-12-15T19:20:41Z by `tools/scenariocapture`.
+Recorded 2027-01-01T21:09:16Z by `tools/scenariocapture`.
 
 - `session.log`: raw PTY transcript (ANSI included)
 - `timing.log`: per-chunk timing from script(1)
 - `replay.html`: terminal replay (?t=SECONDS reveals lines up to that time)
-- `replay.mp4`: encoded replay (15 frames at 2 fps, 1280x720)
+- `replay.mp4`: encoded replay (34 frames at 4 fps, 1280x720)
 - `screenshots/`: first/middle/last frames
 
 Reproduce:

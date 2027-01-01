@@ -1,4 +1,13 @@
 # PROGRAM STATE — agentid-core
+## Current task (2027-01-02) — /customers fix batch: RE-RECORD on current binary + amend reason (NO commit/push)
+- Founder-approved deviation: re-record scenario-01 on current HEAD binary (not v0.4.0), amend denial reason to current verbatim string everywhere on /customers; record in DESIGN.md + LIMITATIONS only (docs/market/** excluded).
+- Limiting factor found: legacy mandate rejected (`schema_version is required (agentid-mandate/v1); legacy mandates are import-only (P1-R14)`) — adapt /tmp demo env mandate/tools to v1, keep 3-call sequence.
+- DONE 2027-01-02 (uncommitted, NO commit/push): re-recorded 2027-01-01T21:09:16Z on current binary (rebuild byte-identical sha256 28c741ea…; session.log commit DENIED `blocked: denied_no_matching_permission`, ids rcp_4542012a/rcp_b2882de3/rcp_1ca02e49, seed d132505); assets in playground/public/media/scenario-01/. Amended S1/S3/test pins, P2 frame alts, P3 (a)-(e); deviation in DESIGN.md + LIMITATIONS only. Verify: sync both OUTs, test 34/34, typecheck/claims/ux PASS, CTA exit1 by design, build+serve 200s, screenshots 1440/390+fence+reduced-motion read, impeccable exit0. Pending: adversarial confirmation + founder PARTNER_EMAIL_TBD address (B-2) at publish. Artifacts: intent-work/agentid-customers-fix/.
+
+## /customers page build (2027-01-02, superseded by fix batch above; NO commit/push; parent publishes after founder partner email)
+- Spec: /home/rajat/intent-work/agentid-customers/BUILD-SPEC.md. BUILD COMPLETE pending adversarial confirmation: G-MEDIA-1 re-recorded (v0.4.0 binary; ids rcp_92d68ce9/rcp_c69dcadb/rcp_96fe329a, seed 1e21ccc); S5 all 3 cards kept; customers.test.ts 17 pins GREEN (34/34 suite), sync A1 equal, build/serve A2/A3 200s, claims+ux+typecheck green, impeccable 0 failures; A5 CTA exits 1 by design (PARTNER_EMAIL_TBD, blocker B-2 founder email).
+- Resume: parent swaps PARTNER_EMAIL_TBD→address in publish commit, then deploy. Artifacts: /home/rajat/intent-work/agentid-customers/{S5-VERIFICATION.md,iterations.md}.
+
 
 Updated: 2026-12-27 (real-world gaps programme; historical sections below retained as record — later checkpoints supersede earlier "Current task" headers)
 
@@ -443,3 +452,33 @@ declared, not per-call enforced context today).
   -> founder publish signoff. Open build risks: brew tap form freshness
   UNKNOWN (reconcile via falsifier), downstream_calls=0 token may need
   capture adaptation, og regen from new hero.
+- UPDATE (same day, founder auto-approved recommendations, publish LIVE):
+  v3 built per BUILD-SPEC (intent-work/agentid-v3/), adversarial FAIL ->
+  fixed (ephemeral-logs residual truth; installer sync-generated),
+  release v0.5.1 cut (printer commit 1a45097) + binary token-verified,
+  captures/og resynced at v0.5.1, installer rung self-contained (29f2c8d),
+  re-review CLEAR. Live: rajat397.github.io/agentid-core/ (v3 root),
+  /versions/v2/ + /versions/v1/ frozen. Owed recorded: brew-host tap
+  falsifier, ephemeral-runner CI, pilot/auditor, Adeo email draft held
+  (/tmp/opencode/adeo-email-draft.md). Local serve: 127.0.0.1:8796 dist.
+- UPDATE (2027-01-01 later): frontend-polisher engine built + passes #1-4
+  shipped live (be0d622, b74cb47, 188f897, dd43057); 8 design repos cloned
+  to ~/.config/opencode/frontend-polisher/sources/. CUSTOMER PAGE approved:
+  hybrid Flight-Recorder(#1)+Envelope(#2) concept at shared-domain
+  /customers, conversion = design-partner call (NO customers/pilot/auditor/
+  pricing exist — dates-not-badges matrix required). Research packets:
+  last30days pain denominators (96.5% approval rubber-stamp n=12,693;
+  Apiiro 1,122/104,185 settings files w/ secrets), infra-lab anatomy,
+  internal docs synthesis (wallet owner UNKNOWN). Process: section-by-
+  section storyteller copy -> founder approves -> design spec -> build ->
+  polisher -> adversarial -> publish. Next: customer S1 hero copy.
+
+## Checkpoint 2027-01-01 (Basis/Orbit fellowship application draft)
+- Current task: draft Basis application answers from canonical truth (latest deck `docs/pitch/DECK.md`, FOUNDER-MEMO, vision v2, PRODUCT.md, LIMITATIONS, this checkpoint chain). Draft: `intent-work/basis-application/DRAFT.md`.
+- Decisions recorded in draft: checkboxes Engineer + Operator; cage described as shipped S0–S7 on Linux with routed-path bounds (Jan-1 truth supersedes Dec deck partial language); no customers/pilots claimed; exam numbers only with denominators.
+- Open (founder to confirm before submit): (1) unrelated-obsession line — absent from all sources, placeholder left, not invented; (2) ask posture conflict C1 — DECK.md $500k SAFE vs FOUNDER-MEMO introductions-first; (3) regenerate DECK.pdf (2026-12-19, predates shipped cage) before uploading.
+- Verification this checkpoint: `bash scripts/check-claims.sh` exit 0 (vocabulary gate only, per its own note). Adversarial review of the draft: pending at checkpoint time.
+- Next move: founder answers the three open items above; then final copy pass + submit. Resume: read `intent-work/basis-application/DRAFT.md` ledger first.
+- Update (same day): copy-paste HTML generated at `intent-work/basis-application/basis-copy.html`, served at http://127.0.0.1:8899/basis-copy.html (python http.server, pid in /tmp/opencode/basis-http.pid). Verified per registry R5 via chrome-devtools-axi: open+snapshot (all 7 copy blocks present), click Copy on best-thing block -> status "Copied — 191 words", screenshot /tmp/opencode/basis-copy.png read by eye. Banner on the page records the pending P1 bounds; page is Draft v1, not submit-ready. Adversarial P1/P2 fixes still await founder confirmation (Q1 obsession line, Q2 full-time status).
+- Update (same day, founder-directed investor-language pass): founder flagged internal build labels in investor copy ("shipped S0–S7, release v0.5.1 this week") — correct: Basis/investor readers fund founders and insight, not release notes. Paste-ready sections rewritten plain (founder-first Goldman -> insight -> public demo proof -> honest bounds; no S0–S7/v0.5.x/Landlock/seccomp/full-time in copy blocks; internal ledger keeps factual state). HTML synced to Draft v2; verified: textarea jargon scan hits [], `check-claims.sh` exit 0, served page grep S0–S7 = 0, browser eval shows v2 openings. Residual: adversarial re-review of v2 + Q1/Q2 founder lines still pending before submit-ready.
+- Update (same day, humanizer + vc-partner pass -> Draft v3): `humanizer` skill applied to paste blocks (em dashes/negative parallelisms/tidy triplets cut, curly quotes straightened, rhythm varied; bounds preserved). `vc-partner` agent thread ses_d2dcacb98ffeLwRXG69iXFLdEM returned steelman + 9-item kill list; applied: one hero (agentid, Goldman demoted to grounding clause), named buyer (teams letting coding agents touch real systems), bounded claim ("on the paths it covers"), belief restructured belief-first with hook closer, single now/next unit (50 checked actions/week x 2 weeks), exams compressed to one clause, past-tense status-safe work history. Learnings L21/L22 appended to agent-identity partner-learnings.md by parent. HTML synced from DRAFT.md (scripted, heading-bounded) and browser-verified: textarea lengths 18/40/949/619/122/529/675, jargon scan clean except obsession placeholder block, screenshot /tmp/opencode/basis-copy-v3.png, check-claims exit 0. Still pending: founder obsession line + status confirm + fresh demo run; adversarial re-review of v3.

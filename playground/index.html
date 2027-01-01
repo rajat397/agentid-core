@@ -39,6 +39,7 @@
       <a href="#proof">Proof</a>
       <a href="#limits">Limits</a>
       <a href="#try">Try</a>
+      <a href="customers/">For teams</a>
     </nav>
     <details class="mobile-nav">
       <summary>Menu</summary>
@@ -78,7 +79,7 @@ agentid quickstart --out ./quickstart
       <p class="receipt-reason mono">ad.credit.purchase · meta-ads</p>
       <p class="receipt-meta mono">verdict: denied before downstream</p>
       <p class="receipt-meta mono">downstream_calls_denied=0</p>
-      <p class="receipt-meta mono receipt-id">receipt rcp_fa451c120f3e7efd02ecfc6bf958cf07e79d2980c0a4229a1a4e1df4d25beb0a</p>
+      <p class="receipt-meta mono receipt-id">receipt rcp_7398bf91baa873f0d061b4cb83749ce8f9f3c7260ae2e72b08a3e7fa4fac133c</p>
       <p class="receipt-meta mono">$4,500 over-mandate · bound $2,000</p>
       <p class="receipt-link"><a href="#proof">the deny step from the quickstart below</a></p>
     </div>
@@ -249,16 +250,16 @@ agentid quickstart --out ./quickstart
       <pre class="quickstart mono" id="qs-cmd">agentid quickstart --out ./quickstart</pre>
       <pre class="mini-term" id="quickstart-capture"><!-- QUICKSTART_CAPTURE_START -->
 Regenerated at build · tag v0.5.1 · 2027-01-01 · source: agentid quickstart — rerun to reproduce; receipt ids and timings vary per run
-first receipt: rcp_fa451c120f3e7efd02ecfc6bf958cf07e79d2980c0a4229a1a4e1df4d25beb0a
-first denied receipt: rcp_fa451c120f3e7efd02ecfc6bf958cf07e79d2980c0a4229a1a4e1df4d25beb0a
-activation: method=agentid quickstart environment=in-process quickstart (loopback httptest downstream) time_to_first_denied=6ms denied_receipt=rcp_fa451c120f3e7efd02ecfc6bf958cf07e79d2980c0a4229a1a4e1df4d25beb0a
+first receipt: rcp_7398bf91baa873f0d061b4cb83749ce8f9f3c7260ae2e72b08a3e7fa4fac133c
+first denied receipt: rcp_7398bf91baa873f0d061b4cb83749ce8f9f3c7260ae2e72b08a3e7fa4fac133c
+activation: method=agentid quickstart environment=in-process quickstart (loopback httptest downstream) time_to_first_denied=6ms denied_receipt=rcp_7398bf91baa873f0d061b4cb83749ce8f9f3c7260ae2e72b08a3e7fa4fac133c
 blocked calls: 1
 downstream executed: 1 call(s)
 downstream_calls_denied=0
 downstream_calls_allowed=1
 bundle: quickstart/quickstart-bundle.json
 verify: offline VERIFIED
-elapsed: 18ms
+elapsed: 19ms
 <!-- QUICKSTART_CAPTURE_END --></pre>
       <p class="value-note mono">$4,500 over-mandate call denied; downstream_calls_denied=0 (printed token, scoped to denied call; allowed call executes once — downstream_calls_allowed=1 also printed).</p>
     </div>
@@ -366,7 +367,7 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
 <footer class="site-footer">
   <div class="wrap footer-grid">
     <div><a class="logo" href="#top">agent<em>id</em></a><p>Stop the agent action you never approved. Prove everything you did.</p><span>Apache-2.0 core · commercial operator layer by contact.</span></div>
-    <div><b>Docs</b><a href="https://github.com/rajat397/agentid-core#readme">README</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">Evidence bundle</a></div>
+    <div><b>Docs</b><a href="customers/">For teams</a><a href="https://github.com/rajat397/agentid-core#readme">README</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">Evidence bundle</a></div>
     <div><b>Project</b><a href="https://github.com/rajat397/agentid-core">Source</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md">Verification API</a><a href="https://github.com/rajat397/agentid-core/blob/main/LICENSE">License</a></div>
     <div><b>Versions</b><span>v3 — current</span><a href="/agentid-core/versions/v2/">v2 ↗</a><a href="/agentid-core/versions/v1/">v1 ↗</a></div>
   </div>

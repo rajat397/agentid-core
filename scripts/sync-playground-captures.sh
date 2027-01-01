@@ -12,6 +12,12 @@ SOURCE="$REPO/playground/index.html"
 OUT="${PLAYGROUND_INDEX_OUT:-$SOURCE}"
 mkdir -p "$(dirname "$OUT")"
 if [ "$OUT" != "$SOURCE" ]; then cp "$SOURCE" "$OUT"; fi
+# Customers page shares the same QS_VERIFY_CAPTURE body (single run above):
+# PLAYGROUND_CUSTOMERS_OUT defaults to the tracked source (ADR-C1).
+CUSTOMERS_SOURCE="$REPO/playground/customers/index.html"
+CUSTOMERS_OUT="${PLAYGROUND_CUSTOMERS_OUT:-$CUSTOMERS_SOURCE}"
+mkdir -p "$(dirname "$CUSTOMERS_OUT")"
+if [ "$CUSTOMERS_OUT" != "$CUSTOMERS_SOURCE" ]; then cp "$CUSTOMERS_SOURCE" "$CUSTOMERS_OUT"; fi
 
 escape() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
 
@@ -97,41 +103,69 @@ escape < "$TMP/second.out" > "$TMP/second.html"
 # Retired v2 blocks (DEMO/EVIDENCE/PQ/FLOW/DOWNLOAD) are no longer referenced:
 # their markers are gone from the v3 DOM, so this script makes no capturesync
 # call (tools/capturesync is untouched and simply unused by the v3 sync).
-python3 - "$OUT" "$TMP/hero.html" "$TMP/quickstart.html" "$TMP/qsverify.html" "$TMP/second.html" "$TMP/installer.html" "$pane_receipt_id" <<'PY'
+python3 - "$OUT" "$CUSTOMERS_OUT" "$TMP/hero.html" "$TMP/quickstart.html" "$TMP/qsverify.html" "$TMP/second.html" "$TMP/installer.html" "$pane_receipt_id" <<'PY'
 import re, sys
 
 path = sys.argv[1]
+customers_path = sys.argv[2]
 bodies = {
-    "HERO_INSTALL": open(sys.argv[2]).read().rstrip("\n"),
-    "TRY_BREW": open(sys.argv[2]).read().rstrip("\n"),
-    "QUICKSTART_CAPTURE": open(sys.argv[3]).read().rstrip("\n"),
-    "QS_VERIFY_CAPTURE": open(sys.argv[4]).read().rstrip("\n"),
-    "SECOND_VERIFIER_CAPTURE": open(sys.argv[5]).read().rstrip("\n"),
-    "INSTALLER_CAPTURE": open(sys.argv[6]).read().rstrip("\n"),
+    "HERO_INSTALL": open(sys.argv[3]).read().rstrip("\n"),
+    "TRY_BREW": open(sys.argv[3]).read().rstrip("\n"),
+    "QUICKSTART_CAPTURE": open(sys.argv[4]).read().rstrip("\n"),
+    "QS_VERIFY_CAPTURE": open(sys.argv[5]).read().rstrip("\n"),
+    "SECOND_VERIFIER_CAPTURE": open(sys.argv[6]).read().rstrip("\n"),
+    "INSTALLER_CAPTURE": open(sys.argv[7]).read().rstrip("\n"),
 }
-pane_receipt_id = sys.argv[7]
-s = open(path).read()
-for name, body in bodies.items():
-    pat = re.compile(r"(?s)(<!-- " + name + r"_START -->).*?(<!-- " + name + r"_END -->)")
-    if not pat.search(s):
-        sys.exit(f"{name} markers not found in {path}")
-    s = pat.sub(lambda m: m.group(1) + "\n" + body + "\n" + m.group(2), s, count=1)
+pane_receipt_id = sys.argv[8]
+qs_body = bodies["QS_VERIFY_CAPTURE"]
 
-# Fail-loud same-run checks before writing anything.
-qs = re.search(r"(?s)<!-- QUICKSTART_CAPTURE_START -->(.*?)<!-- QUICKSTART_CAPTURE_END -->", s)
-if not qs or "downstream_calls_denied=0" not in qs.group(1):
+def replace_markers(text, wanted, src):
+    for name in wanted:
+        body = qs_body if name.startswith("QS_VERIFY_CAPTURE") else bodies[name]
+        pat = re.compile(r"(?s)(<!-- " + name + r"_START -->).*?(<!-- " + name + r"_END -->)")
+        if not pat.search(text):
+            sys.exit(f"{name} markers not found in {src}")
+        text = pat.sub(lambda m: m.group(1) + "\n" + body + "\n" + m.group(2), text, count=1)
+    return text
+
+def marker_body(text, name):
+    m = re.search(r"(?s)<!-- " + name + r"_START -->(.*?)<!-- " + name + r"_END -->", text)
+    return m.group(1).strip() if m else None
+
+s = open(path).read()
+s = replace_markers(s, list(bodies.keys()), path)
+
+qs = marker_body(s, "QUICKSTART_CAPTURE")
+if not qs or "downstream_calls_denied=0" not in qs:
     sys.exit("QUICKSTART_CAPTURE missing downstream_calls_denied=0 after sync")
-if pane_receipt_id not in qs.group(1):
+if pane_receipt_id not in qs:
     sys.exit("pane receipt id not present in QUICKSTART_CAPTURE (same-run check failed)")
-# Idempotent pane replacement: accept either the __PANE_RECEIPT_ID__
-# placeholder (first sync) or an existing rcp_<64hex> (re-sync over an
-# already-synced source), replacing only the pane's "receipt <id>" slot.
 pane_pat = re.compile(r"(>receipt )(?:__PANE_RECEIPT_ID__|rcp_[0-9a-f]{64})(<)")
 s, pane_n = pane_pat.subn(lambda m: m.group(1) + pane_receipt_id + m.group(2), s, count=1)
 if pane_n != 1:
     sys.exit("pane receipt id placeholder (or existing rcp_ id) not found in page; refusing to emit pane id")
 if "__PANE_RECEIPT_ID__" in s:
     sys.exit("pane receipt id replacement incomplete")
+
+c = open(customers_path).read()
+c = replace_markers(c, ["QS_VERIFY_CAPTURE", "QS_VERIFY_CAPTURE_B"], customers_path)
+
+tech_qs = marker_body(s, "QS_VERIFY_CAPTURE")
+s1_qs = marker_body(c, "QS_VERIFY_CAPTURE")
+s3_qs = marker_body(c, "QS_VERIFY_CAPTURE_B")
+if tech_qs is None or s1_qs is None or s3_qs is None:
+    sys.exit("QS_VERIFY_CAPTURE markers missing in tech or customers output")
+if not (tech_qs == s1_qs == s3_qs == qs_body.strip()):
+    sys.exit("QS verify bodies differ across tech/S1/S3 (same-run check failed)")
+if "evidence bundle VERIFIED" not in tech_qs:
+    sys.exit("QS verify body missing evidence bundle VERIFIED")
+stripped = re.sub(r"(?s)<!-- QS_VERIFY_CAPTURE_START -->.*?<!-- QS_VERIFY_CAPTURE_END -->", "", c)
+stripped = re.sub(r"(?s)<!-- QS_VERIFY_CAPTURE_B_START -->.*?<!-- QS_VERIFY_CAPTURE_B_END -->", "", stripped)
+stripped = re.sub(r'(?s)<pre[^>]*id="scenario01-transcript"[^>]*>.*?</pre>', "", stripped)
+if re.search(r"\d+\s+(receipts|delegations)\b", stripped, re.I):
+    sys.exit("customers page carries a receipts/delegations count outside the QS markers")
+
 open(path, "w").write(s)
-print(f"captures synced into {path} (pane receipt {pane_receipt_id})")
+open(customers_path, "w").write(c)
+print(f"captures synced into {path} and {customers_path} (pane receipt {pane_receipt_id})")
 PY

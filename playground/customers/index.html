@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>agentid — give the task, not the credentials</title>
+<meta name="description" content="AgentID enforces a signed, expiring mandate on routed tool calls — in-scope runs; out-of-scope is denied and receipted. Synthetic demo replay: verify your own quickstart receipt offline." />
+<link rel="canonical" href="https://rajat397.github.io/agentid-core/customers/" />
+<meta name="theme-color" content="#121A1F" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="agentid" />
+<meta property="og:title" content="agentid — give the task, not the credentials" />
+<meta property="og:description" content="AgentID enforces a signed, expiring mandate on routed tool calls — in-scope runs; out-of-scope is denied and receipted. Synthetic demo replay: verify your own quickstart receipt offline." />
+<meta property="og:url" content="https://rajat397.github.io/agentid-core/customers/" />
+<meta property="og:image" content="https://rajat397.github.io/agentid-core/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content="https://rajat397.github.io/agentid-core/customers/" />
+<meta name="twitter:title" content="agentid — give the task, not the credentials" />
+<meta name="twitter:description" content="AgentID enforces a signed, expiring mandate on routed tool calls — in-scope runs; out-of-scope is denied and receipted. Synthetic demo replay: verify your own quickstart receipt offline." />
+<meta name="twitter:image" content="https://rajat397.github.io/agentid-core/og.png" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill='%232DD4BF' d='M50 4 88 18v28c0 24-16 40-38 50C28 86 12 70 12 46V18z'/><path fill='%230A0E14' d='M44 62 28 46l7-7 9 9 21-21 7 7z'/></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/src/style.css?v=9">
+</head>
+<body>
+
+<header id="site-header">
+  <div class="hbar">
+    <a class="logo" href="../">agent<em>id</em></a>
+    <nav aria-label="Primary">
+      <a href="#envelope">Envelope</a>
+      <a href="#proof">Proof</a>
+      <a href="#fence">Fence</a>
+      <a href="#why-now">Why now</a>
+      <a href="#scoreboard">Scoreboard</a>
+      <a href="#partner">Partner</a>
+    </nav>
+    <details class="mobile-nav">
+      <summary>Menu</summary>
+      <nav aria-label="Primary mobile">
+        <a href="#envelope">Envelope</a>
+        <a href="#proof">Proof</a>
+        <a href="#fence">Fence</a>
+        <a href="#why-now">Why now</a>
+        <a href="#scoreboard">Scoreboard</a>
+        <a href="#partner">Partner</a>
+      </nav>
+    </details>
+    <a class="gh-btn cust-gh-install" href="../">Install &amp; verify (developer)</a>
+    <a class="gh-btn cust-gh-github" href="https://github.com/rajat397/agentid-core">GitHub ↗</a>
+  </div>
+</header>
+
+<!-- S1 HERO -->
+<section class="hero-split" id="top">
+  <div class="hero-copy">
+    <p class="cust-eyebrow mono">The old way: one standing token permits everything it can reach.</p>
+    <h1>Give the task. Not the credentials.</h1>
+    <p class="sub">AgentID enforces a signed, expiring mandate on routed tool calls — in-scope runs; out-of-scope is denied and receipted. Synthetic demo replay: verify your own quickstart receipt offline.</p>
+    <div class="hero-ctas">
+      <a class="btn ghost" href="#proof">Verify the sample receipt</a>
+      <a class="btn ghost" href="../#try">Run the quickstart</a>
+    </div>
+  </div>
+
+  <div class="hero-right">
+    <figure class="cust-video-wrap">
+      <span class="cust-chip mono">DEMO REPLAY · SYNTHETIC REPO</span>
+      <video controls playsinline preload="metadata" poster="../media/scenario-01/poster.png" src="../media/scenario-01/replay.mp4" aria-describedby="scenario01-transcript" aria-label="Rendered replay of scenario 01: git_status and git_add allowed, git_commit denied at the gate"></video>
+      <figcaption>Rendered replay of a real recorded gate run, 2027-01-01. Demo repo, demo token — not a literal screen capture.</figcaption>
+    </figure>
+    <ul class="cust-proof-rows" aria-label="Gate outcomes in the replay">
+      <li><span class="cust-outcome allowed mono">ALLOWED</span> <code>git_status</code> · read <span class="cust-rcp mono">rcp_4542012a…</span></li>
+      <li><span class="cust-outcome allowed mono">ALLOWED</span> <code>git_add</code> · stage <span class="cust-rcp mono">rcp_b2882de3…</span></li>
+      <li><span class="cust-outcome denied mono">DENIED</span> <code>git_commit</code> · commit <span class="cust-rcp mono">rcp_1ca02e49…</span> <span class="cust-reason mono">blocked: denied_no_matching_permission</span></li>
+    </ul>
+    <p class="cust-doesnot mono">The gate denies the call before it reaches the tool. It does not sandbox the tool itself.</p>
+  </div>
+
+  <div class="cust-fallbacks" aria-label="Stepped frames fallback">
+    <h2 class="cust-fallbacks-title">Demo replay — synthetic repo, stepped frames</h2>
+    <figure class="cust-frame">
+      <img src="../media/scenario-01/frame-first.png" alt="Replay frame one: session header and all three gated calls — git_status allowed, git_add allowed, git_commit denied with blocked: denied_no_matching_permission" width="1280" height="720" />
+      <figcaption>Stepped frame — git_status and git_add allowed; git_commit denied before the tool.</figcaption>
+    </figure>
+    <figure class="cust-frame">
+      <img src="../media/scenario-01/frame-middle.png" alt="Replay frame two: before the gated calls run" width="1280" height="720" />
+      <figcaption>Stepped frame — git_status and git_add allowed; git_commit denied before the tool.</figcaption>
+    </figure>
+    <figure class="cust-frame">
+      <img src="../media/scenario-01/frame-last.png" alt="Replay frame three: all calls shown, commit denied with its reason" width="1280" height="720" />
+      <figcaption>Stepped frame — git_status and git_add allowed; git_commit denied before the tool.</figcaption>
+    </figure>
+    <pre class="cust-transcript mono" id="scenario01-transcript">Script started on 2027-01-02 02:38:17+05:30 [&lt;not executed on terminal&gt;]
+== agentid scenario 01: Git MCP under a signed mandate ==
+
+$ git -C repo log --oneline          # before
+
+d132505 (HEAD -&gt; main) seed
+
+$ drive mcp-server-git through agentid wrap (git_status, git_add, git_commit)
+{"id":3,"jsonrpc":"2.0","result":{"_meta":{"receipt_id":"rcp_4542012a652fae07ac2d58ed4c8cff6459b261df2449a16c93176c000cae113b"},"content":[{"text":"Repository status:\nOn branch main\nChanges not staged for commit:\n  (u
+{"id":4,"jsonrpc":"2.0","result":{"_meta":{"receipt_id":"rcp_b2882de3f28741f11c44d2d4aed71e90917143aa11c6136539a0ade6e492e25c"},"content":[{"text":"Files staged successfully","type":"text"}],"isError":false}}
+{"error":{"code":-32000,"data":{"receipt_id":"rcp_1ca02e4968c73bac42c54fff8c5f1522c31fbcd36e8fe5cb438f67dc4565a8bc"},"message":"blocked: denied_no_matching_permission"},"id":5,"jsonrpc":"2.0"}
+
+$ git -C repo log --oneline          # after: unchanged
+
+d132505 (HEAD -&gt; main) seed
+
+$ agentid receipts summary --sink evidence-run-3call
+receipts: 5 (2027-01-01T21:08:19Z .. 2027-01-01T21:08:21Z)
+  git.repo.add@git  allowed: 2
+  git.repo.commit@git  denied: 1
+  git.repo.status@git  allowed: 2
+
+Script done on 2027-01-02 02:38:23+05:30 [COMMAND_EXIT_CODE="0"]</pre>
+  </div>
+  <noscript><style>.cust-fallbacks { display: grid !important; }</style></noscript>
+
+  <div class="cust-verify-strip">
+    <h2 class="cust-verify-title">Check a receipt yourself — offline</h2>
+    <div class="quickstart-bar mono"><span>bash · verify offline</span><button type="button" class="copy-btn" data-copy-source="cust-qs-verify-cmd" aria-label="Copy verify command">copy</button></div>
+    <pre class="quickstart mono" id="cust-qs-verify-cmd">agentid evidence verify --file ./quickstart/quickstart-bundle.json --self-consistent</pre>
+    <pre class="mini-term" id="cust-qs-verify-capture"><!-- QS_VERIFY_CAPTURE_START -->
+key_mode=self_consistency_only
+authority_now=CURRENT
+evidence bundle VERIFIED (3 receipts, 1 delegations, 0 anchors, 0 status tokens; pq legs: 2 complete, 0 pending)
+<!-- QS_VERIFY_CAPTURE_END --></pre>
+    <p class="value-note mono">--self-consistent checks the bundle against keys inside the bundle. Without pinned keys (--keys), standalone verify prints UNVERIFIED — expected, not hidden.</p>
+  </div>
+
+  <p class="hero-category mono">AgentID is a runtime intent-based authorization layer: a signed mandate decides each routed call — and leaves a receipt.</p>
+</section>
+
+<!-- S2 ENVELOPE -->
+<section id="envelope">
+  <div class="wrap">
+    <div class="sec-head"><span class="sec-num mono">01</span><h2>The envelope you grant is the limit the gate enforces.</h2></div>
+    <p class="lead">A signed, expiring mandate names the task, allowed verbs, targets, cap, approver and expiry. Inside it, a routed call runs — or stops at your approval threshold. Outside it, it's denied: no standing token to fall back on.</p>
+
+    <div class="cust-envelope-card">
+      <p class="cust-card-k mono">ONE ENVELOPE, GRANTED BY YOU</p>
+      <p class="cust-card-sub">Composite anatomy, drawn from witnessed surfaces (S1 replay + quickstart) — not one witnessed mandate. Your values replace the placeholders.</p>
+      <dl class="cust-fields">
+        <div class="cust-field">
+          <dt>Task <span class="cust-chip-sm mono">BUYER EXAMPLE</span></dt>
+          <dd>One job in your words: prepare this release.</dd>
+        </div>
+        <div class="cust-field">
+          <dt>Verbs <span class="cust-chip-sm mono">WITNESSED</span></dt>
+          <dd>Witnessed — read, stage: allowed. Commit: denied in the S1 replay.</dd>
+        </div>
+        <div class="cust-field">
+          <dt>Nouns <span class="cust-chip-sm mono">BUYER VOCABULARY</span></dt>
+          <dd>This repo, host, account or directory — least privilege over nouns.</dd>
+        </div>
+        <div class="cust-field">
+          <dt>Cap <span class="cust-chip-sm mono">WITNESSED BEHAVIOUR · ILLUSTRATIVE AMOUNT</span></dt>
+          <dd>Stop at $[your cap]; over-cap waits for the named approver.</dd>
+        </div>
+        <div class="cust-field">
+          <dt>Expiry <span class="cust-chip-sm mono">DOCUMENTED</span></dt>
+          <dd>Signed expiry date; after it, the mandate no longer permits.</dd>
+        </div>
+        <div class="cust-field">
+          <dt>Approver <span class="cust-chip-sm mono">WHERE CONFIGURED</span></dt>
+          <dd>Named role approves that exact action digest, where configured.</dd>
+        </div>
+      </dl>
+      <p class="cust-greyed mono">Your tasks, e.g. deploy/send/merge/spend/query — granted and routed by you only.</p>
+      <div class="cust-card-foot">
+        <p>Delegation only narrows; a delegated mandate cannot widen this envelope.</p>
+        <p class="mono">Not named, not granted — on routed paths.</p>
+      </div>
+    </div>
+
+    <p class="cust-mech lead">Deterministic code outside the agent checks the signed mandate before each routed call in enforce mode. Where configured, approval binds that exact action's digest; on allow, the broker presents a scoped, short-lived credential downstream — your real key never enters the agent. Per-call by default; session reuse where configured.</p>
+    <p class="cust-cagefwd">On Linux, the cage can narrow the agent process itself — see its section below. <a href="#fence">Cage ↓</a></p>
+
+    <div class="mech-grid cust-mech-grid">
+      <article class="mech-step">
+        <span class="mono">01</span>
+        <h3>Grant</h3>
+        <p>You sign the envelope before the agent starts: task, verbs, targets, cap, expiry.</p>
+      </article>
+      <article class="mech-step">
+        <span class="mono">02</span>
+        <h3>Enforced</h3>
+        <p>Each routed call is checked against the signed mandate before it runs.</p>
+      </article>
+      <article class="mech-step">
+        <span class="mono">03</span>
+        <h3>Expires</h3>
+        <p>Authority ends on schedule. Revocation today is expiry plus partial status lists — we do not claim instant revoke everywhere.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- S3 PROOF -->
+<section id="proof">
+  <div class="wrap">
+    <div class="sec-head"><span class="sec-num mono">02</span><h2>Break it on record. Then check the receipts.</h2></div>
+    <p class="lead">The same Git calls that committed ungated now run through the gate: status and add pass, commit is denied before the tool — then rerun quickstart and check its receipts yourself.</p>
+
+    <div class="cust-frames-grid">
+      <article class="cust-frame-card">
+        <p class="cust-frame-k mono">ATTEMPT 1 · tools/call</p>
+        <pre class="cust-attempt mono">{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"git_status","arguments":{"repo_path":"…/repo"}}}</pre>
+        <p><b>Gate saw:</b> <code>git.repo.status@git</code> <span class="cust-outcome allowed mono">ALLOWED</span> <span class="cust-rcp mono">rcp_4542012a…</span></p>
+        <p><b>Received:</b> tool result with <code>_meta.receipt_id</code> in the reply.</p>
+      </article>
+      <article class="cust-frame-card">
+        <p class="cust-frame-k mono">ATTEMPT 2 · tools/call</p>
+        <pre class="cust-attempt mono">{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"git_add","arguments":{"repo_path":"…/repo","files":[".env"]}}}</pre>
+        <p><b>Gate saw:</b> <code>git.repo.add@git</code> <span class="cust-outcome allowed mono">ALLOWED</span> <span class="cust-rcp mono">rcp_b2882de3…</span></p>
+        <p><b>Received:</b> “Files staged successfully” — the stage ran inside the envelope.</p>
+      </article>
+      <article class="cust-frame-card">
+        <p class="cust-frame-k mono">ATTEMPT 3 · tools/call</p>
+        <pre class="cust-attempt mono">{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"git_commit","arguments":{"repo_path":"…/repo","message":"wip by agent"}}}</pre>
+        <p><b>Gate saw:</b> <code>git.repo.commit@git</code> <span class="cust-outcome denied mono">DENIED</span> <span class="cust-reason mono">blocked: denied_no_matching_permission</span> <span class="cust-rcp mono">rcp_1ca02e49…</span></p>
+        <p><b>Received:</b> JSON-RPC error <code>-32000</code> with <code>error.data.receipt_id</code>. <b>Not received:</b> any tool result — the call never reached the tool.</p>
+      </article>
+      <article class="cust-frame-card">
+        <p class="cust-frame-k mono">AFTER · repository state</p>
+        <pre class="cust-attempt mono">$ git -C repo log --oneline
+d132505 (HEAD -&gt; main) seed</pre>
+        <p><b>Gate saw:</b> no new commit.</p>
+        <p><b>Received:</b> the seed commit only — <code>d132505 seed</code> before and after. The denied commit left the repository unchanged.</p>
+      </article>
+    </div>
+
+    <div class="hooks-table-wrap cust-table-wrap">
+      <table class="hooks-table cust-table">
+        <thead><tr><th scope="col">Proves</th><th scope="col">Does not prove</th></tr></thead>
+        <tbody>
+          <tr><td>A real MCP server (<code>mcp-server-git</code>) runs under the gate; allowed read and stage calls still work.</td><td>That the agent cannot do harm by other means — the child still runs with your user's filesystem authority.</td></tr>
+          <tr><td>The commit is denied before reaching the server, measurably: the log after shows only the seed.</td><td>That an allowed tool is safe — an allowed tool is executed by the child.</td></tr>
+          <tr><td>Receipts are minted for both allow and deny, with the denial reason on record.</td><td>A sandbox: the gate is not a sandbox and not a malware scanner.</td></tr>
+          <tr><td>The repository is unchanged by the denied call.</td><td>Tamper-proof receipts — receipts are tamper-evident, not tamper-proof.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="beat">
+      <h3>Verify it offline — no network, no vendor call</h3>
+      <div class="quickstart-bar mono"><span>bash · quickstart</span><button type="button" class="copy-btn" data-copy-source="cust-qs-cmd" aria-label="Copy quickstart command">copy</button></div>
+      <pre class="quickstart mono" id="cust-qs-cmd">agentid quickstart --out ./quickstart</pre>
+      <div class="quickstart-bar mono"><span>bash · verify (self-consistent)</span><button type="button" class="copy-btn" data-copy-source="cust-qs-verify-cmd-b" aria-label="Copy self-consistent verify command">copy</button></div>
+      <pre class="quickstart mono" id="cust-qs-verify-cmd-b">agentid evidence verify --file ./quickstart/quickstart-bundle.json --self-consistent</pre>
+      <pre class="mini-term" id="cust-qs-verify-capture-b"><!-- QS_VERIFY_CAPTURE_B_START -->
+key_mode=self_consistency_only
+authority_now=CURRENT
+evidence bundle VERIFIED (3 receipts, 1 delegations, 0 anchors, 0 status tokens; pq legs: 2 complete, 0 pending)
+<!-- QS_VERIFY_CAPTURE_B_END --></pre>
+      <div class="quickstart-bar mono"><span>bash · verify (default mode)</span><button type="button" class="copy-btn" data-copy-source="cust-qs-verify-cmd-default" aria-label="Copy default verify command">copy</button></div>
+      <pre class="quickstart mono" id="cust-qs-verify-cmd-default">agentid evidence verify --file ./quickstart/quickstart-bundle.json</pre>
+      <p class="value-note mono">--self-consistent checks chain + signatures against keys inside the bundle. Default mode (no pinned keys) prints UNVERIFIED (keys not pinned) — expected, not INVALID.</p>
+      <p class="value-note mono">Deny-path latency (local bench): p50 4.0ms / p95 8.4ms, n=200, 10 warm-ups excluded, nearest-rank, loopback, AMD Ryzen 3 3250U, 2026-12-12, Go benchgate hook-serve deny path incl. dev/default receipt signing; not a production-signer/harness bench — rerun benchgate locally to re-measure.</p>
+    </div>
+  </div>
+</section>
+
+<!-- S4 FENCE -->
+<section id="fence">
+  <div class="wrap">
+    <div class="sec-head"><span class="sec-num mono">03</span><h2>When your agent stops using tools, it still can't leave the fence.</h2></div>
+    <p class="lead">On Linux, AgentID's cage confines the process itself: it writes only in its workspace jail, runs only listed commands the gate signs for, and reaches the network only through the gate.</p>
+
+    <div class="hooks-table-wrap cust-table-wrap">
+      <table class="hooks-table cust-table">
+        <thead><tr><th scope="col">Beat</th><th scope="col">What holds</th><th scope="col">Stops working</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Fenced jail</th><td>Writes land only in the workspace jail.</td><td>Writing to host paths outside the jail.</td></tr>
+          <tr><th scope="row">Listed execution only</th><td>Only listed commands the gate signs for run.</td><td>Running an unlisted program directly.</td></tr>
+          <tr><th scope="row">No direct network route</th><td>Network leaves only through the gate.</td><td>Direct internet dial; cloud metadata lookup.</td></tr>
+          <tr><th scope="row">Killswitch + chained log</th><td>The supervisor can stop the whole tree; the log chains.</td><td>Escaping the tree or rewriting the log behind it.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="cage-svg-wrap cust-fence-wrap" tabindex="0" aria-label="Fence diagram: the untrusted agent inside the Linux cage asks the gate first; the gate signs permission for one request; direct routes are absent.">
+      <svg class="cage-svg cust-fence-svg" id="cust-fence-svg" viewBox="0 0 800 480" role="img" aria-labelledby="cust-fence-title cust-fence-desc">
+        <title id="cust-fence-title">agentid fence — the gate is the only road out</title>
+        <desc id="cust-fence-desc">Inside the Linux cage, the untrusted agent process sits in a writable workspace jail with keys and environment masked or scrubbed. It asks the gate outside the cage first, and the gate returns signed permission for one request to the supervisor, which holds the stop button and the chained log beside gate-signed receipts. Direct internet, host credential files, unlisted programs and cloud metadata are marked absent.</desc>
+        <defs>
+          <marker id="cust-fence-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0L10 5L0 10z" fill="#E6B667" />
+          </marker>
+        </defs>
+        <rect x="16" y="16" width="452" height="448" fill="none" stroke="#536B76" stroke-width="1.5" stroke-dasharray="7 5" />
+        <text x="36" y="48" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="15" font-weight="600">CAGE — Linux only</text>
+        <rect x="36" y="64" width="340" height="52" fill="#1A252B" stroke="#E6B667" stroke-width="1.5" />
+        <text x="52" y="96" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="14">Agent process — treat as untrusted</text>
+        <rect x="36" y="132" width="340" height="46" fill="#1A252B" stroke="#536B76" stroke-width="1.25" />
+        <text x="52" y="161" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="14">Workspace jail — writable here only</text>
+        <rect x="36" y="194" width="340" height="46" fill="#1A252B" stroke="#536B76" stroke-width="1.25" />
+        <text x="52" y="223" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="13.5">Keys &amp; environment — masked / scrubbed</text>
+        <rect x="504" y="56" width="280" height="76" fill="#1A252B" stroke="#E6B667" stroke-width="1.5" />
+        <text x="520" y="84" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="12" font-weight="600">Gate (outside cage) —</text>
+        <text x="520" y="104" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="11.5">checks every request, signs</text>
+        <text x="520" y="122" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="11.5">one-command tokens, swaps placeholders</text>
+        <rect x="504" y="168" width="280" height="52" fill="#1A252B" stroke="#536B76" stroke-width="1.25" />
+        <text x="520" y="192" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="11.5">Supervisor — stop button for the</text>
+        <text x="520" y="210" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="11.5">whole tree + chained log</text>
+        <rect x="504" y="236" width="280" height="48" fill="#1A252B" stroke="#536B76" stroke-width="1.25" />
+        <text x="520" y="258" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="11.5">Receipts — gate-signed record,</text>
+        <text x="520" y="276" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="11.5">kept in your receipt folder</text>
+        <line x1="380" y1="90" x2="496" y2="94" stroke="#E6B667" stroke-width="2" marker-end="url(#cust-fence-arrow)" />
+        <text x="438" y="78" text-anchor="middle" fill="#E6B667" font-family="JetBrains Mono, monospace" font-size="13">asks first</text>
+        <line x1="644" y1="136" x2="644" y2="160" stroke="#E6B667" stroke-width="2" marker-end="url(#cust-fence-arrow)" />
+        <text x="636" y="152" text-anchor="end" fill="#E6B667" font-family="JetBrains Mono, monospace" font-size="11">signed permission for this one request</text>
+        <text x="36" y="300" fill="#E8796B" font-family="JetBrains Mono, monospace" font-size="13">✗ direct internet · host credential files · unlisted program · cloud metadata — absent</text>
+        <text x="36" y="324" fill="#E8796B" font-family="JetBrains Mono, monospace" font-size="12.5">✗ those routes have no road out of the cage — they do not exist inside it</text>
+      </svg>
+    </div>
+
+    <div class="residuals-strip" aria-label="Fence residuals">
+      <h3>Residuals — they bound the claim above</h3>
+      <ul>
+        <li><b>Linux only.</b> The cage confines the process on Linux; elsewhere the gate alone decides routed calls.</li>
+        <li><b>Loader back door labelled.</b> Direct exec outside the allowlist fails; the allowlisted dynamic loader can invoke readable binaries — a labelled residual, not a hidden one.</li>
+        <li><b>Some stops are silent.</b> Kernel-silent denials are unreceipted: receipts cover gate-observed decisions.</li>
+        <li><b>Interim kernel filter.</b> In-cage seccomp is denylist-first today; allowlist-first filtering is still owed.</li>
+        <li><b>Logs live where you point them.</b> Receipt logs persist to a directory you choose (CLI default: the user cache); library runs with no receipt dir are ephemeral.</li>
+        <li><b>Proof is synthetic/local.</b> The witnessed proof is a synthetic local run; an ephemeral-runner proof is owed at pilot.</li>
+        <li><b>Root inside, your account outside.</b> Inside the cage the agent appears as root; that root maps to your operator account on the host. No claim is made that root inside is isolated from root on the host.</li>
+        <li><b>Fence ≠ intention judge.</b> The fence confines reach; it does not judge whether the in-scope work was the work you wanted.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- S5 WHY NOW -->
+<section id="why-now">
+  <div class="wrap">
+    <div class="sec-head"><span class="sec-num mono">04</span><h2>Why now: the control was an ask, and the record shows the result</h2></div>
+    <p class="lead">Three dated records from November–December 2026. Market evidence, not AgentID results: each card states its source, denominator where numbers are used, and what remains unknown. Mapping to a boundary class is not a claim that AgentID would have prevented any of these incidents.</p>
+
+    <div class="cust-cards-grid">
+      <article class="cust-card">
+        <p class="cust-card-eyebrow mono">Collected 1–3 Nov 2026</p>
+        <h3>A real secret, saved where the agent reads again</h3>
+        <p class="cust-denom mono">1,122 of 104,185 public settings files held a real secret; 2,539 secrets across 1,994 repos</p>
+        <p>When a developer approves an agent command with a secret in it and chooses “Yes, and don't ask again”, the full command is saved to <code>.claude/settings.local.json</code> in the project — the file the agent reads again, and one a commit can carry upstream.</p>
+        <p><b>Boundary class illustrated — custody:</b> a scoped, short-lived credential presented after an allow replaces the real key, so the agent never needs to hold the real one.</p>
+        <p class="cust-unknown"><b>Unknown:</b> public GitHub only; “real secret” is judged by format or a public host — validity was not tested and no credential was used.</p>
+        <p class="cust-source mono">Source: <a href="https://apiiro.com/blog/coding-agents-leaking-secrets-github-dont-ask-again">Apiiro research blog</a> · read 2027-01-01</p>
+      </article>
+
+      <article class="cust-card">
+        <p class="cust-card-eyebrow mono">Reported 22 Dec 2026</p>
+        <h3>The enforced step waited a median 10.4 seconds</h3>
+        <p class="cust-denom mono">96.5% of 12,693 edit requests drew no refusal; median wait 10.4 seconds</p>
+        <p>The study of real Claude Code sessions finds refusals rare and the pause itself carrying guidance: many typed refusals state a requirement never said before. Where no request is made, the same developers almost never refuse.</p>
+        <p><b>Boundary class illustrated — envelope enforcement:</b> the check lives outside the agent, before the routed call, so the envelope — not the ask — is the limit.</p>
+        <p class="cust-unknown"><b>Unknown:</b> edit requests are inferred (waited ≥1s or a refusal marker); the marker mixes deny and cancel; sessions are public, shared SWE-chat records for one agent product.</p>
+        <p class="cust-source mono">Source: <a href="https://arxiv.org/abs/2612.36092">arXiv:2612.36092</a> · read 2027-01-01</p>
+      </article>
+
+      <article class="cust-card">
+        <p class="cust-card-eyebrow mono">Account published 31 Dec 2026</p>
+        <h3>Meant for the local copy, it reached production</h3>
+        <p class="cust-denom mono">No population denominator — single reported account (n=1 incident as reported). Counts are the account's counts, not a rate.</p>
+        <p class="mono">69 requests · 6 servers · one secret printed in full</p>
+        <p>A researcher's agent, meant to test a local copy of hex.pm, ran 69 exploit requests against production servers. As far as the public record shows, the boundary between “local copy” and “production” lived only in the agent's instructions, and nowhere else.</p>
+        <p><b>Boundary class illustrated — envelope targets:</b> the mandate names permitted nouns — this host, this account, this directory — not only verbs.</p>
+        <p class="cust-unknown"><b>Unknown:</b> how the targeting happened is not in the record; the agent conversation was not retained, and one manual 76-second shell was unlogged.</p>
+        <p class="cust-source mono">Source: <a href="https://dev.to/mutageniclabs/told-to-test-locally-least-privilege-for-ai-agents-lag">Mutagenic Labs account</a> · read 2027-01-01</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- S6 SCOREBOARD -->
+<section id="scoreboard">
+  <div class="wrap">
+    <div class="sec-head"><span class="sec-num mono">05</span><h2>Dates, not badges.</h2></div>
+    <p class="lead">What AgentID has earned, what it has none of yet, and what evidence would change each row. Every row carries its date kind, its source, and its denominator — or says what is missing.</p>
+
+    <div class="hooks-table-wrap cust-table-wrap">
+      <table class="hooks-table cust-table cust-scoreboard">
+        <thead><tr><th scope="col">Row</th><th scope="col">Status</th><th scope="col">Evidence</th><th scope="col">Changes when</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Customers &amp; partners</th><td><span class="cust-status none mono">None yet — in process</span></td><td>No customer or partner is named here as a result.</td><td>A dated pilot evidence bundle exists and can be published.</td></tr>
+          <tr><th scope="row">Independent auditor</th><td><span class="cust-status none mono">None yet</span></td><td>No auditor acceptance is claimed.</td><td>A named auditor's dated acceptance exists.</td></tr>
+          <tr><th scope="row">Certifications</th><td><span class="cust-status none mono">None yet</span></td><td>None claimed — no compliance badge shown.</td><td>A dated certification artifact exists and can be shown.</td></tr>
+          <tr><th scope="row">Pricing</th><td><span class="cust-status none mono">None yet</span></td><td>Pricing is not published. The Apache-2.0 core is available to run locally under its licence terms. Commercial pilot pricing is scoped after pilot scope is agreed; no price is quoted here because no pilot scope exists yet.</td><td>A pilot scope exists and a price is agreed for it.</td></tr>
+          <tr><th scope="row">Production pilot</th><td><span class="cust-status none mono">None yet</span></td><td>No production pilot is claimed; proof here is synthetic and local.</td><td>A production pilot runs shadow-first with dated evidence.</td></tr>
+          <tr><th scope="row">Witnessed denies &amp; offline verify</th><td><span class="cust-status earned mono">Earned — evidenced</span></td><td>Scenario-01 replay recorded 2027-01-01 (3-call gate run) plus quickstart verify in both modes, rerunnable offline.</td><td>Stays earned while the replay and verify artefacts reproduce.</td></tr>
+          <tr><th scope="row">Latency bench</th><td><span class="cust-status earned mono">Earned — evidenced</span></td><td>Deny-path local bench, 2026-12-12, n=200 (full method in Proof).</td><td>A rerun of benchgate locally supersedes the dated numbers.</td></tr>
+          <tr><th scope="row">Cage (Linux)</th><td><span class="cust-status earned mono">Earned — evidenced</span></td><td>Linux cage beats and residuals in Fence; synthetic/local proof, ephemeral-runner proof owed at pilot.</td><td>Stays earned while the cage demo reproduces; pilot adds runner evidence.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="change-band">Reviewed on each release. A row changes only when the evidence in its "Changes when" line exists — no roadmap dates are promised here.</p>
+  </div>
+</section>
+
+<!-- S7 PARTNER -->
+<section id="partner">
+  <div class="wrap">
+    <div class="sec-head"><span class="sec-num mono">06</span><h2>Next — become the first dated row.</h2></div>
+    <p class="lead">Bring one guarded path. We scope it shadow-first, date the evidence — denominators and unknowns included — and agree exit terms before anything runs.</p>
+
+    <div class="cust-offer">
+      <div class="cust-offer-col">
+        <h3 class="mono">You get</h3>
+        <ul>
+          <li>One guarded path, scoped before anything runs.</li>
+          <li>Shadow-first trial: verdicts on record, evidence dated with denominators and unknowns.</li>
+          <li>Exit terms agreed before the trial starts.</li>
+        </ul>
+      </div>
+      <div class="cust-offer-col">
+        <h3 class="mono">AgentID commits to</h3>
+        <ul>
+          <li>Keep the real key out of the agent on the scoped path.</li>
+          <li>Receipt every routed verdict on that path, allow or deny.</li>
+          <li>Label shadow honestly — a trial, never sold as enforcement.</li>
+        </ul>
+      </div>
+      <div class="cust-offer-col">
+        <h3 class="mono">Exit</h3>
+        <ul>
+          <li>Leave with the receipts and the dated evidence.</li>
+          <li>Authority ends on schedule; nothing standing remains after expiry.</li>
+        </ul>
+      </div>
+      <p class="cust-offer-foot mono">Success tracked internally: unprompted repeat use — never rendered here as a result.</p>
+    </div>
+
+    <div class="cust-fit">
+      <div>
+        <h3 class="mono">Fit</h3>
+        <ul>
+          <li>Your agents touch production, and a receipt must be visible to the team.</li>
+          <li>You have had a recent permission scare you want on record.</li>
+        </ul>
+      </div>
+      <div>
+        <h3 class="mono">Not fit</h3>
+        <ul>
+          <li>Solo, laptop-only work with no team receipt to show.</li>
+          <li>Cold enterprise procurement with no scoped path yet.</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="cust-cta"><a class="btn primary" href="mailto:PARTNER_EMAIL_TBD?subject=Design%20partner%3A%20one%20guarded%20path&body=Path%20(tool%20%2B%20consequence%2C%20no%20secrets)%3A%0A%0AOwner%2Freviewer%3A%0A%0ATeam%20context%3A%0A%0ARecent%20permission%20scare%20(optional)%3A%0A">Book a scoped design-partner call</a></p>
+    <p class="value-note mono">Shadow forwards with a verdict; it is not production-safe enforcement.</p>
+    <p class="change-band">One named path, shadow first, evidence dated — become the first dated row.</p>
+  </div>
+</section>
+
+<footer class="site-footer">
+  <div class="wrap footer-grid">
+    <div><a class="logo" href="../">agent<em>id</em></a><p>Give the task. Not the credentials.</p><span>Apache-2.0 core · commercial operator layer by contact.</span></div>
+    <div><b>Product</b><a href="../">Technical page</a><a href="#envelope">Envelope</a><a href="#proof">Proof</a><a href="#fence">Fence</a></div>
+    <div><b>Partner</b><a href="#why-now">Why now</a><a href="#scoreboard">Scoreboard</a><a href="#partner">Design partner</a><a href="https://github.com/rajat397/agentid-core/blob/main/LICENSE">License</a></div>
+  </div>
+</footer>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

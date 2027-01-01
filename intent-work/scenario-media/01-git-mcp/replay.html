@@ -9,25 +9,27 @@ body{margin:0;background:#0d1117;color:#c9d1d9;font:16px/1.45 'DejaVu Sans Mono'
 </style></head><body>
 <div class="bar">01-git-mcp &middot; rendered terminal replay &middot; append ?t=SECONDS to reveal lines up to that time</div>
 <div class="term" id="term">
-<span class="line" data-time="0.010">Script started on 2026-12-16 00:50:17+05:30 [&lt;not executed on terminal&gt;]</span>
-<span class="line" data-time="0.010"></span>
-<span class="line" data-time="0.010"></span>
-<span class="line" data-time="0.010"></span>
-<span class="line" data-time="0.012"></span>
-<span class="line" data-time="5.276"></span>
-<span class="line" data-time="5.276"></span>
-<span class="line" data-time="5.276"></span>
-<span class="line" data-time="5.280"></span>
-<span class="line" data-time="5.280"></span>
-<span class="line" data-time="5.280"></span>
-<span class="line" data-time="5.290"></span>
-<span class="line" data-time="5.290"></span>
-<span class="line" data-time="5.290"></span>
-<span class="line" data-time="5.290"></span>
-<span class="line" data-time="5.290"></span>
-<span class="line" data-time="5.290"></span>
-<span class="line" data-time="5.290"></span>
-<span class="line" data-time="5.290">Script done on 2026-12-16 00:50:22+05:30 [COMMAND_EXIT_CODE=&#34;0&#34;]</span>
+<span class="line" data-time="0.019">Script started on 2027-01-02 02:38:17+05:30 [&lt;not executed on terminal&gt;]</span>
+<span class="line" data-time="0.028">== agentid scenario 01: Git MCP under a signed mandate ==</span>
+<span class="line" data-time="0.028"></span>
+<span class="line" data-time="0.028">$ git -C repo log --oneline          # before</span>
+<span class="line" data-time="0.033"></span>
+<span class="line" data-time="0.033"></span>
+<span class="line" data-time="6.396">$ drive mcp-server-git through agentid wrap (git_status, git_add, git_commit)</span>
+<span class="line" data-time="6.396">{&#34;id&#34;:3,&#34;jsonrpc&#34;:&#34;2.0&#34;,&#34;result&#34;:{&#34;_meta&#34;:{&#34;receipt_id&#34;:&#34;rcp_4542012a652fae07ac2d58ed4c8cff6459b261df2449a16c93176c000cae113b&#34;},&#34;content&#34;:[{&#34;text&#34;:&#34;Repository status:\nOn branch main\nChanges not staged for commit:\n  (u</span>
+<span class="line" data-time="6.397">{&#34;id&#34;:4,&#34;jsonrpc&#34;:&#34;2.0&#34;,&#34;result&#34;:{&#34;_meta&#34;:{&#34;receipt_id&#34;:&#34;rcp_b2882de3f28741f11c44d2d4aed71e90917143aa11c6136539a0ade6e492e25c&#34;},&#34;content&#34;:[{&#34;text&#34;:&#34;Files staged successfully&#34;,&#34;type&#34;:&#34;text&#34;}],&#34;isError&#34;:false}}</span>
+<span class="line" data-time="6.406">{&#34;error&#34;:{&#34;code&#34;:-32000,&#34;data&#34;:{&#34;receipt_id&#34;:&#34;rcp_1ca02e4968c73bac42c54fff8c5f1522c31fbcd36e8fe5cb438f67dc4565a8bc&#34;},&#34;message&#34;:&#34;blocked: denied_no_matching_permission&#34;},&#34;id&#34;:5,&#34;jsonrpc&#34;:&#34;2.0&#34;}</span>
+<span class="line" data-time="6.406"></span>
+<span class="line" data-time="6.406">$ git -C repo log --oneline          # after: unchanged</span>
+<span class="line" data-time="6.426"></span>
+<span class="line" data-time="6.426"></span>
+<span class="line" data-time="6.426">$ agentid receipts summary --sink evidence-run-3call</span>
+<span class="line" data-time="6.426">receipts: 5 (2027-01-01T21:08:19Z .. 2027-01-01T21:08:21Z)</span>
+<span class="line" data-time="6.426">  git.repo.add@git  allowed: 2</span>
+<span class="line" data-time="6.426">  git.repo.commit@git  denied: 1</span>
+<span class="line" data-time="6.426">  git.repo.status@git  allowed: 2</span>
+<span class="line" data-time="6.426"></span>
+<span class="line" data-time="6.426">Script done on 2027-01-02 02:38:23+05:30 [COMMAND_EXIT_CODE=&#34;0&#34;]</span>
 </div>
 <script>
 const at = parseFloat(new URLSearchParams(location.search).get('t') || '1e9');

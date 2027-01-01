@@ -318,3 +318,54 @@ Measured contrast (WCAG ratio, computed from hex): `--dim`/`--muted`
   the detector exempts short uppercase labels; the delta is the
   measured px/bar alignment above). `npm test --prefix playground`
   17/17, typecheck clean, check-claims green, ux guards green.
+
+## Customers page (/customers, 2027-01-02)
+
+Second Vite MPA entry (`customers/index.html`, input object in
+`vite.config.ts` per ADR-C1; base `./` retained, contingency ADR-C6).
+Shared `main.ts`/`style.css` via the tech head pattern; zero main.ts
+changes. All customer-only styling is `cust-*` appended at the end of
+`style.css` (squared world: 0 radius, 1px `--line-2` borders, amber
+taxonomy stamps). Sections S1–S7 (`#top #envelope #proof #fence
+#why-now #scoreboard #partner`) reuse `.hero-split`, `.sec-head`,
+`.mech-grid`, `.hooks-table`, `.residuals-strip`, `.cage-svg-wrap`.
+
+- S1 video: `controls playsinline preload=metadata`, poster
+  `../media/scenario-01/poster.png`, no autoplay; chip inside frame.
+  Reduced-motion/noscript fallback (`.cust-fallbacks`): 3 stepped
+  frames with identical captions + transcript
+  `#scenario01-transcript` (cleaned session.log; the video carries
+  `aria-describedby` to it). The transcript holds the scenario's own
+  receipts summary line, so the sync count-scan and the customers
+  test strip the transcript element in addition to the QS markers
+  before scanning for counts outside markers.
+- G-MEDIA-1 re-record (2027-01-01T21:09:16Z): 3-call sequence
+  restored in `intent-work/scenario-media/01-git-mcp/demo.sh`
+  (git_status, git_add .env, git_commit "wip by agent"; `stty -onlcr`
+  so scenariocapture's sanitizer keeps CRLF lines). Founder-approved
+  deviation (2027-01-02): re-recorded on the current HEAD binary
+  (`dd43057-dirty`, `agentid dev (go)`, sha256 `28c741ea…` — rebuilt
+  byte-identical) instead of v0.4.0, and the denial reason amended
+  on-page to the current verbatim string
+  `blocked: denied_no_matching_permission` (superseding the frozen
+  v0.4.0 `blocked: action/system not permitted by delegation`).
+  Demo mandate adapted to `agentid-mandate/v1` in the /tmp demo env
+  only; call sequence unchanged. New per-run receipt ids (prefixes
+  shown on page): status `rcp_4542012a…`, add `rcp_b2882de3…`,
+  commit `rcp_1ca02e49…`; seed `d132505`. Assets verbatim in
+  `playground/public/media/scenario-01/` (replay.mp4 sha256
+  `369908a4…`, poster/frame-last `8555fe16…`, frame-middle
+  `008851d5…`, frame-first re-extracted at an informative timestamp
+  `e72435bf…`).
+- QS captures: one sync run writes the same verify body to tech
+  `QS_VERIFY_CAPTURE`, customers S1 `QS_VERIFY_CAPTURE`, and S3
+  `QS_VERIFY_CAPTURE_B`; bodies byte-equal + VERIFIED + no counts
+  outside markers (fail-loud in `scripts/sync-playground-captures.sh`).
+- CTA gate: `scripts/check-customers-cta.sh` exits 1 while
+  `PARTNER_EMAIL_TBD` is in the source/built customers page — deploy
+  red by design until the founder address lands (blocker B-2). Token
+  appears only in the S7 mailto href.
+- Tech cross-links: exactly two relative `customers/` "For teams"
+  links (desktop header nav + footer), no versions strings added.
+- pages.yml `mv` steps retained intentionally: Vite MPA emits
+  `*.build.html` names, so dist files are moved to `index.html`.

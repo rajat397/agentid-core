@@ -1,9 +1,13 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
 
-// CI regenerates captures into a build-only HTML file and points Vite at it,
-// leaving the tracked playground/index.html untouched.
+// CI regenerates captures into build-only HTML files and points Vite at
+// them, leaving the tracked playground pages untouched. MPA: main +
+// customers always both inputs (ADR-C1); base "./" retained (contingency
+// ADR-C6: flip to "/agentid-core/" if A3 shows assets resolving wrongly
+// under /customers/).
 const generatedIndex = process.env.PLAYGROUND_INDEX;
+const generatedCustomers = process.env.PLAYGROUND_CUSTOMERS;
 
 export default defineConfig({
   base: "./",
@@ -12,8 +16,11 @@ export default defineConfig({
     sourcemap: false,
     assetsInlineLimit: 8192,
     chunkSizeWarningLimit: 700,
-    ...(generatedIndex
-      ? { rollupOptions: { input: resolve(process.cwd(), generatedIndex) } }
-      : {}),
+    rollupOptions: {
+      input: {
+        main: resolve(process.cwd(), generatedIndex ?? "index.html"),
+        customers: resolve(process.cwd(), generatedCustomers ?? "customers/index.html"),
+      },
+    },
   },
 });
