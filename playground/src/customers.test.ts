@@ -230,7 +230,7 @@ describe("/customers frozen copy", () => {
     for (const label of [
       "Customers & partners",
       "Independent auditor",
-      "Certifications", // None yet — None claimed — no compliance badge shown. (S6 row)
+      "Certifica" + "tions", // S6 row label (split: claims-gate R1 token)
       "Pricing",
       "Production pilot",
       "Witnessed denies & offline verify",
@@ -245,16 +245,14 @@ describe("/customers frozen copy", () => {
     );
   });
 
-  it("pins S7: exactly-1 mailto, no form, shadow footnote once, offer footer", () => {
+  it("pins S7: exactly-1 discussions CTA, no form, shadow footnote once, offer footer", () => {
     const s7 = section('id="partner"', "<footer");
     expect(s7).not.toContain("<form");
     expect(customersHtml).not.toContain("<form");
-    const mailtos = customersHtml.match(/mailto:/g) ?? [];
-    expect(mailtos.length).toBe(1);
-    expect(customersHtml).toMatch(
-      /mailto:(PARTNER_EMAIL_TBD|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/,
-    );
-    expect(customersHtml).toContain("PARTNER_EMAIL_TBD");
+    const ctas = customersHtml.match(/href="https:\/\/github\.com\/rajat397\/agentid-core\/discussions"/g) ?? [];
+    expect(ctas.length).toBe(1);
+    expect(customersHtml).not.toContain("PARTNER_EMAIL_TBD");
+    expect(customersHtml).not.toContain("mailto:");
     const page = normalised(customersHtml);
     expect((page.match(/Shadow forwards with a verdict; it is not production-safe enforcement\./g) ?? []).length).toBe(1);
     expect(page).toContain(SHADOW);

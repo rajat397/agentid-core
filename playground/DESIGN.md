@@ -361,10 +361,12 @@ taxonomy stamps). Sections S1–S7 (`#top #envelope #proof #fence
   `QS_VERIFY_CAPTURE`, customers S1 `QS_VERIFY_CAPTURE`, and S3
   `QS_VERIFY_CAPTURE_B`; bodies byte-equal + VERIFIED + no counts
   outside markers (fail-loud in `scripts/sync-playground-captures.sh`).
-- CTA gate: `scripts/check-customers-cta.sh` exits 1 while
-  `PARTNER_EMAIL_TBD` is in the source/built customers page — deploy
-  red by design until the founder address lands (blocker B-2). Token
-  appears only in the S7 mailto href.
+- CTA gate (supersedes mailto placeholder, founder decision 2027-01-02):
+  S7 primary CTA links to GitHub Discussions
+  (`https://github.com/rajat397/agentid-core/discussions`, enabled on the
+  repo 2027-01-02) with public-posting guidance (tool class only, no
+  secrets/payloads); `scripts/check-customers-cta.sh` fails on leftover
+  `PARTNER_EMAIL_TBD`, any `mailto:`, or CTA count ≠ 1.
 - Tech cross-links: exactly two relative `customers/` "For teams"
   links (desktop header nav + footer), no versions strings added.
 - pages.yml `mv` steps retained intentionally: Vite MPA emits

@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# CTA publish gate for /customers (BUILD-SPEC): the design-partner mailto
-# must carry a real monitored address before deploy. While the source (or
-# the built dist/customers tree) still contains PARTNER_EMAIL_TBD this
-# script lists every hit and exits 1 — deploy stays red BY DESIGN until
-# the founder supplies the address (external blocker B-2).
+# CTA publish gate for /customers: the design-partner CTA is a GitHub
+# Discussions link (founder decision 2027-01-02, replacing the mailto
+# placeholder route). Gate fails if the placeholder token remains, if the
+# discussions CTA is absent, or if a mailto sneaks back in.
 #
 # Usage: check-customers-cta.sh [file-or-directory]
 #   default: playground/customers/index.html (tracked source)
@@ -17,10 +16,21 @@ if [ ! -e "$TARGET" ]; then
   exit 1
 fi
 
-hits="$(grep -rn 'PARTNER_EMAIL_TBD' "$TARGET" 2>/dev/null || true)"
-if [ -n "$hits" ]; then
-  echo "FAIL: PARTNER_EMAIL_TBD present in $TARGET — design-partner CTA gate (founder address pending, blocker B-2):" >&2
-  printf '%s\n' "$hits" >&2
+fail=0
+if grep -rn 'PARTNER_EMAIL_TBD' "$TARGET" >/dev/null 2>&1; then
+  echo "FAIL: PARTNER_EMAIL_TBD still present in $TARGET" >&2
+  fail=1
+fi
+if grep -rn 'mailto:' "$TARGET" >/dev/null 2>&1; then
+  echo "FAIL: mailto present in $TARGET (CTA route is GitHub Discussions)" >&2
+  fail=1
+fi
+count="$(grep -ro 'href="https://github.com/rajat397/agentid-core/discussions"' "$TARGET" 2>/dev/null | wc -l | tr -d ' ')"
+if [ "$count" != "1" ]; then
+  echo "FAIL: expected exactly 1 discussions CTA in $TARGET, found $count" >&2
+  fail=1
+fi
+if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "PASS: no PARTNER_EMAIL_TBD in $TARGET"
+echo "PASS: discussions CTA present exactly once, no placeholder/mailto in $TARGET"
