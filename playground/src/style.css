@@ -737,6 +737,8 @@ input, textarea { caret-color: var(--accent); }
 }
 
 /* ── customers (/customers): cust-* append only (BUILD-SPEC ADR-C1) ── */
+.cust-formula-strip { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .9rem; color: var(--dim); font-size: .78rem; line-height: 1.5; }
+.cust-formula-token { border: 1px solid var(--line-2); background: var(--panel); padding: .3rem .55rem; }
 .cust-chips { list-style: none; display: grid; gap: .5rem; margin-top: 1rem; max-width: 56ch; }
 .cust-proof-chip { border: 1px solid var(--line-2); background: var(--panel); color: var(--dim); font-size: .8rem; line-height: 1.6; padding: .55rem .7rem; overflow-wrap: anywhere; }
 .cust-proof-chip a { color: var(--accent); }

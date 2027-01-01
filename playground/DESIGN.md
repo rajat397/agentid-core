@@ -462,3 +462,25 @@ taxonomy stamps). Sections S1–S7 (`#top #envelope #proof #fence
   Partner gains the what-happens-next line under the Discussions
   guidance. This bullet supersedes the hero-amendment bullet above
   for hero copy and section order.
+- Formula strip (polish pass #5, 2027-01-02; competitor-teardown
+  adopt #2): S1 gains one mono line directly under the sub and
+  above the proof chips — four `cust-formula-token` spans reading
+  "Signed mandate + Routed action → Allow / Deny + receipt"
+  (operators as plain text between tokens; `Routed action` keeps
+  the routed qualifier — no bare-action wording, no new claim).
+  Placed above the chips on measured fold evidence at 1440x900:
+  before, film top y=128px, category line y=1173px (already below
+  the 900px fold), hero-copy 608.8px vs hero-right 612.2px; after,
+  strip is one 30.3px line at y=526px, hero-copy 653.5px (+44.7px
+  = margin-top .9rem + 30.3px token row), film top y=149px (grid
+  centers the shorter right column, +20.6px), category line
+  y=1214px (+41.2px; already below fold before). Under-chips
+  placement adds identical height in the same column, so the fold
+  trade is placement-neutral; above-chips keeps the competitor
+  reading order (formula compresses the sub before evidence).
+  At 390px the strip wraps to two lines (66.2px); no page h-scroll
+  at 1440/768/390. Static (no new motion); token text `--dim` on
+  `--panel` 6.88:1, operators `--dim` on `--bg` 7.74:1 (contrast
+  table above). Pinned in `customers.test.ts` (exact text once,
+  4 tokens, H1 < sub < strip < chips); H1/sub/chips/film/category
+  copy byte-identical.

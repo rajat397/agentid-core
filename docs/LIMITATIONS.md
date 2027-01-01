@@ -525,6 +525,14 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   marks pass, exit 0; specs/hashes in `playground/DESIGN.md`.
   Stepped-frame fallback and transcript unchanged. No capability
   or claim-scope change.
+- Polish pass #5 formula strip 2027-01-02 (playground only;
+  unpublished, no commit/push): formula strip added per
+  competitor-teardown adopt #2 — one mono line under the
+  /customers subcopy ("Signed mandate + Routed action → Allow /
+  Deny + receipt"); no new claim, capability, or copy change
+  elsewhere. Fold measured at 1440x900: film top stays in the
+  first viewport; the category line was already below the fold
+  before (+41.2px after).
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

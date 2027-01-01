@@ -130,6 +130,20 @@ describe("/customers frozen copy", () => {
     expect(s1).toContain("The gate denies the call before it reaches the tool. It does not sandbox the tool itself.");
   });
 
+  it("pins S1 formula strip once, four tokens, H1 < sub < strip < chips (pass #5)", () => {
+    const s1raw = section('id="top"', 'id="proof"');
+    const s1 = normalised(s1raw);
+    const FORMULA = "Signed mandate + Routed action → Allow / Deny + receipt";
+    expect((s1.split(FORMULA).length - 1)).toBe(1);
+    expect((s1raw.match(/cust-formula-token/g) ?? []).length).toBe(4);
+    expect((s1raw.match(/cust-formula-strip/g) ?? []).length).toBe(1);
+    expect(s1).not.toContain("Signed mandate + action");
+    const stripAt = s1raw.indexOf("cust-formula-strip");
+    expect(stripAt).toBeGreaterThan(s1raw.indexOf(H1_NEW));
+    expect(stripAt).toBeGreaterThan(s1raw.indexOf(S1_SUB));
+    expect(stripAt).toBeLessThan(s1raw.indexOf('class="cust-chips"'));
+  });
+
   it("pins synthetic label x3 in S1 (chip + figcaption + fallback heading)", () => {
     const s1 = section('id="top"', 'id="proof"');
     expect((s1.match(/DEMO REPLAY · SYNTHETIC REPO/g) ?? []).length).toBe(1);
