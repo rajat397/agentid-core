@@ -33,6 +33,7 @@ Local CLI (`go run ./cmd/agentid ...`), Go 1.27 standard-library core with no ex
 - Hash-chained receipts, status lists, anchors, OTel correlation, offline evidence bundles; `VerifyArchive`, `IsTombstoned`, `DetectAnchorGaps` public.
 - Open-core early access: Apache-2.0 interface; commercial operator layer by separate written license. No hosted verification path.
 - Hard boundary for this build: preserve every factual claim, generated capture marker, section anchor and URL. Copy, layout and motion may change.
+- Operator signoff 2027-01-01 (D1): the preservation boundary above is superseded for cage copy and the approved section cuts — the cage is now described as shipped (S0–S7) with its residuals inline and a frozen local capture; every other claim, marker and anchor above still binds.
 - Operator resolved the count discrepancy: the page says "9 harnesses, 8 adapters, one CLI core" (nine entry points including the Claude Code hook; eight adapter modules, with SK/AutoGen sharing one docs row). README is unchanged.
 - Not claimed: certified product, tamper-proof storage, customer names, pricing, testimonials or benchmarks. None may be invented.
 
@@ -44,7 +45,7 @@ Name `agentid` (lowercase, `id` accented in the mark). Voice: "evidence, not adj
 
 - `README.md`: product description, quickstart, adapter table, standards and limits.
 - `docs/reference/standards-matrix.md`, `docs/reference/verification-log.md`, `docs/security/threat-model.md`, `docs/reference/hardening.md`.
-- `playground/index.html` generated capture markers: `DEMO_CAPTURE`, `EVIDENCE_CAPTURE`, `PQ_CAPTURE`, `OTEL_CAPTURE`, `FLOW_ALLOW_DATA`; preserved by `scripts/sync-playground-captures.sh`.
+- `playground/index.html` generated capture markers: `DEMO_CAPTURE`, `EVIDENCE_CAPTURE`, `PQ_CAPTURE`, `FLOW_ALLOW_DATA`, `DOWNLOAD_CAPTURE`; preserved by `scripts/sync-playground-captures.sh`
 - Live CLI demo output and full guided-journey data are regenerated on deploy by `.github/workflows/pages.yml`.
 - Absent and must not be fabricated: customers, testimonials, pricing, production deployment claims, physical product photography.
 

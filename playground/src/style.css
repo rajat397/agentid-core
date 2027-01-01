@@ -633,3 +633,33 @@ input, textarea { caret-color: var(--accent); }
 .flow-demo video { display: block; width: 100%; height: auto; border: 1px solid var(--line-2); border-radius: 8px; background: #000; }
 .flow-demo .value-note { margin-top: .8rem; }
 @media (max-width: 980px) { .value-grid { grid-template-columns: 1fr; } }
+
+/* ── approved rebuild: loop steps, cage card, hooks table, limits ── */
+.cage-svg { width: 100%; height: auto; display: block; }
+.loop-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: rgba(232,240,242,.07); }
+@media (max-width: 980px) { .loop-grid { grid-template-columns: 1fr; } }
+.cage-card { border: 1px solid var(--line-2); background: var(--panel); padding: 1.6rem; }
+.residuals-strip { margin-top: 1.4rem; border: 1px dashed var(--amber); padding: 1.1rem 1.25rem; background: rgba(251,191,36,.05); }
+.residuals-strip h3 { font-size: 1rem; margin-bottom: .7rem; }
+.residuals-strip ul { list-style: none; display: grid; gap: .65rem; }
+.residuals-strip li { color: var(--dim); font-size: .92rem; line-height: 1.6; }
+.residuals-strip li b { color: var(--ink); }
+.cage-proof-label { margin-top: 1.4rem; color: var(--amber); font-size: .78rem; }
+.cage-capture { max-height: 360px; overflow: auto; white-space: pre; font-size: .75rem; line-height: 1.55; }
+.flow-block { margin-top: 3rem; }
+.flow-block-title { font-size: 1.4rem; letter-spacing: -0.02em; margin-bottom: 1rem; }
+.download-block { margin-top: 3rem; }
+.download-block h3 { font-size: 1.3rem; margin-bottom: .6rem; }
+.hooks-table-wrap { overflow-x: auto; margin-top: 1.5rem; }
+.hooks-table { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line-2); }
+.hooks-table th, .hooks-table td { border: 1px solid var(--line); padding: .8rem 1rem; text-align: left; font-size: .92rem; }
+.hooks-table thead th { font-family: "JetBrains Mono", monospace; font-size: .8rem; color: var(--ink); }
+.hooks-table th[scope="row"] { font-family: "JetBrains Mono", monospace; font-size: .8rem; color: var(--dim); white-space: nowrap; }
+.hooks-table td { color: var(--dim); }
+.scenario-one { margin-top: 1.6rem; grid-template-columns: minmax(0, 640px); }
+.limits-list { margin-top: 1.6rem; list-style: none; }
+.limits-list li { border-top: 1px solid var(--line); padding: 1rem .2rem; color: var(--dim); font-size: .95rem; line-height: 1.65; }
+.limits-list li:last-child { border-bottom: 1px solid var(--line); }
+.limits-list li b { color: var(--ink); }
+.limits-list li a { font-family: "JetBrains Mono", monospace; font-size: .75rem; white-space: nowrap; }
+.faq-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

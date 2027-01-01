@@ -454,6 +454,17 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   labels annotated historical in LIMITATIONS/IMPLEMENTATION/
   REAL-WORLD-GAPS. (Superseded: R1c/R8/R9d/R1b remainders since
   shipped; only external-evidence items remain open.)
+- Landing page cage rebuild 2027-01-01 (approved brief, D1/D2): the
+  Pages page now describes the cage as shipped S0–S7 with residuals
+  inline in the cage card (loader-as-interpreter, denylist-first
+  seccomp interim, kernel-silent denials unreceipted, Linux-only) plus
+  a frozen local capture (kernel 6.8.0-163-generic, 2027-01-01;
+  confinement-escape and gate-exec runs each re-run once with matching
+  output modulo scope-unit ids; mint-dev banner lines trimmed
+  in the frozen block). The capture is frozen-local
+  evidence only: the ephemeral-runner CI proof remains owed at pilot
+  (S7 entry above unchanged). PRODUCT.md preservation boundary
+  superseded for cage copy only (D1).
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

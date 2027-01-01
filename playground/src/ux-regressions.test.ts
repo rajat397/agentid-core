@@ -11,11 +11,15 @@ describe("live-page critique regressions", () => {
   });
 
   it("keeps generated-capture claims honest", () => {
-    expect(sourceHtml).toContain("Illustrative decision ledger");
-    expect(sourceHtml).toContain("Static example — not regenerated on deploy");
+    // Repin (approved rebuild D1/D2): the old ledger/OTEL honesty pins are
+    // replaced by the frozen-local cage capture label — the capture is
+    // labelled with host kernel/date and per-run-varying ids, never
+    // presented as regenerated on deploy.
+    expect(sourceHtml).toContain("Frozen local capture");
+    expect(sourceHtml).toContain("scope-unit ids vary per run");
     expect(sourceHtml).toContain("The evidence and signature outputs below are regenerated");
     expect(sourceHtml).toContain("Every step comes from a real Go run on deploy");
-    expect(sourceHtml).toContain("Generated outputs are refreshed from the Go CLI");
+    expect(sourceHtml).toContain("regenerated from the Go CLI on every deploy");
     expect(sourceHtml).not.toContain("Everything on this page is regenerated");
   });
 
@@ -35,34 +39,33 @@ describe("live-page critique regressions", () => {
   });
 
   it("keeps the investor lens grounded in repository evidence", () => {
-    expect(sourceHtml).toContain('id="thesis"');
-    expect(sourceHtml).toContain("February 2026");
-    expect(sourceHtml).toContain("NIST NCCoE");
-    expect(sourceHtml).toContain("no NIST endorsement");
-    expect(sourceHtml).toContain("Verification does not call a vendor service");
-    expect(sourceHtml).toContain("quickstart --out ./quickstart");
-    expect(sourceHtml).toContain("<b>9</b> harnesses");
-    expect(sourceHtml).toContain("harnesses, 8 adapters");
+    // Repin: thesis/moat sections are cut by the approved brief; their
+    // evidence pins are replaced by the shipped-cage pins.
+    expect(sourceHtml).toContain('id="cage"');
+    expect(sourceHtml).toContain("Outside the gate, there is no road out.");
+    expect(sourceHtml).toContain("An agent acted. Prove who authorized it.");
+    expect(sourceHtml).toContain("agentid quickstart --out ./quickstart");
+    expect(sourceHtml).toContain("9 harnesses, 8 adapters");
     expect(sourceHtml).toContain('id="denial-cta"');
-    expect(sourceHtml).toContain('id="moat"');
     expect(sourceHtml).toContain("From cold clone to a verified receipt");
-    expect(sourceHtml).toContain("What we do not claim");
+    expect(sourceHtml).toContain("Honest limits");
+    expect(sourceHtml).toContain("Verify a receipt without our service");
     expect(sourceHtml).not.toContain("customer logos");
   });
 
-  it("keeps three equal audience routes in the first viewport", () => {
+  it("keeps the approved hero routes and cage diagram in the first viewport", () => {
     const hero = sourceHtml.slice(
       sourceHtml.indexOf('class="hero-split"'),
-      sourceHtml.indexOf('<section class="stats-band"'),
+      sourceHtml.indexOf('<section id="loop"'),
     );
-    expect(hero).toContain('class="audience-tabs"');
-    expect((hero.match(/class="audience-tab"/g) ?? []).length).toBe(3);
-    expect(hero).toContain("href=\"#run\"");
-    expect(hero).toContain("docs/reference/standards-matrix.md");
-    expect(hero).toContain("docs/security/threat-model.md");
+    expect(hero).toContain("agentid quickstart --out ./quickstart");
+    expect(hero).toContain('href="#cage"');
+    expect(hero).toContain("Linux cage S0–S7");
+    expect(hero).toContain('role="img"');
+    expect(hero).toContain("gate.sock");
   });
 
-  it("keeps incident-led value proposition honest", () => {
+  it("keeps hero copy honest under the README wording", () => {
     expect(sourceHtml).toContain("Give agents scoped authority, not your credentials");
     expect(sourceHtml).toContain("Deny what exceeds it (enforce mode); prove the rest");
     expect(sourceHtml).toContain("on every call routed through the gate");
@@ -70,83 +73,63 @@ describe("live-page critique regressions", () => {
       sourceHtml.indexOf('<h1'),
       sourceHtml.indexOf('</h1>'),
     );
-    expect(visibleHero).toContain("on every call routed through the gate");
-    expect(visibleHero).toContain("Deny what exceeds it (enforce mode); prove the rest");
-    expect(sourceHtml).toContain("Target: one mandate per agent");
-    expect(sourceHtml).not.toContain("one mandate for every routed tool");
-    expect(sourceHtml).toContain("compiled mandate bundle, a credential-holding gate and signed receipts");
+    expect(visibleHero).toContain("An agent acted. Prove who authorized it.");
+    expect(visibleHero).not.toContain("on every call routed through the gate");
     expect(sourceHtml).toContain("Unwired paths stay uncovered");
-    expect(sourceHtml).toContain("Human approval, bound to the exact action");
-    expect(sourceHtml).toContain("We invent no customers, claim no certification");
+    expect(sourceHtml).toContain("Outside the gate, there is no road out.");
+    expect(sourceHtml).toContain("Tamper-evident evidence, rather than tamper-proof storage");
     expect(sourceHtml).not.toContain("SOC 2 certified");
-    // Batch-2 body claims stay pinned with their qualifiers.
     expect(sourceHtml).toContain("short-lived lease downstream itself");
     expect(sourceHtml).toContain("signer outage receipts unsigned");
-    expect(sourceHtml).toContain("WEEKLY CHANGE");
-    expect(sourceHtml).toContain("widening takes two signatures in a predecessor-supplied signed compile");
-    expect(sourceHtml).toContain("UNTRUSTED READ");
-    expect(sourceHtml).toContain("Blocked in enforce mode, across sessions for the same principal");
-    expect(sourceHtml).toContain("repeat call with the same approval never reaches downstream");
-    expect(sourceHtml).toContain("sharing durable stores");
-    expect(sourceHtml).toContain("makes excess reach physically absent");
+    expect(sourceHtml).toContain("denylist-first");
+    expect(sourceHtml).toContain("Kernel-silent denials unreceipted");
+    expect(sourceHtml).toContain("never reaches downstream");
     expect(sourceHtml).toContain("pending PQ leg");
   });
 
-  it("keeps the start-here answers present and honest", () => {
-    expect(sourceHtml).toContain('id="start"');
-    expect(sourceHtml).toContain("Start here. Six answers, each under thirty words.");
-    expect(sourceHtml).toContain("An authority broker for your agents");
-    expect(sourceHtml).toContain("Your agent gets a signed mandate with scoped, expiring authority");
-    expect(sourceHtml).toContain("Platform teams shipping agents that spend or change prod");
-    expect(sourceHtml).toContain("produces one signed mandate with per-harness projections");
-    expect(sourceHtml).toContain("Autonomy you can hand over");
-    expect(sourceHtml).toContain("Every verdict leaves a signed receipt your auditor verifies offline");
-    expect(sourceHtml).toContain("Only gated paths are covered");
-    expect(sourceHtml).toContain("Run the local demo — no account, no card");
-    expect(sourceHtml).toContain("simulate the mandate against real receipts");
-    expect(sourceHtml).toContain("Consequential calls still block in shadow");
-    expect(sourceHtml).toContain("enterprise agent policy is being set");
-    expect(sourceHtml).toContain("bundle an auditor re-derives offline");
-    expect(sourceHtml).toContain('id="start-code"');
-    expect(sourceHtml).toContain("go run ./cmd/agentid quickstart --out ./quickstart");
-    expect(sourceHtml).toContain("hooks are decision-only for mapped tools");
-    expect(sourceHtml).toContain("Why not hooks alone?");
-    expect(sourceHtml).toContain("Possessing the token becomes permission");
-    expect(sourceHtml).toContain("Define once. Broker authority. Prove offline.");
+  it("keeps the loop, cage proof and limits present and honest", () => {
+    expect(sourceHtml).toContain('id="loop"');
+    expect(sourceHtml).toContain("Define once");
+    expect(sourceHtml).toContain("Decide deterministically");
+    expect(sourceHtml).toContain("Broker the credential");
+    expect(sourceHtml).toContain("Receipt everything");
+    expect(sourceHtml).toContain("Verify offline");
     expect(sourceHtml).toContain('id="mandate-code"');
-    expect(sourceHtml).toContain("Where agents already act unattended.");
-    expect(sourceHtml).toContain("The questions every technical reviewer asks.");
-    expect(sourceHtml).toContain("fully autonomous merged PRs are still under 0.2%");
+    expect(sourceHtml).toContain("agentid compile --mandate mandate.yaml --tools tools.json --out bundle/");
+    expect(sourceHtml).toContain("Widening takes two signatures in a predecessor-supplied signed compile");
+    expect(sourceHtml).toContain("agentid cage run");
+    expect(sourceHtml).toContain("6.8.0-163-generic");
+    expect(sourceHtml).toContain("2027-01-01");
+    expect(sourceHtml).toContain("RVhFQy1PSw==");
+    expect(sourceHtml).toContain("stdout_b64");
     expect(sourceHtml).toContain("p50 4.0ms, p95 8.4ms");
+    // Repin (2027-01-01 rebuild): perf numbers now carry their machine denominator.
+    expect(sourceHtml).toContain("AMD Ryzen 3 3250U");
     expect(sourceHtml).toContain("n=200");
     expect(sourceHtml).toContain("Stop the agent action you never approved. Prove everything you did.");
-    expect(sourceHtml).toContain("guarded path to start");
-    expect(sourceHtml).toContain("100 enterprise CXOs");
-    expect(sourceHtml).toContain("~20M merged PRs");
-    expect(sourceHtml).toContain("TARGET · FINAL STATE");
+    expect(sourceHtml).toContain("sandbox → read-only → local writes");
+    expect(sourceHtml).toContain("Linux cage S0–S7");
     expect(sourceHtml).toContain('href="#loop"');
     expect(sourceHtml).toContain('href="#faq"');
-    expect(sourceHtml).toContain("Replit");
-    expect(sourceHtml).toContain("sandbox → read-only → local writes");
-    expect(sourceHtml).toContain("Intercom Fin");
-    expect(sourceHtml).toContain("On routed MCP/PEP paths, Agentid adds brokered credentials");
-    expect(sourceHtml).toContain("central enforcement across harnesses is the target");
-    expect(sourceHtml).toContain("If hooks plus PR review plus SIEM already suffice, hooks may be enough");
+    expect(sourceHtml).toContain("decision-only for mapped tools");
+    expect(sourceHtml).toContain("not exactly-once");
+    expect(sourceHtml).toContain("One signed mandate per agent");
+    expect(sourceHtml).toContain("already meet your needs, hooks may be enough");
   });
 
   it("keeps the walkthrough video addressable by its own section link", () => {
     const videoFigure = sourceHtml.match(/<figure[^>]*id="video"[^>]*>([\s\S]*?)<\/figure>/);
     expect(videoFigure).not.toBeNull();
     expect(videoFigure?.[1]).toContain('src="flow-demo.mp4"');
-    // The #video anchor is reachable from both the desktop and mobile navigation.
-    expect((sourceHtml.match(/href="#video"/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect(videoFigure?.[1]).toContain('poster="flow-preview.gif"');
+    expect((sourceHtml.match(/href="#video"/g) ?? []).length).toBeGreaterThanOrEqual(1);
   });
 
   it("keeps the signed-release download section present", () => {
     expect(sourceHtml).toContain('id="download"');
     expect(sourceHtml).toContain("DOWNLOAD_CAPTURE_START");
     expect(sourceHtml).toContain("DOWNLOAD_CAPTURE_END");
-    expect(sourceHtml).toContain("releases/download");
+    expect(sourceHtml).toContain("releases/tag/");
     expect(sourceHtml).toContain("INSTALL_DIR=");
   });
 
