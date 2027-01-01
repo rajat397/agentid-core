@@ -1,0 +1,10 @@
+[
+  {"op": "goto", "url": "file:///home/rajat/agentid-core/intent-work/agentid-customers-film/stage.html", "waitMs": 1200, "narration": "Recorded run, display replay, not live execution. This page displays the recorded gate run, and buttons reveal recorded cards."},
+  {"op": "scrollTo", "selector": "#mandate", "pauseMs": 600, "narration": "The recorded mandate allowed git_status and git_add. git_commit was not granted, and the seed was d132505."},
+  {"op": "scrollTo", "selector": "#attempt", "pauseMs": 600, "narration": "Now the agent calls git_commit anyway. Watch the gate answer."},
+  {"op": "click", "selector": "#run-btn", "pauseMs": 600, "narration": "Denied. Receipt rcp_1ca02e4968c7, blocked: denied_no_matching_permission. The gate stopped it before the tool."},
+  {"op": "wait", "ms": 900, "narration": "Repository unchanged: seed d132505 only. The denied call never reached the tool, and no tool result came back."},
+  {"op": "scrollTo", "selector": "#denied-receipt", "pauseMs": 600, "narration": "Receipt rcp_1ca02e4968c73bac, blocked denied_no_matching_permission. That reason is the recorded verdict, verbatim."},
+  {"op": "click", "selector": "#verify-btn", "pauseMs": 600, "narration": "Verify it yourself, offline. Self-consistent prints VERIFIED. Without pinned keys it prints UNVERIFIED."},
+  {"op": "click", "selector": "#download-btn", "pauseMs": 900, "narration": "Take the receipt home. Download the exact denied receipt JSON the gate signed."}
+]

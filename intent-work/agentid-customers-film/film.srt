@@ -1,0 +1,31 @@
+1
+00:00:01,535 --> 00:00:11,698
+Recorded run, display replay, not live execution. This page displays the recorded gate run, and buttons reveal recorded cards.
+
+2
+00:00:12,204 --> 00:00:23,401
+The recorded mandate allowed git_status and git_add. git_commit was not granted, and the seed was d132505.
+
+3
+00:00:23,851 --> 00:00:29,329
+Now the agent calls git_commit anyway. Watch the gate answer.
+
+4
+00:00:29,795 --> 00:00:43,702
+Denied. Receipt rcp_1ca02e4968c7, blocked: denied_no_matching_permission. The gate stopped it before the tool.
+
+5
+00:00:44,125 --> 00:00:56,286
+Repository unchanged: seed d132505 only. The denied call never reached the tool, and no tool result came back.
+
+6
+00:00:56,797 --> 00:01:10,812
+Receipt rcp_1ca02e4968c73bac, blocked denied_no_matching_permission. That reason is the recorded verdict, verbatim.
+
+7
+00:01:11,352 --> 00:01:20,338
+Verify it yourself, offline. Self-consistent prints VERIFIED. Without pinned keys it prints UNVERIFIED.
+
+8
+00:01:20,797 --> 00:01:27,447
+Take the receipt home. Download the exact denied receipt JSON the gate signed.

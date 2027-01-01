@@ -371,3 +371,66 @@ taxonomy stamps). Sections S1–S7 (`#top #envelope #proof #fence
   links (desktop header nav + footer), no versions strings added.
 - pages.yml `mv` steps retained intentionally: Vite MPA emits
   `*.build.html` names, so dist files are moved to `index.html`.
+- Hero amendment (founder-approved 2027-01-02, #1 number-led; subject
+  softened same day on adversarial re-review — studied population is
+  Claude Code developers in public SWE-chat, inferred edit requests):
+  S1 H1 amended to "Developers approved 96.5% of 12,693 edit requests."
+  with the mono source note directly beneath it ("96.5% of 12,693
+  inferred edit requests drew no refusal; median wait 10.4s —
+  arXiv:2612.36092, Dec 2026 (see Why now).") and sub amended to
+  "AgentID replaces per-call approval with signed, scoped, expiring
+  mandates enforced outside the agent. Out-of-scope calls are denied;
+  brokered keys never enter the agent; receipts verify offline."
+  (meta/og/twitter descriptions follow the new sub; the old H1 line
+  remains only in `<title>`/footer tagline — tests pin NOT-old scoped
+  to `<h1>`.) The 96.5%/12,693/10.4s figures are the Why-now arXiv
+  market evidence with its unknowns, not AgentID results. Eyebrow,
+  proof rows, verify strip, category line and synthetic labels
+  unchanged.
+- Agenttape film replaces the toy replay in S1 (2027-01-02): staged at
+  `intent-work/agentid-customers-film/stage.html` — a display replay
+  over the recorded Scenario-01 data (labelled "recorded run / not
+  live execution" on the page; buttons reveal recorded cards, and the
+  download button emits the real denied receipt JSON from
+  `/tmp/opencode/gitdemo/evidence-run-3call/receipts.jsonl`). Shipped
+  assets in `public/media/scenario-01/`: `film.mp4` (h264+aac
+  1280×720, 89.76s, 2,028,098 bytes, sha256
+  `327832cca9c847d3a07d013ef24a11198ec886aae550599477f3da2f5a9bcad8`),
+  `film.vtt` (captions track, default off; controls on, no autoplay;
+  sha256 `341f4218397b3df927d41c41c67500e4f91b7634e3f23af691f9efad4dd916af`),
+  `film-poster.png` (frame at 87.5s — the last content frame before
+  the end flash, sha256
+  `06b8f6fab324fac4f635ff8dc42f0dc099f9acf87a3befb40a56b9c2f8890adf`).
+  Magenta-tail fix (re-recorded 2027-01-02, never trimmed): the
+  original headed run held agenttape's end sync-flash (#ff00ff)
+  88.12–105.76s (17.60s; last narration ended 87.81s). Recorder
+  mechanics (agenttape `record.mjs`): `flashEnd` adds the magenta
+  div, sleeps 500ms and never removes it, then video
+  finalization/close runs with magenta still on screen — tail
+  length is finalize time, and there is no stop/end option.
+  Re-recorded with the supported `--headless --captions --verify
+  --viewport 1280x720` on the identical stage/actions/narration:
+  end flash 87.76–89.72s (1.96s magenta; flash-to-EOF 2.00s), last
+  narration ends 87.447s, so total = narration end + 2.31s. The
+  0.31s above a ≤2.00s total is the recorder's hardcoded +300ms
+  hold padding before `flashEnd` (`record.mjs:318`), not a held
+  flash; a second genuine attempt hit the same floor (1.96s
+  magenta, +2.32s) — both attempts logged in
+  `intent-work/agentid-customers-film/iterations.md`, attempt 1
+  shipped. Poster is the last content frame (the literal final
+  frames are the 1.96s end flash). Manifest
+  `intent-work/agentid-customers-film/film.agenttape.json` (also
+  embedded in the mp4); check verdict verbatim:
+  `{"contract": 1, "ok": true, "command": "check", "pass": true, "hash": "pass", "problems": [], "marks": [8 × {"status": "pass"}]}` (exit 0;
+  record-time OCR verify also 8/8 pass; voiceQuality warnings
+  81 wpm reported in the intent-work notes). Mandate
+  agent deviation: the brief parenthetical said `quickstart-agent`;
+  the recorded scenario bundle and receipts say `repo-researcher`
+  (`quickstart-agent` is the separate quickstart bundle) — stage and
+  narration use the recorded value. Supersession extended: the
+  current-recording denial reason `blocked:
+  denied_no_matching_permission` and ids `rcp_4542012a…` /
+  `rcp_b2882de3…` / `rcp_1ca02e49…` with seed `d132505` are unchanged
+  by the film (it displays the same 2027-01-01 run); only the media
+  rendering supersedes the toy replay. Stepped-frame fallback and
+  transcript unchanged.

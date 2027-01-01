@@ -4,13 +4,13 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>agentid — give the task, not the credentials</title>
-<meta name="description" content="AgentID enforces a signed, expiring mandate on routed tool calls — in-scope runs; out-of-scope is denied and receipted. Synthetic demo replay: verify your own quickstart receipt offline." />
+<meta name="description" content="AgentID replaces per-call approval with signed, scoped, expiring mandates enforced outside the agent. Out-of-scope calls are denied; brokered keys never enter the agent; receipts verify offline." />
 <link rel="canonical" href="https://rajat397.github.io/agentid-core/customers/" />
 <meta name="theme-color" content="#121A1F" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="agentid" />
 <meta property="og:title" content="agentid — give the task, not the credentials" />
-<meta property="og:description" content="AgentID enforces a signed, expiring mandate on routed tool calls — in-scope runs; out-of-scope is denied and receipted. Synthetic demo replay: verify your own quickstart receipt offline." />
+<meta property="og:description" content="AgentID replaces per-call approval with signed, scoped, expiring mandates enforced outside the agent. Out-of-scope calls are denied; brokered keys never enter the agent; receipts verify offline." />
 <meta property="og:url" content="https://rajat397.github.io/agentid-core/customers/" />
 <meta property="og:image" content="https://rajat397.github.io/agentid-core/og.png" />
 <meta property="og:image:width" content="1200" />
@@ -18,7 +18,7 @@
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:url" content="https://rajat397.github.io/agentid-core/customers/" />
 <meta name="twitter:title" content="agentid — give the task, not the credentials" />
-<meta name="twitter:description" content="AgentID enforces a signed, expiring mandate on routed tool calls — in-scope runs; out-of-scope is denied and receipted. Synthetic demo replay: verify your own quickstart receipt offline." />
+<meta name="twitter:description" content="AgentID replaces per-call approval with signed, scoped, expiring mandates enforced outside the agent. Out-of-scope calls are denied; brokered keys never enter the agent; receipts verify offline." />
 <meta name="twitter:image" content="https://rajat397.github.io/agentid-core/og.png" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill='%232DD4BF' d='M50 4 88 18v28c0 24-16 40-38 50C28 86 12 70 12 46V18z'/><path fill='%230A0E14' d='M44 62 28 46l7-7 9 9 21-21 7 7z'/></svg>" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -59,8 +59,9 @@
 <section class="hero-split" id="top">
   <div class="hero-copy">
     <p class="cust-eyebrow mono">The old way: one standing token permits everything it can reach.</p>
-    <h1>Give the task. Not the credentials.</h1>
-    <p class="sub">AgentID enforces a signed, expiring mandate on routed tool calls — in-scope runs; out-of-scope is denied and receipted. Synthetic demo replay: verify your own quickstart receipt offline.</p>
+    <h1>Developers approved 96.5% of 12,693 edit requests.</h1>
+    <p class="cust-hero-source mono">96.5% of 12,693 inferred edit requests drew no refusal; median wait 10.4s — arXiv:2612.36092, Dec 2026 (see Why now).</p>
+    <p class="sub">AgentID replaces per-call approval with signed, scoped, expiring mandates enforced outside the agent. Out-of-scope calls are denied; brokered keys never enter the agent; receipts verify offline.</p>
     <div class="hero-ctas">
       <a class="btn ghost" href="#proof">Verify the sample receipt</a>
       <a class="btn ghost" href="../#try">Run the quickstart</a>
@@ -70,8 +71,10 @@
   <div class="hero-right">
     <figure class="cust-video-wrap">
       <span class="cust-chip mono">DEMO REPLAY · SYNTHETIC REPO</span>
-      <video controls playsinline preload="metadata" poster="../media/scenario-01/poster.png" src="../media/scenario-01/replay.mp4" aria-describedby="scenario01-transcript" aria-label="Rendered replay of scenario 01: git_status and git_add allowed, git_commit denied at the gate"></video>
-      <figcaption>Rendered replay of a real recorded gate run, 2027-01-01. Demo repo, demo token — not a literal screen capture.</figcaption>
+      <video controls playsinline preload="metadata" poster="../media/scenario-01/film-poster.png" src="../media/scenario-01/film.mp4" aria-describedby="scenario01-transcript" aria-label="Narrated film of a real recorded gate run: git_status and git_add allowed, git_commit denied at the gate">
+        <track kind="captions" src="../media/scenario-01/film.vtt" srclang="en" label="English" />
+      </video>
+      <figcaption>Narrated film of a real recorded gate run (agenttape <a href="../media/scenario-01/film.agenttape.json">manifest</a> re-checkable offline) — demo repo, demo token. Not a literal screen capture. Recorded 2027-01-01; film made 2027-01-02. The final frames are the recorder's sync flash.</figcaption>
     </figure>
     <ul class="cust-proof-rows" aria-label="Gate outcomes in the replay">
       <li><span class="cust-outcome allowed mono">ALLOWED</span> <code>git_status</code> · read <span class="cust-rcp mono">rcp_4542012a…</span></li>
@@ -130,7 +133,7 @@ key_mode=self_consistency_only
 authority_now=CURRENT
 evidence bundle VERIFIED (3 receipts, 1 delegations, 0 anchors, 0 status tokens; pq legs: 2 complete, 0 pending)
 <!-- QS_VERIFY_CAPTURE_END --></pre>
-    <p class="value-note mono">--self-consistent checks the bundle against keys inside the bundle. Without pinned keys (--keys), standalone verify prints UNVERIFIED — expected, not hidden.</p>
+    <p class="value-note mono">--self-consistent checks the bundle against keys inside the bundle. Without pinned keys (--keys), standalone verify prints UNVERIFIED — expected, not hidden. <a href="../media/scenario-01/denied-receipt.json" download>Download the denied receipt (JSON)</a> from the film's run.</p>
   </div>
 
   <p class="hero-category mono">AgentID is a runtime intent-based authorization layer: a signed mandate decides each routed call — and leaves a receipt.</p>

@@ -37,9 +37,13 @@ function markerBody(html: string, name: string): string {
 }
 
 const S1_SUB =
-  "AgentID enforces a signed, expiring mandate on routed tool calls — in-scope runs; out-of-scope is denied and receipted. Synthetic demo replay: verify your own quickstart receipt offline.";
+  "AgentID replaces per-call approval with signed, scoped, expiring mandates enforced outside the agent. Out-of-scope calls are denied; brokered keys never enter the agent; receipts verify offline.";
+const H1_NEW = "Developers approved 96.5% of 12,693 edit requests.";
+const H1_OLD = "Give the task. Not the credentials.";
+const SOURCE_NOTE =
+  "96.5% of 12,693 inferred edit requests drew no refusal; median wait 10.4s — arXiv:2612.36092, Dec 2026 (see Why now).";
 const FIGCAPTION =
-  "Rendered replay of a real recorded gate run, 2027-01-01. Demo repo, demo token — not a literal screen capture.";
+  "Narrated film of a real recorded gate run (agenttape manifest re-checkable offline) — demo repo, demo token. Not a literal screen capture. Recorded 2027-01-01; film made 2027-01-02.";
 const CHIP = "DEMO REPLAY · SYNTHETIC REPO";
 const FALLBACK_HEADING = "Demo replay — synthetic repo, stepped frames";
 const LATENCY =
@@ -86,7 +90,19 @@ describe("/customers frozen copy", () => {
   it("pins S1 eyebrow/H1/sub/category verbatim", () => {
     const s1 = normalised(section('id="top"', 'id="envelope"'));
     expect(s1).toContain("The old way: one standing token permits everything it can reach.");
-    expect(customersHtml).toContain("<h1>Give the task. Not the credentials.</h1>");
+    expect(customersHtml).toContain("<h1>" + H1_NEW + "</h1>");
+    const h1m = customersHtml.match(/<h1>([\s\S]*?)<\/h1>/);
+    expect(h1m).not.toBeNull();
+    expect(h1m?.[1]).toContain(H1_NEW);
+    expect(h1m?.[1]).not.toContain(H1_OLD);
+    expect(s1).toContain(SOURCE_NOTE);
+    const s1raw = section('id="top"', 'id="envelope"');
+    const h1At = s1raw.indexOf(H1_NEW);
+    const noteAt = s1raw.indexOf(SOURCE_NOTE);
+    const subAt = s1raw.indexOf(S1_SUB);
+    expect(h1At).toBeGreaterThanOrEqual(0);
+    expect(noteAt).toBeGreaterThan(h1At);
+    expect(subAt).toBeGreaterThan(noteAt);
     expect(s1).toContain(S1_SUB);
     expect(s1).toContain(
       "AgentID is a runtime intent-based authorization layer: a signed mandate decides each routed call — and leaves a receipt.",
@@ -104,8 +120,15 @@ describe("/customers frozen copy", () => {
   });
 
   it("pins S1 video attrs and new receipt id prefixes + denial reason", () => {
-    expect(customersHtml).toContain('poster="../media/scenario-01/poster.png"');
-    expect(customersHtml).toContain('src="../media/scenario-01/replay.mp4"');
+    expect(customersHtml).toContain('poster="../media/scenario-01/film-poster.png"');
+    expect(customersHtml).toContain('src="../media/scenario-01/film.mp4"');
+    expect(customersHtml).toContain('href="../media/scenario-01/film.agenttape.json"');
+    expect(customersHtml).toContain('href="../media/scenario-01/denied-receipt.json" download');
+    expect(customersHtml).toContain("final frames are the recorder's sync flash");
+    expect(customersHtml).toContain(
+      '<track kind="captions" src="../media/scenario-01/film.vtt" srclang="en" label="English" />',
+    );
+    expect((customersHtml.match(/replay\.mp4/g) ?? []).length).toBe(0);
     expect(customersHtml).toContain("controls");
     expect(customersHtml).toContain("playsinline");
     expect(customersHtml).toContain('preload="metadata"');
@@ -291,7 +314,7 @@ describe("/customers frozen copy", () => {
     expect(footer).toContain('href="#scoreboard"');
     expect(footer).toContain('href="#partner"');
     expect(footer).toContain("Apache-2.0");
-    expect(customersHtml).toContain('poster="../media/scenario-01/poster.png"');
+    expect(customersHtml).toContain('poster="../media/scenario-01/film-poster.png"');
     expect(customersHtml).toContain('href="../"');
     expect(customersHtml).toContain("Install &amp; verify (developer)");
   });

@@ -1,3 +1,8 @@
+## Current task (2027-01-02) — /customers film magenta-tail RE-RECORD (NO commit/push)
+- Task: fix 17.6s magenta tail (flash 88.12-105.72s, narration ends 87.81s, dur 105.76s) by re-recording, NOT trimming (trim breaks manifest hash/check). Same stage/narration/data (rcp_4542012a/rcp_b2882de3/rcp_1ca02e49, denied_no_matching_permission, seed d132505).
+- Mechanics (record.mjs read): flashEnd() adds magenta div, sleeps 500ms, NEVER removes it; then page.video().path()+context.close() run with magenta on screen. Tail length = close/finalize time under load (load ~4.9 at probe).
+- DONE 2027-01-02 (uncommitted): re-recorded headless (same stage/actions/narration, no trim). New film 89.76s sha256 327832cc...; end flash 87.76-89.72s (magenta 1.96s <=2s), total=narration end+2.31s (recorder fixed +300ms pre-flash pad; attempt 2 same floor +2.32s). Check pass/hash pass 8/8 exit0. Assets swapped (mp4/vtt/poster@87.5s), DESIGN+LIMITATIONS updated, figcaption date unchanged (2027-01-02). Verify: test 34/34, typecheck/build/claims/CTA/ux/limitations/impeccable exit0, serve 200s, screenshots 1440/390 read. Pending: adversarial confirmation. Artifacts: intent-work/agentid-customers-film/ Pass 6.
+
 # PROGRAM STATE — agentid-core
 ## Current task (2027-01-02) — /customers fix batch: RE-RECORD on current binary + amend reason (NO commit/push)
 - Founder-approved deviation: re-record scenario-01 on current HEAD binary (not v0.4.0), amend denial reason to current verbatim string everywhere on /customers; record in DESIGN.md + LIMITATIONS only (docs/market/** excluded).
@@ -452,6 +457,16 @@ declared, not per-call enforced context today).
   -> founder publish signoff. Open build risks: brew tap form freshness
   UNKNOWN (reconcile via falsifier), downstream_calls=0 token may need
   capture adaptation, og regen from new hero.
+- UPDATE (2027-01-02): CUSTOMER PAGE LIVE at /customers/ (commits
+  20245cc + ea8839b, Pages green). 7 frozen sections; Scenario-01 replay
+  re-recorded on current binary (denied_no_matching_permission, ids
+  4542012a/b2882de3/1ca02e49, seed d132505); S5 incident cards all kept
+  after primary reads (intent-work/agentid-customers/S5-VERIFICATION.md);
+  partner CTA = GitHub Discussions (enabled 2027-01-02, gate rewritten
+  green). Adversarial re-review CLEAR (2 P3s: stepped-frame sequence
+  coherence, appendix card3 quote — quote since added). Owed recorded:
+  brew-host falsifier, ephemeral-runner CI, pilot/auditor, P3 brew .rb
+  tail + 981-999px wrap, Adeo email draft still held.
 - UPDATE (same day, founder auto-approved recommendations, publish LIVE):
   v3 built per BUILD-SPEC (intent-work/agentid-v3/), adversarial FAIL ->
   fixed (ephemeral-logs residual truth; installer sync-generated),

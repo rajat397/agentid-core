@@ -738,6 +738,7 @@ input, textarea { caret-color: var(--accent); }
 
 /* ── customers (/customers): cust-* append only (BUILD-SPEC ADR-C1) ── */
 .cust-eyebrow { color: var(--amber); font-size: .8rem; line-height: 1.6; max-width: 52ch; }
+.cust-hero-source { color: var(--dim); font-size: .8rem; line-height: 1.6; margin-top: .8rem; max-width: 52ch; }
 .cust-video-wrap { position: relative; border: 1px solid var(--line-2); background: var(--panel); padding: 0; min-width: 0; }
 .cust-video-wrap video { display: block; width: 100%; height: auto; background: #000; }
 .cust-video-wrap figcaption { padding: .7rem .9rem; color: var(--dim); font-size: .8rem; line-height: 1.6; border-top: 1px solid var(--line); }

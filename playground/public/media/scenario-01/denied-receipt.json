@@ -1,0 +1,103 @@
+{
+  "action": "git.repo.commit",
+  "action_type": "observed",
+  "actor": {
+    "agent_id": "repo-researcher",
+    "attestation_digest": "7dce3c46fbbbba8cd462aba597d935b5a2f2571cd7651629a67b38181bac9c5b",
+    "credential_kid": "dev_signer",
+    "spiffe_id": "spiffe://example.trust/agent/repo-researcher"
+  },
+  "decision": {
+    "allow_unapproved_side_effect": false,
+    "constraints_evaluated": [
+      {
+        "constraint": "status",
+        "hop": 1,
+        "idx": 0,
+        "satisfied": true,
+        "uri": "https://example.invalid/status",
+        "value": 0
+      },
+      {
+        "constraint": "permission",
+        "pair": [
+          "git.repo.commit",
+          "git"
+        ],
+        "satisfied": false
+      }
+    ],
+    "envelope_digest": "c44aa084172d0dd7906ed4f1a5bdff3adadef2749c8ae8d5784baacb451049de",
+    "explanation": "outcome=invalid reason=denied_no_matching_permission: failing constraints: permission",
+    "mandate_digest": "d03f1ee12b6e650ddb32ca12e5a12460f200819dc09b28a4fe965ed679588ec6",
+    "obligations": null,
+    "outcome": "invalid",
+    "policy_digest": "09e5917dcc6b3f9b4609a66ff778444f988d9e3e20c49269ddd560540e5328d7",
+    "profile_digest": "1DG2Q0eKvIz5wRsCJHgVyj6a7RQZJM1FCv9TVH67KZM",
+    "reason": "action/system not permitted by delegation",
+    "reason_code": "denied_no_matching_permission",
+    "require_approval_for_side_effect": true,
+    "result": "denied",
+    "verdict": {
+      "decision": "deny",
+      "evidence": {
+        "chain_head": "5e6add66e1e27debc240a3a0ebe9ff427b050550edc8b87a2590fdd197098198",
+        "policy_digest": "09e5917dcc6b3f9b4609a66ff778444f988d9e3e20c49269ddd560540e5328d7",
+        "predicate_results_digest": "5b44a4881bb65bb68d1476e2ce194f3df86b166fea6c5bafaa36729ea6de2132"
+      },
+      "explanation": "outcome=invalid reason=denied_no_matching_permission: failing constraints: permission",
+      "obligations": [],
+      "reason_code": "denied_no_matching_permission"
+    }
+  },
+  "delegation_id": "dlg_55b652796f5a514b",
+  "fleet": "marketing",
+  "id": "rcp_1ca02e4968c73bac42c54fff8c5f1522c31fbcd36e8fe5cb438f67dc4565a8bc",
+  "issued_at": "2027-01-01T21:08:21Z",
+  "outcome": {
+    "blocked": true,
+    "external_ref": null,
+    "status": "blocked"
+  },
+  "prev_hash": "ed176969eae378bba9d81df32145a077460fac6326ffe5c226cf074f866c251f",
+  "resource": {
+    "actor": "repo-researcher",
+    "amount": "0",
+    "attributes": {
+      "effect": "write",
+      "message": "wip by agent",
+      "repo_path": "/tmp/opencode/gitdemo/repo"
+    },
+    "currency": "USD",
+    "delegation_id": "dlg_55b652796f5a514b",
+    "id": "/tmp/opencode/gitdemo/repo",
+    "nonce": "nonce_addd9b0f9dc7f680",
+    "policy_digest": "09e5917dcc6b3f9b4609a66ff778444f988d9e3e20c49269ddd560540e5328d7",
+    "principal_ref": {
+      "digest": "subj_e3b0c44298fc1c14",
+      "type": ""
+    },
+    "provenance": [
+      "trusted"
+    ],
+    "stage": "write",
+    "system": "git",
+    "tool_manifest_digest": "a4c931dfcaaa4f4a9f4b07f4d76e6178689fdba234633484a80f71020cc89c4b",
+    "tool_schema_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "type": "git_repository"
+  },
+  "schema_version": 1,
+  "signature": {
+    "alg": "ES256",
+    "kid": "mcp_signer",
+    "value": "MEYCIQD1yACP48pCwOIj6K4UYzxviIdxIJ3m0_9tc2ZurC6piwIhANs0Dq1x7oYlP3gVItEMO1PQrxwq3V8kVFXHpTT-_zIm"
+  },
+  "signature_alg": "ES256",
+  "signatures": [
+    {
+      "alg": "ML-DSA-65",
+      "kid": "dev_pq_key",
+      "value": "uQBQo2Lm2IIqDaQe1-2dyxUW_cMahyHNuPuZBPXXHY-vCvpfb6sTcYVin_i0MLuYtO5YSuPlMQS2c8HlkKkFL2Ixo1rq8l6ngNPLTbGi08InvotS1oQNsvAdjAJSUjssuSK0vQvBXMzcWiQw63xTausd0A9-CdNL0m3UvI4c4fmeC4I0WHF2bGp7YkJE_3gASO4zBPFonnad3acmXzBVC70xxevKbsTN5DXkIxWj2XCswRPMlYQqgOlRLghm3tOaLfKpjV3Bz55-v8rIlhHVRR5XvLcF16HPAilU8Rsw3RSQ9ECFeTiH2CCimn5IZzYwec8vKghbuEwHHYzDb_GXYNCpu9ifLi280gJRg9SQBxI7QMxG5btLNYKI6u7l767aF-u_Xj1Tp7QRNgrM5LIucRuoK954WvPI23Il_jjajBGRh9UzPvZrKMu72K8WRr9OFG_-UHzjyyI1-CkPsZPPvhCEyVAg6HL4pQBfGC-CMrAYubf8nZvJF6rPeI0G_g-2TumyI1-YZQTIxnFQfWUZWWHuy3aQDWS5K9RwhfZwpKUiIXBOBh1ZNIylZbAataiy5RtZ5LMjjDHMx_JPN8bKsDLJYaOYeLe6nAzfPA7rLxa32IYTkH3G7axL-RnMU4izBAwIyN5sZgcqr2c9MLotHloaGafqNOiF66yGuBOA5Dyq7mxKDFutgoY9Cx0wkluvajEKEI2F8razPxLEA9bFAB5O3-7eZhNsUQNUAu5GZvYsf_xvduCJRuLyybGApfGXrGxsja5lC28SH3fi_NT1gyyZTQGgrC2FibT-0Xi2Kz8vI_9ANWqRdFCnGKRGp6UxX76z7C0iKA1Y0ILhZYJ_BXyQLg3SRN3ajpA75PoUEF24quEf3Umlb4EPyFjFG-pbEUg3247quBSr56S0WlHUkHB9LrVwf2Ha5LTzQ_EcQdXfAMTCLLjhrkYuUp2t-E3iNPzAEgxOYJ02krFdXt4F4dND8rtlKqCLyMXaNBvlRPK8zqueoNpg6Cgy51uwTT-4YnFBQiE9dCy7s_MzcRrlK-HXb747RC_Nvz_neZ2IrHeMvsSbhlwNbImv86Cb3DiCAnW-3tv5RiBqjW2i0zkkWyWGBmAocptweW7b6dP7lAiU60a_QVi1PFei3tg4PYL9p575iK8xSgZAF_5Be-pIz9fie2WCgl_tNxNmdGnbrsRmMjPvVZi45bpHYn37_Vb41VpCgqWR-jFrKdzSWk3Ad_IDer7Zf3gPWP4IIvVZuCOsUZsUNdtA0igEYAIZMHA8NAE2dHWwblzQrMPlsj1Nn_O6xttXNM1iZ7BmY6SiOFx79BnAb0pQc6XKJo-wKrkK5YkX_nbsUkI-m3qy0XJ_nHY7uiA1tnNfOq36k7Q2Qty5h5N4gyKHhqtv1DPCnNR69oq3NHUI--4S1FVzpIzrTZtzhXJwfhMxl80BObUrRfHgQPKOfoYbRD8uPwiu1dsm_4oIgBEE-h1ll76jsM8mysviNwgxAAvvU43hm2KRbitXUSaQEboogKTglelZQHiwWQXKvnUh11xDSCaUbvMFB0_ufFpOXgv8p5PUj5Hyx_8X9b-w9RWf8n4uHYrz0LZ34fWcoraGKZW079xhmvPZPM4W_NDt7GcTaPaRsmYX45e08uhdcsmd7epeX-L1Xb2DYyiZ61MO0hdvXoAJUoNYRgbDmizzx8ymdmnLyzRY8cRBcCVzosdPgAouaoXE3C8KdOh1cAJVcMcnznFDlo3rGsqHGfk9CL9ZpMYqrOTuYP8iQQ0VgvZN07GiejcoSR4ixp4SgcyPwcDPBKxbRgVAkRr4jaNq-u7sVPjAszfkMmHQ3CHJsr3zD_T_pEeyBcAQHodX546HcROtthkxPb9kOq3rSjUTEieRAcBPh19NIugZmmSNvc4UC-tP2j_qi-f8n4T8n22SvQ-6OJ-ZViBq7Z2iNncRbk3HHCaZrKH7-cgRH4itLwXsjannjDmos41NB7oWS3byVcw70AaVkAkCJ462x4BpwJh0FK2vuWtA8EuiEMBAubCg9Qb2vXBkHULLGntRlhIDwHNlypyalP78nbqH2HSaUL1m_Gwmj-MqGBxExAPwaQDw-_SCrTmEY2Sw5Af8Wqdb1quPhsAUM0LPsX5Kw-DOmDJPWMDbG8uGKJ0ljTR9kBoEhIc37MzdIi_JNKMIPn3OUBjaByysj7hKrxsRk270-x_8VuWv56LY4gemHuVUnIC87GUbdl8R5ffFbLKOkOl6h9nsstYmzPim6Wbwr4ZRyPJMeuTm6GjxE02j1A029bEySg-PMvcCFvt4eEgkMBhadeoCalV9Knm4X3xur72_owK1Z-UWqtBZgYustq06XRUaGhDi7qreuYk1L_h3BOf5QADU9bo0ZECXv2jSmCfEBGDHe29KwODfjrsmiSxj0Vm6prHWyvX4S9EV23J1ntn8_-bgHLgR5fC2pfO5mX6BY971XRCnewy8NLuB_euz7jwAXlWid8Yz51D0dcME6TD-gz6jRhVg1lh2FIxN2jdZoFlVI66i9ShkkZjvtpbSe8v0SWu6Z1iKokklDWpz3WTG7KQRvGgzWMhjNpZFSj73rahCBb8gpFxYb-ZJ17HLqKvgQuG2PiJYBwMrbSJyCTWrgA8BO_WnLEb7deC0IeyCXAeywonkfkorby2WC5TyGBNe_0TSLUwhusT5if3caCReMykiVcKnITY-D8kASNYJqpmTPJ7luPc2JcbianTIZ27kvVnZKKZFzbdU9kNCD0DJkTH_Rhw5LU6W8ix06lERsx8MNmsc6y2fuqBfw_vyUewd5uZ61txpVnuVZ0T_qOErXasT51n2MHa7jFxSm6invGOStDd4AFIf3KZ8oHrf7IckK7BLN3wdLoSHYnFM1vwYyFjzFi1pI0eEeatfiGRT9jPGOueynP8YiIVd_iOLe8qTPcvWD4uAZsyesulPMzkkK0Ce6DT_f7JJEtC_hTC1Ou2F0qR5Jntr4mL63LTwfSTEXjh5-WfOgFA7IIb-HAftj1alY9t0UfrR2DnILlIRqNwRYDwQPMhYyIN-kv6GK7OL87rO2ltuI8XXsMiY4Mw1Zyb65rA-D_rVxgYhzPdiwCdVrpzmRyhAbTT1R8VJC-XTJ21QDamZb_KF_bpTl-VYODuRYJX3DvHT2kQgH2gmo7AAprpx-00nVX00FaEAk140rwjjE1-9AqFDcVS8BZt68bCJBpPLHGKNtJpm_j9mOhHkZye5kwGpX_hKT1RpzEbrRHgvyk8G1I7-r-KEzsQKwLZoGNfdl05dLIURcnqXu4x8VHlGFO8CeLE0yh-5a50eRizis0gNmsup6Xg0KEd3NT4JJwyrud5rwrqLkMdlFxgSuNx8TpJY_u4AOGWMf1cZVveo69VkyS3WtR_AZr2czXgLmOgt7YptbK6xmjSZ7GosDIjK_jJ26AP3D2OZd6aRIKbd8-05FNg0G6MybtJnWY1ixt2Elq7XVEbo1_NOMmKhC3ZObv0huraws7hX_cOORAbmhhS4O3-Kr-zXNzxuPO24bBp2L_6N5rwPmIOb5D_Ua8Rf08tmFKK3QF9hbgnCE55pUyPco_OZ-8xghAB22K8B2AQr6TY55DpJ-IVuViU1-57FZKJF0rVtBjMh2w0Rj9nSozmuJekTtusWypCVyT6_0-nBW7hL5W6B6pisfBin6dxRMTYnSCSbGvmBmYJCV2uPcKR8sKi2KOj23xAEFGqUvA2qvmRFI6Ute-FBSNxoGxcvUA2Rqqat3rjSJbg7Wzp77__RnbTdXrFeiSy0SJuhTI4aLBbncR4V71xMk3oUNL5OXbnIMWEVz_7n-wHZwWwX521_H6qK1kyRgOn1NY4tgeXRu1hZx_OabPvswHsv4WGi-oBgM7GCXToMJKJnhneOSJ7uZ3zrUjoHe1MK0XJ2lbiP6zlWdTOYu6bi_dkWMZNUeMT5STqeBoUc8mRUFHeEsL2OJL38uYieqiZ-5_AZ9XRkFQzgBdXQaheQI2LuJvjNJpW5fj08RuToLV1JmPLmJX9FvHwv_xGmdZH7xdIhAPdg7kl16Fknu4HcCDn0S8WdmMf0jN_1jK5FnNxh1FH94kEyPXGXGXUMWlifFzSGq67TfOkPnA25CsoI-093SdpOSxQhEwwqh2nuWsJdsLWejEAhNsZ41hdEjzrT4scUVoQkknP4OZuydWFxSVf7cbBVxNhFycPZDiEqqXLsMo46_6EwPMW9vj3SWUJ7KAglF46I87GMd5ym4CWJbd_x1cqMmeQGomQTuueqFU5W9mHTv1YTo5zSc9O16G_RLQoV_7xjclwg71kZtPKe_-S75ubetzmsEuAzSkxTrdoMFDNBSneyztTi7ABrotDwHXijtN3j-f1Jlqbj-x1ec4Cp6vkAAAAAAAAAAAAAAAAABhEWHiMq"
+    }
+  ]
+}

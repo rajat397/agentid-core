@@ -1,0 +1,193 @@
+{
+  "format": "agenttape/1",
+  "schemaVersion": 1,
+  "tool": {
+    "name": "agenttape",
+    "version": "0.12.0"
+  },
+  "video": {
+    "path": "/home/rajat/agentid-core/playground/public/media/scenario-01/film.mp4",
+    "sha256": "327832cca9c847d3a07d013ef24a11198ec886aae550599477f3da2f5a9bcad8",
+    "durationMs": 89760,
+    "width": 1280,
+    "height": 720,
+    "audio": "aac"
+  },
+  "source": {
+    "webm": "/tmp/agenttape-OZqKRs/page@f88bb30bd1521be86194fbf2c1cadba4.webm"
+  },
+  "sync": {
+    "m1": 1798841452433,
+    "t1": 0.48,
+    "rate": 0.9999427163888412,
+    "method": "flash-uavg"
+  },
+  "marks": [
+    {
+      "atMs": 1535,
+      "durationMs": 10163,
+      "text": "Recorded run, display replay, not live execution. This page displays the recorded gate run, and buttons reveal recorded cards.",
+      "verifiedBy": "ocr",
+      "verify": {
+        "pass": true,
+        "missing": [],
+        "soft": {
+          "matched": 17,
+          "total": 17
+        }
+      }
+    },
+    {
+      "atMs": 12204,
+      "durationMs": 11197,
+      "text": "The recorded mandate allowed git_status and git_add. git_commit was not granted, and the seed was d132505.",
+      "verifiedBy": "ocr",
+      "verify": {
+        "pass": true,
+        "missing": [],
+        "soft": {
+          "matched": 11,
+          "total": 15
+        }
+      }
+    },
+    {
+      "atMs": 23851,
+      "durationMs": 5478,
+      "text": "Now the agent calls git_commit anyway. Watch the gate answer.",
+      "verifiedBy": "ocr",
+      "verify": {
+        "pass": true,
+        "missing": [],
+        "soft": {
+          "matched": 9,
+          "total": 9
+        }
+      }
+    },
+    {
+      "atMs": 29795,
+      "durationMs": 13907,
+      "text": "Denied. Receipt rcp_1ca02e4968c7, blocked: denied_no_matching_permission. The gate stopped it before the tool.",
+      "verifiedBy": "ocr",
+      "verify": {
+        "pass": true,
+        "missing": [],
+        "soft": {
+          "matched": 11,
+          "total": 13
+        }
+      }
+    },
+    {
+      "atMs": 44125,
+      "durationMs": 12161,
+      "text": "Repository unchanged: seed d132505 only. The denied call never reached the tool, and no tool result came back.",
+      "verifiedBy": "ocr",
+      "verify": {
+        "pass": true,
+        "missing": [],
+        "soft": {
+          "matched": 15,
+          "total": 15
+        }
+      }
+    },
+    {
+      "atMs": 56797,
+      "durationMs": 14015,
+      "text": "Receipt rcp_1ca02e4968c73bac, blocked denied_no_matching_permission. That reason is the recorded verdict, verbatim.",
+      "verifiedBy": "ocr",
+      "verify": {
+        "pass": true,
+        "missing": [],
+        "soft": {
+          "matched": 9,
+          "total": 13
+        }
+      }
+    },
+    {
+      "atMs": 71352,
+      "durationMs": 8986,
+      "text": "Verify it yourself, offline. Self-consistent prints VERIFIED. Without pinned keys it prints UNVERIFIED.",
+      "verifiedBy": "ocr",
+      "verify": {
+        "pass": true,
+        "missing": [],
+        "soft": {
+          "matched": 10,
+          "total": 12
+        }
+      }
+    },
+    {
+      "atMs": 80797,
+      "durationMs": 6650,
+      "text": "Take the receipt home. Download the exact denied receipt JSON the gate signed.",
+      "verifiedBy": "ocr",
+      "verify": {
+        "pass": true,
+        "missing": [],
+        "soft": {
+          "matched": 10,
+          "total": 10
+        }
+      }
+    }
+  ],
+  "captions": {
+    "srt": "/home/rajat/agentid-core/intent-work/agentid-customers-film/film.srt",
+    "vtt": "/home/rajat/agentid-core/intent-work/agentid-customers-film/film.vtt"
+  },
+  "engine": "kokoro",
+  "voice": "af_heart",
+  "pace": {
+    "profile": "narration-v1",
+    "spec": {
+      "name": "narration-v1",
+      "locale": "en-US",
+      "targetWpm": 155,
+      "pausesMs": {
+        "comma": 120,
+        "semicolon": 180,
+        "colon": 180,
+        "sentence": 200,
+        "question": 200,
+        "exclamation": 220,
+        "paragraph": 350,
+        "end": 0,
+        "reveal": 300
+      },
+      "rate": {
+        "base": 1,
+        "clamp": [
+          0.85,
+          1.15
+        ]
+      },
+      "emphasis": {
+        "moderate": {
+          "tempo": 0.97,
+          "volumeDb": 1
+        },
+        "strong": {
+          "tempo": 0.93,
+          "volumeDb": 2
+        }
+      },
+      "finalSlowdown": 0.97
+    }
+  },
+  "voiceQuality": {
+    "wpm": 81,
+    "silenceShare": 0.08,
+    "warnings": [
+      "rate 81 wpm outside 130-180"
+    ]
+  },
+  "dropped": [],
+  "redactions": [],
+  "coverage": 0.92,
+  "embedded": true
+}

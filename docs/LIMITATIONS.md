@@ -503,6 +503,28 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   residuals in `playground/DESIGN.md`; em-dash density frozen-copy
   flag-only. index.html byte-unchanged. No claim, capability, or copy
   change.
+- Customers hero film amendment 2027-01-02 (founder-approved, #1
+  number-led; unpublished pending review, no commit/push): the S1 H1
+  now leads with the arXiv:2612.36092 figures (96.5% of 12,693
+  inferred edit requests drew no refusal; median wait 10.4s — mono
+  source note directly beneath the H1, full unknowns in the Why-now
+  card); S1 media is an agenttape narrated film of the recorded
+  Scenario-01 run instead of the toy replay (manifest check verbatim:
+  pass true, hash pass, 8/8 marks pass, exit 0; specs, hashes and the
+  stage-page path in `playground/DESIGN.md`). The stage page is a
+  display replay over recorded data, not live execution. Tail
+  amendment 2027-01-02 (same-day re-record, never hand-trimmed so
+  the manifest hash/check stay valid): the original film held
+  agenttape's magenta end sync-flash for 17.60s (88.12–105.76s;
+  last narration 87.81s). Re-recorded headless with identical
+  stage/actions/narration — end flash now 87.76–89.72s (1.96s
+  magenta, flash-to-EOF 2.00s) of 89.76s; last narration ends
+  87.447s (total = narration end + 2.31s, incl. the recorder's
+  fixed 300ms pre-flash hold pad; a second attempt measured the
+  same floor). Fresh manifest check: pass true, hash pass, 8/8
+  marks pass, exit 0; specs/hashes in `playground/DESIGN.md`.
+  Stepped-frame fallback and transcript unchanged. No capability
+  or claim-scope change.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product
