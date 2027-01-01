@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>agentid — prove who authorized an agent action</title>
+<meta name="description" content="Give agents scoped authority, not your credentials — on every call routed through the gate. Deny what exceeds it (enforce mode); prove the rest." />
+<link rel="canonical" href="https://rajat397.github.io/agentid-core/versions/v1/" />
+<meta name="theme-color" content="#0A0E14" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="agentid" />
+<meta property="og:title" content="agentid — prove who authorized an agent action" />
+<meta property="og:description" content="Signed mandates, deterministic per-call decisions, brokered credentials, offline-verifiable receipts. Give agents scoped authority, not your credentials." />
+<meta property="og:url" content="https://rajat397.github.io/agentid-core/versions/v1/" />
+<meta property="og:image" content="https://rajat397.github.io/agentid-core/versions/v1/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="agentid — prove who authorized an agent action" />
+<meta name="twitter:description" content="Signed mandates, deterministic per-call decisions, brokered credentials, offline-verifiable receipts." />
+<meta name="twitter:image" content="https://rajat397.github.io/agentid-core/versions/v1/og.png" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill='%232DD4BF' d='M50 4 88 18v28c0 24-16 40-38 50C28 86 12 70 12 46V18z'/><path fill='%230A0E14' d='M44 62 28 46l7-7 9 9 21-21 7 7z'/></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script type="module" crossorigin src="./assets/index.build-BEkopq7X.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-Dq0qv0aw.css">
+</head>
+<body>
+<div class="version-banner" style="background:#121A1F;color:#E8F0F2;padding:.6rem 1rem;text-align:center;font-family:JetBrains Mono,monospace;font-size:.85rem;border-bottom:1px solid #2DD4BF">You're viewing v1 of this page — <a href="/agentid-core/" style="color:#2DD4BF">current version ↗</a></div>
+
+<header id="site-header">
+  <div class="hbar">
+    <a class="logo" href="#top">agent<em>id</em></a>
+    <nav aria-label="Primary">
+      <a href="#loop">Loop</a>
+      <a href="#cage">Cage</a>
+      <a href="#proof">Proof</a>
+      <a href="#run">Run</a>
+      <a href="#why">Why</a>
+      <a href="#limits">Limits</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <details class="mobile-nav">
+      <summary>Menu</summary>
+      <nav aria-label="Primary mobile">
+        <a href="#loop">Loop</a>
+        <a href="#cage">Cage</a>
+        <a href="#proof">Proof</a>
+        <a href="#video">Demo</a>
+        <a href="#run">Run</a>
+        <a href="#why">Why</a>
+        <a href="#limits">Limits</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+    </details>
+    <a class="gh-btn" href="https://github.com/rajat397/agentid-core">GitHub ↗</a>
+  </div>
+</header>
+
+<!-- HERO -->
+<section class="hero-split" id="top">
+  <div class="hero-copy">
+    <h1>An agent acted. Prove who authorized it.</h1>
+    <p class="sub">Give agents scoped authority, not your credentials — on every call routed through the gate. Deny what exceeds it (enforce mode); prove the rest.</p>
+    <div class="hero-cmd mono"><span class="prompt">$</span><code id="hero-cmd">agentid quickstart --out ./quickstart</code><button type="button" class="copy-btn" data-copy="agentid quickstart --out ./quickstart" aria-label="Copy quickstart command">copy</button></div>
+    <div class="hero-ctas">
+      <a class="btn ghost" id="denial-cta" href="#cage">See the cage <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="hero-meta mono">
+      <span>Linux cage S0–S7 · Go 1.27 · Apache-2.0 · Your keys, your receipts</span>
+    </div>
+  </div>
+
+  <div class="hero-diagram">
+    <svg class="cage-svg" viewBox="0 0 560 360" role="img" aria-label="Cage diagram: outside, a supervisor and gate hold the credentials across the gate.sock boundary; inside the Linux cage, the agent reaches tools only through the mcp-shim, the gate exec service, or the egress shim. Red crosses mark direct egress and direct execve as having no road out. An amber dashed line marks the loader residual.">
+      <title id="cage-svg-title">agentid cage — one gate, no road out</title>
+      <desc id="cage-svg-desc">Outside the cage the supervisor and gate hold credentials. The boundary is gate.sock. Inside, the agent reaches MCP tools via mcp-shim, shell commands via the gate exec service, and the network via the egress shim — each crossing the boundary through the gate. Direct egress and direct exec fall at the boundary (red crosses). The allowlisted dynamic loader is a labelled residual (amber dashed).</desc>
+      <!-- connectors first, so boxes drawn later sit cleanly on top -->
+      <line x1="216" y1="24" x2="216" y2="336" stroke="#2DD4BF" stroke-width="1.5" stroke-dasharray="5 5"/>
+      <line x1="328" y1="108" x2="328" y2="150" stroke="#2DD4BF" stroke-width="1.5"/>
+      <line x1="410" y1="108" x2="410" y2="150" stroke="#2DD4BF" stroke-width="1.5"/>
+      <line x1="496" y1="108" x2="496" y2="150" stroke="#2DD4BF" stroke-width="1.5"/>
+      <line x1="292" y1="179" x2="184" y2="179" stroke="#2DD4BF" stroke-width="1.5"/>
+      <line x1="374" y1="179" x2="184" y2="188" stroke="#2DD4BF" stroke-width="1.5"/>
+      <line x1="456" y1="179" x2="268" y2="196" stroke="#2DD4BF" stroke-width="1.5"/>
+      <line x1="456" y1="190" x2="184" y2="201" stroke="#2DD4BF" stroke-width="1.5"/>
+      <line x1="528" y1="85" x2="550" y2="38" stroke="#F87171" stroke-width="1.5"/>
+      <line x1="350" y1="208" x2="360" y2="238" stroke="#FBBF24" stroke-width="1.5" stroke-dasharray="5 4"/>
+      <!-- outside gate -->
+      <rect x="8" y="118" width="176" height="124" fill="#1A252B" stroke="#536B76" stroke-width="1.5"/>
+      <text x="22" y="146" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">SUPERVISOR + GATE</text>
+      <text x="22" y="168" fill="#9DAFB6" font-family="JetBrains Mono, monospace" font-size="11">outside the agent</text>
+      <text x="22" y="190" fill="#9DAFB6" font-family="JetBrains Mono, monospace" font-size="11">holds real credentials</text>
+      <text x="22" y="212" fill="#9DAFB6" font-family="JetBrains Mono, monospace" font-size="11">decides · brokers · receipts</text>
+      <text x="216" y="16" text-anchor="middle" fill="#2DD4BF" font-family="JetBrains Mono, monospace" font-size="11">gate.sock</text>
+      <!-- cage boundary -->
+      <rect x="268" y="24" width="284" height="312" fill="none" stroke="#536B76" stroke-width="1.5" stroke-dasharray="7 5"/>
+      <text x="282" y="48" fill="#9DAFB6" font-family="JetBrains Mono, monospace" font-size="11">INSIDE · LINUX CAGE</text>
+      <text x="538" y="58" text-anchor="end" fill="#F87171" font-family="JetBrains Mono, monospace" font-size="10.5">✗ direct egress / execve</text>
+      <!-- agent -->
+      <rect x="292" y="62" width="236" height="46" fill="#1A252B" stroke="#2DD4BF" stroke-width="1.5"/>
+      <text x="306" y="82" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">AGENT</text>
+      <text x="306" y="99" fill="#9DAFB6" font-family="JetBrains Mono, monospace" font-size="10.5">namespaces · ro-root jail</text>
+      <!-- shims -->
+      <rect x="292" y="150" width="72" height="58" fill="#1A252B" stroke="#2DD4BF" stroke-width="1.25"/>
+      <text x="300" y="175" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="11">mcp-shim</text>
+      <text x="300" y="193" fill="#9DAFB6" font-family="JetBrains Mono, monospace" font-size="10">gate.sock</text>
+      <rect x="374" y="150" width="72" height="58" fill="#1A252B" stroke="#2DD4BF" stroke-width="1.25"/>
+      <text x="382" y="175" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="11">exec</text>
+      <text x="382" y="193" fill="#9DAFB6" font-family="JetBrains Mono, monospace" font-size="10">signed token</text>
+      <rect x="456" y="150" width="80" height="58" fill="#1A252B" stroke="#2DD4BF" stroke-width="1.25"/>
+      <text x="464" y="175" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="11">egress-shim</text>
+      <text x="464" y="193" fill="#9DAFB6" font-family="JetBrains Mono, monospace" font-size="10">pin + inject</text>
+      <!-- amber dashed: loader residual -->
+      <rect x="282" y="238" width="246" height="74" fill="#1A252B" stroke="#FBBF24" stroke-width="1.25" stroke-dasharray="5 4"/>
+      <text x="294" y="261" fill="#FBBF24" font-family="JetBrains Mono, monospace" font-size="11">loader residual (amber)</text>
+      <text x="294" y="280" fill="#9DAFB6" font-family="JetBrains Mono, monospace" font-size="10.5">allowlisted ld.so can invoke</text>
+      <text x="294" y="297" fill="#9DAFB6" font-family="JetBrains Mono, monospace" font-size="10.5">readable binaries — labelled</text>
+      <text x="8" y="354" fill="#9DAFB6" font-family="JetBrains Mono, monospace" font-size="10.5">teal = through the gate · red ✗ = no road · amber dashed = residual</text>
+    </svg>
+  </div>
+</section>
+
+<!-- THE LOOP -->
+<section id="loop" class="value-section">
+  <div class="wrap">
+    <div class="sec-head"><h2>The loop</h2></div>
+    <div class="loop-grid">
+      <article class="value-card">
+        <span class="mono">01 · DEFINE ONCE</span>
+        <h3>Define once</h3>
+        <p>One signed mandate per agent in Git: systems, effects, caps, approvers, expiry. <code>agentid compile</code> turns it plus a tools registry into the signed bundle the gate enforces.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">02 · DECIDE</span>
+        <h3>Decide deterministically</h3>
+        <p>Deny-overrides across profiles, implicit deny, typed predicates, budgets and stage ceilings — computed from policy, never predicted by a model.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">03 · BROKER</span>
+        <h3>Broker the credential</h3>
+        <p>On routed paths the gate holds the real credential and, where a broker is configured, presents a short-lived lease downstream itself. The agent never receives it; possession stops meaning permission.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">04 · RECEIPT</span>
+        <h3>Receipt everything</h3>
+        <p>Every gate verdict is receipted and hash-chained, signed by the gate (a signer outage receipts unsigned, labelled). Denials are first-class outcomes, not missing log lines.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">05 · VERIFY</span>
+        <h3>Verify offline</h3>
+        <p>Receipts, chains and keys travel in one bundle an auditor re-derives with a verifier — no vendor call, no hosted service in the verification path.</p>
+      </article>
+    </div>
+    <div class="quickstart-bar mono"><span>yaml · mandate shape (compile accepts this)</span><button type="button" class="copy-btn" data-copy-source="mandate-code" aria-label="Copy mandate example">copy</button></div>
+    <pre class="quickstart mono" id="mandate-code">agent: support-refund-agent
+principal: acme-support
+environment: production
+allow: { systems: [stripe, zendesk], effects: [read, write], refund_usd: 500, monthly_spend_usd: 10000 }
+require_approval:
+  - { action: refund, above_usd: 500, approver: finance-lead }
+  - { effect: production_write, approver: on-call-platform }
+deny: [delete_production_data, export_customer_database, grant_admin_access]
+expires: 2026-12-31
+session_scope: ticket-batch
+evidence_retention: 7 years</pre>
+    <div class="quickstart-bar mono"><span>bash · compile the mandate</span><button type="button" class="copy-btn" data-copy-source="compile-code" aria-label="Copy compile command">copy</button></div>
+    <pre class="quickstart mono" id="compile-code">go run ./cmd/agentid compile --mandate mandate.yaml --tools tools.json --out bundle/</pre>
+    <p class="value-note mono">Today <code>agentid compile</code> and <code>agentid pack build</code> turn this mandate plus a tools registry into a loadable bundle and per-harness projections. Widening takes two signatures in a predecessor-supplied signed compile; changes simulate against real receipts (with <code>--sink</code>) before they apply.</p>
+    <p class="value-note mono">Trust ladder (design memo): sandbox → read-only → local writes → external reads → approved consequential writes → narrowly autonomous production operations.</p>
+  </div>
+</section>
+
+<!-- THE CAGE -->
+<section id="cage">
+  <div class="wrap">
+    <div class="sec-head"><h2>Outside the gate, there is no road out.</h2></div>
+    <div class="cage-card">
+      <p class="lead">The cage (<code>agentid cage run</code>, Linux) confines the agent process itself: user, mount, network, IPC and UTS namespaces, a jailed filesystem with a read-only root and masked credential paths, a scrubbed environment, and no direct egress. Shell execution goes only through the gate — allowlist-only, signed tokens, sub-cage exec children. Network egress goes only through the gate broker on the egress shim: resolve, pin, inject. MCP calls route through <code>gate.sock</code> as before. Receipts are hash-chained and gate-anchored. The cage shipped in S0–S7 — process confinement is the shipped layer this page used to list as next.</p>
+      <div class="residuals-strip" aria-label="Cage residuals">
+        <h3>Residuals — in this card, because they bound the claim above</h3>
+        <ul>
+          <li><b>Loader residual.</b> Direct execve outside the allowlist fails (the allowlisted dynamic loader can itself invoke readable binaries — a labelled residual in <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md">docs/LIMITATIONS.md</a>); the agent has no outward road except the gate.</li>
+          <li><b>Denylist-first seccomp (interim).</b> The in-cage seccomp filter is denylist-first for now; allowlist-first seccomp is deferred (S8). An allowlisted interpreter can still run readable scripts — operator allowlists are granted knowingly.</li>
+          <li><b>Kernel-silent denials unreceipted.</b> Phase-1 receipts cover gate-observed decisions; denials issued by the kernel itself (Landlock, seccomp, no-route drops) produce no receipt.</li>
+          <li><b>Linux-only.</b> The cage is Linux confinement (namespaces, Landlock ABI4, seccomp). There is no cage on macOS or Windows today.</li>
+        </ul>
+      </div>
+      <p class="mono cage-proof-label">Frozen local capture · Linux 6.8.0-163-generic · 2027-01-01 · scope-unit ids vary per run — rerun the commands shown to reproduce (mint-dev banner lines trimmed).</p>
+      <pre class="mini-term cage-capture">$ go run ./cmd/agentid cage run --workspace /tmp/cagews-a --limits optional --allow-exec /bin/cat --allow-exec /usr/bin/curl -- /bin/sh -c 'cat ~/.ssh/id_rsa; echo ssh-read-exit:$?; curl -m 3 -sS http://169.254.169.254/; echo curl-exit:$?; printf done &gt; artifact.txt'
+CAGE_RUN rung=r2 limits=optional
+Running scope as unit: run-rbc41351b3f794b47b7b30647d00ed2b4.scope
+cat: /home/cage/.ssh/id_rsa: No such file or directory
+ssh-read-exit:1
+curl: (7) Couldn't connect to server
+curl-exit:7
+# artifact.txt in the workspace afterwards: done
+
+$ rm -rf /tmp/cage-gate-b
+$ go run ./cmd/agentid mint-dev --out /tmp/cage-gate-b
+$ printf 'cage-s3-test-mandate' | sha256sum
+$ cat > /tmp/cage-spec-b.json &lt;&lt;'JSON'
+{"gate_config":"/tmp/cage-gate-b/mcp.json","mandate_digest":"PASTE_SHA256SUM_OUTPUT","exec_allow":[{"binary":"/bin/sh","argv_prefix":["/bin/sh","-c","printf EXEC-OK"],"effect_class":"write","timeout_s":5}]}
+JSON
+$ go run ./cmd/agentid cage run --workspace /tmp/cagews-b --limits optional --cage-spec /tmp/cage-spec-b.json --receipt-dir /tmp/cage-receipts-b --allow-exec /bin/sh -- /bin/sh -c 'printf "%s\n" "{\"channel\":\"exec.request\",\"req_id\":1,\"argv\":[\"/bin/sh\",\"-c\",\"printf EXEC-OK\"],\"cwd\":\".\"}"; IFS= read -r line; printf "%s" "$line" &gt; exec-response.json'
+CAGE_RUN rung=r2 limits=optional
+Running scope as unit: run-r84044fc928544d1fb9e2a69406677bb3.scope
+CAGE_RECEIPT kind=exec.decision outcome=allow code=-
+# exec-response.json in the workspace afterwards:
+{"channel":"exec.result","exit_code":0,"req_id":1,"stderr_b64":"","stdout_b64":"RVhFQy1PSw==","timeout":false,"truncated":false}</pre>
+      <p class="value-note mono">The cage-spec above carries <code>exec_allow</code> for <code>/bin/sh -c "printf EXEC-OK"</code> (stdout_b64 <code>RVhFQy1PSw==</code> = EXEC-OK). Frozen-local capture only: the ephemeral-runner CI proof is still owed at pilot — see <a href="#limits">Limits</a>.</p>
+    </div>
+  </div>
+</section>
+
+<!-- PROOF -->
+<section id="proof">
+  <div class="wrap">
+    <div class="sec-head"><h2>Proof, not adjectives</h2></div>
+    <p class="lead">The evidence and signature outputs below are regenerated from the Go CLI on every deploy. Gate latency, measured locally 2026-12-12 on an AMD Ryzen 3 3250U laptop (Go client, sequential loopback POSTs to hook-serve with a mint-dev config; purchase_ads deny path including receipt signing with local dev/default signers; 10 warm-ups excluded, n=200, nearest-rank): p50 4.0ms, p95 8.4ms. Allow-path downstream time excluded; harness-wide benchmarks remain roadmap.</p>
+    <div class="terminal" id="terminal-wrap">
+      <div class="terminal-bar"><span class="lights"><i></i><i></i><i></i></span><span class="terminal-title mono">agentid demo — real output, regenerated every deploy</span></div>
+      <pre class="terminal-body" id="demo-capture"><!-- DEMO_CAPTURE_START -->
+agentid — the full lifecycle, running against real Go code
+
+1. Human grants authority: dlg_5158766207167708 (kid demo_signer)
+2. Over-cap action: indeterminate — /attributes/amount 4500.00 exceeds approval threshold 500.00; no approval supplied (receipt rcp_74dcf7a2aec7216d2cd19247da3ba6c9b8b440d84a797383e2530c0247b2b761)
+3. Within authority: valid (receipt rcp_4b478e7a6b6a865cdc03afea7856f1c7fe51a77f3b6b818d03946fa25ed327c1)
+4. Four questions: agent=spiffe://example.trust/agent/marketing-agent, subject=oidc|acme-retail|usr_8842, credential=demo_signer, approval=apr_01DEMO
+5. Tampered receipt: signatures + hash chain verify: false (receipt[0] id "rcp_74dcf7a2aec7216d2cd19247da3ba6c9b8b440d84a797383e2530c0247b2b761" != "rcp_f5610fff03ce3b0432fcfd4ffb8ec901303c522c40f6d9bf2cdd9d07dcc336a1" (full body digest))
+<!-- DEMO_CAPTURE_END --></pre>
+    </div>
+    <div class="artifact-grid">
+      <article class="artifact"><div class="art-k mono">EVIDENCE BUNDLE</div><pre class="mini-term"><!-- EVIDENCE_CAPTURE_START -->
+key_mode=unverified_keys_not_pinned
+status_token[0]: status_age=0s max_age=60s status_validity=CURRENT iat=1798801672 uri=https://example.invalid/status
+authority_now=CURRENT
+not_checked signer_keys: no trusted keys supplied (pin with --keys or pass --self-consistent)
+evidence bundle UNVERIFIED (signer keys not pinned) (2 receipts, 1 delegations, 0 anchors, 1 status tokens; pq legs: 2 complete, 0 pending)
+<!-- EVIDENCE_CAPTURE_END --></pre><p>Receipts, chains, profiles, anchors, status tokens and keys — verified offline.</p></article>
+      <article class="artifact"><div class="art-k mono">DUAL-SIGNATURE VERIFIER</div><pre class="mini-term"><!-- PQ_CAPTURE_START -->
+FULLY VERIFIED: [ES256 ES256 ML-DSA-65 ML-DSA-65]
+<!-- PQ_CAPTURE_END --></pre><p>ES256 primary and ML-DSA-65 additive signatures checked in one Go verifier. The stdlib Python second verifier (<code>tools/second-verifier/verify.py</code>) independently reproduces the ES256 legs; the ML-DSA-65 leg reports pending there (exit 3) — the pending PQ leg is never counted as verified. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md">Verify a receipt without our service →</a></p></article>
+    </div>
+    <div class="quickstart-bar mono"><span>bash · falsifier</span><button type="button" class="copy-btn" data-copy-source="falsifier-code" aria-label="Copy falsifier command">copy</button></div>
+    <pre class="quickstart mono" id="falsifier-code">go test ./internal/agentid/ -run TestCage -count=1  # Linux</pre>
+    <p class="value-note mono">Falsifier strip: the cage confinement, gate-exec and CLI cage-spec suites above — gate refusals logged, gate exec allowed only on the allowlist, receipts anchored. A green run is the claim; a red run is a rebuttal.</p>
+
+    <div id="flow" class="flow-block">
+      <h3 class="flow-block-title">Follow one action, end to end</h3>
+      <p class="lead">Press begin. A principal signs a narrow mandate, the agent receives scoped authority — never the downstream secret, which the wrapper holds — and an auditor re-derives the result. Every step comes from a real Go run on deploy.</p>
+      <figure class="flow-demo" id="video">
+        <video controls preload="metadata" poster="../../flow-preview.gif" playsinline width="1280" height="720">
+          <source src="../../flow-demo.mp4" type="video/mp4" />
+          Your browser cannot play this video. <a href="../../flow-demo.mp4">Download it</a>.
+        </video>
+        <figcaption class="value-note mono">The narrated walkthrough, recorded from the demo flow. The journey below is generated from a real Go run on deploy.</figcaption>
+      </figure>
+      <div class="journey-controls" role="group" aria-label="Journey controls">
+        <button type="button" id="journey-begin" class="flow-btn active">Begin the journey</button>
+        <button type="button" id="journey-back" class="flow-btn" disabled>← Back</button>
+        <button type="button" id="journey-next" class="flow-btn" disabled>Next →</button>
+        <button type="button" id="journey-pause" class="flow-btn" disabled>Pause</button>
+        <button type="button" id="journey-replay" class="flow-btn" disabled>Replay</button>
+        <span class="journey-count mono" id="journey-count">01 / 08</span>
+      </div>
+      <div class="journey-progress" id="journey-progress" aria-hidden="true"></div>
+      <div class="journey-stage">
+        <div class="journey-3d" id="journey-3d" aria-hidden="true">
+          <div class="cert-card" id="cert-card">
+            <div class="cert-kicker mono">CURRENT ARTIFACT</div>
+            <h3 id="cert-title">Request (natural language)</h3>
+            <div class="cert-actor mono" id="cert-actor">PRINCIPAL</div>
+            <pre class="cert-body mono" id="cert-body"></pre>
+          </div>
+        </div>
+        <div class="journey-2d" id="journey-2d">
+          <div class="sequence" id="flow-sequence" aria-label="End-to-end action sequence"></div>
+        </div>
+        <p class="sr-only" id="journey-announcement" role="status" aria-live="polite"></p>
+        <aside class="flow-detail">
+          <div class="fd-outcome mono" id="flow-outcome">ALLOWED</div>
+          <div class="fd-kicker mono" id="flow-actor">PRINCIPAL</div>
+          <h3 id="flow-step-title">A human initiates the journey</h3>
+          <p id="flow-step-detail">Press begin to follow one consequential action from intent to offline audit.</p>
+          <div class="fd-artifact-head mono" id="flow-artifact-label">artifact</div>
+          <pre class="fd-artifact mono" id="flow-step-artifact"></pre>
+          <button type="button" id="flow-branch" class="branch-btn" hidden>See the blocked branch →</button>
+          <button type="button" id="flow-return" class="branch-btn" hidden>← Return to journey</button>
+        </aside>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script type="application/json" id="flow-allow-data"><!-- FLOW_ALLOW_DATA_START -->
+{"mode":"allow","outcome":"ALLOWED","steps":[{"id":"principal","actor":"Principal","node":"principal","title":"A human initiates the journey","detail":"The principal asks an agent to purchase ad credit. Authority is not implied by the prompt — it must be issued as a signed, narrow credential.","artifacts":[{"label":"Request (natural language)","value":{"agent":"marketing-agent","instruction":"Purchase ad credit on meta-ads, up to $2,000, EU only, human co-sign above $500.","principal":"oidc|acme-retail|usr_8842"}}]},{"id":"credential","actor":"Issuer","node":"issuer","title":"A delegation certificate is issued","detail":"The issuer signs a certificate naming the actor, audience, exact permissions, typed attribute bounds, expiry, attestation and both classical and post-quantum signatures.","artifacts":[{"label":"Delegation certificate","value":{"additional_signatures":[{"alg":"ML-DSA-65","kid":"dev_pq_key","value":"jZHEmd1avC_FgWEjwbcGvgU-7iURLSZklnpXUUrYOB2cL2gZAppuSLHJvfJQ6vvvtNUnWdrKzjmdvG8QDGvPo58LhBAKhX38m2DKjmLpwc4qbV_Fc1_LU8uH3TkxfI7o4MqSglIgofxXLTJfQb4w4xliX_RODfl-yPGzp9GBn_vEEeYaCA6dpAijqF5N6x0hTjStLwGuI21-qVLA3ir7_GPnkiftEJeGapxrBMMhIOKbYG7adqSdAXxxPIKmMEqDpbQNLtssSyaw71fJCSYOmLt1l4XNV93Eul2fOlUwBm872pAgxlfUcMIV8Oo40F5uqVD7-k1LLbsTB5Wp2_p6g-LH5cjNL0FKAjW2MyqMgwJALOXksrzB2To2Z7K38teYJmSh-lDuzXM6mHnX1gcDnKA8WkAsdh8_N-zWx3X8vNfVECECwWngdpQ5MKgpno2N_Ibk-hkOhEIkyyVSRx_-Q7HmgUkhOnKi6NrJEQfXzeeKXLpHZHocyCswwLRi8VNocIjMHQUOytCKot8dQ9WKLLpBqen-WqLj90PuFHwoN1jCGZRZWzI2QMRHPLjTI4KnEThHv0T0M3Lc4Rqv2N9aoKMeIznhHx-35ULq0Or00Wy5GjxDw1kWL_esTFZW_cZbu0IjfeUjCmKJYIDKEW8mjOksR3y0jtrKqHj9q_Yyh8Hg7avQBOH4SZYiKzboHmlCmpdflhRSbSeIwKBRWwBoEpV-6pLJLZz-KLcQs6rooP8RdVH027hmuRbfQT28NYBsuhDLFdxc8cJ2s_6eiX6Rb3guJ67qUiXOpejJoxWagcToYK2GyELsw4d1kfXzyjzz5MaIwS7uPP4E7zXvgdK6PJvo2FUzkZfQChHxkHMrQIQDoJS5wP8FnhI2gEcErJi6cb-s9Wj9mSE0xzIdEGxW1E3P8NAXFlpuVfN1_LymolpKuMa_O0sdsLT4O7Z96MSUkTQTeWt1GUoAdANcBTVxCYjPwjktvkZy8b7dbakywErUC027vb2ZBJxmmZJHTjCbAebMXHzo5YYW9HINxWH22dALigOEG24xwAFecHG-027M6ziodfCa-yTs5MvGsReSLIES-nAQZ33nwNOpYVO7et33RSLYX6VQzGYBTB4s819m6jOPjSVNSeWwlkOBpYA7GVdtafe0aZ4UBqjNhL7JYc-6Xiy3yzNaPm2nEyox6UQXXwYT0eswBqqecKwEZO0T9DBHSPn42C50WbSh6WrPXNMyxEVZVdDm-F2Kt82jWmEemYWAW4Ae6qa_LGZ8QrNunJbd280fBTTgBHagcfluJ2SfDzNf4W5_iiFrFgn6piWKFCtsMIex-sXLVld_6XLNBR05oB7RZlaPHQ2IH9svwU-dRqEh-fKWKEQB3Aa1YA6ZAR28iQt4UW5hVQ-Dy2zQzK4wFGiKg1Pn6h2SBfh6xWUW4FSruTPCCxt4QHonxRSewfEXs-on0sTt61-x_xMhIDsRIRfw_-PCU7nY7Z72vbOCT3EtER7JQ6hUR2eK5upLQGNiZO-4SqdbWm8a8d9P6SFuask9YU8IBaBn45JiDlmf9014IeDCD4l13dG5Tm6HrviToGByLFq6JXh-9V7CsUiYCwl4VABc5TLSUkQkqC-8cU-p1ICsUMiKGIsrHCEOdQWYT1lJzH1S5K4KB0MXwYmPNSnTHYfwrfml3BQbBXPKmfTOKSd1t69U1R8pnYnW2etMFsFSy_9jMCqClJuNIYXwd6E6-Kfg5WjwAZY1qRJtCS-JNKjgoJ6xH6f4yHUZlA0LpR69eD-AXt6fUVLdK2dpdFDYfAZXcBYPTmc4voGPtkwD2I93MWWSXniP-vFH9sJ4AY-ZwBeEjDtTibTsvl0DcSsXAvDEw1aOGVr3dcUnY-pYhP66YLnlvGQXUd2e689zYXB8sxRVEX3TCNNO_QiincfZof7Eqi1URq1I0TE8vOIKPnSU8EymGFFns93N1Ha7FIYLZ-KL5Ttc_H-5bJUiar1j55CsZecOK1rgVmVqrL0saQ0eFqtmYC0r21TH8ekYw-_9EuvhXtR2k2Ar2d_gMP1FZFbKk0VDFO6YfSZeRALPWjffqSrWicRWInoAsX_0PBt7nbof39tE4Qzu19q3zao6HbLEorN57jTtB-vsNSYBykKr6cgs3J9vLyzmDltlesREmaUqpePGHp9qu_kMBPlbvpaFRRbXZsZBNV2HCMs02-i6yFycXEBfu1p3lZm4KntZNb4PsKg9BHeUtb14Kqz77Ohz-4v2mtcOqYHZLasSX8lqjs5Awd9XMJ_zDU6ary19GNN3KdPE2llNHnyEIsuu6CzZju9coMHlPbPuVncNf4W6Rd-idWSuqnh4eop4IaSAJeZhWJcxwhIGlof1ENp_nIm1Uc-Q59DDRwhpkZ4QpljEJdmautK-hojsFMHXYWyqNBd8iP5h8ITGYWHNdgMHJeYLtp26uU7mcPU8bnud_rsG0w1Yx30b5tR6nD7WJZ7jYYpntzyhXVjcjI40Wm8KzwJdoHPVfHOaSwmJ4xh6CWl9S0Nmhz274VK_hAHAvYjTHlgctpx2ba_eP3IL470LX4mMn6EdzaLTusuvd6Y2y710XfPGnHZzahw4XiJejz6uzqnzPyZMNhz3t584oYGz2vWSYlQyVxvtelvdmCpoFyDuVxsTKQ4Vs5lzKcceY94zMGtYn8gfRFMyjFC8259v0WujBMpl8ZYWQAi3Qu5L-sDVVngjyjjrJ94lke_Wss2Xmb4C7Ol1o9Ev_c_fq0uqOGmnrk_-GQFjIdhYfKKVkaZk90rer-zKWyyQHgpT-u0O2Xg44q-N15wr-X2F6rVz46-p-N-iixrY_yexDtl9V8Di80fFuDUdGd3A3nli3TG9G7VLkfVvrSoJQJVPATi53-2lZfQKEsoVsh2kIVTHC2nYKWHtnV7XRABFCHM3XZT7i8ybcGtGXOaX1LVhA5Ndq93fBPT-oUuW2LSuFUfLjTZTxg9P4I4K94BIdhNGDKu_KDoolHGRussTM57osoc-wCJZJBQPU0muEEJi5Wjyrw6R3d3rxbZrgZwvDdwRCgGT27x49NsBO8-HkdwyafG0bzMhGESHZjsDCFlIRasShAeMqTTzorDw9CSRIvK_JIiWEb01gNBiblsRvMrFrQDcJ4FLoUbdikLa9V4bx_wWuZg_jnyF6LvOmY-BDNhQSzSb5uvtGhvA_IB4p_cFDbXtGPIqpmDcs4E9Vi-rucKPEQptlP1FjdywR4tUh55PJZB_EurPJ4_dYPTwjvRIRVFIEJ0PC16CsOCqOhYxfo4ihI00X4hdoCGZ59hfCdbRXZS9sHCxHs9KvUeFeNS_EX5lStoGCyKN7US_feR794IrkyhSZ-31DntV0nXq3MygGyIMDU8T8eMnU23XdmsLghLp3pLLXIfUY__ddVIGOkYvyEi2_kIL_RiSmtOUn1t4IGqVPEboh3KDn_ObL4T4lio2qJh9eqzq-R_zMHypRzu5BhmgWJwOHmSLNmq3BP-IBtdaMdWNxpnYNLxUsIl6w3eww2Gx1hSA4IgM6yCcpXrAh8CWuoWbA7nlOo1Tpnx6_aL90RRCciNPPdYjhVHKbpJFIQz4iFRuPpTDHuJE63Wa63IqZfrtSq5nXX6IBJ06R3Kn_iKutQj9VGD2GQk4e8cNGSFa2ZXpdoSvPL3c8bFjtPn0X8TSzw75-SeB0gQcZ19sDkasV6NN91VOcUmzO3QoxLb1JnDlYFWUrqyMZH3uyxbH73-ynscZuWngBrRUn2nKLeeC8gPEKnICXuzn_KLidxAEuyzKQM7sIkfgPjHv2t25LCDR7yEI6Qmob7ob6AQQTwAIXCJqbRF6fyf10ceWbuuLoGTKsmBzcnJW-OMfj8E5RY_hi7CgN0sBpMyfp7OTo0uZGFD9jLb_WTu5qeFY-OyR77Th8isGWeksNmPgy6FxhTFqXVXM6USu56lS12WkHM4Y-nGjKta_wtDL3jJJuqtqvu94xCNPGWoIH5HaFChezvfqKjCGHj2OFAm2wq9fSbiti0nBcfy60wcr9zt7i7zPMsvMH0R-9Qf2_GTtsWBth-lI2177PGRPofWo0wN0ZMU-s3i59YR1DK5OzdtpN0MaOU9Zjbd71QTwDpSmFlAgVIO88svxQaBKqByvoSrTuaGlvi0sQbaazY3clQv0UFQLpwi8QInZ_rQ8LG5ttQ2str81bw5vmV3vDSh_ruuzriUnLlD_1uFIKmcLn2_-Hdg7vGj3yYAO0FGAd21o9eOxNTSBaHX2PAzmLvXH6YyoITg5md59ZVuQF9KFU7bwSBTAAQRuArXrvFS_WgEll_9a8ktDS7XN8OkKEDI5QEORmLvGx9bx-EbM9lVu8HyhDhlTlKTA3vxEVWGWqcMAAAAAAAAAAAAAAAAAAAAAAAAADhEUFh4k"}],"body":{"actor":{"id":"marketing-agent","spiffe_id":"spiffe://example.trust/agent/marketing-agent","type":"agent","verification_key":"-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEb4+LPY8+aly57n1xy5J63Ae134Cf\nqESKcBd+O+xijqSPZknVO8ZJBNM65/IocBh3v4Kpm2GN2SM6OZ9AfLCHag==\n-----END PUBLIC KEY-----\n"},"attestation":{"method":"dev","spiffe_id":"spiffe://example.trust/agent/marketing-agent","credential_digest":"e891b3baa80c1d1305a553bd40a306d75a904a27129e65567202e3855821ea5b","trust_domain":"example.trust","verified_at":"2027-01-01T11:07:53Z","valid_until":"2027-01-01T11:22:53Z","evidence":"dev-attestor (NOT FOR PRODUCTION)"},"chain_depth":1,"constraints":{"aud":"rp_acme","max_amount":{"currency":"USD","value":"2000.00"},"permissions":[{"action":"ad.credit.purchase","system":"meta-ads"}],"requires_human_approval_above":{"currency":"USD","value":"500.00"}},"expires_at":"2030-01-01T00:00:00Z","id":"dlg_1d3f9fcfdfe24370","issued_at":"2027-01-01T11:07:53Z","issuer":{"id":"oidc|acme-retail|usr_8842","kid":"key_e891b3baa80c1d13"},"parent_delegation_id":"","status_list":{"idx":0,"uri":"https://example.invalid/status"},"subject":{"id":"oidc|acme-retail|usr_8842","type":"human"}},"id":"dlg_1d3f9fcfdfe24370","sha256":"907cd2eb8116ea3a39923bb3e057034463f6ada195d7607b8b7c5df6e2dd1a8d","signature":{"alg":"ES256","kid":"flow_demo_key","value":"MEUCIQDib_1ActgBpEwGxogn0adm0pR3jqoYaR5HXRAKT3RPigIgSh0lAq_VQ4WX9j4teDtZfTEnSRM3trVch1hw23eVXLk"}}},{"label":"Workload attestation","value":{"method":"dev","spiffe_id":"spiffe://example.trust/agent/marketing-agent","credential_digest":"e891b3baa80c1d1305a553bd40a306d75a904a27129e65567202e3855821ea5b","trust_domain":"example.trust","verified_at":"2027-01-01T11:07:53Z","valid_until":"2027-01-01T11:22:53Z","evidence":"dev-attestor (NOT FOR PRODUCTION)"}}]},{"id":"agent","actor":"Agent","node":"agent","title":"The agent receives authority — not secrets","detail":"The agent holds a signed credential and its key id. It cannot obtain the downstream credential; that stays inside the enforcement point.","artifacts":[{"label":"Agent identity","value":{"credential_kid":"flow_demo_key","delegation_digest":"907cd2eb8116ea3a39923bb3e057034463f6ada195d7607b8b7c5df6e2dd1a8d","downstream_credential":"NOT HELD BY AGENT","spiffe_id":"spiffe://example.trust/agent/marketing-agent"}}]},{"id":"envelope","actor":"PEP wrapper","node":"pep","title":"Tool call becomes an action envelope","detail":"The wrapper maps the JSON-RPC tool call into a canonical envelope. Operator-owned fields override anything the agent tried to supply.","artifacts":[{"label":"tools/call","value":{"arguments":{"amount":1000,"currency":"USD"},"method":"tools/call","tool":"purchase_ad_credit"}},{"label":"Canonical envelope","value":{"digest":"8c3d63d5326a336229aa1f5f0d2bedf8c76cba9e03b77906c1141eefd3e2faac","envelope":{"action":"ad.credit.purchase","attributes":{"amount":{"kind":"decimal","unit":"USD-minor","value":"100000"},"aud":"rp_acme","currency":"USD","region":"eu","sensitivity_rank":2,"sensitivity_tier":"confidential"},"nonce":null,"provenance":["trusted"],"resource":{"id":"acme_retail_meta","type":"ad_credit_account"},"stage":"side_effect","system":"meta-ads"}}}]},{"id":"validate","actor":"Validator","node":"validator","title":"The decision is derived locally","detail":"Signature chain, attenuation, audience, revocation status, typed predicates, stage and provenance are checked against a signed policy bundle. No call to our infrastructure.","artifacts":[{"label":"Decision","value":{"envelope_digest":"8c3d63d5326a336229aa1f5f0d2bedf8c76cba9e03b77906c1141eefd3e2faac","outcome":"valid","profile_digest":"NKw5Vxyh81NEI9hKrS65lil1wkJl8S88CaEz933cJzg","reason":"within constraints","receipt_id":"rcp_125445dd3bc36d149a32f6db5b1416b27decde89610da8b0269a2016b3deaccb","trace_id":"f2f3a9f7e60e7e06636c33a97fab35ce"}},{"label":"Status token","value":{"decoded":{"exp":1798802273,"iat":1798801673,"status_count":1,"status_list":{"bits":2,"lst":"eNpiAAwAAAEAAQ"},"sub":"https://example.invalid/status","ttl":300,"version":1},"token":"eyJhbGciOiJFUzI1NiIsImtpZCI6ImZsb3dfZGVtb19rZXkiLCJ0eXAiOiJzdGF0dXNsaXN0K2p3dCJ9.eyJleHAiOjE3OTg4MDIyNzMsImlhdCI6MTc5ODgwMTY3Mywic3RhdHVzX2NvdW50IjoxLCJzdGF0dXNfbGlzdCI6eyJiaXRzIjoyLCJsc3QiOiJlTnBpQUF3QUFBRUFBUSJ9LCJzdWIiOiJodHRwczovL2V4YW1wbGUuaW52YWxpZC9zdGF0dXMiLCJ0dGwiOjMwMCwidmVyc2lvbiI6MX0.MEQCIE3c4YwLZa6QfdWhRJUCQufwwSQ1sEeTkfibxKBQQmZmAiAGmK0Teti1yzsXKv_XKZZLh7nSiIqESMUOqPgUXLFT9g"}},{"label":"Validation Profile","value":{"digest":"NKw5Vxyh81NEI9hKrS65lil1wkJl8S88CaEz933cJzg","document":{"allow_unapproved_side_effect":false,"combining":"deny-overrides","iss":"example-rp","max_chain_length":3,"max_clock_skew":30,"max_pop_window":300,"max_status_age":60,"max_token_lifetime":900,"pq_sign":true,"predicates":["eq","in","max","min","window","sum_max","cosign_above","require_approval"],"require_approval_for_side_effect":false,"require_signed_approvals":true,"require_trusted_provenance":false,"signature_algs":["ES256"],"stage_allowlist":null,"status_values":{"0x02":"suspended"},"type_profile":null}}}]},{"id":"downstream","actor":"Reference tool","node":"downstream","title":"Downstream executes only on allow","detail":"The PEP makes the call with the credential it holds. A denial produces no downstream traffic and still writes a receipt.","artifacts":[{"label":"Downstream result","value":{"credential_location":"PEP wrapper","response":"{\"order_id\":\"mock_order_1\",\"status\":\"accepted\"}","status":"executed","system":"meta-ads (reference mock)"}}]},{"id":"receipt","actor":"Evidence plane","node":"receipt","title":"A signed receipt certificate is minted","detail":"The receipt binds the decision, the envelope digest, the profile digest and the chain head. ES256 and ML-DSA-65 signatures make authorship checkable.","artifacts":[{"label":"Receipt certificate","value":{"additional_signatures":[{"alg":"ML-DSA-65","kid":"dev_pq_key","value":"DP7mZ163UF3zRUVoeDcXZGdS6Sxzqs25QqaPdBT30Epoo79DwM4HyIE8mVQ1vAKBKsi0PLyOY_hi9h-eVedAaOx-4uHboc9Y4O0ep28mJf_Wxq3EXyY6EgPlKJVcyv9r_9gvagwUU-kF9ekLIcRbrhtom1eTftxHy1ztj_T2FRP5u8QVaKhihP1cdVt6TufSVvx1C21oh3JtQIjraoOj_H1fc6JaySaWDb97_bUbZ64frnhL5XnGFVuce8KT6VQ1bwcD_HMtbFtemEMIJKOtRpQrTiR30mmG36MOUMyLZo_pA_9qkPC_Xz7t4ZNownNlFAbbIn2ev2oK73T7kbOs_Ga7pWvGhy7Ej4X_AonV4vXc_VoVi7T4lILH2iGVccwZZ2cFJIr_pHeYyfczP2DOYDmnaE8m_AdGLBhfEdfeKfNFUOepIefc3X1R4hqSEDZmvPrH-s_3h-_NtL-WHytIZjAKOblyAny1RlcvPmgITA8Aj7Hj3kHTFwPWruroepukPq-s1JV9WkPVBLRb6DguD4Bqw37hV2SkHjdkJ0NigoWotbIgbS6zDCv15p9nAr1c6ntC9W-uKZgOYmcp7qTjwpT5cFyTfhShs1I90iY2gRJuWzfFxGbjSVCUlVvEO9Rjc23aYjWhrBRaTEAZiwSGSRQ73L79DGihk8sYFYF7ZhdeAqus98z0k-FCkg3wA0foZiKNe2Fmk84xSLAyEcx9YeBJlFK21GOIO6WDP1xLeVoLhKekyxUlGB2IcMb-48AqKxi0pWEBYBntgqvaVVXIHzyyDWxD4BFV1QW4OQ6ZU-Yh_mm7xM5DxETM7_GPxWlXTDRdpNwEmWfbL97AAC5mfkmcz2fbOpkS92nkgrpnp8OnEzDCxeoWssVVXbr89eQvHdNnUrFlsqE5Kk7_PEuKnsxhoC43S8bnGkYQR8fKX8L9QalPdhxWfuMb7rfC9V0fNImu6VkcQcfOy4861XWiXU93RaLJ-udgl0v0W5q3KX7CSKogFfnB6xYcVhUdD6jqpLE2SmhgCqy-GBBjP3IKf3NGUOKK9u8sFk3sr0carLOKRouISaZVFmG4V_uMErhF2rTkv8ERuGcEsWSDFc2-hRc7uASO58CZRgkYxP-odjgLdeSh3cnw8F71yblBJsvjQ1GRR7_vUv-8B-yZUMBHbUXb16oqp75i3w_Dpm2pG-efZ8koAGY94JxDEheqtp_2I-WsvY7gkIKbgYfM43pkSglj0S7FtCwoeJS7-OVtGeICcV7bZN5FdHPjKAmfz4DnXxpr6WV_T3ydrOJ7hvTXpG6SfEv-2ATAvjDsf9asKaBIkOwUSzz1HqYMXp6llPyOh2kI44bmK8Ld4cM9NLpDYioF1Xoci0u_c1ti2lteFcyb2xLOs5FuB3sOtWIHmm5HBUNTNsOTWtQyNL0PbZQ7yqzzU8ljIRh366E-iiuu_zKgFO402FPhAkvdqdVyp9MJ2s1PA5SxFCy9B1ssQkWU6VF3Wb-EH447qpJuRWVl3GO8e7d0IMIUNZwKoj697NXxnO6sQCIc7s8ZEggkYmmJ_sV_AJ1wxhXQ-eTYY-X2mFV7goRb0051O37jFk2EsOU1IcFytaHTbr4DADNK6AbaKFr8rgxwAq8HV-BTqwutC6iKRC5cMyqsD1bmCmxk77mZrhvUEFaEorhUHuMfvoH8LbcS1M83VP-_lCm9C5cDvMF4SYdny9dfC3favru93H09XzKy56fUtf9IRu72667deMpE8GiuNWjvAzH_7g_kybFou_A2tRGrVS0ClPd74CbmjCfzen_rphV4xV7StgTyzQsAPfGpJlq5R91LtKxI6RIANMZu0QEPtsxAovYSSqZZ0fNoOCWNgG1UGs7Ch5zLjOLxubjkWRlA53S9Ezdx1e1S2TnoX9nMutK2w_vfBe0aFzIpSjLTqoBqrLEXD27eVj26j7vVM6lYnVgnaFMN0jN_QawJXbDrKCDtrS67d4O5uT2Li7iVZF5hqogBoYyVgX21Yf20sAFmyuQnaMwBZxRW_Bq6WbPhoCtHjlwe96dPWIX-Bg-PvvYQUDIZc8cnmWpfIGYBjNMJvWTYYGqj4CRGFxQGM889H5dmCDlHLNW5FPFUAyOgjRXk6D4InT2GKClYQrWWVqwtfDs2sAAdx4nKsGkTw0W5wBQOpnGUN6P9B1yNB7Ap9hhqyjNzPz-5muUOnNy8TEGyXKY6QZ71N9GfY1yN7PRa_-wpnhr-XqYRWF-hn_EjrygyvwkH8_XgarPL9h6_Le-wZCR-99k8s98JnY1_sgs_rg_7oKpY8RFJy4U0bhC7wy6AMuVnEbBpST_c0zkSpL83P-d7r8KKBIydrvGkDveeL6aRQ9JUn49Sgj-tAwyln7s82tPVOvqK4k-xbj_YMLQ7qd8g-u5nBcQH1HbeCiigmq-SyOSnVuPKBX6Y69zrHfRj7nHfjxFjcL2-Ql8V-voWD30e728veBoDUKhwrAVnnaOwYZJwDhUQq9hMplH-0AP_3DwCvmCbyas8zhmtyTcU0zpanendDuFMdbAtboozgKNJcZJVKCrNBNaNcOa6tSHg8Wrthi7m3F3PrGjOHW61g89Id7d1pyzXieua3D1-W5eAADd1av0xfqBzZ2RYJgw8FeNPlpHrMzdv7aVuagjRi2nWnl5mM8eB6cTbszSz3BYgNAOZOKLR3sVKaHsezbUbuRUSt7ZNQMrFAuz8mQY5RiRorfipEvZvLEHzaBpGxS9_Qcld4HqiV5VdaHM7cEj2YCsOZe7NpzIgJzxjYTx84hVLFkosdp8b6NS18AbXHiEZhS-jRxXK6gQif-GBK7Qf75QwmLoMiNM7Djj4YHKKhVIcauhxpcOy5rIyqC2Q0_oC5TvinP0KwyAmhMFWrnO8sHABYgvpy9w0q1jz64_6buCUOy8EgmcHy88_UpVrheVLiZNJlLHo-h-VISYF5TsJEYP_tMlc61Pne7fCCPIDgxDyCj_fXr1WK-uYGY-qy0WQn1Fvds9coTKwPmdN55yUDKXYMkg5GuDwlI0OFn9iQhxvsahPDYArHEdmycpmdsMvwXvPcH6IRzY9FWhceeFngxdDYeqUuKulsuOK2YUgaBVTmjDgcKHOQjB8lhc5wfDrtf6A8bBjNJKEzXy2WiMjc_0DjC_M4jb9S5ENRbq-PktmV3pIswllH4vL_ueCWE3Unhn5Po20Ysx-ikvfqcDBD5GHST-db1tPjsdK3sn-Gde70qh-SAYj5Hgkt8XG5ncOG3eJGUkpizbn3xmSfr0eIWOIUs9ArcMlEDu1-ES1JuTJsSOjUh9X2FjvI4EE2w-xt0KIhtZ0BshARKt8_gmpAUL42KA3ZAA8x_lSNfPavFHtC2F79FTZ3Y-eXHt99eEkxlXRXTimo6JcpAR8jtRSrcLsY0h4GNlkvlQKWR7VrQk4YG202Ml3tZBsDoacugMD-ZpBCKCYi8yOfhMsESmcDkpsDdDSRGj8yt8JKcgJIziefKFyGbXmkxzy37rUoizpWTt5LEVYOU7t9tu7NASxAwlW2q-OsrBxNrFKbVFCAdMdHr2R1ZWFYq8DbNg0C8Y89CPfV_eLssfrFSGUoxif9CWSlNTEmHVXnVVRo_Xa1TkS-_gR50pXdRXkFzFPi1nykDYBKOvnE7hyfPTA8r70u8PEmNzYwwWu27mKr4C9LcZFJ2HAloIh52ddPqPAjoT5iQ5RXi2x-xJFRuE7JFNtVLsBQ960_9ivWV0TWF2houCTi6YqnlEoJerPflZ1frMNwnhj4XOjnga_58uCi6x7CElYoFK0ySxrlVyYb3-4dzCsaUY_6v3qLS1T7jWO1lHykaOapW6xhZTR7foGY70zR6I_dNN4XQh2chc2jaFz8_O7DT5Dzd0jvibgTvvA796rH048m0uaSMYDegJTOI8cP5GcrbpyI9HDTwArUn0rZGfRL4IPJh1WocE-9z-gO3LaLA20WdqASWMTQERYbxmEBwfGFnnrfK0lRcCSvDFyDqOG2dDFCeYVBY24ovpDkfLwXK8DWFhdVz4z6CclBpbm_kZGp1f0UOxwxlmlraS7mAtiy7RNXaGHdE7MJsjpC9lb8gNkU_2jvwNjWTrkb1yS4xY8yQppNofs1BScGW4ahrppHUvgsMeKfp5nDD3lQpu3I56Up7Cvya-Nlb59oVql1FtUheoHSmrgNQsbPVG960Hjtjw7-KIxVwgEw2QGyh2CEm0qogUuJn730ob52VeIXBBD5hK5Im0FlhGLepiL39a_4UNWWO2nFxkHcJRspWarlk4Nj_jh9Ov693_4MujtkV7bcE92u67MGIJMnCHXj3Iu37uXpzYCDlNrgoiV7iEwRJ0eZcjJER4zUl3C6gAMbn6Cm9Tj_AwtO4GIi42v_gAAAAAAAAAAAAAAAAAACAwQFyAp"}],"body":{"action":"ad.credit.purchase","action_type":"observed","actor":{"agent_id":"marketing-agent","attestation_digest":"8cbe74b4c2f905384e6991d3edab86a700a67152ae2f6252ceec9d80f57ec756","credential_kid":"flow_demo_key","spiffe_id":"spiffe://example.trust/agent/marketing-agent"},"decision":{"allow_unapproved_side_effect":false,"approval_digest":"fe1e5e7ac83f1aa1e5e119d883e7ee962a08f26b186c40f4e85f15240fad89c7","approval_ref":"apr_flow","constraints_evaluated":[{"constraint":"status","hop":1,"idx":0,"satisfied":true,"uri":"https://example.invalid/status","value":0},{"constraint":"permission","pair":["ad.credit.purchase","meta-ads"],"satisfied":true},{"aud":"rp_acme","constraint":"aud","satisfied":true},{"bound":"2000.00","constraint":"max","observed":{"kind":"decimal","unit":"USD-minor","value":"100000"},"path":"/attributes/amount","satisfied":true},{"bound":"500.00","constraint":"cosign_above","observed":"1000.00","path":"/attributes/amount","satisfied":false},{"approval_id":"apr_flow","constraint":"approval","reason":"envelope-bound approval","satisfied":true}],"envelope_digest":"8c3d63d5326a336229aa1f5f0d2bedf8c76cba9e03b77906c1141eefd3e2faac","explanation":"outcome=valid reason=allowed: failing constraints: cosign_above","obligations":[{"approval_id":"apr_flow","observed":"1000.00","path":"/attributes/amount","status":"discharged","type":"cosign_above","value":"500.00"}],"outcome":"valid","profile_digest":"NKw5Vxyh81NEI9hKrS65lil1wkJl8S88CaEz933cJzg","reason":"within constraints","reason_code":"allowed","require_approval_for_side_effect":false,"result":"allowed","span_id":"4f383452dcdf7536","trace_id":"f2f3a9f7e60e7e06636c33a97fab35ce","traceparent":"00-f2f3a9f7e60e7e06636c33a97fab35ce-4f383452dcdf7536-01","tracestate":"agentid=d5ac950808cc11f6","verdict":{"decision":"allow","evidence":{"chain_head":"602a1f43ab46310becc216b1cf09c487bfe7e0b44a3b49e5e56ca44183bd186e","policy_digest":"NKw5Vxyh81NEI9hKrS65lil1wkJl8S88CaEz933cJzg","predicate_results_digest":"f4672571df8368d8b4cddb0b3f9b9f981fde313f8121c253add7a334d15bd249"},"explanation":"outcome=valid reason=allowed: failing constraints: cosign_above","obligations":[{"approval_id":"apr_flow","observed":"1000.00","path":"/attributes/amount","status":"discharged","type":"cosign_above","value":"500.00"}],"reason_code":"allowed"}},"delegation_id":"dlg_1d3f9fcfdfe24370","fleet":"marketing","issued_at":"2027-01-01T11:07:53Z","nonce":"","outcome":{"blocked":false,"external_ref":null,"status":"allowed_pending"},"prev_hash":"0000000000000000000000000000000000000000000000000000000000000000","resource":{"actor":"","amount":1000,"attributes":{"amount":{"kind":"decimal","unit":"USD-minor","value":"100000"},"aud":"rp_acme","currency":"USD","region":"eu","sensitivity_rank":2,"sensitivity_tier":"confidential"},"currency":"USD","delegation_id":"","id":"acme_retail_meta","nonce":null,"policy_digest":"","principal_ref":{"digest":"subj_aaaca155518f1cc5","type":"human"},"provenance":["trusted"],"stage":"side_effect","system":"meta-ads","tool_manifest_digest":"","tool_schema_digest":"","type":"ad_credit_account"},"signature_alg":"ES256","system":"meta-ads"},"hash":"125445dd3bc36d149a32f6db5b1416b27decde89610da8b0269a2016b3deaccb","id":"rcp_125445dd3bc36d149a32f6db5b1416b27decde89610da8b0269a2016b3deaccb","primary_signature":{"alg":"ES256","kid":"flow_demo_key","value":"MEYCIQDur_pWDtUybBe2RGWubDme12ySYFXE_i5Nb_9q1_HO-wIhAN3Iuda8JBs-ZzkyN0_R-2XPqA4poIJQImprFkzsSygv"}}},{"label":"Five spans","value":{"kinds":["delegation.issue","validation","obligation","downstream.call","receipt.persisted"],"pii":"pseudonymous by default","receipt_id":"rcp_125445dd3bc36d149a32f6db5b1416b27decde89610da8b0269a2016b3deaccb","trace_id":"f2f3a9f7e60e7e06636c33a97fab35ce"}}]},{"id":"audit","actor":"Auditor","node":"audit","title":"An offline bundle closes the loop","detail":"The bundle carries receipts, profiles, signer keys, status tokens and customer-chosen anchor stamps. Verification never contacts our service.","artifacts":[{"label":"Evidence bundle manifest","value":{"anchor_count":1,"delegation_count":1,"digest":"fe3a00cf618e1f0936c82563cba9f039d5bca299f983f1b7b5ab3a65e969da99","profile_digest":"NKw5Vxyh81NEI9hKrS65lil1wkJl8S88CaEz933cJzg","receipt_count":1,"status_token_count":1}},{"label":"Bucket anchor stamp","value":{"alg":"ES256","flavor":"bucket","gen_time":"2027-01-01T11:07:53Z","head_hash":"125445dd3bc36d149a32f6db5b1416b27decde89610da8b0269a2016b3deaccb","head_seq":0,"signature":"MEYCIQDF7DzsiUT7Cd3WyMBonrotCpWWAwoguSYcRnHGt_-M_gIhAOfFASPe860do8rKLwpIz5rPl5544zU1z_ZHJNM6JBDv","signer_kid":"flow_demo_key","signer_public":"-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEb4+LPY8+aly57n1xy5J63Ae134Cf\nqESKcBd+O+xijqSPZknVO8ZJBNM65/IocBh3v4Kpm2GN2SM6OZ9AfLCHag==\n-----END PUBLIC KEY-----\n"}}]}],"branch":{"title":"The blocked branch","detail":"At validation, the same agent asking for $1,500 with no human co-sign is held. No downstream call happens; an approval request is created for a reviewer.","artifacts":[{"label":"Blocked decision","value":{"obligations":[{"observed":"1500.00","path":"/attributes/amount","status":"required","type":"cosign_above","value":"500.00"}],"outcome":"indeterminate","reason":"/attributes/amount 1500.00 exceeds approval threshold 500.00; no approval supplied","receipt_id":"rcp_4029fb7977109be59051fb42416f62213ac3b68ef50d20bf282205114f28d403"}},{"label":"Approval request","value":{"action":"ad.credit.purchase","amount":null,"approval":null,"approvals":null,"approver_role":"","chain_head":"","created_at":"2027-01-01T11:07:53Z","delegation_id":"dlg_1d3f9fcfdfe24370","dual":false,"effect_summary":"","envelope_digest":"13197d6056319cf87dbe9b9923861aab74e0fb3b7e65e02e47a7af1814ebb4b7","expires_at":"2027-01-01T11:22:53Z","id":"apr_req_00000001","mandate_head":"","nonce":"apr_req_00000001","notes":"","obligation":"cosign_above","reason":"/attributes/amount 1500.00 exceeds approval threshold 500.00; no approval supplied","reason_code":"cosign_above","reason_label":"untrusted","resource":null,"status":"pending","system":"meta-ads","threshold_hit":"","tool_manifest_digest":"","tool_schema_digest":""}}]}}
+<!-- FLOW_ALLOW_DATA_END --></script>
+
+<!-- RUN IT -->
+<section id="run">
+  <div class="wrap">
+    <div class="sec-head"><h2>From cold clone to a verified receipt</h2></div>
+    <p class="lead">Go 1.27. Standard-library core. No cloud account, no SDK. The same commands run in CI on every push.</p>
+    <div class="quickstart-bar mono"><span>bash · quickstart</span><button type="button" class="copy-btn" data-copy-source="quickstart-code" aria-label="Copy quickstart commands">copy</button></div>
+    <pre class="quickstart mono" id="quickstart-code"># developer path: from source (Go 1.27)
+git clone https://github.com/rajat397/agentid-core.git
+cd agentid-core
+go run ./cmd/agentid quickstart --out ./quickstart
+go test ./...
+go run ./cmd/agentid demo
+go run ./cmd/agentid evidence export --demo --out bundle.json
+go run ./cmd/agentid evidence verify --file bundle.json
+go run ./tools/crosstest &gt; cross-artifact.json
+go run ./cmd/agentid verify-signed --artifact cross-artifact.json</pre>
+    <div class="quickstart-bar mono"><span>bash · the cage (Linux)</span><button type="button" class="copy-btn" data-copy-source="cage-code" aria-label="Copy cage command">copy</button></div>
+    <pre class="quickstart mono" id="cage-code">agentid cage run --workspace . --allow-exec /usr/bin/git -- &lt;argv&gt;
+# bind the gate mandate with a cage-spec file (gate_config + mandate_digest + exec_allow / egress):
+agentid cage run --workspace . --cage-spec cage-spec.json -- &lt;argv&gt;</pre>
+    <p class="value-note mono"><code>--cage-spec</code> is the strict operator-side mandate binding (CLI form): the file earlier called a cage-spec JSON carries the gate config, mandate digest and allowlists. Signed-bundle compilation of the cage section is pilot-scope — see <a href="#limits">Limits</a>.</p>
+
+    <div id="download" class="download-block">
+      <h3>Download a signed release.</h3>
+      <p class="lead">Binaries, checksums, a Homebrew formula and a signed container. The installer verifies the Sigstore signature and the checksum before anything lands on disk. Commands below are regenerated on every deploy with the current release tag.</p>
+      <div class="quickstart-bar mono"><span>bash</span><button type="button" class="copy-btn" data-copy-source="download-code" aria-label="Copy download commands">copy</button></div>
+      <pre class="quickstart mono" id="download-code"><!-- DOWNLOAD_CAPTURE_START -->
+export AGENTID_VERSION=dev INSTALL_DIR="$HOME/.agentid/bin"
+curl -fsSL https://raw.githubusercontent.com/rajat397/agentid-core/main/scripts/install.sh -o /tmp/agentid-install.sh
+AGENTID_VERSION="$AGENTID_VERSION" INSTALL_DIR="$INSTALL_DIR" bash /tmp/agentid-install.sh
+# direct binaries, Homebrew and container for the same tag:
+https://github.com/rajat397/agentid-core/releases/tag/dev
+brew install https://github.com/rajat397/agentid-core/releases/download/dev/agentid.rb
+docker pull ghcr.io/rajat397/agentid-core:dev
+<!-- DOWNLOAD_CAPTURE_END --></pre>
+    </div>
+
+    <div id="adapters" class="adapters-block">
+      <h3>One mandate around your agent, in the harness you already use.</h3>
+      <p class="value-note mono">One paste-in gate per harness on routed paths; real credentials stay at the gate, never with the agent.</p>
+      <p class="lead">9 harnesses, 8 adapters. Click one for the exact setup to paste into your project.</p>
+      <div class="adapter-pills" role="tablist" aria-label="Adapter setup">
+        <button type="button" id="adapter-tab-mcp" class="active" data-adapter="mcp" role="tab" aria-selected="true" aria-controls="adapter-panel" tabindex="0">MCP</button>
+        <button type="button" id="adapter-tab-claude" data-adapter="claude" role="tab" aria-selected="false" aria-controls="adapter-panel" tabindex="-1">Claude Code</button>
+        <button type="button" id="adapter-tab-langchain" data-adapter="langchain" role="tab" aria-selected="false" aria-controls="adapter-panel" tabindex="-1">LangChain / LangGraph</button>
+        <button type="button" id="adapter-tab-adk" data-adapter="adk" role="tab" aria-selected="false" aria-controls="adapter-panel" tabindex="-1">Google ADK</button>
+        <button type="button" id="adapter-tab-crewai" data-adapter="crewai" role="tab" aria-selected="false" aria-controls="adapter-panel" tabindex="-1">CrewAI</button>
+        <button type="button" id="adapter-tab-sk" data-adapter="sk" role="tab" aria-selected="false" aria-controls="adapter-panel" tabindex="-1">Semantic Kernel</button>
+        <button type="button" id="adapter-tab-autogen" data-adapter="autogen" role="tab" aria-selected="false" aria-controls="adapter-panel" tabindex="-1">AutoGen</button>
+        <button type="button" id="adapter-tab-openai" data-adapter="openai" role="tab" aria-selected="false" aria-controls="adapter-panel" tabindex="-1">OpenAI Agents SDK</button>
+        <button type="button" id="adapter-tab-n8n" data-adapter="n8n" role="tab" aria-selected="false" aria-controls="adapter-panel" tabindex="-1">n8n</button>
+      </div>
+      <div class="adapter-panel" id="adapter-panel" role="tabpanel" aria-labelledby="adapter-tab-mcp" tabindex="0">
+        <div class="adapter-head"><span class="mono" id="adapter-kicker">SETUP · MCP</span><a id="adapter-doc" href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/mcp-transport-adapter.md">full guide →</a></div>
+        <h3 id="adapter-title">Wrap an MCP stdio server</h3>
+        <p id="adapter-note"></p>
+        <div class="adapter-code-bar"><span class="mono" id="adapter-lang">bash</span><button type="button" class="copy-btn" data-copy-source="adapter-code" aria-label="Copy adapter setup">copy</button></div>
+        <pre class="adapter-code mono" id="adapter-code"></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- WHY NOT HOOKS -->
+<section id="why" class="value-section">
+  <div class="wrap">
+    <div class="sec-head"><h2>Why not just a hook?</h2></div>
+    <p class="lead">Managed hooks can block local commands; they are decision-only and usually leave evidence in local logs.</p>
+    <div class="hooks-table-wrap">
+      <table class="hooks-table">
+        <thead><tr><th scope="col"></th><th scope="col">Managed hook</th><th scope="col">Agentid on routed paths</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Credentials</th><td>Agent/user environment</td><td>Broker-held; agent sees scoped leases</td></tr>
+          <tr><th scope="row">Scope</th><td>One harness</td><td>One signed mandate per agent</td></tr>
+          <tr><th scope="row">Evidence</th><td>Local logs</td><td>Signed, portable, offline-verifiable</td></tr>
+          <tr><th scope="row">Audit</th><td>Vendor-dependent</td><td>Verify without our service</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="value-note">If hooks plus PR review plus your SIEM already meet your needs, hooks may be enough.</p>
+    <div class="value-grid scenario-one">
+      <article class="value-card"><span class="mono">ONE SCENARIO · REFUNDS</span><h3>Money moves inside caps</h3><p>Routine refunds inside the mandate proceed without waking anyone; above the threshold, a bound approval gates the exact envelope, or the gate denies it before anything downstream. The receipt settles the dispute.</p></article>
+    </div>
+  </div>
+</section>
+
+<!-- LIMITS -->
+<section id="limits">
+  <div class="wrap">
+    <div class="sec-head"><h2>Honest limits</h2></div>
+    <p class="lead">The bounds below are part of the claim, not fine print. The full ledger lives in <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md">docs/LIMITATIONS.md</a>.</p>
+    <ul class="limits-list">
+      <li><b>Linux-only cage.</b> The cage (S0–S7) confines on Linux — namespaces, Landlock, seccomp. There is no cage on macOS or Windows today. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md#scope--product">LIMITATIONS.md</a></li>
+      <li><b>Loader residual.</b> The allowlisted dynamic loader can itself invoke readable binaries (<code>ld.so &lt;target&gt;</code>), and allowlisted interpreters can run readable scripts. Operator allowlists are granted knowingly. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md">LIMITATIONS.md</a></li>
+      <li><b>Denylist-first seccomp (interim).</b> In-cage seccomp is denylist-first; allowlist-first seccomp is deferred (S8). <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md">LIMITATIONS.md</a></li>
+      <li><b>Kernel-silent denials unreceipted.</b> Phase-1 receipts cover gate-observed decisions; denials issued by the kernel itself produce no receipt. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md">LIMITATIONS.md</a></li>
+      <li><b>Only gated paths are covered.</b> Unwired paths stay uncovered. The cage confines the process you launch with <code>cage run</code>; it does not retroactively wrap tools outside it. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md#scope--product">LIMITATIONS.md</a></li>
+      <li><b>At-most-once, not exactly-once.</b> A second call carrying the same approval never reaches downstream, and a crash in the consumption window can leave zero executions — never a false success. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md#f2-approval-replay--narrow-durable-replay-marker-not-exactly-once">LIMITATIONS.md</a></li>
+      <li><b>Signer outage receipts unsigned.</b> When the signer is down, receipts land unsigned and labelled as such — never silently upgraded. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md">LIMITATIONS.md</a></li>
+      <li><b>Python verifier PQ leg pending.</b> The stdlib Python second verifier reproduces the ES256 legs; the ML-DSA-65 leg reports pending (exit 3) and is never counted as verified. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md">LIMITATIONS.md</a></li>
+      <li><b>Tier checks inert by default.</b> Data-class (sensitivity-tier) checks bite only when the mandate declares data classes. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md">LIMITATIONS.md</a></li>
+      <li><b>No bundled external timestamp root.</b> Anchors verify against keys you pin; a real external TSA and CA are the operator's provisioning step, not shipped proof. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md#s2-04-signed-schema-migration">LIMITATIONS.md</a></li>
+      <li><b>Frozen-local cage proof.</b> The capture in §3 is from this host, rerun-verified locally. The CI cage binding is synthetic/local; the ephemeral-runner proof is owed at pilot. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md#scope--product">LIMITATIONS.md</a></li>
+      <li><b>Uncertified early access.</b> Tamper-evident evidence, rather than tamper-proof storage; verification needs no hosted service and invents no customers. <a href="https://github.com/rajat397/agentid-core/blob/main/docs/LIMITATIONS.md#scope--product">LIMITATIONS.md</a></li>
+    </ul>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section id="faq" class="value-section">
+  <div class="wrap">
+    <div class="sec-head"><h2>The questions every technical reviewer asks.</h2></div>
+    <div class="value-grid faq-grid">
+      <article class="value-card">
+        <span class="mono">HOOKS ALREADY GATE</span>
+        <h3>Why not just hooks?</h3>
+        <p>Hooks block local commands and are decision-only for mapped tools, with evidence in local logs. On routed paths agentid additionally brokers credentials outside the agent and signs portable offline evidence — the full comparison is in <a href="#why">§6 Why not hooks</a>. If hooks plus PR review plus SIEM already suffice, hooks may be enough.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">APPROVER FATIGUE</span>
+        <h3>Won't humans rubber-stamp?</h3>
+        <p>Routine work auto-proceeds inside the mandate. Humans are paged only at thresholds, with full context, and approve the exact envelope digest — provability is what lets you raise auto limits safely.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">AT-MOST-ONCE · CRASH</span>
+        <h3>What if it crashes mid-call?</h3>
+        <p>A crash mid-call never becomes a false success: startup recovery reconciles budget holds and lands other orphans as <code>not_executed</code> or <code>unknown</code>. At-most-once, not exactly-once: a repeat call with the same approval never reaches downstream — across restarts and same-host replicas sharing durable stores — and a crash in the consumption window can leave zero executions.</p>
+      </article>
+      <article class="value-card">
+        <span class="mono">SOC 2 · DESIGN TARGET</span>
+        <h3>Is this an audit requirement?</h3>
+        <p>No auditor asks for "agentid receipts" by name. CC8.1/CC7.2 expect traceable authorized-change evidence; our receipts map to it. A receipt alone satisfies nothing — it must come from the enforcement point, before execution.</p>
+      </article>
+    </div>
+    <div class="thesis-links">
+      <a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/standards-matrix.md">Claim → source → code →</a>
+      <a href="https://github.com/rajat397/agentid-core/blob/main/docs/security/threat-model.md">Threat model →</a>
+      <a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture and scope →</a>
+    </div>
+  </div>
+</section>
+
+<footer class="site-footer">
+  <div class="wrap footer-grid">
+    <div><a class="logo" href="#top">agent<em>id</em></a><p>Stop the agent action you never approved. Prove everything you did.</p><span>Apache-2.0 core · commercial operator layer by contact.</span></div>
+    <div><b>Docs</b><a href="https://github.com/rajat397/agentid-core#readme">README</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">Evidence bundle</a></div>
+    <div><b>Project</b><a href="https://github.com/rajat397/agentid-core">Source</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md">Verification API</a><a href="https://github.com/rajat397/agentid-core/blob/main/LICENSE">License</a></div>
+  </div>
+<p class="mono" style="opacity:.7">v1 · page frozen; walkthrough media is served from the current version.</p>
+</footer>
+</body>
+</html>

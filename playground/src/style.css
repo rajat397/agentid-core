@@ -6,6 +6,7 @@
   --line-2: #2B3648;
   --ink: #E6EDF3;
   --dim: #8B94A3;
+  --muted: #9DAFB6;
   --dim-2: #7E8896;
   --accent: #2DD4BF;
   --accent-dim: rgba(45,212,191,.12);
@@ -663,3 +664,22 @@ input, textarea { caret-color: var(--accent); }
 .limits-list li b { color: var(--ink); }
 .limits-list li a { font-family: "JetBrains Mono", monospace; font-size: .75rem; white-space: nowrap; }
 .faq-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* ── v2 (approved synthesis): receipt pane, why cards, limits grid, versions ── */
+.hero-install { margin-top: 1.4rem; }
+.hero-install .quickstart { white-space: pre-wrap; overflow-wrap: anywhere; }
+.hero-microcopy { margin-top: .7rem; color: var(--dim); font-size: .78rem; line-height: 1.6; }
+.receipt-pane { border: 1px solid var(--line-2); border-left: 4px solid var(--amber); background: var(--panel); padding: 1.25rem 1.4rem; display: grid; gap: .8rem; align-content: start; }
+.receipt-k { color: var(--amber); font-size: .75rem; letter-spacing: .16em; }
+.receipt-reason { color: var(--ink); font-size: .95rem; line-height: 1.6; overflow-wrap: anywhere; }
+.receipt-meta { color: var(--dim); font-size: .78rem; }
+.receipt-link a { color: var(--accent); font-size: .85rem; }
+.why-grid .value-card p { margin-top: .6rem; }
+.why-grid .value-card b { color: var(--ink); }
+.loop-strip { margin-top: 1rem; color: var(--accent); font-size: .85rem; }
+.cage-svg-wrap { margin-top: 1.4rem; border: 1px solid var(--line); background: var(--panel); padding: 1rem; }
+.install-capture-block { margin-top: 2.5rem; }
+.install-capture { max-height: 360px; overflow: auto; white-space: pre; font-size: .75rem; line-height: 1.55; }
+.limits-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 2rem; }
+@media (max-width: 980px) { .limits-grid { grid-template-columns: 1fr; } }
+@media (min-width: 981px) { .footer-grid { grid-template-columns: 1.4fr repeat(3, 1fr); } }

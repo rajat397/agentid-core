@@ -30,15 +30,43 @@ fi
 "$GO_BIN" run ./tools/crosstest > "$TMP/cross.json" 2>/dev/null
 pq_html="$("$GO_BIN" run ./cmd/agentid verify-signed --artifact "$TMP/cross.json" 2>/dev/null | escape)"
 flow_allow="$("$GO_BIN" run ./cmd/agentid flow-demo --mode allow 2>/dev/null)"
-tag="$(git describe --tags --abbrev=0 2>/dev/null || echo dev)"
+tag="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+if [ -z "$tag" ] || [ "$tag" = "dev" ]; then
+  echo "sync-playground-captures: no release tag found (git describe failed); refusing to emit dev URLs" >&2
+  exit 1
+fi
+# Pinned DOWNLOAD forms (v2): primary Homebrew, secondary signed installer,
+# tertiary container — all for the same release tag, never hand-typed.
 download_html="$(printf '%s\n' \
-  "export AGENTID_VERSION=${tag} INSTALL_DIR=\"\$HOME/.agentid/bin\"" \
-  'curl -fsSL https://raw.githubusercontent.com/rajat397/agentid-core/main/scripts/install.sh -o /tmp/agentid-install.sh' \
-  'AGENTID_VERSION="$AGENTID_VERSION" INSTALL_DIR="$INSTALL_DIR" bash /tmp/agentid-install.sh' \
-  '# direct binaries, Homebrew and container for the same tag:' \
-  "https://github.com/rajat397/agentid-core/releases/tag/${tag}" \
+  '# Homebrew (checksum-verified formula):' \
   "brew install https://github.com/rajat397/agentid-core/releases/download/${tag}/agentid.rb" \
-  "docker pull ghcr.io/rajat397/agentid-core:${tag}" | escape)"
+  'agentid quickstart --out ./quickstart' \
+  '# Signed installer (needs cosign; verifies Sigstore signature + checksum):' \
+  "AGENTID_VERSION=${tag} bash <(curl -fsSL https://github.com/rajat397/agentid-core/releases/download/${tag}/install.sh)" \
+  'export PATH="$HOME/.agentid/bin:$PATH"' \
+  'agentid quickstart --out ./quickstart' \
+  '# Container for the same tag:' \
+  "docker pull ghcr.io/rajat397/agentid-core:${tag}" \
+  "https://github.com/rajat397/agentid-core/releases/tag/${tag}" | escape)"
+# Hero shows the primary lines only; substituted between HERO_INSTALL markers
+# below (tools/capturesync stays untouched and knows only DOWNLOAD_CAPTURE).
+hero_html="$(printf '%s\n' \
+  "brew install https://github.com/rajat397/agentid-core/releases/download/${tag}/agentid.rb" \
+  'agentid quickstart --out ./quickstart' | escape)"
+printf '%s' "$hero_html" > "$TMP/hero.html"
 
 "$GO_BIN" run ./tools/capturesync "$OUT" "$demo_html" "$evidence_html" "$pq_html" "$flow_allow" "$download_html"
+
+python3 - "$OUT" "$TMP/hero.html" <<'PY'
+import re, sys
+path, hero_path = sys.argv[1], sys.argv[2]
+body = open(hero_path).read().rstrip("\n")
+s = open(path).read()
+pat = re.compile(r"(?s)(<!-- HERO_INSTALL_START -->).*?(<!-- HERO_INSTALL_END -->)")
+if not pat.search(s):
+    sys.exit(f"HERO_INSTALL markers not found in {path}")
+s2 = pat.sub(lambda m: m.group(1) + "\n" + body + "\n" + m.group(2), s, count=1)
+open(path, "w").write(s2)
+print("hero install synced into", path)
+PY
 

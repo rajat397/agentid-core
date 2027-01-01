@@ -834,3 +834,5 @@ Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+
 - Glama demo verification (2027-01-01): in-container `quickstart` exits 0 (offline VERIFIED, 149ms); demo delegations minted --minutes 1440 (24h cap) at image build; mock downstream answers tools/call with an echo fixture. No limitation changes.
 
 - Mock header comment refreshed to include tools/call (2027-01-01). No behavior change.
+
+- Landing page v2 (2027-01-01): playground captures for the cage and the direct-binary install path are frozen local captures (Linux 6.8.0-163-generic, 2027-01-01, tag v0.5.0), labelled with trimmed lines and per-run-varying ids; demo/evidence/PQ/download/hero-install captures are regenerated from the Go CLI on deploy, and the hero receipt id is abbreviated so the static pane cannot go stale. The ephemeral-runner CI proof for the cage is still owed at pilot. No capability or limitation changes from this page update; the v1 snapshot under `playground/public/versions/v1/` is a frozen Pages artifact, not a regenerated capture.
