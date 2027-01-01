@@ -434,3 +434,31 @@ taxonomy stamps). Sections S1–S7 (`#top #envelope #proof #fence
   by the film (it displays the same 2027-01-01 run); only the media
   rendering supersedes the toy replay. Stepped-frame fallback and
   transcript unchanged.
+- VC-review rebuild (founder approved 2027-01-02; hero stack replaced,
+  order changed, broker frame, money illustrative): section order is
+  now S1 hero → S2 proof/break-it → S3 envelope → S4 why-now → S5 fence
+  → S6 scoreboard → S7 partner (`#top #proof #envelope #why-now
+  #fence #scoreboard #partner` ids unchanged; sec-num chips renumbered
+  01–06, hero unnumbered; header nav and footer Product column
+  reordered to match). Hero: eyebrow removed; H1 replaced with the
+  signed-mandate denial line; sub replaced with the per-call
+  checked-against-the-mandate line (meta/og/twitter descriptions
+  follow the new sub); two mono proof chips under the sub (arXiv
+  96.5%/12,693/10.4s, Dec 2026, linking to `#why-now`; Apiiro 1,122 of
+  104,185, collected Nov 2026); primary `btn` "Verify the sample
+  receipt" → `#proof` plus text link "Run the quickstart instead" →
+  `../#try` (old ghost pair removed); category line reframed as the
+  authority broker between agents and systems. Film, proof rows,
+  verify strip, captions and synthetic labels unchanged. Break-it:
+  frame-2 `git_add` gated-by-mandate caption appended; latency line
+  moved under the proves/does-not-prove table (verbatim); illustrative
+  money card added after the frames (chip "ILLUSTRATIVE — not a
+  recorded run", USD amounts only, no receipt ids, recorded
+  refund-action demo not yet shipped). Envelope subhead compressed,
+  composite honesty moved to a footnote under the card. Fence gains a
+  relevance-gate line under its dek. Scoreboard is earned-first
+  (witnessed denies, latency, cage) followed by a "None yet — the
+  pilot earns these" group row over the unchanged none-yet rows.
+  Partner gains the what-happens-next line under the Discussions
+  guidance. This bullet supersedes the hero-amendment bullet above
+  for hero copy and section order.
