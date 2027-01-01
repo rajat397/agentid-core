@@ -2196,6 +2196,8 @@ func cmdQuickstart(args []string, stdout, stderr io.Writer) int {
 		record.Method, record.Environment, record.ElapsedToFirstDenied.Truncate(time.Millisecond), record.FirstDeniedReceiptID)
 	fmt.Fprintf(stdout, "blocked calls: %d\n", result.BlockedCalls)
 	fmt.Fprintf(stdout, "downstream executed: %d call(s)\n", result.DownstreamCallsAllowed)
+	fmt.Fprintf(stdout, "downstream_calls_denied=%d\n", result.DownstreamCallsDenied)
+	fmt.Fprintf(stdout, "downstream_calls_allowed=%d\n", result.DownstreamCallsAllowed)
 	fmt.Fprintf(stdout, "bundle: %s\n", result.BundlePath)
 	fmt.Fprintln(stdout, "verify: offline VERIFIED")
 	fmt.Fprintf(stdout, "elapsed: %s\n", result.Elapsed.Truncate(time.Millisecond))

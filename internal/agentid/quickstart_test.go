@@ -69,7 +69,7 @@ func TestCLIQuickstartUsesRealPath(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("quickstart exit %d: %s %s", code, out, errOut)
 	}
-	for _, want := range []string{"first receipt", "blocked calls", "downstream executed", "offline VERIFIED"} {
+	for _, want := range []string{"first receipt", "blocked calls", "downstream executed", "downstream_calls_denied=0", "downstream_calls_allowed=1", "offline VERIFIED"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in quickstart output: %s", want, out)
 		}
