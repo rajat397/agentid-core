@@ -35,6 +35,10 @@ printf '%s' "$hero_html" > "$TMP/hero.html"
 cat > "$TMP/installer.raw" <<EOF
 AGENTID_VERSION=${tag} bash <(curl -fsSL https://github.com/rajat397/agentid-core/releases/download/${tag}/install.sh)
 export PATH="\$HOME/.agentid/bin:\$PATH"
+# Manual verify (the installer above already does this internally; lines below
+# are self-contained for readers who want to check the manifest themselves):
+curl -fsSLO https://github.com/rajat397/agentid-core/releases/download/${tag}/SHA256SUMS
+curl -fsSLO https://github.com/rajat397/agentid-core/releases/download/${tag}/SHA256SUMS.sigstore.json
 cosign verify-blob \\
   --bundle SHA256SUMS.sigstore.json \\
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \\

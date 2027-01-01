@@ -78,7 +78,7 @@ agentid quickstart --out ./quickstart
       <p class="receipt-reason mono">ad.credit.purchase · meta-ads</p>
       <p class="receipt-meta mono">verdict: denied before downstream</p>
       <p class="receipt-meta mono">downstream_calls_denied=0</p>
-      <p class="receipt-meta mono">receipt rcp_bfeb8a0d0fe79f017b0addd9b7316da0751b7ead051117814179b5fb5236b16e</p>
+      <p class="receipt-meta mono">receipt rcp_fa451c120f3e7efd02ecfc6bf958cf07e79d2980c0a4229a1a4e1df4d25beb0a</p>
       <p class="receipt-meta mono">$4,500 over-mandate · bound $2,000</p>
       <p class="receipt-link"><a href="#proof">the deny step from the quickstart below</a></p>
     </div>
@@ -249,16 +249,16 @@ agentid quickstart --out ./quickstart
       <pre class="quickstart mono" id="qs-cmd">agentid quickstart --out ./quickstart</pre>
       <pre class="mini-term" id="quickstart-capture"><!-- QUICKSTART_CAPTURE_START -->
 Regenerated at build · tag v0.5.1 · 2027-01-01 · source: agentid quickstart — rerun to reproduce; receipt ids and timings vary per run
-first receipt: rcp_bfeb8a0d0fe79f017b0addd9b7316da0751b7ead051117814179b5fb5236b16e
-first denied receipt: rcp_bfeb8a0d0fe79f017b0addd9b7316da0751b7ead051117814179b5fb5236b16e
-activation: method=agentid quickstart environment=in-process quickstart (loopback httptest downstream) time_to_first_denied=6ms denied_receipt=rcp_bfeb8a0d0fe79f017b0addd9b7316da0751b7ead051117814179b5fb5236b16e
+first receipt: rcp_fa451c120f3e7efd02ecfc6bf958cf07e79d2980c0a4229a1a4e1df4d25beb0a
+first denied receipt: rcp_fa451c120f3e7efd02ecfc6bf958cf07e79d2980c0a4229a1a4e1df4d25beb0a
+activation: method=agentid quickstart environment=in-process quickstart (loopback httptest downstream) time_to_first_denied=6ms denied_receipt=rcp_fa451c120f3e7efd02ecfc6bf958cf07e79d2980c0a4229a1a4e1df4d25beb0a
 blocked calls: 1
 downstream executed: 1 call(s)
 downstream_calls_denied=0
 downstream_calls_allowed=1
 bundle: quickstart/quickstart-bundle.json
 verify: offline VERIFIED
-elapsed: 15ms
+elapsed: 18ms
 <!-- QUICKSTART_CAPTURE_END --></pre>
       <p class="value-note mono">$4,500 over-mandate call denied; downstream_calls_denied=0 (printed token, scoped to denied call; allowed call executes once — downstream_calls_allowed=1 also printed).</p>
     </div>
@@ -329,6 +329,10 @@ agentid quickstart --out ./quickstart
       <pre class="quickstart mono" id="installer-code"><!-- INSTALLER_CAPTURE_START -->
 AGENTID_VERSION=v0.5.1 bash &lt;(curl -fsSL https://github.com/rajat397/agentid-core/releases/download/v0.5.1/install.sh)
 export PATH="$HOME/.agentid/bin:$PATH"
+# Manual verify (the installer above already does this internally; lines below
+# are self-contained for readers who want to check the manifest themselves):
+curl -fsSLO https://github.com/rajat397/agentid-core/releases/download/v0.5.1/SHA256SUMS
+curl -fsSLO https://github.com/rajat397/agentid-core/releases/download/v0.5.1/SHA256SUMS.sigstore.json
 cosign verify-blob \
   --bundle SHA256SUMS.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
