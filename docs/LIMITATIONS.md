@@ -488,6 +488,21 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   scope). Numbered labels and nav tracking kept with recorded reasons;
   em-dash density in frozen copy flag-only. No claim, capability, or
   copy change.
+- Polish pass #4 2027-01-01 (playground only; unpublished pending parent
+  review): type+spacing rhythm — label tracking unified at .02em (nav
+  .1em→.02em, receipt stamp .16em→.02em, cage pills .04em→.02em; measured
+  nav block 414px→381px at 1440px) and section pad 88px→96px via the
+  --section-pad token; Floor bundle: :focus-visible extended to
+  summary/cage-wrap/table-wrap (Tab probe before: 1px UA outline
+  rgb(16,16,16) on --bg, invisible; after: 2px --accent solid) and
+  overflow-x clip on html+body (no page h-scroll before/after, hero rects
+  unchanged). Detector 0 failures/7 advisories unchanged (detector exempts
+  short uppercase labels; alignment is against the mined Anthropic/Linear/
+  Vercel bars recorded in `playground/DESIGN.md`). Hero words (129), h2
+  36px envelope, brew `.rb` tail and 981–999px wrap remain logged
+  residuals in `playground/DESIGN.md`; em-dash density frozen-copy
+  flag-only. index.html byte-unchanged. No claim, capability, or copy
+  change.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

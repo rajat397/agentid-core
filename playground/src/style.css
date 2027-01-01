@@ -20,7 +20,7 @@
 /* Initial fragment navigation (a shared #video link) must land exactly; smooth
    scrolling is only for in-page navigation after the reader starts interacting,
    where a late layout shift cannot strand the target off-screen. */
-html { scroll-behavior: auto; }
+html { scroll-behavior: auto; overflow-x: clip; }
 @media (prefers-reduced-motion: no-preference) {
   html:focus-within { scroll-behavior: smooth; }
 }
@@ -30,7 +30,7 @@ body {
   font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; }
 a { color: var(--accent); text-decoration: none; }
@@ -79,7 +79,7 @@ a.btn { text-decoration: none; }
 
 .hero-diagram { display: grid; place-items: center; }
 /* sections common */
-section { position: relative; padding: 5.5rem 0; border-top: 1px solid var(--line); scroll-margin-top: 4.5rem; }
+section { position: relative; padding: var(--section-pad) 0; border-top: 1px solid var(--line); scroll-margin-top: 4.5rem; }
 .sec-head { display: flex; align-items: baseline; gap: 1.2rem; margin-bottom: 1.6rem; }
 .sec-num { font-family: monospace; color: var(--accent); font-size: .82rem; }
 h2 { font-size: clamp(1.7rem, 3vw, 2.4rem); letter-spacing: -0.025em; font-weight: 620; }
@@ -138,6 +138,7 @@ footer { border-top: 1px solid var(--line); padding: 2.2rem 0 3rem; }
 
 /* ── section cards, quickstart and focus ── */
 a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+summary:focus-visible, [tabindex]:focus-visible, .hooks-table-wrap:focus-visible, .mini-term:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .map-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 2rem; }
 .map-card { border: 1px solid var(--line); border-radius: 12px; padding: 1.35rem 1.4rem 1.2rem; background: linear-gradient(160deg, var(--panel-2), var(--panel)); transition: border-color .2s, transform .2s; }
@@ -285,7 +286,7 @@ body.has-3d .journey-2d .sequence { max-height: 300px; overflow: auto; }
 .stat-val { font-family: "JetBrains Mono", monospace; font-size: 1.7rem; font-weight: 600; color: var(--ink); letter-spacing: -.04em; }
 .stat-desc { color: var(--dim); font-size: .78rem; }
 .cap-top { margin-bottom: .3rem; }
-.cap-pill { display: inline-block; font-family: "JetBrains Mono", monospace; font-size: .75rem; letter-spacing: .04em; padding: .2rem .5rem; border-radius: 999px; border: 1px solid var(--line-2); color: var(--dim); }
+.cap-pill { display: inline-block; font-family: "JetBrains Mono", monospace; font-size: .75rem; letter-spacing: .02em; padding: .2rem .5rem; border-radius: 999px; border: 1px solid var(--line-2); color: var(--dim); }
 .cap-pill.blue { color: var(--blue); border-color: rgba(96,165,250,.5); }
 .cap-pill.amber { color: var(--amber); border-color: rgba(251,191,36,.5); }
 .cap-pill.pink { color: #E77CB2; border-color: rgba(231,124,178,.5); }
@@ -406,7 +407,7 @@ body {
 header.scrolled { background: rgba(18, 26, 31, 0.94); backdrop-filter: none; border-color: var(--line-2); }
 .hbar { border-bottom: 1px solid var(--line-2); }
 .logo { font-weight: 700; letter-spacing: -0.04em; }
-nav { font-family: "JetBrains Mono", monospace; font-size: .85rem; text-transform: uppercase; letter-spacing: 0.1em; }
+nav { font-family: "JetBrains Mono", monospace; font-size: .85rem; text-transform: uppercase; letter-spacing: 0.02em; }
 .gh-btn { border-radius: 0; border-color: var(--line-2); font-size: 0.7rem; }
 
 .hero-split { padding-top: 7.5rem; padding-bottom: 3.5rem; gap: 2.5rem; }
@@ -540,7 +541,7 @@ section { border-top-color: var(--line-2); }
 
 /* ── craft pass: hierarchy, rhythm, one restrained incident moment ── */
 :root {
-  --section-pad: 5.5rem;
+  --section-pad: 6rem;
   --pad-wide: 6.5rem;
   --heading-rule: 28px;
 }
@@ -671,7 +672,7 @@ input, textarea { caret-color: var(--accent); }
 .hero-install .quickstart { white-space: pre-wrap; overflow-wrap: anywhere; }
 .hero-microcopy { margin-top: .7rem; color: var(--dim); font-size: .78rem; line-height: 1.6; }
 .receipt-pane { border: 1px solid var(--line-2); border-left: 4px solid var(--amber); background: var(--panel); padding: 1.25rem 1rem; display: grid; gap: .8rem; align-content: start; }
-.receipt-k { color: var(--amber); font-size: .75rem; letter-spacing: .16em; }
+.receipt-k { color: var(--amber); font-size: .75rem; letter-spacing: .02em; }
 .receipt-reason { color: var(--ink); font-size: .95rem; line-height: 1.6; overflow-wrap: anywhere; }
 .receipt-meta { color: var(--dim); font-size: .78rem; }
 .receipt-link a { color: var(--accent); font-size: .85rem; }

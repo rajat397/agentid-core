@@ -38,24 +38,28 @@ Measured contrast (WCAG ratio, computed from hex): `--dim`/`--muted`
 - `h2`: `clamp(1.75rem, 2.5vw, 2.35rem)`, lh 1.16, ls −0.03em, 650, balance.
 - `.lead` 1rem/1.7 `--dim`; `.sub` 1.05rem/1.65; section numbers `.sec-num`
   boxed 2rem `--line-2` squares in accent mono .75rem (12px, pass #2).
-- Taxonomy labels are mono uppercase tracked (`.receipt-k` .16em amber;
-  `.cap-pill` .04em tracking, renders as-written case, pass #2) — see nav
-  decision below.
+- Taxonomy labels are mono uppercase at one tracking value `.02em`
+  (`.receipt-k` amber stamp, nav links; `.cap-pill` renders as-written
+  case; pass #4 — see ledger) — case kept, tracking normalized.
 - Per-section padding overrides exist (style.css section rules); check there
-  before assuming the 5.5rem default. Proof-section command blocks:
+  before assuming the `var(--section-pad)` default (6rem = 96px, pass #4).
+  Proof-section command blocks:
   `#qs-cmd`, `#qs-verify-cmd`, `#rerun-cmd` (index.html proof beats).
 
 ## Layout / spacing
 
 - `.wrap` / header / hero: max-width **1160px**, side padding **1.5rem**.
-- `section`: padding **5.5rem 0**, `scroll-margin-top: 4.5rem` (fixed header).
+- `section`: padding **6rem 0** (`var(--section-pad)`, 96px, pass #4),
+  `scroll-margin-top: 4.5rem` (fixed header).
 - Hero split: `grid-template-columns: minmax(0,1fr) minmax(480px,1.05fr)`,
   gap 2.5rem, padding-top 8rem; single column ≤980px. Clamp-band minimums
   (pass #3): `minmax(520px,1.05fr)` at 1000–1049.99px and
   `minmax(548px,1.05fr)` at 1050–1180px keep the receipt id's wrap clean
   in the two-column band (see pass #3 ledger below).
 - Breakpoints: **980px** (nav→Menu details, grids→1col), **560px** (phone rules).
-- Focus: `:focus-visible` 2px `--accent` outline, offset 3px (all interactive).
+- Focus: `:focus-visible` 2px `--accent` outline, offset 3px (all
+  interactive, incl. summary/[tabindex]/scroll wraps, pass #4);
+  `overflow-x: clip` on html+body (pass #4).
 - Reduced motion: global `@media (prefers-reduced-motion: reduce)` collapses
   animation/transition durations — new motion must ship a static path.
 
@@ -133,7 +137,7 @@ Measured contrast (WCAG ratio, computed from hex): `--dim`/`--muted`
   `overflow-wrap: break-word` was trialled for segment-preferred breaks and
   measured byte-identical breaks in Chrome (fill-breaks incl. a `.rb` tail
   at 390 remain) — `anywhere` kept per brief; `.rb` tail is logged P3 debt.
-- **Nav tracked caps (Reflex — kept with reason):** `nav { letter-spacing:
+- **Nav tracked caps (Reflex — kept with reason; SUPERSEDED by pass #4: tracking normalized to .02em, see pass #4 ledger):** `nav { letter-spacing:
   .1em; uppercase; JetBrains Mono .85rem }` stays. Rationale: primary nav
   items are short taxonomy labels (Why/Mechanism/Cage/Proof/Limits/Try) in
   the same mono-caps label voice as `.receipt-k`/`.cap-pill`/`.sec-num`
@@ -255,3 +259,62 @@ Measured contrast (WCAG ratio, computed from hex): `--dim`/`--muted`
   `npm test --prefix playground` 17/17, typecheck clean,
   `check-claims.sh` green after rewording the new CSS comment (R6
   flags the word in its header).
+
+## Recorded decisions (Polish Pass #4, 2027-01-01)
+
+- **Dimension chosen: global type + spacing rhythm** (one-dimension rule),
+  plus a Floor bundle fixed first per gates (below). Why, by evidence:
+  DOM probes (playwright, real Tab focus) + mined brand bars. Label
+  tracking measured 3–16x the lab bar: nav .1em (1.36px at 13.6px),
+  receipt stamp .16em (1.92px at 12px), cage pills .04em (0.48px) —
+  against Anthropic label-mono +0.13px at 13px, Linear eyebrow +0.4px
+  at 13px, Vercel caption-mono 0 (sources/awesome-design-md/design-md/
+  {anthropic,linear.app,vercel}/DESIGN.md; bar only, tokens not copied),
+  and hallmark gate 67 (fails past .03em at <=15px). Section pad
+  measured 88px against the 96px section token in two of three bars
+  (Vercel band 64–96px). Rejected dimensions, measured: hero — at
+  1280x800 headline/lede/install/pane all fit (verify-link bottom
+  779px < 800), clamp band holds (receipt 1 line at 1100px), only
+  borderlines remain (next section at y941 vs 900 window; column
+  centres 61.5px vs 60px guide) — recorded P2, no padding churn;
+  motion — copy feedback probed working (`copied ✓` + live region,
+  reverts at 1200ms); media — cage diagram labels render clean.
+- **Floor bundle (style.css only):** focus — Tab probe showed the
+  mobile Menu summary, cage diagram wrap and hooks-table wrap falling
+  back to a 1px UA outline in rgb(16,16,16) on --bg (invisible); the
+  :focus-visible rule covered a/button/input only. Added a second
+  rule for summary/[tabindex]/.hooks-table-wrap with the same 2px
+  --accent outline (split form keeps the substring pinned by
+  scripts/check-ux-regressions.sh verbatim; script untouched).
+  Overflow — html/body now `overflow-x: clip` (was visible/hidden);
+  probe: no page h-scroll at any width before or after, hero rects
+  identical. Contrast for touched classes recomputed from hex:
+  nav --dim on --bg 7.74:1, stamp --amber on --panel 8.38:1, pills
+  --dim on --bg 7.74:1, focus ring --accent on --bg 9.43:1.
+- **Label tracking token (type):** nav, .receipt-k and .cap-pill
+  letter-spacing -> .02em (one value; below hallmark .03em and the
+  detector's >=.05em firing point). Measured: nav ls 1.36px->0.272px,
+  nav block 414px->381px at 1440; stamp 1.92px->0.24px; pill
+  0.48px->0.24px. Uppercase mono case kept: stamp and nav are
+  taxonomy in the terminal material (Anthropic label-mono is
+  uppercase mono too); this supersedes the pass #1 tracking
+  half-override — case/mono stand, tracking now sits in-bar. Card
+  numerals (.value-card/.mech-step .mono at .06em) skipped: two-char
+  strings, ~1px effect, no measured harm.
+- **Section pad (spacing):** --section-pad 5.5rem->6rem (88px->96px)
+  and the base section rule now consumes the token (padding:
+  var(--section-pad) 0); #proof already consumed it. Hero padding
+  overrides unaffected (hero rects probed identical before/after).
+- **Residuals logged:** hero word count 129 vs hallmark ~80/screen
+  guide — install + receipt proof in first viewport is the job and
+  the words are frozen, so recorded waiver, founder flag only;
+  h2 renders 36px at 1440 (hallmark guide 40px) inside the mined
+  32–42px lab envelope — kept; brew .rb tail at 390px and 981–999px
+  receipt wrap unchanged (pass #3 measurements stand); dead v2-era
+  CSS (snapshots carry own assets) + literal hexes past the token
+  block inventoried for a separate cascade-audited cleanup;
+  em-dash density (44) and mid-dot meta strings are frozen copy —
+  flag-only. Detector after: 0 failures, 7 advisories (unchanged —
+  the detector exempts short uppercase labels; the delta is the
+  measured px/bar alignment above). `npm test --prefix playground`
+  17/17, typecheck clean, check-claims green, ux guards green.
