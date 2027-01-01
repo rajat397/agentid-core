@@ -60,7 +60,7 @@ nav a:hover { color: var(--ink); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 /* ── HERO split ── */
-.hero-split { position: relative; min-height: 92svh; display: grid; grid-template-columns: 1fr 1.05fr; align-items: center; gap: 3rem; max-width: 1160px; margin: 0 auto; padding: 6rem 1.5rem 3rem; border-top: none; }
+.hero-split { position: relative; min-height: 92svh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(480px, 1.05fr); align-items: center; gap: 3rem; max-width: 1160px; margin: 0 auto; padding: 6rem 1.5rem 3rem; border-top: none; }
 .hero-copy { max-width: 560px; }
 h1 { font-size: clamp(2.5rem, 4.6vw, 3.9rem); line-height: 1.03; letter-spacing: -0.035em; font-weight: 650; margin: 1.1rem 0 1.3rem; }
 .hline { display: block; white-space: normal; }
@@ -260,7 +260,7 @@ body.has-3d .journey-2d .sequence { max-height: 300px; overflow: auto; }
 .hero-cmd { display: inline-flex; align-items: center; gap: .7rem; margin-top: 1.1rem; padding: .55rem .7rem; border: 1px solid var(--line-2); border-radius: 8px; background: var(--code-bg); color: var(--ink); font-size: .78rem; }
 .hero-cmd .prompt { color: var(--green); }
 .hero-cmd code { color: #C7D2E0; }
-.copy-btn { font-family: "JetBrains Mono", monospace; font-size: .75rem; color: var(--dim); border: 1px solid var(--line-2); border-radius: 5px; background: transparent; padding: .2rem .45rem; cursor: pointer; }
+.copy-btn { font-family: "JetBrains Mono", monospace; font-size: .75rem; color: var(--dim); border: 1px solid var(--line-2); border-radius: 5px; background: transparent; padding: .2rem .45rem; cursor: pointer; transition: color .15s, border-color .15s; }
 .copy-btn:hover { color: var(--accent); border-color: var(--accent); }
 .copy-btn.copied { color: var(--green); border-color: var(--green); }
 .ledger { width: 100%; max-width: 520px; border: 1px solid var(--line-2); border-radius: 14px; background: linear-gradient(160deg, var(--panel-2), var(--panel)); box-shadow: 0 30px 70px rgba(0,0,0,.45); overflow: hidden; }
@@ -409,7 +409,7 @@ header.scrolled { background: rgba(18, 26, 31, 0.94); backdrop-filter: none; bor
 nav { font-family: "JetBrains Mono", monospace; font-size: .85rem; text-transform: uppercase; letter-spacing: 0.1em; }
 .gh-btn { border-radius: 0; border-color: var(--line-2); font-size: 0.7rem; }
 
-.hero-split { padding-top: 7.5rem; padding-bottom: 3.5rem; gap: 3rem; }
+.hero-split { padding-top: 7.5rem; padding-bottom: 3.5rem; gap: 2.5rem; }
 h1 { font-size: clamp(2.6rem, 4.9vw, 4.3rem); line-height: 1.04; letter-spacing: -0.045em; font-weight: 700; }
 .grad { color: var(--ink); box-shadow: inset 0 -0.09em 0 var(--accent); }
 .sub { max-width: 52ch; border-top: 1px solid var(--line-2); padding-top: 1rem; text-wrap: pretty; }
@@ -670,7 +670,7 @@ input, textarea { caret-color: var(--accent); }
 .hero-install { margin-top: 1.4rem; }
 .hero-install .quickstart { white-space: pre-wrap; overflow-wrap: anywhere; }
 .hero-microcopy { margin-top: .7rem; color: var(--dim); font-size: .78rem; line-height: 1.6; }
-.receipt-pane { border: 1px solid var(--line-2); border-left: 4px solid var(--amber); background: var(--panel); padding: 1.25rem 1.4rem; display: grid; gap: .8rem; align-content: start; }
+.receipt-pane { border: 1px solid var(--line-2); border-left: 4px solid var(--amber); background: var(--panel); padding: 1.25rem 1rem; display: grid; gap: .8rem; align-content: start; }
 .receipt-k { color: var(--amber); font-size: .75rem; letter-spacing: .16em; }
 .receipt-reason { color: var(--ink); font-size: .95rem; line-height: 1.6; overflow-wrap: anywhere; }
 .receipt-meta { color: var(--dim); font-size: .78rem; }
@@ -689,6 +689,8 @@ input, textarea { caret-color: var(--accent); }
    cage beats, handoff, proof beats, limits cross-refs, try ladder ── */
 .hero-right { display: grid; gap: 1rem; align-content: start; min-width: 0; }
 .receipt-meta { overflow-wrap: anywhere; }
+.receipt-id { overflow-wrap: anywhere; font-size: .69rem; }
+.receipt-pane { min-width: 0; }
 .hero-category { grid-column: 1 / -1; border-top: 1px solid var(--line-2); padding-top: 1rem; color: var(--dim); font-size: .92rem; line-height: 1.6; }
 .cage-note { margin-top: 0; }
 .cage-note p { color: var(--dim); font-size: .92rem; line-height: 1.6; }
@@ -705,6 +707,7 @@ input, textarea { caret-color: var(--accent); }
 .beat > h3 { margin-bottom: .8rem; font-size: 1.05rem; }
 .capture-label { margin-top: .8rem; color: var(--amber); font-size: .78rem; }
 #quickstart-capture, #qs-verify-capture, #second-verifier-capture { white-space: pre-wrap; overflow-wrap: anywhere; }
+#hero-install-code, #try-brew-code, #installer-code, #source-code { white-space: pre-wrap; overflow-wrap: anywhere; }
 #quickstart-capture { max-height: none; }
 .cross-ref { margin-top: 1.2rem; color: var(--muted); font-size: .8rem; line-height: 1.7; }
 .change-band { margin-top: 1.6rem; border: 1px solid var(--line-2); padding: 1rem 1.2rem; color: var(--ink); line-height: 1.6; }

@@ -58,8 +58,17 @@ describe("copy buttons", () => {
     const button = document.querySelector<HTMLButtonElement>('[data-copy-source="hero-install-code"]');
     expect(button).not.toBeNull();
     button?.click();
-    await vi.waitFor(() => expect(button?.textContent).toBe("copied"));
+    await vi.waitFor(() => expect(button?.textContent).toBe("copied ✓"));
     expect(writeText).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(40);
+    const announcer = document.querySelector('[aria-live="polite"]');
+    expect(announcer?.getAttribute("role")).toBe("status");
+    expect(announcer?.textContent).toContain("Copied");
+    // Repeat click re-announces (clear-then-set) instead of no-op.
+    button?.click();
+    await vi.waitFor(() => expect(button?.textContent).toBe("copied ✓"));
+    await vi.advanceTimersByTimeAsync(40);
+    expect(announcer?.textContent).toContain("Copied");
     const copied = String(writeText.mock.calls[0]?.[0] ?? "");
     expect(copied).toContain("brew install https://github.com/rajat397/agentid-core/releases/download/");
     expect(copied).toContain("agentid quickstart --out ./quickstart");
@@ -76,6 +85,8 @@ describe("copy buttons", () => {
     expect(button).not.toBeNull();
     button?.click();
     await vi.waitFor(() => expect(button?.textContent).toBe("select"));
+    await vi.advanceTimersByTimeAsync(40);
+    expect(document.querySelector('[aria-live="polite"]')?.textContent).toContain("Copy failed");
   });
 });
 

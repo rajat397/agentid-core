@@ -10,6 +10,19 @@ window.addEventListener("scroll", onScroll, { passive: true });
 onScroll();
 
 /* ── copyable commands ─────────────────────────────────────────── */
+const copyAnnouncer = document.createElement("div");
+copyAnnouncer.className = "sr-only";
+copyAnnouncer.setAttribute("role", "status");
+copyAnnouncer.setAttribute("aria-live", "polite");
+copyAnnouncer.setAttribute("aria-atomic", "true");
+document.body.append(copyAnnouncer);
+const announce = (message: string) => {
+  // Clear-then-set so repeat announcements re-fire in live regions.
+  copyAnnouncer.textContent = "";
+  window.setTimeout(() => {
+    copyAnnouncer.textContent = message;
+  }, 30);
+};
 document.querySelectorAll<HTMLButtonElement>("button[data-copy], button[data-copy-source]").forEach((button) => {
   button.addEventListener("click", async () => {
     const sourceId = button.dataset.copySource;
@@ -18,14 +31,18 @@ document.querySelectorAll<HTMLButtonElement>("button[data-copy], button[data-cop
       : button.dataset.copy ?? "";
     try {
       await navigator.clipboard.writeText(value);
-      button.textContent = "copied";
+      button.textContent = "copied ✓";
       button.classList.add("copied");
-      window.setTimeout(() => {
+      announce("Copied to clipboard.");
+      const prior = (button as HTMLButtonElement & { _copyTimer?: number })._copyTimer;
+      if (prior) window.clearTimeout(prior);
+      (button as HTMLButtonElement & { _copyTimer?: number })._copyTimer = window.setTimeout(() => {
         button.textContent = "copy";
         button.classList.remove("copied");
-      }, 1400);
+      }, 1200);
     } catch {
       button.textContent = "select";
+      announce("Copy failed. Select the command text manually.");
     }
   });
 });
