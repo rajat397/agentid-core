@@ -50,7 +50,10 @@ Measured contrast (WCAG ratio, computed from hex): `--dim`/`--muted`
 - `.wrap` / header / hero: max-width **1160px**, side padding **1.5rem**.
 - `section`: padding **5.5rem 0**, `scroll-margin-top: 4.5rem` (fixed header).
 - Hero split: `grid-template-columns: minmax(0,1fr) minmax(480px,1.05fr)`,
-  gap 2.5rem, padding-top 8rem; single column ≤980px.
+  gap 2.5rem, padding-top 8rem; single column ≤980px. Clamp-band minimums
+  (pass #3): `minmax(520px,1.05fr)` at 1000–1049.99px and
+  `minmax(548px,1.05fr)` at 1050–1180px keep the receipt id's wrap clean
+  in the two-column band (see pass #3 ledger below).
 - Breakpoints: **980px** (nav→Menu details, grids→1col), **560px** (phone rules).
 - Focus: `:focus-visible` 2px `--accent` outline, offset 3px (all interactive).
 - Reduced motion: global `@media (prefers-reduced-motion: reduce)` collapses
@@ -195,3 +198,60 @@ Measured contrast (WCAG ratio, computed from hex): `--dim`/`--muted`
   no-testimonials phrase; the line now ends "…or logos; no testimonials"
   (allowlist phrase verbatim on the repaired line). Meaning unchanged;
   verified by baseline worktree run + green re-run.
+
+## Recorded decisions (Polish Pass #3, 2027-01-01)
+
+- **Dimension chosen: hero clamp band** (one-dimension rule). Why, by
+  evidence: fresh before-shots + DOM line-rect probes at 981–1440px show
+  the pane receipt line (`receipt rcp_…`, 503px wide at `.69rem`,
+  style.css `.receipt-id`) wraps wherever pane content (right column
+  −37px of padding/borders) falls below 503px: content 474px at 1100px
+  → word `receipt` (46px) alone on line 1, id (450px) on line 2;
+  content 443–448px at 1000–1050px → the id itself splits with a
+  7–13px (1–2 char) tail on line 3. Rejected dimensions, measured:
+  brew `.rb` tail at 390px — `text-wrap: balance` gave byte-identical
+  rects at 390px and in the 500px probe, font `.82rem→.78rem` alone
+  worsened it to a 1-char tail, and the font+padding combo that clears
+  390px produces a 1-char tail at 375px; segment-aware breaks would
+  need soft-break markup in the sync-generated capture text, which is
+  frozen (out of scope this pass: scripts untouched) — so no honest
+  CSS-only fix exists and the P3 stays logged. Motion: no dead surface
+  in evidence (existing hover/copy feedback intact; pass #2 reason
+  stands, no new evidence). Section rhythm: no drift (uniform 5.5rem;
+  the retired-id overrides measured in pass #2). Detector before:
+  0 failures, 7 advisories (numbered labels ×6 kept with reason,
+  frozen-copy em-dash density flag-only). Nav `.1em` override: no new
+  evidence, kept.
+- **Clamp-band minimums (Finish, hero):** two media blocks appended at
+  style.css EOF. `(min-width:1050px) and (max-width:1180px)`:
+  right column `minmax(480px,1.05fr) → minmax(548px,1.05fr)` — pane
+  content 474px → 511px at 1100px (≥503px text, receipt is one line),
+  left column ~486px → ~449px at 1100px, ~462px → ~399px at 1050px
+  (left-column figures assume a 15px classic scrollbar; receipt
+  content widths are min-bound and unaffected); the
+  hero install block breaks clean (2 lines at 1100px, 3 lines with no
+  orphan at 1050px). `(min-width:1000px) and (max-width:1049.99px)`:
+  `minmax(520px,1.05fr)` — content 443px → 483px at 1000px, so the
+  450px id fits its own line (receipt becomes a clean two-line
+  label/id stack; the 1–2 char tail is gone), left column 417px →
+  377px. Trials rejected with measurements: `text-wrap: balance`
+  (identical line rects at 1100/1050/1000/981px), a single
+  `minmax(548px,…)` tier across 981–1180px (install block gains a
+  1-char `b` tail at 1000px and a 2-char `rb` tail at 981px — the
+  defect moves columns), and any `.receipt-id` shrink below `.69rem`
+  (already at the 11px detector floor pass #2 defended).
+- **Residuals logged:** at 981–999px the baseline wrap remains
+  (content 443px; receipt 3 lines, 13px tail) — below 1000px the left
+  column would fall under ~360px and the install/microcopy wraps
+  degrade faster than the receipt improves. Brew `.rb` 3-char tail at
+  390px (hero + Try blocks) unchanged, still P3 debt. Boundary steps
+  at 1000px/1050px are resize-only pops within the band (the 548px
+  min stops binding ≈1158px, so no pop at 1180px).
+- **After:** probe lines 1 at 1050/1100/1150/1180px, clean 2 at
+  1000/1040px, unchanged at ≥1200px and ≤980px; 1440/768/390
+  screenshots byte-identical to before (band rules do not reach those
+  widths); detector 0 failures, advisories unchanged (7). Phone
+  layout, focus, contrast surfaces, reduced-motion path: untouched.
+  `npm test --prefix playground` 17/17, typecheck clean,
+  `check-claims.sh` green after rewording the new CSS comment (R6
+  flags the word in its header).

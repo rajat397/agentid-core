@@ -474,6 +474,20 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   time (renders, receipt label wraps at 1100px — P3 logged); brew `.rb`
   3-char tail at 390px remains logged P3 debt; em-dash density in frozen
   copy flag-only. No claim, capability, or copy change.
+- Polish pass #3 2027-01-01 (playground only; unpublished pending parent
+  review): hero-dimension fix — clamp-band column minimums in
+  `playground/src/style.css` (520px at 1000–1049.99px, 548px at
+  1050–1180px) so the pane receipt line fits one line at 1050–1180px
+  (content 511px vs 503px text) and wraps as a clean two-line stack with
+  no hash tail at 1000–1049px; below 1000px the baseline wrap remains
+  (981–999px: 443px content, short tail on line 3 — logged residual,
+  left column would degrade further). Brew `.rb` 3-char tail at 390px
+  remains logged P3 debt: balance/font/padding trials measured no
+  robust CSS-only fix (375px regression for the 390px combo), segment
+  breaks would need sync-template markup (frozen capture text, out of
+  scope). Numbered labels and nav tracking kept with recorded reasons;
+  em-dash density in frozen copy flag-only. No claim, capability, or
+  copy change.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

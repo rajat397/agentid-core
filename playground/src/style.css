@@ -718,3 +718,19 @@ input, textarea { caret-color: var(--accent); }
   .cage-svg-wrap { overflow-x: auto; }
   .cage-svg { min-width: 560px; }
 }
+
+/* ── polish pass #3: hero clamp band (receipt-id one-line fit) ──
+   Receipt text measures 503px at .69rem; pane content = right column −37px
+   (1rem side padding ×2 + borders). Baseline fr sizing gave content 474px
+   at 1100px (label orphan) and 443–448px at 1000–1050px (1–2 char hash
+   tail). Raised column minimums keep content ≥483px (id 450px fits on its
+   own line) at 1000–1049px and ≥511px (whole line fits) at 1050–1180px,
+   where the left column stays ≥399px (449px at 1100px) so the install
+   block keeps clean breaks. Below 1000px the baseline wrap remains
+   (logged P3). */
+@media (min-width: 1000px) and (max-width: 1049.99px) {
+  .hero-split { grid-template-columns: minmax(0, 1fr) minmax(520px, 1.05fr); }
+}
+@media (min-width: 1050px) and (max-width: 1180px) {
+  .hero-split { grid-template-columns: minmax(0, 1fr) minmax(548px, 1.05fr); }
+}
