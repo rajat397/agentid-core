@@ -53,7 +53,12 @@ describe("live-page critique regressions (v3 final)", () => {
   });
 
   it("pins new H1/sub/category/cage-note verbatim and contiguous", () => {
-    expect(sourceHtml).toContain(`<h1>${H1}</h1>`);
+    // AgntID reskin: H1 carries a mint accent span; normalised text must
+    // still equal the full pinned H1 (normalised() strips tags first).
+    const h1m = sourceHtml.match(/<h1>([\s\S]*?)<\/h1>/);
+    expect(h1m).not.toBeNull();
+    expect(normalised(h1m?.[1] ?? "")).toBe(H1);
+    expect(h1m?.[1]).toContain('<span class="agn-h1-accent">scoped authority,</span>');
     expect((sourceHtml.match(/<h1>/g) ?? []).length).toBe(1);
     expect(sourceHtml).toContain(SUB);
     expect(sourceHtml).toContain(CATEGORY);
@@ -71,7 +76,7 @@ describe("live-page critique regressions (v3 final)", () => {
     expect(sourceHtml).toContain('name="description" content="' + SUB + '"');
     expect(sourceHtml).toContain('property="og:description" content="' + SUB + '"');
     expect(sourceHtml).toContain('name="twitter:description" content="' + SUB + '"');
-    expect(sourceHtml).toContain('name="theme-color" content="#121A1F"');
+    expect(sourceHtml).toContain('name="theme-color" content="#0C0E10"');
     expect(sourceHtml).toContain('property="og:image:alt" content="' + CATEGORY + '"');
     expect(sourceHtml).toContain('<link rel="canonical" href="https://rajat397.github.io/agentid-core/" />');
     expect(sourceHtml).toContain('property="og:url" content="https://rajat397.github.io/agentid-core/"');
@@ -278,7 +283,9 @@ describe("live-page critique regressions (v3 final)", () => {
       "Homebrew hosts · no clone, no Go · checksum-verified formula · No Homebrew? signed installer ↓",
     );
     expect(hero).toContain('href="#try"');
-    expect(hero).toContain("Verify a receipt offline.");
+    // AgntID hero CTA row: mint pill to #try, ghost to #proof.
+    expect(hero).toContain('<a class="btn primary" href="#try">Install with Homebrew</a>');
+    expect(hero).toContain('<a class="btn ghost" href="#proof">Verify a receipt</a>');
     expect(hero).toContain('href="#proof"');
     // Proposition cards row under the hero sub, before the install block.
     for (const prop of [
@@ -291,7 +298,9 @@ describe("live-page critique regressions (v3 final)", () => {
     }
     expect((hero.match(/class="hero-prop"/g) ?? []).length).toBe(4);
     expect(hero.indexOf(SUB)).toBeLessThan(hero.indexOf("Enforce authority"));
-    expect(hero.indexOf("Restrict execution")).toBeLessThan(hero.indexOf("hero-install"));
+    // AgntID reskin: principle-cards row sits under the hero (after the
+    // hero install block), full-width below the centered hero stack.
+    expect(hero.indexOf("hero-install")).toBeLessThan(hero.indexOf("Enforce authority"));
     expect(hero).toContain("receipt-pane");
     expect(hero).toContain("ad.credit.purchase · meta-ads");
     expect(hero).toContain("denied before downstream");
@@ -396,5 +405,28 @@ describe("live-page critique regressions (v3 final)", () => {
     expect(sourceHtml).not.toContain("SOC 2 certified");
     expect(sourceHtml).not.toContain('class="eyebrow"');
     expect(sourceHtml.indexOf('class="hero-copy"')).toBeLessThan(sourceHtml.indexOf('class="receipt-pane'));
+  });
+
+  it("pins AgntID presentation layer: local fonts, theme scope, hero pattern", () => {
+    expect(sourceHtml).toContain('data-theme="agnt"');
+    expect(sourceHtml).toContain("@font-face");
+    for (const f of [
+      "0c89a48fa5027cee-s.p.4564287c.woff2",
+      "83afe278b6a6bb3c-s.p.db206357.woff2",
+      "70bc3e132a0a741e-s.p.15008bfb.woff2",
+    ]) {
+      expect(sourceHtml).toContain(`url(fonts/${f})`);
+    }
+    expect(sourceHtml).not.toContain("fonts.googleapis.com");
+    const hero = section('<section class="hero-split" id="top">', '<section id="why"');
+    const heroText = normalised(hero);
+    expect(heroText).toContain(
+      "EXECUTION-TIME · LEAST-PRIVILEGE · ROUTED MCP · OFFLINE-VERIFIABLE",
+    );
+    expect(hero).toContain("agn-attr");
+    expect((hero.match(/agn-formula-token/g) ?? []).length).toBe(3);
+    expect(heroText).toContain("Signed mandate + Routed action → Allow / Deny + receipt");
+    expect(hero).toContain("agn-ctas");
+    expect(sourceHtml).toContain("agn-logo-mark");
   });
 });

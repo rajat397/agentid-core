@@ -98,7 +98,11 @@ describe("/proof frozen copy", () => {
     const s1 = normalised(section('id="top"', 'id="proof"'));
     expect(s1).not.toContain("The old way: one standing token permits everything it can reach.");
     expect(section('id="top"', 'id="proof"')).not.toContain("cust-eyebrow");
-    expect(proofHtml).toContain("<h1>" + H1_NEW + "</h1>");
+    // AgntID reskin: mint accent span on the first phrase; normalised H1
+    // equality below still pins the full verbatim heading.
+    expect(proofHtml).toContain(
+      '<h1><span class="agn-h1-accent">AgentID denies</span> agent calls outside your signed mandate.</h1>',
+    );
     const h1m = proofHtml.match(/<h1>([\s\S]*?)<\/h1>/);
     expect(h1m).not.toBeNull();
     expect(normalised(h1m?.[1] ?? "")).toBe(H1_NEW);
@@ -108,7 +112,7 @@ describe("/proof frozen copy", () => {
     const s1raw = section('id="top"', 'id="proof"');
     expect((s1raw.match(/cust-proof-chip/g) ?? []).length).toBe(2);
     expect(s1raw).toContain('href="#why-now"');
-    const h1At = s1raw.indexOf(H1_NEW);
+    const h1At = s1raw.indexOf("AgentID denies");
     const subAt = s1raw.indexOf(S1_SUB);
     const chip1At = s1raw.indexOf("96.5% of 12,693 inferred edit requests");
     const chip2At = s1raw.indexOf("1,122 of 104,185 public settings files");
@@ -141,9 +145,24 @@ describe("/proof frozen copy", () => {
     expect((s1raw.match(/cust-formula-strip/g) ?? []).length).toBe(1);
     expect(s1).not.toContain("Signed mandate + action");
     const stripAt = s1raw.indexOf("cust-formula-strip");
-    expect(stripAt).toBeGreaterThan(s1raw.indexOf(H1_NEW));
+    expect(stripAt).toBeGreaterThan(s1raw.indexOf("AgentID denies"));
     expect(stripAt).toBeGreaterThan(s1raw.indexOf(S1_SUB));
     expect(stripAt).toBeLessThan(s1raw.indexOf('class="cust-chips"'));
+  });
+
+  it("pins AgntID presentation layer on proof: fonts (depth1), theme scope, mint span", () => {
+    expect(proofHtml).toContain('data-theme="agnt"');
+    expect(proofHtml).toContain("@font-face");
+    for (const f of [
+      "0c89a48fa5027cee-s.p.4564287c.woff2",
+      "83afe278b6a6bb3c-s.p.db206357.woff2",
+      "70bc3e132a0a741e-s.p.15008bfb.woff2",
+    ]) {
+      expect(proofHtml).toContain(`url(../fonts/${f})`);
+    }
+    expect(proofHtml).not.toContain("fonts.googleapis.com");
+    expect(proofHtml).toContain("agn-h1-accent");
+    expect(proofHtml).toContain("agn-logo-mark");
   });
 
   it("pins synthetic label x3 in S1 (chip + figcaption + fallback heading)", () => {

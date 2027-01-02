@@ -6,7 +6,7 @@
 <title>agentid — scoped authority, not master keys</title>
 <meta name="description" content="Replace the standing token with scoped, signed authority checked outside the agent before every routed tool call in enforce mode; unwired paths stay uncovered." />
 <link rel="canonical" href="https://rajat397.github.io/agentid-core/" />
-<meta name="theme-color" content="#121A1F" />
+<meta name="theme-color" content="#0C0E10" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="agentid" />
 <meta property="og:title" content="agentid — scoped authority, not master keys" />
@@ -21,17 +21,19 @@
 <meta name="twitter:title" content="agentid — scoped authority, not master keys" />
 <meta name="twitter:description" content="Replace the standing token with scoped, signed authority checked outside the agent before every routed tool call in enforce mode; unwired paths stay uncovered." />
 <meta name="twitter:image" content="https://rajat397.github.io/agentid-core/og.png" />
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill='%232DD4BF' d='M50 4 88 18v28c0 24-16 40-38 50C28 86 12 70 12 46V18z'/><path fill='%230A0E14' d='M44 62 28 46l7-7 9 9 21-21 7 7z'/></svg>" />
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill='%234BD2A1' d='M50 4 88 18v28c0 24-16 40-38 50C28 86 12 70 12 46V18z'/><path fill='%230F131A' d='M44 62 28 46l7-7 9 9 21-21 7 7z'/></svg>" />
+<style>
+@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:300 700;font-display:swap;src:url(fonts/0c89a48fa5027cee-s.p.4564287c.woff2)format("woff2")}
+@font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:swap;src:url(fonts/83afe278b6a6bb3c-s.p.db206357.woff2)format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:swap;src:url(fonts/70bc3e132a0a741e-s.p.15008bfb.woff2)format("woff2")}
+</style>
 <link rel="stylesheet" href="/src/style.css?v=9">
 </head>
-<body>
+<body class="agn-main" data-theme="agnt">
 
 <header id="site-header">
   <div class="hbar">
-    <a class="logo" href="#top">agent<em>id</em></a>
+    <a class="logo" href="#top"><svg class="agn-logo-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5 20 5.5v6c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10v-6Z" stroke="#4BD2A1" stroke-width="1.8"/><path d="m8.8 12.2 2.2 2.2 4.2-4.4" stroke="#4BD2A1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Agent<em>ID</em></a>
     <nav aria-label="Primary">
       <a href="#why">Why</a>
       <a href="#mechanism">Mechanism</a>
@@ -60,14 +62,11 @@
 <!-- S1 HERO -->
 <section class="hero-split" id="top">
   <div class="hero-copy">
-    <h1>Every serious agent needs scoped authority, not master keys.</h1>
+    <h1>Every serious agent needs <span class="agn-h1-accent">scoped authority,</span> not master keys.</h1>
     <p class="sub">Replace the standing token with scoped, signed authority checked outside the agent before every routed tool call in enforce mode; unwired paths stay uncovered.</p>
-    <div class="hero-props">
-      <p class="hero-prop"><b>Enforce authority —</b> allow only actions within the signed mandate.</p>
-      <p class="hero-prop"><b>Broker credentials —</b> configured production credentials stay outside the agent on routed paths.</p>
-      <p class="hero-prop"><b>Produce evidence —</b> decisions recorded for independent offline verification.</p>
-      <p class="hero-prop"><b>Restrict execution —</b> process-level containment on Linux (see Cage).</p>
-    </div>
+    <p class="agn-attr mono">EXECUTION-TIME · LEAST-PRIVILEGE · ROUTED MCP · OFFLINE-VERIFIABLE</p>
+    <p class="agn-ctas"><a class="btn primary" href="#try">Install with Homebrew</a><a class="btn ghost" href="#proof">Verify a receipt</a></p>
+    <p class="agn-formula mono"><span class="agn-formula-token">Signed mandate</span> + <span class="agn-formula-token">Routed action</span> → <span class="agn-formula-token agn-formula-last">Allow / Deny + receipt</span></p>
     <div class="hero-install">
       <div class="quickstart-bar mono"><span>bash · install (Homebrew)</span><button type="button" class="copy-btn" data-copy-source="hero-install-code" aria-label="Copy install commands">copy</button></div>
       <pre class="quickstart mono" id="hero-install-code"><!-- HERO_INSTALL_START -->
@@ -76,7 +75,6 @@ agentid quickstart --out ./quickstart
 <!-- HERO_INSTALL_END --></pre>
     </div>
     <p class="hero-microcopy mono">Homebrew hosts · no clone, no Go · checksum-verified formula · No Homebrew? <a href="#try">signed installer ↓</a></p>
-    <p><a class="verify-link" href="#proof">Verify a receipt offline.</a></p>
   </div>
 
   <aside class="hero-right" aria-label="Witnessed denial receipt and cage note">
@@ -93,6 +91,12 @@ agentid quickstart --out ./quickstart
       <p>On Linux, the cage narrows reach further — gate as the only road out; loader residual remains and kernel-silent denials are unreceipted. Signer outage: receipts unsigned, labelled.</p>
     </div>
   </aside>
+  <div class="hero-props">
+    <p class="hero-prop"><b>Enforce authority —</b> allow only actions within the signed mandate.</p>
+    <p class="hero-prop"><b>Broker credentials —</b> configured production credentials stay outside the agent on routed paths.</p>
+    <p class="hero-prop"><b>Produce evidence —</b> decisions recorded for independent offline verification.</p>
+    <p class="hero-prop"><b>Restrict execution —</b> process-level containment on Linux (see Cage).</p>
+  </div>
   <p class="hero-category mono">AgentID is an agent execution authorization and control layer: a signed mandate decides each routed call outside the agent — and leaves a receipt.</p>
 </section>
 
@@ -188,38 +192,38 @@ agentid quickstart --out ./quickstart
         <desc id="cage-svg-desc">Inside the Linux cage, the untrusted agent sits in a writable workspace jail with credential paths masked and environment scrubbed. Its egress shim requests through the gate outside the cage. The gate returns signed tokens to the supervisor, which holds the killswitch and chained log. Red dashed crosses mark direct dial, credential read, direct exec and cloud metadata routes as absent.</desc>
         <defs>
           <marker id="cage-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M0 0L10 5L0 10z" fill="#E6B667" />
+            <path d="M0 0L10 5L0 10z" fill="#4BD2A1" />
           </marker>
         </defs>
         <!-- cage boundary -->
-        <rect x="16" y="16" width="468" height="448" fill="none" stroke="#536B76" stroke-width="1.5" stroke-dasharray="7 5" />
-        <text x="36" y="48" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="15" font-weight="600">CAGE — Linux only</text>
+        <rect x="16" y="16" width="468" height="448" fill="none" stroke="#59636E" stroke-width="1.5" stroke-dasharray="7 5" />
+        <text x="36" y="48" fill="#F4F5F6" font-family="JetBrains Mono, monospace" font-size="15" font-weight="600">CAGE — Linux only</text>
         <!-- inside boxes -->
-        <rect x="36" y="64" width="252" height="52" fill="#1A252B" stroke="#E6B667" stroke-width="1.5" />
-        <text x="52" y="96" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="15">Agent (untrusted)</text>
-        <rect x="36" y="132" width="308" height="46" fill="#1A252B" stroke="#536B76" stroke-width="1.25" />
-        <text x="52" y="161" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="14">Workspace jail — writable</text>
-        <rect x="36" y="194" width="352" height="46" fill="#1A252B" stroke="#536B76" stroke-width="1.25" />
-        <text x="52" y="223" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="13.5">Credential paths: masked/absent</text>
-        <rect x="36" y="256" width="272" height="46" fill="#1A252B" stroke="#536B76" stroke-width="1.25" />
-        <text x="52" y="285" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="14">Environment: scrubbed</text>
-        <rect x="36" y="318" width="308" height="52" fill="#1A252B" stroke="#536B76" stroke-width="1.25" />
-        <text x="52" y="350" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="14">Egress shim (loopback only)</text>
+        <rect x="36" y="64" width="252" height="52" fill="#1D2026" stroke="#4BD2A1" stroke-width="1.5" />
+        <text x="52" y="96" fill="#F4F5F6" font-family="JetBrains Mono, monospace" font-size="15">Agent (untrusted)</text>
+        <rect x="36" y="132" width="308" height="46" fill="#1D2026" stroke="#59636E" stroke-width="1.25" />
+        <text x="52" y="161" fill="#F4F5F6" font-family="JetBrains Mono, monospace" font-size="14">Workspace jail — writable</text>
+        <rect x="36" y="194" width="352" height="46" fill="#1D2026" stroke="#59636E" stroke-width="1.25" />
+        <text x="52" y="223" fill="#F4F5F6" font-family="JetBrains Mono, monospace" font-size="13.5">Credential paths: masked/absent</text>
+        <rect x="36" y="256" width="272" height="46" fill="#1D2026" stroke="#59636E" stroke-width="1.25" />
+        <text x="52" y="285" fill="#F4F5F6" font-family="JetBrains Mono, monospace" font-size="14">Environment: scrubbed</text>
+        <rect x="36" y="318" width="308" height="52" fill="#1D2026" stroke="#59636E" stroke-width="1.25" />
+        <text x="52" y="350" fill="#F4F5F6" font-family="JetBrains Mono, monospace" font-size="14">Egress shim (loopback only)</text>
         <!-- outside boxes -->
-        <rect x="532" y="56" width="252" height="76" fill="#1A252B" stroke="#E6B667" stroke-width="1.5" />
-        <text x="548" y="100" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="14.5" font-weight="600">Gate — outside cage</text>
-        <rect x="532" y="168" width="252" height="68" fill="#1A252B" stroke="#536B76" stroke-width="1.25" />
-        <text x="548" y="208" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="11.5" textLength="220" lengthAdjust="spacingAndGlyphs">Supervisor — killswitch + chained log</text>
-        <rect x="532" y="256" width="252" height="48" fill="#1A252B" stroke="#536B76" stroke-width="1.25" />
-        <text x="548" y="286" fill="#E8F0F2" font-family="JetBrains Mono, monospace" font-size="11.5" textLength="220" lengthAdjust="spacingAndGlyphs">Gate-signed receipts + supervisor log</text>
+        <rect x="532" y="56" width="252" height="76" fill="#1D2026" stroke="#4BD2A1" stroke-width="1.5" />
+        <text x="548" y="100" fill="#F4F5F6" font-family="JetBrains Mono, monospace" font-size="14.5" font-weight="600">Gate — outside cage</text>
+        <rect x="532" y="168" width="252" height="68" fill="#1D2026" stroke="#59636E" stroke-width="1.25" />
+        <text x="548" y="208" fill="#F4F5F6" font-family="JetBrains Mono, monospace" font-size="11.5" textLength="220" lengthAdjust="spacingAndGlyphs">Supervisor — killswitch + chained log</text>
+        <rect x="532" y="256" width="252" height="48" fill="#1D2026" stroke="#59636E" stroke-width="1.25" />
+        <text x="548" y="286" fill="#F4F5F6" font-family="JetBrains Mono, monospace" font-size="11.5" textLength="220" lengthAdjust="spacingAndGlyphs">Gate-signed receipts + supervisor log</text>
         <!-- arrows -->
-        <line x1="292" y1="90" x2="524" y2="94" stroke="#E6B667" stroke-width="2" marker-end="url(#cage-arrow)" />
-        <text x="408" y="80" text-anchor="middle" fill="#E6B667" font-family="JetBrains Mono, monospace" font-size="13">MCP/exec/network request</text>
-        <polyline points="348,344 508,344 508,124 524,118" fill="none" stroke="#E6B667" stroke-width="2" marker-end="url(#cage-arrow)" />
-        <text x="428" y="332" text-anchor="middle" fill="#E6B667" font-family="JetBrains Mono, monospace" font-size="13">request only</text>
-        <line x1="658" y1="136" x2="658" y2="160" stroke="#E6B667" stroke-width="2" marker-end="url(#cage-arrow)" />
-        <text x="670" y="154" fill="#E6B667" font-family="JetBrains Mono, monospace" font-size="12">signed token</text>
-        <line x1="658" y1="240" x2="658" y2="252" stroke="#536B76" stroke-width="1.5" />
+        <line x1="292" y1="90" x2="524" y2="94" stroke="#4BD2A1" stroke-width="2" marker-end="url(#cage-arrow)" />
+        <text x="408" y="80" text-anchor="middle" fill="#4BD2A1" font-family="JetBrains Mono, monospace" font-size="13">MCP/exec/network request</text>
+        <polyline points="348,344 508,344 508,124 524,118" fill="none" stroke="#4BD2A1" stroke-width="2" marker-end="url(#cage-arrow)" />
+        <text x="428" y="332" text-anchor="middle" fill="#4BD2A1" font-family="JetBrains Mono, monospace" font-size="13">request only</text>
+        <line x1="658" y1="136" x2="658" y2="160" stroke="#4BD2A1" stroke-width="2" marker-end="url(#cage-arrow)" />
+        <text x="670" y="154" fill="#4BD2A1" font-family="JetBrains Mono, monospace" font-size="12">signed token</text>
+        <line x1="658" y1="240" x2="658" y2="252" stroke="#59636E" stroke-width="1.5" />
         <!-- blocked ghosts -->
         <rect x="532" y="320" width="252" height="32" fill="none" stroke="#E8796B" stroke-width="1.25" stroke-dasharray="5 4" />
         <text x="544" y="341" fill="#E8796B" font-family="JetBrains Mono, monospace" font-size="11.5" textLength="228" lengthAdjust="spacingAndGlyphs">✗ → Internet: direct dial absent</text>
@@ -377,7 +381,7 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
 
 <footer class="site-footer">
   <div class="wrap footer-grid">
-    <div><a class="logo" href="#top">agent<em>id</em></a><p>Stop the agent action you never approved. Prove everything you did.</p><span>Apache-2.0 core · commercial operator layer by contact.</span></div>
+    <div><a class="logo" href="#top"><svg class="agn-logo-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5 20 5.5v6c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10v-6Z" stroke="#4BD2A1" stroke-width="1.8"/><path d="m8.8 12.2 2.2 2.2 4.2-4.4" stroke="#4BD2A1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Agent<em>ID</em></a><p>Stop the agent action you never approved. Prove everything you did.</p><span>Apache-2.0 core · commercial operator layer by contact.</span></div>
     <div><b>Docs</b><a href="proof/">Proof page</a><a href="glossary/">Glossary</a><a href="https://github.com/rajat397/agentid-core#readme">README</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">Evidence bundle</a></div>
     <div><b>Project</b><a href="https://github.com/rajat397/agentid-core">Source</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md">Verification API</a><a href="https://github.com/rajat397/agentid-core/blob/main/LICENSE">License</a></div>
     <div><b>Versions</b><span>v3 — current</span><a href="/agentid-core/versions/v2/">v2 ↗</a><a href="/agentid-core/versions/v1/">v1 ↗</a></div>

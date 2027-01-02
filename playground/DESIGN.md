@@ -398,9 +398,8 @@ taxonomy stamps). Sections S1–S7 (`#top #envelope #proof #fence
   `327832cca9c847d3a07d013ef24a11198ec886aae550599477f3da2f5a9bcad8`),
   `film.vtt` (captions track, default off; controls on, no autoplay;
   sha256 `341f4218397b3df927d41c41c67500e4f91b7634e3f23af691f9efad4dd916af`),
-  `film-poster.png` (frame at 87.5s — the last content frame before
-  the end flash, sha256
-  `06b8f6fab324fac4f635ff8dc42f0dc099f9acf87a3befb40a56b9c2f8890adf`).
+  `film-poster.png` (re-extracted 2027-01-02 at 44s — DENIED receipt frame, sha256
+  `2b797b1ee229043755a16f2743e99d3d9929a3c2cc456e52fc975806c6750894`, 177355B; supersedes the 87.5s verify-screen frame).
   Magenta-tail fix (re-recorded 2027-01-02, never trimmed): the
   original headed run held agenttape's end sync-flash (#ff00ff)
   88.12–105.76s (17.60s; last narration ended 87.81s). Recorder
@@ -837,3 +836,72 @@ route/canonical/title-labels:
   pins updated (`../../proof/#proof`, `../../proof/#envelope`).
   No For-teams pin exists in `ux-regressions.test.ts` (grep-verified);
   the pin lives in `proof.test.ts`.
+
+## AgntID presentation system (main + proof only, 2027-01-02)
+
+Founder-directed presentation rebuild: main (`index.html`) and proof
+(`proof/index.html`) now render in the exact presentation system of
+the founder's reference site AgntID (agntid.ai) — color, type, hero
+pattern, and story shape copied; all content, claims, captures, and
+anchors remain AgentID-audited; authorized copy-surface changes only:
+CTA labels (Install with Homebrew / Verify a receipt → #try/#proof),
+theme-color, mint H1 spans, meta descriptions (see LIMITATIONS). No AgntID name/logo art
+is used (new inline SVG shield-check mark + "AgentID" wordmark).
+Compare/glossary/tools pages are untouched and keep the canonical
+squared world above.
+
+- **Scope mechanism:** `body[data-theme="agnt"]` (main also
+  `body.agn-main`, proof `body.agn-proof`) with an appended token-remap
+  layer at the end of `src/style.css`. The layer redefines the existing
+  token vars (`--bg`, `--panel`, `--accent`, `--amber`, …) under that
+  scope, so every existing component class restyles without markup
+  churn; the old `:root` stays (guard script + other pages). Agnt-only
+  classes: `.agn-h1-accent`, `.agn-attr`, `.agn-ctas`,
+  `.agn-formula`/`.agn-formula-token`, `.agn-logo-mark`.
+- **Tokens extracted** (reference live CSS `.dark` block, hsl channels
+  verbatim; hex computed): background `216 17% 5.5%` (#0C0E10), card
+  `220 14% 8%` (#121317), foreground `210 7% 96%` (#F4F5F6),
+  muted-foreground `214 8% 59%` (#8E959F), border `213 15% 15%`
+  (#21262C), accent `158 60% 56%` (#4BD2A1), accent-foreground
+  `220 25% 8%` (#0F131A), secondary `216 14% 13%` (#1D2026),
+  radius `.75rem`. Derived steps (recorded): `--line-2` 21% lightness,
+  `--dim-2` 53%, `--red` text tint `0 72% 62%` (ref destructive 55%
+  measures 4.25:1 on card — below the small-text floor; tint 5.16:1).
+  Measured: muted-fg on bg 6.40:1, on card 6.14:1; accent on bg
+  10.16:1. SVG diagrams recolored to the same hexes (amber `#E6B667`
+  → accent `#4BD2A1`, fills → `#1D2026`, strokes → `#59636E`; denied
+  red kept for small-text contrast).
+- **Fonts provenance:** self-hosted variable woff2 files taken from
+  the founder's AgntID site files, kept in `playground/public/fonts/`
+  with original filenames: Space Grotesk (wght 300–700,
+  `0c89a48fa5027cee-s.p.4564287c.woff2`, display), Inter (100–900,
+  `83afe278b6a6bb3c-s.p.db206357.woff2`, body), JetBrains Mono
+  (100–800, `70bc3e132a0a741e-s.p.15008bfb.woff2`, mono). Per-page
+  `@font-face` in each head (main `fonts/…`, proof `../fonts/…`,
+  `font-display: swap`); Google Fonts links removed from these two
+  pages only. Detector note: `impeccable detect` exits 2 on both
+  pages solely on `[overused-font]` (Inter/Space Grotesk) — a recorded
+  override: the fonts are the brief-mandated reference faces.
+- **Main hero (reference pattern):** centered, dot-grid
+  (radial-gradient dots), `padding-top` 8rem (10rem ≥768px), H1 Space
+  Grotesk 700 clamp(2.6rem, 5.4vw, 4.375rem) tracking −.025em with
+  "scoped authority," in accent, sub ~20px, mono attribute line
+  (`.14em`, accent): EXECUTION-TIME · LEAST-PRIVILEGE · ROUTED MCP ·
+  OFFLINE-VERIFIABLE, pill CTAs (mint "Install with Homebrew" → `#try`,
+  ghost "Verify a receipt" → `#proof`), formula pills (Signed mandate
+  + Routed action → Allow / Deny + receipt, last pill accent), install
+  capture below, receipt pane, then the 4 principle cards as a
+  full-width row (Enforce authority / Broker credentials / Produce
+  evidence / Restrict execution), category line last. Section headings
+  Space Grotesk 30–36px left-aligned, section pad 7rem, cards radius
+  `.75rem` with full borders (no one-sided bars).
+- **Proof hero:** same tokens/type/header; H1 mint span on
+  "AgentID denies"; split film layout, chips, formula strip (last
+  token accent), and CTAs retained per brief. Envelope fields render
+  as hairline-divided cells of one card (no nested cards).
+- **Tests:** ux-regressions + proof pins updated only where the hero
+  moved (normalised-H1 extraction + mint-span pins, theme-color
+  `#0C0E10`, CTA labels, props-after-install order, fragment ordering
+  in proof) and extended (font-face filenames per depth,
+  `data-theme="agnt"`, agn hero classes, attribute/formula strings).
+  All capture, claim, QS-equality, and other-page pins unchanged.

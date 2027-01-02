@@ -596,9 +596,18 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   per-call default with session reuse noted, shadow trial not
   enforcement). Meta 142 chars (≤160). Glossary footer carries its
   self-link plus Compare IAM; tech and customers footers each gain one
-  Glossary link (link only). Pins in `playground/src/glossary.test.ts`;
+  Glossary link (link only).   Pins in `playground/src/glossary.test.ts`;
   structure notes in `playground/DESIGN.md` (Glossary). No capability
   or claim-scope change.
+- AgntID presentation rebuild 2027-01-02 (playground only; unpublished,
+  no commit/push): main + proof pages reskinned to the founder's AgntID
+  reference presentation system (tokens/type/hero pattern in
+  `playground/DESIGN.md` "AgntID presentation system"). Presentation
+  only — claims, captures, and copy unchanged (hero CTA labels and
+  mint spans are the only copy-surface changes, pinned in tests).
+  Fonts are self-hosted from the founder's AgntID site files
+  (variable woff2 in `playground/public/fonts/`, currently untracked —
+  parent adds them at publish). Compare/glossary/tools pages unchanged.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product
