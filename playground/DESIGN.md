@@ -743,3 +743,15 @@ single-column hero, then a 12-card grid (3 columns → 1 column at
   detect` file exit 0, URL detect 0 anti-patterns with 2 straggler
   advisories (single-word last lines in the Cage and Shadow mode
   cards at desktop width — advisory only, left as recorded P3).
+
+## Breach-analysis cadence (adopt #4b, 2027-01-02)
+Recurring incident→boundary cards feed /customers/#why-now. Template = S5
+spec in intent-work/agentid-customers/BUILD-SPEC.md (S5 section): dated
+headline, what happened (2 lines), denominator or n=1 label, boundary
+absent with firewall wording (mapping never prevention), unknowns,
+source line with full-read date. Rules: primary read in full or card
+drops (never softened); numbers carry denominator+date-kind+source in
+the same visual field; no trend/efficacy borrowing from market records.
+Trigger: new primary incident record (postmortem/notice/study) relevant
+to custody, envelope, fence, or receipts. Owner: founder review before
+publish; verification log per card in intent-work/agentid-customers/.
