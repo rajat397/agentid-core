@@ -484,3 +484,63 @@ taxonomy stamps). Sections S1–S7 (`#top #envelope #proof #fence
   table above). Pinned in `customers.test.ts` (exact text once,
   4 tokens, H1 < sub < strip < chips); H1/sub/chips/film/category
   copy byte-identical.
+
+## Compare pilot (/compare/agentid-vs-iam, 2027-01-02)
+
+Third Vite MPA entry (`compare/agentid-vs-iam/index.html`, input
+`compare` in `vite.config.ts` via `PLAYGROUND_COMPARE`, default
+`compare/agentid-vs-iam/index.html`). `pages.yml` untouched this
+pass: its build step sets only `PLAYGROUND_INDEX` /
+`PLAYGROUND_CUSTOMERS`, and the local build proves the compare
+entry emits `dist/compare/agentid-vs-iam/index.html` directly
+(no `mv` step, no sync captures — sync to temp outs exit 0 with
+both tracked sources untouched). Shared `main.ts`/`style.css`
+via the tech head pattern; zero `main.ts`/`style.css` changes —
+the page composes only existing classes (`.hero-copy`,
+`.cust-formula-*`, `.cust-cards-grid`/`.cust-card`,
+`.hooks-table`/`.cust-table`/`.cust-scoreboard`,
+`.residuals-strip`, `.limits-list`, `.sub`, `.btn.primary`,
+`.cust-text-link`, `.site-footer`). Hero is single-column
+(`.hero-copy` in `.wrap`, not `.hero-split` — the spec carries
+no hero-right surface).
+
+- Meta: title as shipped; description/og/twitter = hero sub
+  verbatim at **156 chars (≤160, untrimmed)** — count pinned in
+  `compare.test.ts` (`META_DESC.length ≤ 160` plus exact-string
+  pins). Canonical/og:url `.../compare/agentid-vs-iam/`,
+  og:image the tech `og.png` (absolute).
+- Copy bounds: IAM column is generic IAM on its own (no vendor
+  named); AgentID column is routed paths only throughout.
+  Approval binding partial, revocation expiry-structural with
+  status-list revocation partial, signer-down may lose/unsigned
+  the signed receipt with ML-DSA leg pending never plain valid,
+  cage synthetic/local on Linux with ephemeral-runner proof
+  owed at pilot — same bounds as `docs/LIMITATIONS.md`, no new
+  claim. FAQ: pricing not published, no auditor acceptance
+  claimed. No `<form>`, no mailto; CTAs are "Verify a bundle
+  offline" → `../../customers/#proof` and exactly one
+  Discussions href (tool class only guidance in FAQ + microcopy).
+- Measure (measured, URL detect): long-form blocks (Where-IAM
+  paragraph, residuals list, FAQ list) use the canonical `.sub`
+  52ch measure. Trialled `.lead` 62ch first: URL detector exit 2
+  with 3 `line-length` findings (163/166 chars full-width →
+  85–90 chars at 62ch); at 52ch, **0 anti-patterns, exit 0**
+  (file detect: 0 failures, 1 em-dash advisory on verbatim spec
+  copy — flag-only, same class as frozen copy). The
+  Doing-nothing card paragraph carries `.lead` for
+  `text-wrap: pretty` only (`.cust-card p` specificity keeps
+  size/colour). Phone matrix keeps `cust-table`
+  anywhere-breaks (all cells visible at 390, no page h-scroll;
+  dropping it clipped the third column — reverted).
+- Deviations (recorded): (1) brief header shorthand read
+  Technical `../`, but from `compare/agentid-vs-iam/` depth
+  `../` resolves to `/compare/` (no index — a dead link); the
+  shipped href is `../../` (root technical page), matching the
+  logo, Customers `../../customers/`, and CTA depths. (2) The
+  customers footer Compare pin lives in `compare.test.ts`, not
+  `customers.test.ts` — the touch list for this pass did not
+  include `customers.test.ts`; `customers/index.html` gained
+  only the footer Product-column Compare link
+  (`../compare/agentid-vs-iam/`).
+- Factory: this is compare pilot 1 of 4 — remaining 3 compare
+  pages pending (see `docs/LIMITATIONS.md`).

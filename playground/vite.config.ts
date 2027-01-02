@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 // under /customers/).
 const generatedIndex = process.env.PLAYGROUND_INDEX;
 const generatedCustomers = process.env.PLAYGROUND_CUSTOMERS;
+const generatedCompare = process.env.PLAYGROUND_COMPARE;
 
 export default defineConfig({
   base: "./",
@@ -20,6 +21,7 @@ export default defineConfig({
       input: {
         main: resolve(process.cwd(), generatedIndex ?? "index.html"),
         customers: resolve(process.cwd(), generatedCustomers ?? "customers/index.html"),
+        compare: resolve(process.cwd(), generatedCompare ?? "compare/agentid-vs-iam/index.html"),
       },
     },
   },
