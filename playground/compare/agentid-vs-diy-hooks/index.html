@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AgentID vs DIY hooks — block fast, bound outside</title>
+<meta name="description" content="Hooks block mapped tools fast. On routed calls, an outside-agent gate decides allow, deny, or approval and leaves offline-verifiable evidence." />
+<link rel="canonical" href="https://rajat397.github.io/agentid-core/compare/agentid-vs-diy-hooks/" />
+<meta name="theme-color" content="#121A1F" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="agentid" />
+<meta property="og:title" content="AgentID vs DIY hooks — block fast, bound outside" />
+<meta property="og:description" content="Hooks block mapped tools fast. On routed calls, an outside-agent gate decides allow, deny, or approval and leaves offline-verifiable evidence." />
+<meta property="og:url" content="https://rajat397.github.io/agentid-core/compare/agentid-vs-diy-hooks/" />
+<meta property="og:image" content="https://rajat397.github.io/agentid-core/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content="https://rajat397.github.io/agentid-core/compare/agentid-vs-diy-hooks/" />
+<meta name="twitter:title" content="AgentID vs DIY hooks — block fast, bound outside" />
+<meta name="twitter:description" content="Hooks block mapped tools fast. On routed calls, an outside-agent gate decides allow, deny, or approval and leaves offline-verifiable evidence." />
+<meta name="twitter:image" content="https://rajat397.github.io/agentid-core/og.png" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill='%232DD4BF' d='M50 4 88 18v28c0 24-16 40-38 50C28 86 12 70 12 46V18z'/><path fill='%230A0E14' d='M44 62 28 46l7-7 9 9 21-21 7 7z'/></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/src/style.css?v=9">
+</head>
+<body>
+
+<header id="site-header">
+  <div class="hbar">
+    <a class="logo" href="../../">agent<em>id</em></a>
+    <nav aria-label="Primary">
+      <a href="../../">Technical</a>
+      <a href="../../customers/">Customers</a>
+    </nav>
+    <details class="mobile-nav">
+      <summary>Menu</summary>
+      <nav aria-label="Primary mobile">
+        <a href="../../">Technical</a>
+        <a href="../../customers/">Customers</a>
+      </nav>
+    </details>
+    <a class="gh-btn" href="https://github.com/rajat397/agentid-core">GitHub ↗</a>
+  </div>
+</header>
+
+<!-- HERO -->
+<section id="top">
+  <div class="wrap">
+    <div class="hero-copy">
+      <h1>DIY hooks block fast; AgentID bounds from outside.</h1>
+      <p class="sub">Fastest, harness-native start. On routed calls, an outside-agent gate decides allow, deny, or approval and leaves offline-verifiable evidence.</p>
+      <p class="cust-formula-strip mono"><span class="cust-formula-token">Signed mandate</span> + <span class="cust-formula-token">Routed action</span> → <span class="cust-formula-token">Allow / Deny</span> + <span class="cust-formula-token">receipt</span></p>
+    </div>
+  </div>
+</section>
+
+<!-- WHERE DIY HOOKS FIT -->
+<section id="where-diy-hooks-fits">
+  <div class="wrap">
+    <div class="sec-head"><h2>Where DIY hooks fit</h2></div>
+    <p class="sub">Fastest, harness-native, blocks mapped tools. An in-agent gate shares the authority it bounds; unrecognized/unrouted paths remain outside its claim. AgentID does not remove that option: where a call is routed through the gate, the decision point sits outside the agent, can broker downstream, and can leave offline-verifiable evidence. Two questions apply: can the agent reach the effect without passing the decision point? Can a third party verify without trusting the operator?</p>
+  </div>
+</section>
+
+<!-- MATRIX -->
+<section id="matrix">
+  <div class="wrap">
+    <div class="sec-head"><h2>Capability matrix</h2></div>
+    <div class="hooks-table-wrap cust-table-wrap">
+      <table class="hooks-table cust-table cust-scoreboard">
+        <thead><tr><th scope="col">Capability</th><th scope="col">DIY hooks (generic, on its own)</th><th scope="col">AgentID (routed paths only)</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Trust domain</th><td>Typically in-agent: hook runs with the agent's authority; bypass depends on how the harness wires it</td><td>Routed paths only: outside-agent gate/wrapper decides before downstream call; unrouted paths excluded</td></tr>
+          <tr><th scope="row">Per-call enforcement</th><td>Blocks mapped tools in shadow or enforce, where the harness invokes the hook</td><td>Every routed consequential agent action provably authorised in enforce mode, or blocked before it executes</td></tr>
+          <tr><th scope="row">Credential custody</th><td>Hook checks the call; it does not, on its own, hold and present the downstream credential</td><td>Routed/brokered only: on allow, a scoped short-lived credential is presented downstream, never a standing token in the agent</td></tr>
+          <tr><th scope="row">Approval binding</th><td>Approval prompt where the harness offers one; exact-envelope binding depends on wiring and state</td><td>Routed path: approval bound to action envelope/schema digest where implemented; binding partial</td></tr>
+          <tr><th scope="row">Offline receipts</th><td>Harness/hook logs retained in-system; portable offline verification is not inherent to the hook</td><td>Routed: offline-verifiable evidence bundles; signer-down may lose/unsigned the signed receipt; ML-DSA leg pending where declared, never plain valid</td></tr>
+          <tr><th scope="row">Cage/process</th><td>Hook alone is not process confinement</td><td>Linux cage where deployed, inside the routed boundary; synthetic/local evidence, ephemeral-runner proof owed</td></tr>
+          <tr><th scope="row">Revocation truth</th><td>Hook teardown removes the check; coverage depends on harness/config wiring for each tool path</td><td>Expiry structural; status-list revocation partial</td></tr>
+          <tr><th scope="row">Deployment</th><td>Hook configuration inside the harness/agent process</td><td>Gate/wrapper on the routed MCP path; Apache-2.0 reference implementation; no hosted control plane claimed</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- DOES NOT PROVE -->
+<section id="does-not-prove">
+  <div class="wrap">
+    <div class="sec-head"><h2>What this page does not prove</h2></div>
+    <div class="residuals-strip">
+      <h3>Residuals — they bound the claims above</h3>
+      <ul class="sub">
+        <li><b>Unwrapped, unrecognized, and unrouted paths are uncovered.</b> DIY hooks cover mapped tools where invoked; AgentID claims cover routed calls only — a path that never passes the decision point leaves no receipt.</li>
+        <li><b>Outside-agent is routed-path scope, not harness proof.</b> This page does not prove a given harness cannot reach an effect around the gate; unrouted paths remain outside the claim.</li>
+        <li><b>A receipt is not execution.</b> Offline-verifiable evidence records the gate's decision; it does not prove the downstream action ran or succeeded. When the signer is down, a signed receipt may be lost or unsigned; a pending ML-DSA leg is never plain valid.</li>
+        <li><b>Approval and revocation are partial; cage proof is synthetic/local.</b> Approval binding is partial where implemented and status-list revocation is partial (expiry is structural); cage evidence is synthetic/local on Linux and the ephemeral-runner proof is owed at pilot.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section id="faq">
+  <div class="wrap">
+    <div class="sec-head"><h2>FAQ</h2></div>
+    <ul class="limits-list sub">
+      <li><b>Does AgentID replace DIY hooks?</b> No. DIY hooks are the fastest harness-native check for mapped tools. AgentID is for routed calls where the decision point must sit outside the agent, broker downstream, and leave offline-verifiable evidence. The outside-agent claim covers routed paths only.</li>
+      <li><b>What about calls that are not routed through the gate?</b> They are uncovered. Hook claims cover mapped tools where the harness invokes them; AgentID claims cover routed paths only. A path that never passes a decision point leaves no receipt.</li>
+      <li><b>Has an independent auditor accepted AgentID?</b> No. No auditor acceptance is claimed. Offline verification checks a bundle against its keys; it is not auditor acceptance.</li>
+      <li><b>What does it cost?</b> Pricing is not published. The Apache-2.0 core is available to run locally under its licence terms; commercial pilot pricing is scoped after pilot scope is agreed. Verify a bundle offline first, then start a Discussion — tool class only, no secrets or payloads.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- NEXT -->
+<section id="next">
+  <div class="wrap">
+    <div class="sec-head"><h2>Next steps</h2></div>
+    <p class="cust-cta"><a class="btn primary" href="../../customers/#proof">Verify a bundle offline</a> <a class="cust-text-link" href="https://github.com/rajat397/agentid-core/discussions">Start a Discussion</a></p>
+    <p class="value-note mono">Discussions are public: name the tool class only — no secrets or payloads.</p>
+  </div>
+</section>
+
+<footer class="site-footer">
+  <div class="wrap footer-grid">
+    <div><a class="logo" href="../../">agent<em>id</em></a><p>Give the task. Not the credentials.</p><span>Apache-2.0 core · commercial operator layer by contact.</span></div>
+    <div><b>Product</b><a href="../../">Technical page</a><a href="../../customers/">Customer page</a><a href="../agentid-vs-iam/">AgentID vs IAM</a><a href="../agentid-vs-policy-engines/">AgentID vs policy engines</a><a href="../agentid-vs-vaults/">AgentID vs vaults</a><a href="https://github.com/rajat397/agentid-core/blob/main/LICENSE">License</a></div>
+  </div>
+</footer>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -546,9 +546,26 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   ephemeral-runner proof owed at pilot; unwrapped paths
   uncovered, receipt ≠ execution. Pricing not published; no
   auditor acceptance claimed. Meta sub 156 chars (≤160,
-  untrimmed). Factory remaining 3 compare pages pending.
-  Deviations recorded in `playground/DESIGN.md` (Technical href
-  depth; customers footer pin in `compare.test.ts`).
+  untrimmed). Factory remaining 3 compare pages pending at that time
+  (since shipped — next bullet). Deviations recorded in
+  `playground/DESIGN.md` (Technical href depth; customers footer pin
+  in `compare.test.ts`).
+- Compare factory pages 2–4 shipped 2027-01-02 (playground only;
+  unpublished, no commit/push): `/compare/agentid-vs-policy-engines/`,
+  `/compare/agentid-vs-diy-hooks/`, and `/compare/agentid-vs-vaults/`
+  as further Vite MPA entries (`PLAYGROUND_COMPARE_POLICY` /
+  `_DIY` / `_VAULTS` env overrides; `pages.yml` untouched). Matrix
+  cells are category-scoped generic (generic category on its own vs
+  AgentID routed paths only) with no vendor assertions, carrying the
+  standing bounds unchanged: approval binding partial, revocation
+  expiry-structural with status-list partial, signer-down may
+  lose/unsigned the signed receipt and a pending ML-DSA leg is never
+  plain valid, cage synthetic/local on Linux with ephemeral-runner
+  proof owed at pilot; unwrapped paths uncovered, receipt ≠
+  execution. Pricing not published; no auditor acceptance claimed.
+  Meta lengths 151/142/147 chars (≤160, untrimmed). Structure rulings
+  recorded in `playground/DESIGN.md` (Other-options omitted — no spec
+  copy supplied; sibling footer links to the other 3 compare pages).
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

@@ -542,5 +542,62 @@ no hero-right surface).
   include `customers.test.ts`; `customers/index.html` gained
   only the footer Product-column Compare link
   (`../compare/agentid-vs-iam/`).
-- Factory: this is compare pilot 1 of 4 — remaining 3 compare
-  pages pending (see `docs/LIMITATIONS.md`).
+- Factory: this is compare pilot 1 of 4 — remaining 3 compare pages
+  shipped in the factory subsection below (see `docs/LIMITATIONS.md`).
+
+## Compare factory (/compare/agentid-vs-policy-engines, /compare/agentid-vs-diy-hooks, /compare/agentid-vs-vaults, 2027-01-02)
+
+Three further Vite MPA entries mirroring the pilot DOM/classes exactly
+(same head pattern, header, single-column hero + formula strip, matrix,
+does-not-prove residuals, FAQ, CTA block, footer, `main.ts`/`style.css`;
+zero `main.ts`/`style.css` changes). Inputs in `vite.config.ts` use the
+pilot env-override scheme: `PLAYGROUND_COMPARE_POLICY` → `comparePolicy`
+(`compare/agentid-vs-policy-engines/index.html`),
+`PLAYGROUND_COMPARE_DIY` → `compareDiy`
+(`compare/agentid-vs-diy-hooks/index.html`),
+`PLAYGROUND_COMPARE_VAULTS` → `compareVaults`
+(`compare/agentid-vs-vaults/index.html`); unset env falls back to the
+tracked sources, and `PLAYGROUND_COMPARE` retains the pilot entry.
+
+- Copy source: `/home/rajat/intent-work/agentid-compare-factory/SPECS.md`
+  verbatim (storyteller, founder-approved template = pilot). Meta
+  description/og/twitter = hero-scope meta at **151 / 142 / 147 chars
+  (≤160, untrimmed)** for policy-engines / diy-hooks / vaults — length
+  pinned in `compare.test.ts` via the meta string extracted from each
+  HTML file itself, plus exact-string pins. Canonical/og:url
+  `.../compare/<slug>/`, og:image the tech `og.png` (absolute).
+- Bounds unchanged from the pilot: alternative column is the generic
+  category on its own (no vendor named or asserted); AgentID column is
+  routed paths only throughout. Approval binding partial, revocation
+  expiry-structural with status-list revocation partial, signer-down
+  may lose/unsigned the signed receipt with ML-DSA leg pending never
+  plain valid, cage synthetic/local on Linux with ephemeral-runner
+  proof owed at pilot (diy-hooks cage cell ends "proof owed" per spec,
+  without the at-pilot tail). FAQ: pricing not published, no auditor
+  acceptance claimed. No `<form>`, no mailto; CTAs are "Verify a bundle
+  offline" → `../../customers/#proof` and exactly one Discussions href
+  per page (tool class only guidance in FAQ + microcopy). Matrix cells
+  ≤18 words (max measured 18, the routed receipts cell).
+- Structure rulings (recorded): (1) Other-options section omitted on
+  all three pages — the SPECS template carries it "if any" and supplies
+  no copy for pages 2–4, so no card text was invented. (2) Where-it-fits
+  ids/headings follow the pilot naming pattern
+  (`where-policy-engines-fits` / "Where policy engines fit",
+  `where-diy-hooks-fits` / "Where DIY hooks fit", `where-vaults-fits` /
+  "Where vaults fit"). (3) Does-not-prove bullets bold their first
+  sentence, the pilot residuals pattern; normalised text is verbatim.
+- Sibling links: every compare footer Product column now links the
+  other three compare pages (`../<slug>/` from `compare/<slug>/` depth;
+  labels "AgentID vs IAM", "AgentID vs policy engines",
+  "AgentID vs DIY hooks", "AgentID vs vaults"), inserted between
+  Customer page and License. The pilot footer gained the same three
+  factory links (link list only); no page links itself. Pinned in
+  `compare.test.ts` (each sibling href + label exactly once per footer,
+  self href absent); pilot pins intact.
+- Tests: `compare.test.ts` factory pins (pilot pins unchanged) cover
+  per page title, extracted-meta ≤160, canonical/og/twitter, H1/sub/
+  formula strip, Where-it-fits verbatim, matrix header + row labels +
+  all 16 cells verbatim, does-not-prove bullets verbatim, FAQ ×4
+  (Q1 strings per page; auditor/pricing shared verbatim from spec A),
+  verify href, discussions exactly once, no form/mailto, header/footer
+  + siblings, and the three Vite env inputs.

@@ -9,6 +9,12 @@ import { resolve } from "node:path";
 const generatedIndex = process.env.PLAYGROUND_INDEX;
 const generatedCustomers = process.env.PLAYGROUND_CUSTOMERS;
 const generatedCompare = process.env.PLAYGROUND_COMPARE;
+// Compare factory (pages 2-4): same env-override scheme as the pilot —
+// PLAYGROUND_COMPARE_POLICY / _DIY / _VAULTS point Vite at build-only
+// copies; defaults are the tracked factory sources.
+const generatedComparePolicy = process.env.PLAYGROUND_COMPARE_POLICY;
+const generatedCompareDiy = process.env.PLAYGROUND_COMPARE_DIY;
+const generatedCompareVaults = process.env.PLAYGROUND_COMPARE_VAULTS;
 
 export default defineConfig({
   base: "./",
@@ -22,6 +28,9 @@ export default defineConfig({
         main: resolve(process.cwd(), generatedIndex ?? "index.html"),
         customers: resolve(process.cwd(), generatedCustomers ?? "customers/index.html"),
         compare: resolve(process.cwd(), generatedCompare ?? "compare/agentid-vs-iam/index.html"),
+        comparePolicy: resolve(process.cwd(), generatedComparePolicy ?? "compare/agentid-vs-policy-engines/index.html"),
+        compareDiy: resolve(process.cwd(), generatedCompareDiy ?? "compare/agentid-vs-diy-hooks/index.html"),
+        compareVaults: resolve(process.cwd(), generatedCompareVaults ?? "compare/agentid-vs-vaults/index.html"),
       },
     },
   },
