@@ -582,6 +582,23 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   stated per finding: rotate it, move it out of agent-readable files,
   broker presented downstream only (customers envelope). Patterns,
   masking, and deviation notes in `playground/DESIGN.md` (Free tools).
+- Glossary page added 2027-01-02 (playground only; unpublished, no
+  commit/push): `/glossary/` as a further Vite MPA entry
+  (`PLAYGROUND_GLOSSARY` env override; `pages.yml` untouched per touch
+  list — local build emits `dist/glossary/index.html`). Twelve
+  alphabetical terms (ambient authority through tamper-evident), each
+  definition ≤30 words with its bound inline plus an `Is not:` line
+  sourced to MANIFESTO / claims-register and bounded here (routed paths
+  only / routed-only, binding partial with status-list revocation
+  partial and expiry structural, signer-down unsigned, ML-DSA pending
+  never plain valid, cage synthetic/local Linux proof owed at pilot,
+  at-most-once semantics, self-consistent vs UNVERIFIED offline modes,
+  per-call default with session reuse noted, shadow trial not
+  enforcement). Meta 142 chars (≤160). Glossary footer carries its
+  self-link plus Compare IAM; tech and customers footers each gain one
+  Glossary link (link only). Pins in `playground/src/glossary.test.ts`;
+  structure notes in `playground/DESIGN.md` (Glossary). No capability
+  or claim-scope change.
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product

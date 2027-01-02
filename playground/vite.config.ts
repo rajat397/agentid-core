@@ -19,6 +19,9 @@ const generatedCompareVaults = process.env.PLAYGROUND_COMPARE_VAULTS;
 // PLAYGROUND_TOOL_SCAN points Vite at a build-only copy; the default is
 // the tracked tool source (browser-only scan, nothing uploaded).
 const generatedSecretScan = process.env.PLAYGROUND_TOOL_SCAN;
+// Glossary (/glossary/): same env-override scheme — PLAYGROUND_GLOSSARY
+// points Vite at a build-only copy; the default is the tracked source.
+const generatedGlossary = process.env.PLAYGROUND_GLOSSARY;
 
 export default defineConfig({
   base: "./",
@@ -36,6 +39,7 @@ export default defineConfig({
         compareDiy: resolve(process.cwd(), generatedCompareDiy ?? "compare/agentid-vs-diy-hooks/index.html"),
         compareVaults: resolve(process.cwd(), generatedCompareVaults ?? "compare/agentid-vs-vaults/index.html"),
         secretScan: resolve(process.cwd(), generatedSecretScan ?? "tools/secret-scan/index.html"),
+        glossary: resolve(process.cwd(), generatedGlossary ?? "glossary/index.html"),
       },
     },
   },

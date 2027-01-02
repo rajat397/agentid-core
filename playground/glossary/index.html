@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AgentID glossary — authority broker terms with bounds</title>
+<meta name="description" content="Authority broker terms with their bounds: scoped mandates, receipts, cage, shadow mode, and what each word does not mean on routed paths only." />
+<link rel="canonical" href="https://rajat397.github.io/agentid-core/glossary/" />
+<meta name="theme-color" content="#121A1F" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="agentid" />
+<meta property="og:title" content="AgentID glossary — authority broker terms with bounds" />
+<meta property="og:description" content="Authority broker terms with their bounds: scoped mandates, receipts, cage, shadow mode, and what each word does not mean on routed paths only." />
+<meta property="og:url" content="https://rajat397.github.io/agentid-core/glossary/" />
+<meta property="og:image" content="https://rajat397.github.io/agentid-core/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content="https://rajat397.github.io/agentid-core/glossary/" />
+<meta name="twitter:title" content="AgentID glossary — authority broker terms with bounds" />
+<meta name="twitter:description" content="Authority broker terms with their bounds: scoped mandates, receipts, cage, shadow mode, and what each word does not mean on routed paths only." />
+<meta name="twitter:image" content="https://rajat397.github.io/agentid-core/og.png" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill='%232DD4BF' d='M50 4 88 18v28c0 24-16 40-38 50C28 86 12 70 12 46V18z'/><path fill='%230A0E14' d='M44 62 28 46l7-7 9 9 21-21 7 7z'/></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/src/style.css?v=9">
+</head>
+<body>
+
+<header id="site-header">
+  <div class="hbar">
+    <a class="logo" href="../">agent<em>id</em></a>
+    <nav aria-label="Primary">
+      <a href="../">Technical</a>
+      <a href="../customers/">Customers</a>
+    </nav>
+    <details class="mobile-nav">
+      <summary>Menu</summary>
+      <nav aria-label="Primary mobile">
+        <a href="../">Technical</a>
+        <a href="../customers/">Customers</a>
+      </nav>
+    </details>
+    <a class="gh-btn" href="https://github.com/rajat397/agentid-core">GitHub ↗</a>
+  </div>
+</header>
+
+<!-- HERO -->
+<section id="top">
+  <div class="wrap">
+    <div class="hero-copy">
+      <h1>Glossary</h1>
+      <p class="sub">Words this site uses, with their bounds attached.</p>
+    </div>
+  </div>
+</section>
+
+<!-- TERMS -->
+<section id="terms">
+  <div class="wrap">
+    <div class="sec-head"><h2>Terms</h2></div>
+    <div class="cust-cards-grid">
+      <article class="cust-card glossary-term" id="ambient-authority">
+        <h3>Ambient authority</h3>
+        <p>A broad standing token the agent holds and can use for everything it reaches; the agent decides and executes with that same object.</p>
+        <p><b>Is not:</b> a scoped, expiring mandate checked outside the agent on routed paths only.</p>
+      </article>
+      <article class="cust-card glossary-term" id="at-most-once">
+        <h3>At-most-once</h3>
+        <p>A replay-protected decision reaches downstream zero or one time; a crash window can leave zero executions, recorded unknown, not exactly-once across systems.</p>
+        <p><b>Is not:</b> an atomic cross-system outcome, or a completed downstream execution record.</p>
+      </article>
+      <article class="cust-card glossary-term" id="authority-broker">
+        <h3>Authority broker</h3>
+        <p>The control point between an agent and systems it can affect: holds credentials, decides per action on routed paths only against a signed mandate, leaves offline-verifiable evidence.</p>
+        <p><b>Is not:</b> a gateway or LLM proxy, an observability tool, IAM, a guardrail, or another agent.</p>
+      </article>
+      <article class="cust-card glossary-term" id="brokered-credential">
+        <h3>Brokered credential</h3>
+        <p>Scoped, short-lived lease presented downstream only after an allow on a routed call; per-call by default, session reuse where configured.</p>
+        <p><b>Is not:</b> the standing downstream key handed to the agent process.</p>
+      </article>
+      <article class="cust-card glossary-term" id="cage">
+        <h3>Cage</h3>
+        <p>Linux process confinement where deployed: workspace jail, masked credentials, listed execution and gate-only egress; proof synthetic/local, ephemeral-runner proof owed at pilot.</p>
+        <p><b>Is not:</b> a claim for non-Linux hosts, or a completed ephemeral-runner proof.</p>
+      </article>
+      <article class="cust-card glossary-term" id="envelope">
+        <h3>Envelope</h3>
+        <p>Task-scoped signed grant naming verbs, nouns, cap and expiry for routed-only actions; delegation only narrows, never widens that grant.</p>
+        <p><b>Is not:</b> instant revocation everywhere; expiry is structural and status-list revocation is partial.</p>
+      </article>
+      <article class="cust-card glossary-term" id="fail-closed-default">
+        <h3>Fail-closed default</h3>
+        <p>On routed paths, unknown or consequential capabilities get approval or denial, never silent permission; an unavailable check denies rather than letting the call through.</p>
+        <p><b>Is not:</b> silent permission when policy or a check is unavailable.</p>
+      </article>
+      <article class="cust-card glossary-term" id="mandate">
+        <h3>Mandate (signed envelope)</h3>
+        <p>Signed, scoped, expiring authority for specific actions on routed paths; approval binds to the exact action digest where implemented, and binding remains partial.</p>
+        <p><b>Is not:</b> consent to a chat message or a command string, or a broad standing token.</p>
+      </article>
+      <article class="cust-card glossary-term" id="offline-verification">
+        <h3>Offline verification</h3>
+        <p>Checking a bundle against keys inside it is self-consistent only; without pinned keys, standalone verify prints UNVERIFIED rather than a pinned-key verdict.</p>
+        <p><b>Is not:</b> auditor acceptance, or proof that unwrapped paths were covered.</p>
+      </article>
+      <article class="cust-card glossary-term" id="receipt">
+        <h3>Receipt</h3>
+        <p>Signed, hash-chained record of a gate decision on a routed call, verifiable offline; signer-down may leave it unsigned, and a pending ML-DSA leg is never plain valid.</p>
+        <p><b>Is not:</b> proof the downstream action ran or succeeded, or proof no unwrapped path exists.</p>
+      </article>
+      <article class="cust-card glossary-term" id="shadow-mode">
+        <h3>Shadow mode</h3>
+        <p>Trial mode that forwards with a verdict annotated; denied calls can still reach downstream except S2-01 consequential calls, which shadow blocks, not production-safe enforcement.</p>
+        <p><b>Is not:</b> protection for a forwarded call, or enforcement in production fleets.</p>
+      </article>
+      <article class="cust-card glossary-term" id="tamper-evident">
+        <h3>Tamper-evident</h3>
+        <p>Hash-chained evidence whose alteration breaks verification, so changes show; receipts are tamper-evident, not tamper-proof, and signer-down copies may be unsigned.</p>
+        <p><b>Is not:</b> proof that storage cannot be changed, or that downstream execution happened.</p>
+      </article>
+    </div>
+    <p class="value-note mono">Definitions follow docs/authority-broker/MANIFESTO.md and docs/reference/claims-register.md; bounds follow docs/LIMITATIONS.md.</p>
+  </div>
+</section>
+
+<footer class="site-footer">
+  <div class="wrap footer-grid">
+    <div><a class="logo" href="../">agent<em>id</em></a><p>Give the task. Not the credentials.</p><span>Apache-2.0 core · commercial operator layer by contact.</span></div>
+    <div><b>Product</b><a href="../">Technical page</a><a href="../customers/">Customer page</a><a href="../glossary/">Glossary</a><a href="../compare/agentid-vs-iam/">Compare IAM</a><a href="https://github.com/rajat397/agentid-core/blob/main/LICENSE">License</a></div>
+  </div>
+</footer>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

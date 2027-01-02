@@ -677,3 +677,69 @@ third-party requests and pasted text stays on the page.
   Sample+Scan exercised at desktop and 390 widths (7 findings,
   masked previews, no page h-scroll); `impeccable detect` 0
   anti-patterns.
+
+## Glossary (/glossary/, 2027-01-02)
+
+Fifth Vite MPA entry (`glossary/index.html`, input `glossary` in
+`vite.config.ts` via `PLAYGROUND_GLOSSARY`, default the tracked source;
+competitor-teardown adopt #4a). `pages.yml` untouched per touch list —
+the local build emits `dist/glossary/index.html` directly
+(deploy-workflow wiring is follow-up, same caveat class as the compare
+pilot / free tool). Shared `main.ts`/`style.css` via the tech head
+pattern; zero `main.ts`/`style.css` changes — the page composes only
+existing classes (`.hero-copy`, `.sub`, `.sec-head`,
+`.cust-cards-grid`/`.cust-card`, `.value-note`, `.site-footer`):
+single-column hero, then a 12-card grid (3 columns → 1 column at
+≤980px via `cust-cards-grid`), minimal footer.
+
+- Meta: title "AgentID glossary — authority broker terms with bounds";
+  description/og/twitter at **142 chars (≤160, untrimmed)** — length
+  pinned in `glossary.test.ts` from the meta extracted from the HTML
+  itself. Canonical/og:url `.../glossary/`, og:image the tech `og.png`
+  (absolute). Intro line verbatim: "Words this site uses, with their
+  bounds attached." Closing line verbatim (visible text): "Definitions
+  follow docs/authority-broker/MANIFESTO.md and
+  docs/reference/claims-register.md; bounds follow docs/LIMITATIONS.md."
+- Terms (alphabetical, each an `h3` + definition ≤30 words — measured
+  max 27 — + `Is not:` line): Ambient authority, At-most-once,
+  Authority broker, Brokered credential, Cage, Envelope,
+  Fail-closed default, Mandate (signed envelope), Offline verification,
+  Receipt, Shadow mode, Tamper-evident. Each card carries its bound
+  inline: routed paths only / routed-only; binding remains partial and
+  status-list revocation is partial (expiry structural); signer-down
+  may leave a receipt unsigned with a pending ML-DSA leg never plain
+  valid; cage proof synthetic/local on Linux with ephemeral-runner
+  proof owed at pilot; at-most-once, not exactly-once; tamper-evident,
+  not tamper-proof; self-consistent checks vs UNVERIFIED without pinned
+  keys; per-call by default with session reuse where configured;
+  shadow trial forwarding annotated calls, not production-safe
+  enforcement (S2-01 consequential calls still block in shadow).
+  Definitions sourced to `docs/authority-broker/MANIFESTO.md`
+  (six must-haves, anti-patterns, two-question test, what-it-is-not)
+  and bounds to `docs/LIMITATIONS.md`; no new claim was added.
+- Chrome/links: compare header (logo `../../`, Technical / Customers /
+  GitHub); minimal footer with Glossary self-link (`../glossary/`) and
+  Compare IAM. The technical footer Docs column gains exactly one
+  `glossary/` Glossary link and the customers footer Product column
+  exactly one `../glossary/` Glossary link (after Secret scan) —
+  footer link only on each page, no other copy change. Footer pins
+  live in `glossary.test.ts` (raw incidental imports of both files,
+  same pattern as the compare pilot) because the touch list excluded
+  `customers.test.ts` / the tech pins.
+- Tests: `glossary.test.ts` (11 pins) covers title, extracted meta
+  ≤160, canonical/og/twitter, intro + closing lines verbatim, header
+  and footer chrome, no `<form>`/mailto, the Vite entry behind
+  `PLAYGROUND_GLOSSARY`, term count == 12 with alphabetical heading
+  equality, each extracted definition ≤30 words, one `Is not:` per
+  term, the bounds phrases above, and the absolute-protection token
+  only inside its negation (checked on normalised text).
+- Verify (2027-01-02): `glossary.test.ts` 11/11 in a full suite of
+  106/106; typecheck clean; sync to temp outs exit 0 with tracked
+  sources byte-unchanged; claims gate PASS R1–R9 (also with the new
+  files staged so the gate scans them); ux guards and customers CTA
+  script PASS; build emits `dist/glossary/index.html` and serves 200
+  at `/glossary/`; screenshots read at 1440 and 390 widths (plus a
+  tall 1440 capture covering closing line + footer); `impeccable
+  detect` file exit 0, URL detect 0 anti-patterns with 2 straggler
+  advisories (single-word last lines in the Cage and Shadow mode
+  cards at desktop width — advisory only, left as recorded P3).
