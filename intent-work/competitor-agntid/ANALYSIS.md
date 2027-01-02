@@ -1,14 +1,26 @@
-# AgntID.ai — first-principles teardown (2027-01-02)
+# AgntID.ai — reference-asset teardown (corrected 2027-01-02)
 
-Source: live site fetch (home, /product, /compare/agntid-vs-iam). Analysis only; no affiliation claims.
+CORRECTION: AgntID is the founder's own ChatGPT-built product page, NOT a competitor. Earlier competitor framing in this file was wrong and is superseded by this section. The reusable value is primarily presentation architecture: comparison pages, clean section rhythm, formula compression, architecture diagrams, interactive demo patterns, readiness assessment, glossary/FAQ depth, and a calm infra-lab visual system.
+
+Source: live site fetch (home, /product, /compare/agntid-vs-iam, /resources/agntid-in-action, /tools/agent-access-readiness, /about, /faq). Analysis only.
 
 ## What it is
-Pre-launch "Runtime Access Control for AI Agents": customer-hosted MCP proxy, per-tool-call policy evaluation, scoped/ephemeral credential derivation (pass-through or AgntID-issued), optional intent evaluation via SDK shim, audit logging, policy simulation (LLM scenario sim + MCP Inspector), visual + Rego authoring. GTM: Request Access gate (no public pricing/product access observed).
+Founder-owned pre-launch product site for "Runtime Access Control for AI Agents": customer-hosted MCP proxy, per-tool-call policy evaluation, scoped/ephemeral credential derivation (pass-through or AgntID-issued), optional intent evaluation via SDK shim, audit logging, policy simulation (LLM scenario sim + MCP Inspector), visual + Rego authoring. GTM: Request Access gate. The site distinguishes deterministic policy from optional intent awareness and repeatedly bounds demo claims.
 
-## Name risk (flag, don't allege)
-AgntID vs AgentID: near-identical spoken form, one dropped vowel. Search/conversation confusion risk both directions. Defense = proof artifacts (receipts/film) + consistent full-name usage; watch for confusion signals in inbound mail/discussions. No action copying their name/mark.
+## Presentation patterns worth preserving/adapting
+1. Comparison factory with fair category framing.
+2. Formula compression: "Intent + Policy → Access Decision".
+3. Interactive before/after demo with synthetic-data disclaimer.
+4. Readiness assessment with local persistence and no server upload by default.
+5. Breach-analysis / incident education cadence.
+6. Glossary and deep FAQ.
+7. Architecture split: hosted control plane vs customer-hosted runtime.
+8. Seven-principles narrative compression.
 
-## Best parts worth adopting (repeatable workflows)
+## Product-claim caution
+AgntID copy describes broader platform capabilities than AgentID currently ships (visual/Rego authoring, hosted control plane, intent engine, MCP auto-discovery, design partners). Those must not be copied into AgentID claims unless separately implemented and verified. Presentation patterns can transfer; unverified product assertions cannot.
+
+## Best parts worth adopting as repeatable workflows (2027-01-02, founder approved all)
 1. **Category borrowing over category creation.** "Runtime Access Control" files into existing IAM/PAM budget language; compare pages (vs IAM/NHI/IGA/PAM/Peers) capture existing search demand. Our "authority broker" educates a new category (higher cost). ADOPT: programmatic compare-page factory from claims register — agentid vs IAM / vs generic policy engines (OPA/Cedar) / vs DIY hooks / vs vault-with-key-handoff. Their fairness pattern (credit alternatives' real strengths, then boundary gap) is the credibility mechanic to copy.
 2. **Formula compression.** "Intent + Policy → Access Decision" one-line visual. Ours exists but never compressed. ADOPT: hero formula strip "Signed mandate + action → decision + receipt" (topology strip under hero sub).
 3. **Free-tool lead magnet.** MCP Tool Scan + Agent Access Readiness quiz. ADOPT (honesty-upgraded): (a) client-side settings-secret scan — paste settings.local.json/.env text, scan runs 100% locally, nothing uploaded, findings show custody problem; (b) hosted receipt verifier page (verify pasted bundle client-side, ES256 legs). Both match our proof-first edge vs their gated scan.
