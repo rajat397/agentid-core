@@ -14,7 +14,10 @@ const H1 = "Every serious agent needs scoped authority, not master keys.";
 const SUB =
   "Replace the standing token with scoped, signed authority checked outside the agent before every routed tool call in enforce mode; unwired paths stay uncovered.";
 const CATEGORY =
+  "AgentID is an agent execution authorization and control layer: a signed mandate decides each routed call outside the agent — and leaves a receipt.";
+const OLD_CATEGORY =
   "AgentID — the runtime intent-based authorization layer every serious agent will need.";
+const OLD_CAGE_H2 = "Outside the gate, there is no road out.";
 const CAGE_NOTE =
   "On Linux, the cage narrows reach further — gate as the only road out; loader residual remains and kernel-silent denials are unreceipted. Signer outage: receipts unsigned, labelled.";
 
@@ -54,6 +57,8 @@ describe("live-page critique regressions (v3 final)", () => {
     expect((sourceHtml.match(/<h1>/g) ?? []).length).toBe(1);
     expect(sourceHtml).toContain(SUB);
     expect(sourceHtml).toContain(CATEGORY);
+    // Superseded category phrase must not survive anywhere on the main page.
+    expect(sourceHtml).not.toContain(OLD_CATEGORY);
     expect(sourceHtml).toContain(CAGE_NOTE);
     // Superseded draft + v2 H1 must not survive on the root page.
     expect(sourceHtml).not.toContain("Your agents hold your master keys.");
@@ -71,6 +76,14 @@ describe("live-page critique regressions (v3 final)", () => {
     expect(sourceHtml).toContain('<link rel="canonical" href="https://rajat397.github.io/agentid-core/" />');
     expect(sourceHtml).toContain('property="og:url" content="https://rajat397.github.io/agentid-core/"');
     expect(metaContent('property="og:description"')).toBe(SUB);
+    // Meta budget: hero sub is 159 chars, so all three descriptions carry
+    // it verbatim and each extracted value must fit <=160 chars.
+    expect(SUB.length).toBeLessThanOrEqual(160);
+    for (const sel of ['name="description"', 'property="og:description"', 'name="twitter:description"']) {
+      expect(metaContent(sel)).toBe(SUB);
+      expect(metaContent(sel).length).toBeLessThanOrEqual(160);
+    }
+    expect(sourceHtml).not.toContain(OLD_CATEGORY);
   });
 
   it("keeps section order top<why<mechanism<cage<proof<limits<try", () => {
@@ -151,9 +164,10 @@ describe("live-page critique regressions (v3 final)", () => {
   it("pins S4 cage lead, beats, diagram labels (each <=6 words) and residuals", () => {
     const cage = section('<section id="cage"', '<section id="proof"');
     const cageText = normalised(cage);
-    expect(cageText).toContain("Outside the gate, there is no road out.");
+    expect(cageText).toContain("On Linux, restrict the agent's execution paths — not just its tool calls.");
+    expect(cageText).not.toContain(OLD_CAGE_H2);
     expect(cageText).toContain(
-      "On Linux, agentid cage run confines the agent itself — fenced read-only root, masked credential paths, scrubbed environment, no direct network — so reach beyond the mandate is absent, not merely policed. Exec, calls, and egress leave only through the gate.",
+      "On Linux, agentid cage run confines the agent itself — fenced read-only root, masked credential paths, scrubbed environment, no direct network — so direct routes beyond the mandate are absent — exec, calls, and egress leave only through the gate. The allowlisted loader/interpreter residual is labelled below, not hidden.",
     );
     for (const beat of [
       "Fenced jail",
@@ -223,6 +237,15 @@ describe("live-page critique regressions (v3 final)", () => {
     expect(proofText).toContain(
       "--self-consistent verifies chain+signatures against bundle-carried keys; without it, standalone verify prints UNVERIFIED (signer keys not pinned) until you pin keys with --keys.",
     );
+    // Trust-modes visual block beside the QS_VERIFY capture.
+    expect(proof).toContain("trust-modes");
+    expect(proofText).toContain(
+      "Self-consistency — limited trust: checks chain + signatures against keys carried in the bundle.",
+    );
+    expect(proofText).toContain(
+      "Pinned-key verification — stronger trust: checks against keys you supply independently (--keys); self-crafted bundle keys rejected.",
+    );
+    expect(proofText).toContain("Default (no keys pinned) on a valid bundle prints UNVERIFIED — expected; a tampered bundle prints INVALID.");
     expect(proofText).toContain("Rerun");
     expect(proofText).toContain("python3 tools/second-verifier/verify.py");
     expect(proofText).toContain("second-verifier: 4 entries, 0 mismatches, 1 pending-pq");
@@ -257,6 +280,18 @@ describe("live-page critique regressions (v3 final)", () => {
     expect(hero).toContain('href="#try"');
     expect(hero).toContain("Verify a receipt offline.");
     expect(hero).toContain('href="#proof"');
+    // Proposition cards row under the hero sub, before the install block.
+    for (const prop of [
+      "Enforce authority — allow only actions within the signed mandate.",
+      "Broker credentials — configured production credentials stay outside the agent on routed paths.",
+      "Produce evidence — decisions recorded for independent offline verification.",
+      "Restrict execution — process-level containment on Linux (see Cage).",
+    ]) {
+      expect(heroText).toContain(prop);
+    }
+    expect((hero.match(/class="hero-prop"/g) ?? []).length).toBe(4);
+    expect(hero.indexOf(SUB)).toBeLessThan(hero.indexOf("Enforce authority"));
+    expect(hero.indexOf("Restrict execution")).toBeLessThan(hero.indexOf("hero-install"));
     expect(hero).toContain("receipt-pane");
     expect(hero).toContain("ad.credit.purchase · meta-ads");
     expect(hero).toContain("denied before downstream");

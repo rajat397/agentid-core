@@ -11,7 +11,7 @@ export interface SecretFinding {
   label: string;
 }
 
-export const ENVELOPE_HREF = "../../customers/#envelope";
+export const ENVELOPE_HREF = "../../proof/#envelope";
 
 export const SAMPLE_TEXT = [
   "# Synthetic example — every value below is fake.",

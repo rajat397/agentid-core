@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import glossaryHtml from "../glossary/index.html?raw";
-import customersHtml from "../customers/index.html?raw";
+import proofHtml from "../proof/index.html?raw";
 import techHtml from "../index.html?raw";
 import viteConfigRaw from "../vite.config.ts?raw";
 
 // Pins per the glossary brief (competitor-teardown adopt #4a): 12 terms,
 // alphabetical, each definition <=30 words with its bound attached, meta
 // extracted from the HTML itself, footer links pinned from the raw tech
-// and customers sources (same incidental-import pattern as compare.test.ts).
+// and proof sources (same incidental-import pattern as compare.test.ts).
 
 function normalised(html: string): string {
   return html
@@ -86,7 +86,7 @@ describe("glossary meta + chrome", () => {
     );
     expect(header).toContain('<a class="logo" href="../">agent<em>id</em></a>');
     expect(header).toContain('<a href="../">Technical</a>');
-    expect(header).toContain('<a href="../customers/">Customers</a>');
+    expect(header).toContain('<a href="../proof/">Proof</a>');
     expect(header).toContain('href="https://github.com/rajat397/agentid-core"');
     expect(header).toContain("GitHub ↗");
   });
@@ -94,7 +94,7 @@ describe("glossary meta + chrome", () => {
   it("pins minimal footer incl Glossary self-link and Compare IAM link", () => {
     const footer = section("<footer", "</body>", glossaryHtml);
     expect(footer).toContain('<a href="../">Technical page</a>');
-    expect(footer).toContain('<a href="../customers/">Customer page</a>');
+    expect(footer).toContain('<a href="../proof/">Proof page</a>');
     expect(footer).toContain('<a href="../glossary/">Glossary</a>');
     expect(footer).toContain('<a href="../compare/agentid-vs-iam/">Compare IAM</a>');
     expect(footer).toContain(
@@ -182,16 +182,16 @@ describe("glossary terms", () => {
   });
 });
 
-describe("glossary footer links from tech + customers pages", () => {
+describe("glossary footer links from tech + proof pages", () => {
   it("pins exactly one Glossary footer link on the technical page", () => {
     const footer = section("<footer", "</body>", techHtml);
     expect(footer).toContain('<a href="glossary/">Glossary</a>');
     expect((techHtml.match(/href="glossary\/"/g) ?? []).length).toBe(1);
   });
 
-  it("pins exactly one Glossary footer link on the customers page", () => {
-    const footer = section("<footer", "</body>", customersHtml);
+  it("pins exactly one Glossary footer link on the proof page", () => {
+    const footer = section("<footer", "</body>", proofHtml);
     expect(footer).toContain('<a href="../glossary/">Glossary</a>');
-    expect((customersHtml.match(/href="\.\.\/glossary\/"/g) ?? []).length).toBe(1);
+    expect((proofHtml.match(/href="\.\.\/glossary\/"/g) ?? []).length).toBe(1);
   });
 });

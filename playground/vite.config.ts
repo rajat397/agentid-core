@@ -3,11 +3,11 @@ import { resolve } from "node:path";
 
 // CI regenerates captures into build-only HTML files and points Vite at
 // them, leaving the tracked playground pages untouched. MPA: main +
-// customers always both inputs (ADR-C1); base "./" retained (contingency
+// proof always both inputs (ADR-C1); base "./" retained (contingency
 // ADR-C6: flip to "/agentid-core/" if A3 shows assets resolving wrongly
-// under /customers/).
+// under /proof/).
 const generatedIndex = process.env.PLAYGROUND_INDEX;
-const generatedCustomers = process.env.PLAYGROUND_CUSTOMERS;
+const generatedProof = process.env.PLAYGROUND_PROOF;
 const generatedCompare = process.env.PLAYGROUND_COMPARE;
 // Compare factory (pages 2-4): same env-override scheme as the pilot —
 // PLAYGROUND_COMPARE_POLICY / _DIY / _VAULTS point Vite at build-only
@@ -33,7 +33,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(process.cwd(), generatedIndex ?? "index.html"),
-        customers: resolve(process.cwd(), generatedCustomers ?? "customers/index.html"),
+        proof: resolve(process.cwd(), generatedProof ?? "proof/index.html"),
         compare: resolve(process.cwd(), generatedCompare ?? "compare/agentid-vs-iam/index.html"),
         comparePolicy: resolve(process.cwd(), generatedComparePolicy ?? "compare/agentid-vs-policy-engines/index.html"),
         compareDiy: resolve(process.cwd(), generatedCompareDiy ?? "compare/agentid-vs-diy-hooks/index.html"),

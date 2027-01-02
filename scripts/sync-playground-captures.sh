@@ -12,12 +12,12 @@ SOURCE="$REPO/playground/index.html"
 OUT="${PLAYGROUND_INDEX_OUT:-$SOURCE}"
 mkdir -p "$(dirname "$OUT")"
 if [ "$OUT" != "$SOURCE" ]; then cp "$SOURCE" "$OUT"; fi
-# Customers page shares the same QS_VERIFY_CAPTURE body (single run above):
-# PLAYGROUND_CUSTOMERS_OUT defaults to the tracked source (ADR-C1).
-CUSTOMERS_SOURCE="$REPO/playground/customers/index.html"
-CUSTOMERS_OUT="${PLAYGROUND_CUSTOMERS_OUT:-$CUSTOMERS_SOURCE}"
-mkdir -p "$(dirname "$CUSTOMERS_OUT")"
-if [ "$CUSTOMERS_OUT" != "$CUSTOMERS_SOURCE" ]; then cp "$CUSTOMERS_SOURCE" "$CUSTOMERS_OUT"; fi
+# Proof page shares the same QS_VERIFY_CAPTURE body (single run above):
+# PLAYGROUND_PROOF_OUT defaults to the tracked source (ADR-C1).
+PROOF_SOURCE="$REPO/playground/proof/index.html"
+PROOF_OUT="${PLAYGROUND_PROOF_OUT:-$PROOF_SOURCE}"
+mkdir -p "$(dirname "$PROOF_OUT")"
+if [ "$PROOF_OUT" != "$PROOF_SOURCE" ]; then cp "$PROOF_SOURCE" "$PROOF_OUT"; fi
 
 escape() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
 
@@ -103,11 +103,11 @@ escape < "$TMP/second.out" > "$TMP/second.html"
 # Retired v2 blocks (DEMO/EVIDENCE/PQ/FLOW/DOWNLOAD) are no longer referenced:
 # their markers are gone from the v3 DOM, so this script makes no capturesync
 # call (tools/capturesync is untouched and simply unused by the v3 sync).
-python3 - "$OUT" "$CUSTOMERS_OUT" "$TMP/hero.html" "$TMP/quickstart.html" "$TMP/qsverify.html" "$TMP/second.html" "$TMP/installer.html" "$pane_receipt_id" <<'PY'
+python3 - "$OUT" "$PROOF_OUT" "$TMP/hero.html" "$TMP/quickstart.html" "$TMP/qsverify.html" "$TMP/second.html" "$TMP/installer.html" "$pane_receipt_id" <<'PY'
 import re, sys
 
 path = sys.argv[1]
-customers_path = sys.argv[2]
+proof_path = sys.argv[2]
 bodies = {
     "HERO_INSTALL": open(sys.argv[3]).read().rstrip("\n"),
     "TRY_BREW": open(sys.argv[3]).read().rstrip("\n"),
@@ -147,14 +147,14 @@ if pane_n != 1:
 if "__PANE_RECEIPT_ID__" in s:
     sys.exit("pane receipt id replacement incomplete")
 
-c = open(customers_path).read()
-c = replace_markers(c, ["QS_VERIFY_CAPTURE", "QS_VERIFY_CAPTURE_B"], customers_path)
+c = open(proof_path).read()
+c = replace_markers(c, ["QS_VERIFY_CAPTURE", "QS_VERIFY_CAPTURE_B"], proof_path)
 
 tech_qs = marker_body(s, "QS_VERIFY_CAPTURE")
 s1_qs = marker_body(c, "QS_VERIFY_CAPTURE")
 s3_qs = marker_body(c, "QS_VERIFY_CAPTURE_B")
 if tech_qs is None or s1_qs is None or s3_qs is None:
-    sys.exit("QS_VERIFY_CAPTURE markers missing in tech or customers output")
+    sys.exit("QS_VERIFY_CAPTURE markers missing in tech or proof output")
 if not (tech_qs == s1_qs == s3_qs == qs_body.strip()):
     sys.exit("QS verify bodies differ across tech/S1/S3 (same-run check failed)")
 if "evidence bundle VERIFIED" not in tech_qs:
@@ -163,9 +163,9 @@ stripped = re.sub(r"(?s)<!-- QS_VERIFY_CAPTURE_START -->.*?<!-- QS_VERIFY_CAPTUR
 stripped = re.sub(r"(?s)<!-- QS_VERIFY_CAPTURE_B_START -->.*?<!-- QS_VERIFY_CAPTURE_B_END -->", "", stripped)
 stripped = re.sub(r'(?s)<pre[^>]*id="scenario01-transcript"[^>]*>.*?</pre>', "", stripped)
 if re.search(r"\d+\s+(receipts|delegations)\b", stripped, re.I):
-    sys.exit("customers page carries a receipts/delegations count outside the QS markers")
+    sys.exit("proof page carries a receipts/delegations count outside the QS markers")
 
 open(path, "w").write(s)
-open(customers_path, "w").write(c)
-print(f"captures synced into {path} and {customers_path} (pane receipt {pane_receipt_id})")
+open(proof_path, "w").write(c)
+print(f"captures synced into {path} and {proof_path} (pane receipt {pane_receipt_id})")
 PY

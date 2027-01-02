@@ -43,20 +43,20 @@ jobs:
           cache: npm
           cache-dependency-path: playground/package-lock.json
       - name: sync real CLI captures into build-only files
-        run: PLAYGROUND_INDEX_OUT=playground/index.build.html PLAYGROUND_CUSTOMERS_OUT=playground/customers/index.build.html bash scripts/sync-playground-captures.sh
-      - name: customers CTA publish gate (source)
+        run: PLAYGROUND_INDEX_OUT=playground/index.build.html PLAYGROUND_PROOF_OUT=playground/proof/index.build.html bash scripts/sync-playground-captures.sh
+      - name: proof CTA publish gate (source)
         run: bash scripts/check-customers-cta.sh
       - name: build playground from regenerated captures
         working-directory: playground
         env:
           PLAYGROUND_INDEX: index.build.html
-          PLAYGROUND_CUSTOMERS: customers/index.build.html
+          PLAYGROUND_PROOF: proof/index.build.html
         run: |
           npm ci && npm run build
           mv dist/index.build.html dist/index.html
-          mv dist/customers/index.build.html dist/customers/index.html
-      - name: customers CTA publish gate (built dist)
-        run: bash scripts/check-customers-cta.sh playground/dist/customers
+          mv dist/proof/index.build.html dist/proof/index.html
+      - name: proof CTA publish gate (built dist)
+        run: bash scripts/check-customers-cta.sh playground/dist/proof
       - uses: actions/configure-pages@v5
         with:
           enablement: true

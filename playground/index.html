@@ -15,7 +15,7 @@
 <meta property="og:image" content="https://rajat397.github.io/agentid-core/og.png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="AgentID — the runtime intent-based authorization layer every serious agent will need." />
+<meta property="og:image:alt" content="AgentID is an agent execution authorization and control layer: a signed mandate decides each routed call outside the agent — and leaves a receipt." />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:url" content="https://rajat397.github.io/agentid-core/" />
 <meta name="twitter:title" content="agentid — scoped authority, not master keys" />
@@ -39,7 +39,7 @@
       <a href="#proof">Proof</a>
       <a href="#limits">Limits</a>
       <a href="#try">Try</a>
-      <a href="customers/">For teams</a>
+      <a href="proof/">Proof</a>
     </nav>
     <details class="mobile-nav">
       <summary>Menu</summary>
@@ -62,6 +62,12 @@
   <div class="hero-copy">
     <h1>Every serious agent needs scoped authority, not master keys.</h1>
     <p class="sub">Replace the standing token with scoped, signed authority checked outside the agent before every routed tool call in enforce mode; unwired paths stay uncovered.</p>
+    <div class="hero-props">
+      <p class="hero-prop"><b>Enforce authority —</b> allow only actions within the signed mandate.</p>
+      <p class="hero-prop"><b>Broker credentials —</b> configured production credentials stay outside the agent on routed paths.</p>
+      <p class="hero-prop"><b>Produce evidence —</b> decisions recorded for independent offline verification.</p>
+      <p class="hero-prop"><b>Restrict execution —</b> process-level containment on Linux (see Cage).</p>
+    </div>
     <div class="hero-install">
       <div class="quickstart-bar mono"><span>bash · install (Homebrew)</span><button type="button" class="copy-btn" data-copy-source="hero-install-code" aria-label="Copy install commands">copy</button></div>
       <pre class="quickstart mono" id="hero-install-code"><!-- HERO_INSTALL_START -->
@@ -87,7 +93,7 @@ agentid quickstart --out ./quickstart
       <p>On Linux, the cage narrows reach further — gate as the only road out; loader residual remains and kernel-silent denials are unreceipted. Signer outage: receipts unsigned, labelled.</p>
     </div>
   </aside>
-  <p class="hero-category mono">AgentID — the runtime intent-based authorization layer every serious agent will need.</p>
+  <p class="hero-category mono">AgentID is an agent execution authorization and control layer: a signed mandate decides each routed call outside the agent — and leaves a receipt.</p>
 </section>
 
 <!-- S2 PROBLEM -->
@@ -168,8 +174,8 @@ agentid quickstart --out ./quickstart
 <!-- S4 CAGE -->
 <section id="cage">
   <div class="wrap">
-    <div class="sec-head"><span class="sec-num mono">03</span><h2>Outside the gate, there is no road out.</h2></div>
-    <p class="lead">On Linux, <code>agentid cage run</code> confines the agent itself — fenced read-only root, masked credential paths, scrubbed environment, no direct network — so reach beyond the mandate is absent, not merely policed. Exec, calls, and egress leave only through the gate.</p>
+    <div class="sec-head"><span class="sec-num mono">03</span><h2>On Linux, restrict the agent's execution paths — not just its tool calls.</h2></div>
+    <p class="lead">On Linux, <code>agentid cage run</code> confines the agent itself — fenced read-only root, masked credential paths, scrubbed environment, no direct network — so direct routes beyond the mandate are absent — exec, calls, and egress leave only through the gate. The allowlisted loader/interpreter residual is labelled below, not hidden.</p>
     <div class="beats-strip" aria-label="Cage properties">
       <span class="cap-pill">Fenced jail</span>
       <span class="cap-pill">Listed execution only (signed token)</span>
@@ -273,6 +279,11 @@ key_mode=self_consistency_only
 authority_now=CURRENT
 evidence bundle VERIFIED (3 receipts, 1 delegations, 0 anchors, 0 status tokens; pq legs: 2 complete, 0 pending)
 <!-- QS_VERIFY_CAPTURE_END --></pre>
+      <div class="trust-modes">
+        <p class="trust-mode"><b>Self-consistency — limited trust:</b> checks chain + signatures against keys carried in the bundle.</p>
+        <p class="trust-mode"><b>Pinned-key verification — stronger trust:</b> checks against keys you supply independently (--keys); self-crafted bundle keys rejected.</p>
+      </div>
+      <p class="trust-default">Default (no keys pinned) on a valid bundle prints UNVERIFIED — expected; a tampered bundle prints INVALID.</p>
       <p class="value-note mono">--self-consistent verifies chain+signatures against bundle-carried keys; without it, standalone verify prints UNVERIFIED (signer keys not pinned) until you pin keys with --keys.</p>
     </div>
 
@@ -367,7 +378,7 @@ go run ./cmd/agentid quickstart --out ./quickstart</pre>
 <footer class="site-footer">
   <div class="wrap footer-grid">
     <div><a class="logo" href="#top">agent<em>id</em></a><p>Stop the agent action you never approved. Prove everything you did.</p><span>Apache-2.0 core · commercial operator layer by contact.</span></div>
-    <div><b>Docs</b><a href="customers/">For teams</a><a href="glossary/">Glossary</a><a href="https://github.com/rajat397/agentid-core#readme">README</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">Evidence bundle</a></div>
+    <div><b>Docs</b><a href="proof/">Proof page</a><a href="glossary/">Glossary</a><a href="https://github.com/rajat397/agentid-core#readme">README</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/architecture/overview.md">Architecture</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/evidence-bundle.md">Evidence bundle</a></div>
     <div><b>Project</b><a href="https://github.com/rajat397/agentid-core">Source</a><a href="https://github.com/rajat397/agentid-core/blob/main/docs/reference/verification-api.md">Verification API</a><a href="https://github.com/rajat397/agentid-core/blob/main/LICENSE">License</a></div>
     <div><b>Versions</b><span>v3 — current</span><a href="/agentid-core/versions/v2/">v2 ↗</a><a href="/agentid-core/versions/v1/">v1 ↗</a></div>
   </div>

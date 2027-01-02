@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# CTA publish gate for /customers: the design-partner CTA is a GitHub
+# CTA publish gate for /proof: the design-partner CTA is a GitHub
 # Discussions link (founder decision 2027-01-02, replacing the mailto
 # placeholder route). Gate fails if the placeholder token remains, if the
 # discussions CTA is absent, or if a mailto sneaks back in.
 #
 # Usage: check-customers-cta.sh [file-or-directory]
-#   default: playground/customers/index.html (tracked source)
+#   default: playground/proof/index.html (tracked source)
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-TARGET="${1:-$REPO/playground/customers/index.html}"
+TARGET="${1:-$REPO/playground/proof/index.html}"
 
 if [ ! -e "$TARGET" ]; then
   echo "check-customers-cta: target not found: $TARGET" >&2

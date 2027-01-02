@@ -755,3 +755,85 @@ the same visual field; no trend/efficacy borrowing from market records.
 Trigger: new primary incident record (postmortem/notice/study) relevant
 to custody, envelope, fence, or receipts. Owner: founder review before
 publish; verification log per card in intent-work/agentid-customers/.
+
+## Hero trust layer — main page (2027-01-02)
+
+Copy amendments only (two-page review + AgntID anatomy presentation
+patterns; no capability changes, no commit/push by this task):
+
+- **Category:** hero-category line and `og:image:alt` both now read
+  verbatim "AgentID is an agent execution authorization and control
+  layer: a signed mandate decides each routed call outside the agent —
+  and leaves a receipt." The superseded "runtime intent-based
+  authorization layer" phrase is asserted absent from the main page.
+- **Proposition cards:** `.hero-props`/`.hero-prop` static 2×2 grid
+  (1px-gap token grid like `.mech-grid`) under `.sub`, before
+  `.hero-install`: Enforce authority / Broker credentials /
+  Produce evidence / Restrict execution — strings pinned verbatim.
+- **Trust modes:** `.trust-modes` LEFT "Self-consistency — limited
+  trust: checks chain + signatures against keys carried in the
+  bundle." / RIGHT "Pinned-key verification — stronger trust: checks
+  against keys you supply independently (--keys); self-crafted bundle
+  keys rejected." with `.trust-default` under: "Default (no keys
+  pinned) prints UNVERIFIED — expected, not INVALID." Sits in the
+  Verify beat below the QS_VERIFY capture; capture untouched.
+  Wording stays within shipped modes (`self_consistency_only` /
+  `pinned_keys` / `unverified_keys_not_pinned`; PQ-pending exit 3 is
+  never plain valid).
+- **Cage H2:** "On Linux, restrict the agent's execution paths — not
+  just its tool calls." Residuals beneath unchanged; old H2 asserted
+  absent (cage-scoped pin).
+- **Meta:** hero sub unchanged at **159 chars**, so description /
+  og:description / twitter:description carry it verbatim — no trimmed
+  variant, no deviation. Extracted length ≤160 asserted per tag.
+- **Fold (hero/trust CSS only):** `.hero-split` padding-top
+  8rem→7rem, `.hero-props` margin-top 1rem, card vertical padding
+  .75rem→.6rem, `.hero-install` margin-top 1.4rem→1rem. Measured at
+  1440×900 (Playwright rects): h1 112–371.6, sub 395.6–495.7, cards
+  511.7–673.4, install 699.0–880.0 — all ≤900 (pre-tweak install
+  bottom was 912.1, failing the fold).
+- **Bounds unchanged:** mandate authoring = action+system grants +
+  amount caps; no file/resource-value denial is shipped (`git_add
+  .env` allowed remains current truth — resource-level restriction
+  still absent, see LIMITATIONS). Sync ran against temp OUTs:
+  QS_VERIFY bodies identical across both OUTs, tracked sources
+  byte-unchanged; churn ids only (new pane receipt
+  `rcp_c864f868…889`, capture date 2027-01-02). Verify: playground
+  suite 106/106, typecheck/build exit 0, preview 200 at `/`, ux
+  guards + CTA exit 0, impeccable detect file+URL exit 0 (advisories
+  only: kept numbered labels, em-dash density). Claims gate exit 1 on
+  a pre-existing R4 hit in the tracked two-page review file itself
+  (HEAD `2dd2acd`, untouched by this diff; zero hits in the five
+  touched files).
+
+## Route rename — /customers/ → /proof/ (2027-01-02)
+
+Review P1: the Customers title set a customer-story expectation; no
+customers exist. Route only — page content unchanged except
+route/canonical/title-labels:
+
+- **Move:** `playground/customers/index.html` → `playground/proof/index.html`
+  (git mv). Old path stub at `playground/public/customers/index.html`
+  (verbatim-copy zone like `versions/`): canonical + meta refresh
+  `0;url=/agentid-core/proof/` + script
+  `location.replace('../proof/'+location.hash+location.search)` +
+  visible link "This page moved to Proof & design partners";
+  title "Moved — AgentID Proof".
+- **Title:** page `<title>` and `og:title` (twitter mirrors) now
+  "AgentID proof — recorded runs, receipts, limits" (was
+  "agentid — give the task, not the credentials"). Canonical/og:url/
+  twitter:url → `https://rajat397.github.io/agentid-core/proof/`.
+- **Labels:** tech header "For teams" → "Proof", footer → "Proof page";
+  other pages nav "Customers" → "Proof", footer "Customer page" →
+  "Proof page". Proof-page self nav unchanged (in-page anchors).
+- **Build:** vite input `proof` behind `PLAYGROUND_PROOF` (was
+  `PLAYGROUND_CUSTOMERS`); sync script `PROOF_SOURCE`/`PROOF_OUT`
+  behind `PLAYGROUND_PROOF_OUT` (renamed consistently); pages.yml
+  sync/build env + `mv dist/proof/...`; CTA gate steps target proof
+  source + `dist/proof` (`scripts/check-customers-cta.sh` filename
+  kept, default target now `playground/proof/index.html`).
+- **Tests:** `customers.test.ts` → `proof.test.ts` (git mv);
+  imports `../proof/index.html?raw`; compare/glossary/secret-scan
+  pins updated (`../../proof/#proof`, `../../proof/#envelope`).
+  No For-teams pin exists in `ux-regressions.test.ts` (grep-verified);
+  the pin lives in `proof.test.ts`.

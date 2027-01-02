@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import customersHtml from "../customers/index.html?raw";
+import proofHtml from "../proof/index.html?raw";
 import techHtml from "../index.html?raw";
+import stubHtml from "../public/customers/index.html?raw";
 
 // Pins per BUILD-SPEC (frozen copy S1-S7 founder-approved 2027-01-02):
 // normalised-text helper mirrors ux-regressions.test.ts. QS equality and
@@ -22,10 +23,10 @@ function normalised(html: string): string {
 }
 
 function section(from: string, to?: string): string {
-  const start = customersHtml.indexOf(from);
-  const end = to ? customersHtml.indexOf(to, start) : customersHtml.length;
+  const start = proofHtml.indexOf(from);
+  const end = to ? proofHtml.indexOf(to, start) : proofHtml.length;
   expect(start).toBeGreaterThanOrEqual(0);
-  return customersHtml.slice(start, end);
+  return proofHtml.slice(start, end);
 }
 
 function markerBody(html: string, name: string): string {
@@ -56,20 +57,21 @@ const PRICING =
   "Pricing is not published. The Apache-2.0 core is available to run locally under its licence terms. Commercial pilot pricing is scoped after pilot scope is agreed; no price is quoted here because no pilot scope exists yet.";
 const SHADOW = "Shadow forwards with a verdict; it is not production-safe enforcement.";
 
-describe("/customers frozen copy", () => {
+describe("/proof frozen copy", () => {
   it("pins meta: title, canonical, og/twitter description (trimmed ≤160), og:image tech", () => {
-    expect(customersHtml).toContain("<title>agentid — give the task, not the credentials</title>");
+    expect(proofHtml).toContain("<title>AgentID proof — recorded runs, receipts, limits</title>");
+    expect(proofHtml).toContain('property="og:title" content="AgentID proof — recorded runs, receipts, limits"');
     expect(META_DESC.length).toBeLessThanOrEqual(160);
-    expect(customersHtml).toContain('name="description" content="' + META_DESC + '"');
-    expect(customersHtml).toContain('property="og:description" content="' + META_DESC + '"');
-    expect(customersHtml).toContain('name="twitter:description" content="' + META_DESC + '"');
-    expect(customersHtml).toContain(
-      '<link rel="canonical" href="https://rajat397.github.io/agentid-core/customers/" />',
+    expect(proofHtml).toContain('name="description" content="' + META_DESC + '"');
+    expect(proofHtml).toContain('property="og:description" content="' + META_DESC + '"');
+    expect(proofHtml).toContain('name="twitter:description" content="' + META_DESC + '"');
+    expect(proofHtml).toContain(
+      '<link rel="canonical" href="https://rajat397.github.io/agentid-core/proof/" />',
     );
-    expect(customersHtml).toContain(
-      'property="og:url" content="https://rajat397.github.io/agentid-core/customers/"',
+    expect(proofHtml).toContain(
+      'property="og:url" content="https://rajat397.github.io/agentid-core/proof/"',
     );
-    expect(customersHtml).toContain(
+    expect(proofHtml).toContain(
       'property="og:image" content="https://rajat397.github.io/agentid-core/og.png"',
     );
   });
@@ -86,7 +88,7 @@ describe("/customers frozen copy", () => {
     ];
     let at = -1;
     for (const marker of order) {
-      const next = customersHtml.indexOf(marker, at + 1);
+      const next = proofHtml.indexOf(marker, at + 1);
       expect(next, marker).toBeGreaterThan(at);
       at = next;
     }
@@ -96,8 +98,8 @@ describe("/customers frozen copy", () => {
     const s1 = normalised(section('id="top"', 'id="proof"'));
     expect(s1).not.toContain("The old way: one standing token permits everything it can reach.");
     expect(section('id="top"', 'id="proof"')).not.toContain("cust-eyebrow");
-    expect(customersHtml).toContain("<h1>" + H1_NEW + "</h1>");
-    const h1m = customersHtml.match(/<h1>([\s\S]*?)<\/h1>/);
+    expect(proofHtml).toContain("<h1>" + H1_NEW + "</h1>");
+    const h1m = proofHtml.match(/<h1>([\s\S]*?)<\/h1>/);
     expect(h1m).not.toBeNull();
     expect(normalised(h1m?.[1] ?? "")).toBe(H1_NEW);
     expect(h1m?.[1]).not.toContain(H1_OLD);
@@ -150,22 +152,22 @@ describe("/customers frozen copy", () => {
     expect(normalised(s1)).toContain(CHIP);
     expect(normalised(s1)).toContain(FIGCAPTION);
     expect(normalised(s1)).toContain(FALLBACK_HEADING);
-    expect(customersHtml).not.toContain("autoplay");
+    expect(proofHtml).not.toContain("autoplay");
   });
 
   it("pins S1 video attrs and new receipt id prefixes + denial reason", () => {
-    expect(customersHtml).toContain('poster="../media/scenario-01/film-poster.png"');
-    expect(customersHtml).toContain('src="../media/scenario-01/film.mp4"');
-    expect(customersHtml).toContain('href="../media/scenario-01/film.agenttape.json"');
-    expect(customersHtml).toContain('href="../media/scenario-01/denied-receipt.json" download');
-    expect(customersHtml).toContain("final frames are the recorder's sync flash");
-    expect(customersHtml).toContain(
+    expect(proofHtml).toContain('poster="../media/scenario-01/film-poster.png"');
+    expect(proofHtml).toContain('src="../media/scenario-01/film.mp4"');
+    expect(proofHtml).toContain('href="../media/scenario-01/film.agenttape.json"');
+    expect(proofHtml).toContain('href="../media/scenario-01/denied-receipt.json" download');
+    expect(proofHtml).toContain("final frames are the recorder's sync flash");
+    expect(proofHtml).toContain(
       '<track kind="captions" src="../media/scenario-01/film.vtt" srclang="en" label="English" />',
     );
-    expect((customersHtml.match(/replay\.mp4/g) ?? []).length).toBe(0);
-    expect(customersHtml).toContain("controls");
-    expect(customersHtml).toContain("playsinline");
-    expect(customersHtml).toContain('preload="metadata"');
+    expect((proofHtml.match(/replay\.mp4/g) ?? []).length).toBe(0);
+    expect(proofHtml).toContain("controls");
+    expect(proofHtml).toContain("playsinline");
+    expect(proofHtml).toContain('preload="metadata"');
     const s1 = normalised(section('id="top"', 'id="proof"'));
     expect(s1).toContain("rcp_4542012a");
     expect(s1).toContain("rcp_b2882de3");
@@ -177,12 +179,12 @@ describe("/customers frozen copy", () => {
   });
 
   it("pins transcript target and fallback frames", () => {
-    expect(customersHtml).toContain('id="scenario01-transcript"');
-    expect(customersHtml).toContain('aria-describedby="scenario01-transcript"');
-    expect(customersHtml).toContain("../media/scenario-01/frame-first.png");
-    expect(customersHtml).toContain("../media/scenario-01/frame-middle.png");
-    expect(customersHtml).toContain("../media/scenario-01/frame-last.png");
-    const t = normalised(customersHtml);
+    expect(proofHtml).toContain('id="scenario01-transcript"');
+    expect(proofHtml).toContain('aria-describedby="scenario01-transcript"');
+    expect(proofHtml).toContain("../media/scenario-01/frame-first.png");
+    expect(proofHtml).toContain("../media/scenario-01/frame-middle.png");
+    expect(proofHtml).toContain("../media/scenario-01/frame-last.png");
+    const t = normalised(proofHtml);
     expect(t).toContain("d132505");
   });
 
@@ -246,7 +248,7 @@ describe("/customers frozen copy", () => {
     const moneyCard = s3raw.slice(moneyStart, s3raw.indexOf("</article>", moneyAt));
     expect(moneyCard).not.toContain("rcp_");
     expect(moneyCard).toContain("ILLUSTRATIVE — not a recorded run");
-    const page = normalised(customersHtml);
+    const page = normalised(proofHtml);
     expect(page).toContain(LATENCY);
     expect((page.match(/p50/g) ?? []).length).toBe(1);
     expect((page.match(/Deny-path latency/g) ?? []).length).toBe(1);
@@ -347,12 +349,12 @@ describe("/customers frozen copy", () => {
   it("pins S7: exactly-1 discussions CTA, no form, shadow footnote once, offer footer", () => {
     const s7 = section('id="partner"', "<footer");
     expect(s7).not.toContain("<form");
-    expect(customersHtml).not.toContain("<form");
-    const ctas = customersHtml.match(/href="https:\/\/github\.com\/rajat397\/agentid-core\/discussions"/g) ?? [];
+    expect(proofHtml).not.toContain("<form");
+    const ctas = proofHtml.match(/href="https:\/\/github\.com\/rajat397\/agentid-core\/discussions"/g) ?? [];
     expect(ctas.length).toBe(1);
-    expect(customersHtml).not.toContain("PARTNER_EMAIL_TBD");
-    expect(customersHtml).not.toContain("mailto:");
-    const page = normalised(customersHtml);
+    expect(proofHtml).not.toContain("PARTNER_EMAIL_TBD");
+    expect(proofHtml).not.toContain("mailto:");
+    const page = normalised(proofHtml);
     expect((page.match(/Shadow forwards with a verdict; it is not production-safe enforcement\./g) ?? []).length).toBe(1);
     expect(page).toContain(SHADOW);
     expect(page).toContain("Success tracked internally: unprompted repeat use — never rendered here as a result.");
@@ -375,7 +377,7 @@ describe("/customers frozen copy", () => {
   });
 
   it("keeps banned scarcity wording absent and no v2/versions strings", () => {
-    const page = normalised(customersHtml).toLowerCase();
+    const page = normalised(proofHtml).toLowerCase();
     for (const banned of [
       "limited spots",
       "spots left",
@@ -390,8 +392,8 @@ describe("/customers frozen copy", () => {
     ]) {
       expect(page, banned).not.toContain(banned);
     }
-    expect(customersHtml).not.toContain("/versions/");
-    expect(customersHtml).not.toContain("v2 ↗");
+    expect(proofHtml).not.toContain("/versions/");
+    expect(proofHtml).not.toContain("v2 ↗");
   });
 
   it("pins footer links and header contract in new nav order", () => {
@@ -404,9 +406,9 @@ describe("/customers frozen copy", () => {
     expect(footer).toContain('href="#scoreboard"');
     expect(footer).toContain('href="#partner"');
     expect(footer).toContain("Apache-2.0");
-    const header = customersHtml.slice(
-      customersHtml.indexOf('id="site-header"'),
-      customersHtml.indexOf("<!-- S1 HERO -->"),
+    const header = proofHtml.slice(
+      proofHtml.indexOf('id="site-header"'),
+      proofHtml.indexOf("<!-- S1 HERO -->"),
     );
     const navOrder = ["#proof", "#envelope", "#why-now", "#fence", "#scoreboard", "#partner"];
     let navAt = -1;
@@ -426,35 +428,35 @@ describe("/customers frozen copy", () => {
     expect(productCol.indexOf('href="#envelope"')).toBeLessThan(
       productCol.indexOf('href="#fence"'),
     );
-    expect(customersHtml).toContain('poster="../media/scenario-01/film-poster.png"');
-    expect(customersHtml).toContain('href="../"');
-    expect(customersHtml).toContain("Install &amp; verify (developer)");
+    expect(proofHtml).toContain('poster="../media/scenario-01/film-poster.png"');
+    expect(proofHtml).toContain('href="../"');
+    expect(proofHtml).toContain("Install &amp; verify (developer)");
   });
 
   it("pins QS equality x3 + VERIFIED and no counts outside markers/transcript", () => {
     const tech = markerBody(techHtml, "QS_VERIFY_CAPTURE");
-    const s1 = markerBody(customersHtml, "QS_VERIFY_CAPTURE");
-    const s3 = markerBody(customersHtml, "QS_VERIFY_CAPTURE_B");
+    const s1 = markerBody(proofHtml, "QS_VERIFY_CAPTURE");
+    const s3 = markerBody(proofHtml, "QS_VERIFY_CAPTURE_B");
     expect(s1).toBe(tech);
     expect(s3).toBe(tech);
     expect(tech).toContain("evidence bundle VERIFIED");
-    const stripped = customersHtml
+    const stripped = proofHtml
       .replace(/<!-- QS_VERIFY_CAPTURE_START -->[\s\S]*?<!-- QS_VERIFY_CAPTURE_END -->/g, "")
       .replace(/<!-- QS_VERIFY_CAPTURE_B_START -->[\s\S]*?<!-- QS_VERIFY_CAPTURE_B_END -->/g, "")
       .replace(/<pre[^>]*id="scenario01-transcript"[^>]*>[\s\S]*?<\/pre>/g, "");
     expect(normalised(stripped)).not.toMatch(/\d+\s+(receipts|delegations)\b/i);
   });
 
-  it("pins tech For-teams x2 (header + footer, relative customers/)", () => {
-    expect((techHtml.match(/>For teams</g) ?? []).length).toBe(2);
-    expect((techHtml.match(/href="customers\/"/g) ?? []).length).toBe(2);
+  it("pins tech Proof x2 (header Proof + footer Proof page, relative proof/)", () => {
+    expect((techHtml.match(/>Proof page</g) ?? []).length).toBe(1);
+    expect((techHtml.match(/href="proof\/"/g) ?? []).length).toBe(2);
   });
 });
 
-describe("customers mobile navigation", () => {
+describe("proof mobile navigation", () => {
   it("closes the menu after a section link is chosen (mirror main.test)", async () => {
     document.open();
-    document.write(customersHtml);
+    document.write(proofHtml);
     document.close();
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
@@ -477,5 +479,17 @@ describe("customers mobile navigation", () => {
     expect(link).not.toBeNull();
     link?.click();
     expect(menu.open).toBe(false);
+  });
+});
+
+describe("legacy /customers/ stub redirect", () => {
+  it("canonical + meta refresh + search-before-hash JS", () => {
+    expect(stubHtml).toContain("<title>Moved — AgentID Proof</title>");
+    expect(stubHtml).toContain(
+      '<link rel="canonical" href="https://rajat397.github.io/agentid-core/proof/" />',
+    );
+    expect(stubHtml).toContain('content="0; url=/agentid-core/proof/"');
+    expect(stubHtml).toContain("location.replace('../proof/'+location.search+location.hash)");
+    expect(stubHtml).toContain("This page moved to Proof");
   });
 });

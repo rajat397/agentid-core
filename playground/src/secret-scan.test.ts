@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { detectSecrets, maskPreview, SAMPLE_TEXT } from "./secret-scan";
 import toolHtml from "../tools/secret-scan/index.html?raw";
-import customersHtml from "../customers/index.html?raw";
+import proofHtml from "../proof/index.html?raw";
 import viteConfigRaw from "../vite.config.ts?raw";
 import scanSource from "./secret-scan.ts?raw";
 
@@ -152,8 +152,8 @@ describe("secret-scan source stays local", () => {
     expect(scanSource).not.toContain("sendBeacon");
   });
 
-  it("remediation points at the customers envelope section", () => {
-    expect(scanSource).toContain("../../customers/#envelope");
+  it("remediation points at the proof envelope section", () => {
+    expect(scanSource).toContain("../../proof/#envelope");
   });
 });
 
@@ -176,11 +176,11 @@ describe("secret-scan page chrome pins", () => {
     expect(toolHtml).not.toContain("/src/main.ts");
   });
 
-  it("pins the customers footer tools link exactly once", () => {
-    const footer = customersHtml.slice(customersHtml.indexOf("<footer"));
+  it("pins the proof footer tools link exactly once", () => {
+    const footer = proofHtml.slice(proofHtml.indexOf("<footer"));
     expect(footer).toContain('<a href="../tools/secret-scan/">Secret scan</a>');
     expect((footer.match(/href="\.\.\/tools\/secret-scan\/"/g) ?? []).length).toBe(1);
-    expect((customersHtml.match(/href="\.\.\/tools\/secret-scan\/"/g) ?? []).length).toBe(1);
+    expect((proofHtml.match(/href="\.\.\/tools\/secret-scan\/"/g) ?? []).length).toBe(1);
   });
 
   it("pins the vite MPA entry behind PLAYGROUND_TOOL_SCAN", () => {
@@ -223,7 +223,7 @@ describe("secret-scan UI (jsdom)", () => {
     expect(results.textContent).toContain("AKIA…LE");
     expect(results.textContent).not.toContain(AWS_EXAMPLE);
     expect(results.textContent).toContain("Rotate it");
-    const link = results.querySelector<HTMLAnchorElement>('a[href="../../customers/#envelope"]');
+    const link = results.querySelector<HTMLAnchorElement>('a[href="../../proof/#envelope"]');
     expect(link).not.toBeNull();
 
     clear.click();

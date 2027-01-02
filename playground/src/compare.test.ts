@@ -4,11 +4,11 @@ import compareHtml from "../compare/agentid-vs-iam/index.html?raw";
 import policyHtml from "../compare/agentid-vs-policy-engines/index.html?raw";
 import diyHtml from "../compare/agentid-vs-diy-hooks/index.html?raw";
 import vaultsHtml from "../compare/agentid-vs-vaults/index.html?raw";
-import customersHtml from "../customers/index.html?raw";
+import proofHtml from "../proof/index.html?raw";
 import viteConfigRaw from "../vite.config.ts?raw";
 
 // Pins per the compare pilot brief (storyteller spec, verbatim copy):
-// normalised-text helper mirrors customers.test.ts.
+// normalised-text helper mirrors proof.test.ts.
 function normalised(html: string): string {
   return html
     .replace(/<[^>]+>/g, " ")
@@ -198,7 +198,7 @@ describe("compare pilot body copy (verbatim spec)", () => {
 describe("compare pilot CTAs, header, footer, guards", () => {
   it("pins CTAs: verify href, discussions href exactly once, no form, no mailto", () => {
     expect(compareHtml).toContain(
-      '<a class="btn primary" href="../../customers/#proof">Verify a bundle offline</a>',
+      '<a class="btn primary" href="../../proof/#proof">Verify a bundle offline</a>',
     );
     expect((compareHtml.match(/href="https:\/\/github\.com\/rajat397\/agentid-core\/discussions"/g) ?? []).length).toBe(1);
     expect(compareHtml).toContain(">Start a Discussion</a>");
@@ -206,19 +206,19 @@ describe("compare pilot CTAs, header, footer, guards", () => {
     expect(compareHtml).not.toContain("mailto:");
   });
 
-  it("pins header (logo/nav/GitHub) and minimal footer (Technical/Customer/License)", () => {
+  it("pins header (logo/nav/GitHub) and minimal footer (Technical/Proof/License)", () => {
     const header = compareHtml.slice(
       compareHtml.indexOf('id="site-header"'),
       compareHtml.indexOf('id="top"'),
     );
     expect(header).toContain('<a class="logo" href="../../">agent<em>id</em></a>');
     expect(header).toContain('<a href="../../">Technical</a>');
-    expect(header).toContain('<a href="../../customers/">Customers</a>');
+    expect(header).toContain('<a href="../../proof/">Proof</a>');
     expect(header).toContain('href="https://github.com/rajat397/agentid-core"');
     expect(header).toContain("GitHub ↗");
     const footer = section("<footer", "</body>");
     expect(footer).toContain('<a href="../../">Technical page</a>');
-    expect(footer).toContain('<a href="../../customers/">Customer page</a>');
+    expect(footer).toContain('<a href="../../proof/">Proof page</a>');
     expect(footer).toContain(
       '<a href="https://github.com/rajat397/agentid-core/blob/main/LICENSE">License</a>',
     );
@@ -250,10 +250,10 @@ describe("compare pilot CTAs, header, footer, guards", () => {
     expect(viteConfigRaw).toContain("compare:");
   });
 
-  it("pins customers footer Compare link (customers.test.ts untouched per file list)", () => {
-    const footer = customersHtml.slice(customersHtml.indexOf("<footer"));
+  it("pins proof footer Compare link", () => {
+    const footer = proofHtml.slice(proofHtml.indexOf("<footer"));
     expect(footer).toContain('<a href="../compare/agentid-vs-iam/">Compare</a>');
-    expect((customersHtml.match(/href="\.\.\/compare\/agentid-vs-iam\/"/g) ?? []).length).toBe(1);
+    expect((proofHtml.match(/href="\.\.\/compare\/agentid-vs-iam\/"/g) ?? []).length).toBe(1);
   });
 });
 
@@ -485,7 +485,7 @@ for (const page of FACTORY_PAGES) {
     });
 
     it("pins CTAs: verify href, discussions href exactly once, no form, no mailto", () => {
-      expect(page.html).toContain('<a class="btn primary" href="../../customers/#proof">Verify a bundle offline</a>');
+      expect(page.html).toContain('<a class="btn primary" href="../../proof/#proof">Verify a bundle offline</a>');
       expect((page.html.match(/href="https:\/\/github\.com\/rajat397\/agentid-core\/discussions"/g) ?? []).length).toBe(1);
       expect(page.html).toContain(">Start a Discussion</a>");
       expect(page.html).toContain("Discussions are public: name the tool class only — no secrets or payloads.");
@@ -497,11 +497,11 @@ for (const page of FACTORY_PAGES) {
       const header = page.html.slice(page.html.indexOf('id="site-header"'), page.html.indexOf('id="top"'));
       expect(header).toContain('<a class="logo" href="../../">agent<em>id</em></a>');
       expect(header).toContain('<a href="../../">Technical</a>');
-      expect(header).toContain('<a href="../../customers/">Customers</a>');
+      expect(header).toContain('<a href="../../proof/">Proof</a>');
       expect(header).toContain('href="https://github.com/rajat397/agentid-core"');
       const footer = section("<footer", "</body>", page.html);
       expect(footer).toContain('<a href="../../">Technical page</a>');
-      expect(footer).toContain('<a href="../../customers/">Customer page</a>');
+      expect(footer).toContain('<a href="../../proof/">Proof page</a>');
       expect(footer).toContain('<a href="https://github.com/rajat397/agentid-core/blob/main/LICENSE">License</a>');
       for (const slug of FACTORY_SLUGS) {
         const href = `../${slug}/`;
