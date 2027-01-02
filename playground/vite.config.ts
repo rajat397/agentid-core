@@ -15,6 +15,10 @@ const generatedCompare = process.env.PLAYGROUND_COMPARE;
 const generatedComparePolicy = process.env.PLAYGROUND_COMPARE_POLICY;
 const generatedCompareDiy = process.env.PLAYGROUND_COMPARE_DIY;
 const generatedCompareVaults = process.env.PLAYGROUND_COMPARE_VAULTS;
+// Free tool (/tools/secret-scan/): same env-override scheme —
+// PLAYGROUND_TOOL_SCAN points Vite at a build-only copy; the default is
+// the tracked tool source (browser-only scan, nothing uploaded).
+const generatedSecretScan = process.env.PLAYGROUND_TOOL_SCAN;
 
 export default defineConfig({
   base: "./",
@@ -31,6 +35,7 @@ export default defineConfig({
         comparePolicy: resolve(process.cwd(), generatedComparePolicy ?? "compare/agentid-vs-policy-engines/index.html"),
         compareDiy: resolve(process.cwd(), generatedCompareDiy ?? "compare/agentid-vs-diy-hooks/index.html"),
         compareVaults: resolve(process.cwd(), generatedCompareVaults ?? "compare/agentid-vs-vaults/index.html"),
+        secretScan: resolve(process.cwd(), generatedSecretScan ?? "tools/secret-scan/index.html"),
       },
     },
   },

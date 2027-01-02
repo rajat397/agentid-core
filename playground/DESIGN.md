@@ -601,3 +601,79 @@ tracked sources, and `PLAYGROUND_COMPARE` retains the pilot entry.
   (Q1 strings per page; auditor/pricing shared verbatim from spec A),
   verify href, discussions exactly once, no form/mailto, header/footer
   + siblings, and the three Vite env inputs.
+
+## Free tools (/tools/secret-scan, 2027-01-02)
+
+Fourth Vite MPA entry (`tools/secret-scan/index.html`, input
+`secretScan` in `vite.config.ts` via `PLAYGROUND_TOOL_SCAN`, default
+`tools/secret-scan/index.html`; competitor-teardown adopt #3).
+`pages.yml` is outside this pass's touch list and stays untouched —
+the local build emits `dist/tools/secret-scan/index.html` directly
+(deploy-workflow wiring is follow-up, same caveat class as the
+compare pilot). The page loads only `src/secret-scan.ts` (not
+`main.ts`), reuses the compare header/footer chrome (logo `../../`,
+Technical / Customers / GitHub), and composes existing classes
+(`.sub`, `.lead`, `.btn`, `.value-note`, `.residuals-strip`) plus
+page-scoped `.scan-*` rules in the tool `<style>` block — zero
+`style.css` changes (touch list), canonical tokens only (squared,
+`--code-bg` input, `--panel` findings, `--accent`/`--amber` accents).
+The scoped block adds the textarea `:focus-visible` ring (the global
+rule covers a/button/input only) and a `--dim` placeholder colour
+(8.11:1 on `--code-bg`). Recorded deviation from the compare head
+pattern: no external font stylesheets on this page — type falls back
+to the system stacks in `style.css`, so the tool page makes no
+third-party requests and pasted text stays on the page.
+
+- Job/copy: title "Secret scan for agent config — nothing uploaded";
+  canonical `.../tools/secret-scan/`; meta description = the line
+  below at **143 chars (≤160, untrimmed)**. Header copy verbatim:
+  "Heuristic scan in your browser. Nothing is uploaded. A clean
+  result is not proof no secret is present." + "Findings are shapes,
+  not verdicts — confirm each one." No `<form>`; Scan / Clear /
+  "Load a synthetic example" are `type="button"`.
+- Detector (`detectSecrets(text)` in `src/secret-scan.ts`, pure and
+  unit-tested): `AKIA[0-9A-Z]{16}` (aws-access-key);
+  `ghp_[A-Za-z0-9]{20,}` / `github_pat_[A-Za-z0-9_]{20,}`
+  (github-token); `sk-(proj-)?[A-Za-z0-9_-]{20,}` (openai-style-key);
+  `-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----`
+  (private-key-block); `Authorization:\s*Bearer\s+\S{10,}`
+  (bearer-token); `(postgres|mysql|mongodb|redis)://[^/\s:]+:[^@\s]+@`
+  (connection-string; previews show scheme only, never user/password
+  chars); generic credential assignment
+  `(api[_-]?key|client[_-]?secret|auth[_-]?token|secret|token|password|passwd)\s*["']?\s*[:=]\s*["']?[^\s"']{8,}`
+  (case-insensitive; optional quote covers JSON `"password": …`) is
+  last. Overlaps dedupe by pattern priority —
+  a specific shape wins over the generic assignment on the same
+  span — then findings return in text order with 1-indexed line
+  numbers. Every label is heuristic ("looks like …"; generic:
+  "generic credential assignment (heuristic)").
+- Masking: preview is first 4 + last 2 characters of the whole match
+  (`…` alone at ≤6 chars); the full match is never rendered. Policy:
+  at most the last 2 chars of any match are revealed (for generic
+  assignments those are value-tail chars — recorded accepted risk,
+  boundary-tested). Connection-string previews never include
+  user/password chars. The UI
+  builds result nodes with `textContent`/`createElement` only — no
+  pasted text is ever inserted as HTML.
+- Local-only: tool JS contains no upload calls (pinned by a
+  source-scan test in `secret-scan.test.ts`); the synthetic sample
+  (`SAMPLE_TEXT`, labelled synthetic on the page and in its first
+  line) uses only fake doc-example values. Each finding carries the
+  remediation line (rotate it, move it out of agent-readable files,
+  broker presented downstream only) linking to
+  `../../customers/#envelope`. Recorded exception: Vite's built
+  chunk includes its inert modulepreload polyfill (fetches only
+  same-origin static JS hrefs on old engines; pasted text never
+  reaches it) — "nothing uploaded" refers to user content.
+- Links/pins: the customers footer Product column gains exactly one
+  `../tools/secret-scan/` "Secret scan" link. Deviation recorded:
+  the touch list excluded `customers.test.ts`, so the footer pin
+  lives in `secret-scan.test.ts` (same pattern as the compare
+  pilot's footer pin location), alongside the Vite-entry pin.
+- Verify (2027-01-02): `secret-scan.test.ts` 19/19 (per-pattern
+  detector units, masking, dedupe, line numbers, empty input, UI
+  scan/clear/sample/no-findings, source scan, chrome/footer/Vite
+  pins); full playground suite + typecheck green; real-browser
+  Sample+Scan exercised at desktop and 390 widths (7 findings,
+  masked previews, no page h-scroll); `impeccable detect` 0
+  anti-patterns.

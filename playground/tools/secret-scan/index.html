@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Secret scan for agent config — nothing uploaded</title>
+<meta name="description" content="Heuristic, browser-only scan for credential-shaped strings in agent config text. Nothing is uploaded; findings are masked shapes, not verdicts." />
+<link rel="canonical" href="https://rajat397.github.io/agentid-core/tools/secret-scan/" />
+<meta name="theme-color" content="#121A1F" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="agentid" />
+<meta property="og:title" content="Secret scan for agent config — nothing uploaded" />
+<meta property="og:description" content="Heuristic, browser-only scan for credential-shaped strings in agent config text. Nothing is uploaded; findings are masked shapes, not verdicts." />
+<meta property="og:url" content="https://rajat397.github.io/agentid-core/tools/secret-scan/" />
+<meta property="og:image" content="https://rajat397.github.io/agentid-core/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content="https://rajat397.github.io/agentid-core/tools/secret-scan/" />
+<meta name="twitter:title" content="Secret scan for agent config — nothing uploaded" />
+<meta name="twitter:description" content="Heuristic, browser-only scan for credential-shaped strings in agent config text. Nothing is uploaded; findings are masked shapes, not verdicts." />
+<meta name="twitter:image" content="https://rajat397.github.io/agentid-core/og.png" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill='%232DD4BF' d='M50 4 88 18v28c0 24-16 40-38 50C28 86 12 70 12 46V18z'/><path fill='%230A0E14' d='M44 62 28 46l7-7 9 9 21-21 7 7z'/></svg>" />
+<link rel="stylesheet" href="/src/style.css?v=9">
+<!-- Tool page: no external font or upload requests. Type falls back to the
+     system stacks declared in style.css, so pasted text stays on this page. -->
+<style>
+  .scan-label { display: block; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .8rem; letter-spacing: .02em; color: var(--ink); }
+  .scan-input { box-sizing: border-box; width: 100%; min-height: 11rem; margin-top: .8rem; padding: 1rem; background: var(--code-bg); color: var(--ink); border: 1px solid var(--line-2); border-radius: 0; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .82rem; line-height: 1.6; resize: vertical; }
+  .scan-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .scan-input::placeholder { color: var(--dim); }
+  .scan-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; align-items: center; }
+  .scan-summary { color: var(--dim); margin-top: 1.2rem; }
+  .scan-list { list-style: none; }
+  .scan-finding { border: 1px solid var(--line-2); border-left: 3px solid var(--accent); background: var(--panel); padding: 1rem 1.25rem; margin-top: .8rem; display: grid; gap: .35rem; border-radius: 0; }
+  .scan-finding-label { color: var(--ink); font-weight: 600; }
+  .scan-finding-meta { color: var(--amber); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .75rem; letter-spacing: .02em; }
+  .scan-preview { color: var(--accent); font-family: "JetBrains Mono", ui-monospace, monospace; overflow-wrap: anywhere; }
+  .scan-remediation { color: var(--dim); font-size: .92rem; line-height: 1.6; }
+  .scan-remediation a { color: var(--accent); }
+  .scan-empty { border: 1px dashed var(--line-2); padding: 1rem 1.25rem; color: var(--dim); margin-top: 1.2rem; }
+</style>
+</head>
+<body>
+
+<header id="site-header">
+  <div class="hbar">
+    <a class="logo" href="../../">agent<em>id</em></a>
+    <nav aria-label="Primary">
+      <a href="../../">Technical</a>
+      <a href="../../customers/">Customers</a>
+    </nav>
+    <details class="mobile-nav">
+      <summary>Menu</summary>
+      <nav aria-label="Primary mobile">
+        <a href="../../">Technical</a>
+        <a href="../../customers/">Customers</a>
+      </nav>
+    </details>
+    <a class="gh-btn" href="https://github.com/rajat397/agentid-core">GitHub ↗</a>
+  </div>
+</header>
+
+<!-- SCAN -->
+<section id="top">
+  <div class="wrap">
+    <div class="hero-copy">
+      <h1>Secret scan for agent config.</h1>
+      <p class="sub">Paste a <code>.claude/settings.local.json</code>, <code>.env</code>, MCP config, or CI snippet. Heuristic scan in your browser. Nothing is uploaded. A clean result is not proof no secret is present.</p>
+      <p class="lead">Findings are shapes, not verdicts — confirm each one. Every finding is labelled “looks like …” and shown only as a masked preview (first 4 + last 2 characters) with its line number; the full text is never echoed back.</p>
+    </div>
+
+    <div class="scan-form">
+      <label class="scan-label" for="scan-input">Paste agent config text</label>
+      <textarea class="scan-input" id="scan-input" name="scan-input" rows="10" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="none" aria-describedby="scan-note" placeholder="Paste .env, MCP config, .claude/settings.local.json, or a CI snippet here."></textarea>
+      <p class="value-note mono" id="scan-note">Patterns only. No result is a verdict; rotate anything real the scan surfaces.</p>
+      <div class="scan-actions">
+        <button class="btn primary" id="scan-run" type="button">Scan</button>
+        <button class="btn" id="scan-clear" type="button">Clear</button>
+        <button class="btn ghost" id="scan-sample" type="button">Load a synthetic example</button>
+      </div>
+      <p class="value-note mono">Synthetic example: every value it loads is fake (doc-example shapes only).</p>
+      <div id="scan-results" aria-live="polite">
+        <p class="scan-empty">Paste config text, then choose Scan. Nothing is uploaded — the scan runs entirely in this page.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- RESIDUALS -->
+<section id="residuals">
+  <div class="wrap">
+    <div class="sec-head"><h2>What this scan does not prove</h2></div>
+    <div class="residuals-strip">
+      <h3>Residuals — they bound this scan</h3>
+      <ul>
+        <li><b>Shapes, not verdicts.</b> A finding means text shaped like a credential. Confirm each one before acting; a placeholder can match, and a split or encoded secret can miss.</li>
+        <li><b>Clean is not proof.</b> No findings means no credential-shaped strings matched these patterns — it does not prove no secret is present.</li>
+        <li><b>Rotate what is real.</b> Move it out of agent-readable files, and have the broker present a scoped credential downstream only — see <a href="../../customers/#envelope">the envelope</a>.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<footer class="site-footer">
+  <div class="wrap footer-grid">
+    <div><a class="logo" href="../../">agent<em>id</em></a><p>Give the task. Not the credentials.</p><span>Apache-2.0 core · commercial operator layer by contact.</span></div>
+    <div><b>Product</b><a href="../../">Technical page</a><a href="../../customers/">Customer page</a><a href="https://github.com/rajat397/agentid-core/blob/main/LICENSE">License</a></div>
+  </div>
+</footer>
+<script type="module" src="/src/secret-scan.ts"></script>
+</body>
+</html>

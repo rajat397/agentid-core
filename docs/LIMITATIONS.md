@@ -566,6 +566,22 @@ evidence; user can check anytime. `scripts/check-claims.sh` must stay green.
   Meta lengths 151/142/147 chars (≤160, untrimmed). Structure rulings
   recorded in `playground/DESIGN.md` (Other-options omitted — no spec
   copy supplied; sibling footer links to the other 3 compare pages).
+- Free tool secret scan added 2027-01-02 (playground only; unpublished,
+  no commit/push): `/tools/secret-scan/` as a further Vite MPA entry
+  (`PLAYGROUND_TOOL_SCAN` env override; `pages.yml` untouched per touch
+  list — local build emits `dist/tools/secret-scan/index.html`).
+  Client-side heuristic scanner only: pasted agent config is scanned
+  in the browser against credential-shape patterns (AWS access key,
+  GitHub token, OpenAI-style key, private-key header, bearer token,
+  credentialed connection string, generic credential assignment);
+  the tool JS has no upload path (source-scan test pinned). Findings
+  are masked (first 4 + last 2 characters, line number, "looks like
+  …" labels) and are shapes, not verdicts; a clean result is not
+  proof no secret is present, and split/encoded/custom-shaped secrets
+  can miss. Synthetic sample values are fake doc examples. Remediation
+  stated per finding: rotate it, move it out of agent-readable files,
+  broker presented downstream only (customers envelope). Patterns,
+  masking, and deviation notes in `playground/DESIGN.md` (Free tools).
 Rule is **enforced** by `scripts/check-limitations.sh` (+ `check-claims` R8) **+ `scripts/require-limitations-update.sh` + `.githooks/pre-commit`** (staged `docs/LIMITATIONS.md` required every task, ASAP): LIMITATIONS exists, project-wide rule, required discovered honesty retained, no contradictions; current discovery must be logged. Not a per-task `git diff` prover.
 
 ## Scope / product
